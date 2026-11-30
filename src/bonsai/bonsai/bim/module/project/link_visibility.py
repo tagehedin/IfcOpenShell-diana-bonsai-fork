@@ -47,6 +47,9 @@ Spec the token lands on - the same bridge IfcStore uses for IFC edits. Local dat
 
 Link reloads replace every chunk object; a cheap depsgraph check notices the
 changed instance collections and re-applies the current Spec.
+
+Save / reopen: the current Spec (plus culling) is written to a hidden Text on save and
+re-applied on open, and the queried element's highlight is rebuilt - see the end of the file.
 """
 
 from __future__ import annotations
@@ -647,12 +650,30 @@ def depsgraph_update_post(scene, depsgraph) -> None:
 @persistent
 def load_post(*args) -> None:
     """New file: forget session state; remove isolation leftovers saved in the file (the linked data
-    they masked is fresh from disk) and show the link handles they had hidden."""
+    they masked is fresh from disk) and show the link handles they had hidden. Then restore what
+    the Explore Tool had hidden / isolated / queried when the file was saved (see save_pre)."""
     global _current, _applied_token
     _cache.clear()
     _specs.clear()
     _decomposition_cache.clear()
     _current, _applied_token = EMPTY, ""
+    _remove_isolation_leftovers()
+    # The query highlight may still be installed from the previous file. Until _restore_query
+    # rebuilds the highlight data on the (fresh) linked chunk, drawing it would raise KeyError.
+    from bonsai.bim.module.project.data import LinksData
+    from bonsai.bim.module.project.decorator import ProjectDecorator
+
+    ProjectDecorator.uninstall()
+    # Culling's modal operator ends with the old file, but its flag is module state and would
+    # survive - the button would read "Disable Culling" while nothing culls.
+    LinksData.enable_culling = False
+    if bpy.app.timers.is_registered(_restore_saved_state):
+        bpy.app.timers.unregister(_restore_saved_state)
+    # A moment later: Bonsai's own load_post handlers (and the clip box's) run first.
+    bpy.app.timers.register(_restore_saved_state, first_interval=0.1)
+
+
+def _remove_isolation_leftovers() -> None:
     objs, cols = _isolation_ids()
     if not objs and not cols:
         return
@@ -665,4 +686,165 @@ def load_post(*args) -> None:
         if link.filepath in filepaths and not link.is_hidden:
             if (handle := tool.Project.get_link_empty_handle(link)) and bpy.context.view_layer.objects.get(handle.name):
                 handle.hide_set(False)
-    print(f"[Links] Removed {len(objs)} leftover isolation object(s) from the file")
+    print(f"[Links] Cleared {len(objs)} isolation object(s) saved in the file (rebuilt from the saved state)")
+
+
+# --- remembered across save / reopen -----------------------------------------------------------
+#
+# Writes to linked data aren't saved (the links come fresh from their cache .blend on every open),
+# so the state is saved as GlobalIds and re-applied on open. It lives on a hidden Text, not on the
+# Scene: a Hide IFC Class can be tens of thousands of GlobalIds, and big data on the Scene slows
+# every tooltip / property edit (see clash/storage.py). Elements whose GlobalId is gone from an
+# updated link simply show again.
+#
+# The queried element needs nothing extra: queried_obj / queried_guid are saved with the scene,
+# only the highlight geometry (custom properties on the linked chunk) is lost and rebuilt here.
+
+STATE_HOLDER = ".BonsaiExploreState"
+STATE_HEADER = (
+    "Bonsai keeps what the Explore Tool hid, isolated and culled in linked models on this text block "
+    "(written on save, re-applied on open). Do not edit it.\n"
+)
+STATE_VERSION = 1
+
+
+@persistent
+def save_pre(*args) -> None:
+    try:
+        _write_saved_state()
+    except Exception as e:
+        print(f"[Links] Couldn't store the Explore Tool state in the file: {e!r}")
+
+
+def _write_saved_state() -> None:
+    import json
+
+    from bonsai.bim.module.project.data import LinksData
+
+    if not bpy.context.scene or not hasattr(bpy.context.scene, "BIMProjectProperties"):
+        return
+    holder = bpy.data.texts.get(STATE_HOLDER)
+    spec, culling = _current, bool(LinksData.enable_culling)
+    if spec == EMPTY and not culling:
+        if holder is not None:
+            bpy.data.texts.remove(holder)
+        return
+    token = tool.Project.get_project_props().link_visibility_token
+    state = {
+        "version": STATE_VERSION,
+        "label": _labels.get(token, ""),
+        "hidden": sorted(spec["hidden"]),
+        "only": None if spec["only"] is None else sorted(spec["only"]),
+        "only_scope": None if spec["only_scope"] is None else sorted(spec["only_scope"]),
+        "culling": culling,
+    }
+    if holder is None:
+        holder = bpy.data.texts.new(STATE_HOLDER)
+        holder.use_fake_user = True
+    holder.clear()
+    holder.write(STATE_HEADER + json.dumps(state))
+
+
+def _read_saved_state() -> Optional[dict]:
+    import json
+
+    holder = bpy.data.texts.get(STATE_HOLDER)
+    if holder is None:
+        return None
+    try:
+        state = json.loads(holder.as_string().split("\n", 1)[1])
+    except (IndexError, ValueError) as e:
+        print(f"[Links] The saved Explore Tool state in this file is unreadable, ignored: {e!r}")
+        return None
+    if state.get("version") != STATE_VERSION:
+        print(f"[Links] Saved Explore Tool state has unknown version {state.get('version')!r}, ignored")
+        return None
+    return state
+
+
+def _restore_saved_state():
+    window = next(iter(bpy.context.window_manager.windows), None) if bpy.context.window_manager else None
+    if window is None or not hasattr(window.scene, "BIMProjectProperties"):
+        return None
+    with bpy.context.temp_override(window=window, screen=window.screen, scene=window.scene):
+        for step, restore in (("visibility", _restore_visibility), ("query", _restore_query)):
+            try:
+                restore(bpy.context)
+            except Exception as e:
+                print(f"[Links] Restoring the saved Explore Tool {step} failed: {e!r}")
+    return None
+
+
+def _restore_visibility(context) -> None:
+    global _current, _applied_token
+    state = _read_saved_state()
+    if not state:
+        return
+    spec: Spec = {
+        "hidden": frozenset(state.get("hidden") or ()),
+        "only": None if state.get("only") is None else frozenset(state["only"]),
+        "only_scope": None if state.get("only_scope") is None else frozenset(state["only_scope"]),
+    }
+    if spec != EMPTY:
+        t0 = time.perf_counter()
+        stats = _apply(context, spec, previous=EMPTY)
+        props = tool.Project.get_project_props()
+        token = props.link_visibility_token
+        if not token:
+            token = str(uuid.uuid4())
+            props.link_visibility_token = token
+        _specs[token] = spec
+        _labels[token] = state.get("label") or "Restored from file"
+        _current, _applied_token = spec, token
+        context.view_layer.update()
+        n_saved = len(spec["hidden"] | (spec["only"] or frozenset()))
+        missing = len(stats["not_found"])
+        print(
+            f"[Links] Restored the saved linked-model visibility ({_labels[token]}): "
+            f"{len(spec['hidden'])} hidden"
+            + ("" if spec["only"] is None else f", {len(spec['only'])} isolated")
+            + f", {n_saved - missing} found"
+            + (f", {missing} no longer in a loaded link (shown)" if missing else "")
+            + f"; {(time.perf_counter() - t0) * 1000:.0f} ms"
+        )
+    if state.get("culling"):
+        _restore_culling(context)
+
+
+def _restore_culling(context) -> None:
+    from bonsai.bim.module.project.data import LinksData
+
+    if LinksData.enable_culling:
+        return
+    for area in context.screen.areas if context.screen else []:
+        if area.type != "VIEW_3D":
+            continue
+        region = next((r for r in area.regions if r.type == "WINDOW"), None)
+        if region is None:
+            continue
+        with context.temp_override(area=area, region=region, space_data=area.spaces.active):
+            bpy.ops.bim.enable_culling("INVOKE_DEFAULT")
+        print("[Links] Restored culling")
+        return
+
+
+def _restore_query(context) -> None:
+    """Rebuild the queried element's highlight and info, which live on the linked chunk."""
+    props = tool.Project.get_project_props()
+    guid = props.queried_guid
+    if not guid:
+        return
+    obj = props.queried_obj
+    if obj is None or guid not in (obj.get("guids") or ()):
+        obj = None  # the link was reloaded or replaced since: find the element again
+        for link in props.links:
+            if obj := find_chunk(link, guid):
+                break
+    # Unset first: deselecting the saved pointer would try to delete highlight data it no longer has.
+    for name in ("queried_obj", "queried_obj_root", "queried_guid"):
+        props.property_unset(name)
+    if obj is None:
+        print(f"[Links] The queried element {guid} is no longer in a loaded link - query cleared")
+        return
+    tool.Project.Link.select_linked_element(context, obj, guid)
+    print(f"[Links] Restored the queried element {guid}")
