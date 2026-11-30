@@ -3705,6 +3705,11 @@ class EnableCulling(bpy.types.Operator):
         else:
             self.total_mousemoves = 0
 
+        # Fork: events can arrive without a 3D view region (e.g. its region was rebuilt) - skip
+        # them instead of failing, which ended culling while its button still read "on".
+        if context.region_data is None:
+            return {"PASS_THROUGH"}
+
         if self.total_mousemoves > 2 and self.is_view_changed(context):
             self.total_mousemoves = 0
             camera_position = context.region_data.view_matrix.inverted().translation
