@@ -34,23 +34,35 @@ import sqlite3
 
 import blf
 import bpy
+from bpy.app.handlers import persistent
 
 import bonsai.tool as tool
 
-COLOR = (0.35, 1.0, 0.35, 1.0)
 SIZE = 13
 PAD = 14
 MAX_CHARS = 90
 PACK_CHARS = 60  # short fields share a line, joined with " · "
-DEFAULT_FIELDS = (("", "LoadBearing"), ("", "IsExternal"), ("", "Width"), ("", "Height"), ("", "Diameter"))
+CONTAINER_SET = "IFC Spatial Container"  # pseudo property set written by ExtractPropertiesToSQLite
+DEFAULT_FIELDS = (
+    (CONTAINER_SET, "Name"),
+    ("", "LoadBearing"),
+    ("", "IsExternal"),
+    ("", "Width"),
+    ("", "Height"),
+    ("", "Diameter"),
+)
 ANY_SET = "any set"
-HIDDEN_COLOR = (1.0, 0.25, 0.18, 1.0)  # same warm red as the measurement red text
+# Hidden text follows the Explore toolbar's red text swatch (MeasureToolSettings.text_color_red).
+# The cached lines keep this marker and the colour is looked up at draw time, so moving the
+# swatch recolours the list immediately without rebuilding it.
+HIDDEN_COLOR = "RED_SWATCH"
 ISOLATED_COLOR = (0.45, 0.68, 1.0, 1.0)
 MORE_COLOR = (0.8, 0.8, 0.8, 1.0)
 VISIBILITY_OBJECTS = 5  # individually listed objects per class before "+ N more"
 VISIBILITY_LINES = 14
 BG_PAD = 6  # px of dark backdrop around each text block
 BG_COLOR = (0.02, 0.02, 0.02, 0.88)  # darker than the measurement labels: these panels sit in a corner, hiding little
+CONTAINER_WORDS = {"IfcBuildingStorey": "Storey", "IfcSpace": "Room", "IfcSite": "Site", "IfcBuilding": "Building"}
 GAP = 24  # px between the green block and the red/blue block
 MIN_BESIDE = 220  # px; narrower than this beside the green block and the red/blue block goes above it
 
@@ -63,6 +75,20 @@ def _value(value: str) -> str:
         return f"{float(text):g}"
     except ValueError:
         return text
+
+
+def _container_text(rows, name: str) -> str:
+    """'Storey: Plan 10', 'Room: 101 Kitchen' (number + long name), 'Site: ...' from IFC containment."""
+
+    def get(prop):
+        return next((v for s, n, v in rows if s == CONTAINER_SET and n == prop), "")
+
+    ifc_class = get("Class")
+    word = CONTAINER_WORDS.get(ifc_class, ifc_class.removeprefix("Ifc") or "Container")
+    long_name = get("Long Name")
+    if long_name and long_name != name:
+        return f"{word}: {name} {long_name}"
+    return f"{word}: {name}"
 
 
 def _label(pset: str, name: str) -> str:
@@ -123,12 +149,17 @@ def _lines(db: str, guid: str, ifc_filepath: str, fields) -> list[str]:
         lines.append(f"Description: {description}")
     line = ""
     for pset, prop in fields:
-        value = next(
-            (v for s, n, v in rows if n == prop and (not pset or s == pset) and v not in (None, "", "None")), None
+        match = next(
+            ((s, v) for s, n, v in rows if n == prop and (not pset or s == pset) and v not in (None, "", "None")),
+            None,
         )
-        if value is None:
+        if match is None:
             continue
-        text = f"{prop}: {_value(value)}"
+        set_name, value = match
+        if set_name == CONTAINER_SET and prop == "Name":
+            text = _container_text(rows, value)
+        else:
+            text = f"{prop}: {_value(value)}"
         if line and len(line) + len(text) + 3 <= PACK_CHARS:
             line += f" · {text}"
         else:
@@ -334,7 +365,8 @@ class QueryInfoOverlay:
         width = max(blf.dimensions(0, line)[0] for line in lines)
         top_h = blf.dimensions(0, lines[0])[1]
         _draw_backdrop(x, y0, width, (len(lines) - 1) * step + top_h, scale)
-        blf.color(0, *COLOR)
+        # Follows the Explore toolbar's green text swatch, like the measurement labels.
+        blf.color(0, *scene.MeasureToolSettings.text_color_green, 1.0)
         y = y0
         for line in reversed(lines):
             blf.position(0, x, y, 0)
@@ -373,8 +405,9 @@ class QueryInfoOverlay:
         width = max(blf.dimensions(0, line)[0] for _, line in lines)
         top_h = blf.dimensions(0, lines[0][1])[1]
         _draw_backdrop(x_right - width, y, width, (len(lines) - 1) * step + top_h, scale)
+        red = (*context.scene.MeasureToolSettings.text_color_red, 1.0)
         for color, line in reversed(lines):
-            blf.color(0, *color)
+            blf.color(0, *(red if color == HIDDEN_COLOR else color))
             blf.position(0, x_right - blf.dimensions(0, line)[0], y, 0)
             blf.draw(0, line)
             y += step
@@ -455,6 +488,9 @@ class QueryInfoFieldSettings(bpy.types.PropertyGroup):
     initialized: bpy.props.BoolProperty(
         description="False until the fields are first edited; until then the defaults are shown"
     )
+    defaults_version: bpy.props.IntProperty(
+        description="Which new default fields have been added to an already edited list (see _add_new_defaults)"
+    )
     show_overlay: bpy.props.BoolProperty(
         name="Show Info Text",
         description="Show the queried element's info as green text in the bottom left of the viewport",
@@ -496,6 +532,31 @@ def _ensure_initialized(context) -> None:
             field = settings.fields.add()
             field.pset, field.prop, field.name = pset, prop, _label(pset, prop)
         settings.initialized = True
+        settings.defaults_version = DEFAULTS_VERSION
+
+
+# Bump when a field is added to DEFAULT_FIELDS that existing, already edited lists should get too.
+# 1 = spatial container (Storey/Room), 2026-12-01.
+DEFAULTS_VERSION = 1
+
+
+def _add_new_defaults(scene) -> None:
+    """Gives an already edited field list the defaults added since it was made, once: the user may
+    remove them afterwards and they stay removed."""
+    settings = getattr(scene, "BIMQueryInfoFields", None)
+    if settings is None or not settings.initialized or settings.defaults_version >= DEFAULTS_VERSION:
+        return
+    if settings.defaults_version < 1 and not any(f.pset == CONTAINER_SET and f.prop == "Name" for f in settings.fields):
+        field = settings.fields.add()
+        field.pset, field.prop, field.name = CONTAINER_SET, "Name", _label(CONTAINER_SET, "Name")
+        settings.fields.move(len(settings.fields) - 1, 0)
+    settings.defaults_version = DEFAULTS_VERSION
+
+
+@persistent
+def _add_new_defaults_on_load(*args) -> None:
+    for scene in bpy.data.scenes:
+        _add_new_defaults(scene)
 
 
 class EditQueryInfoFields(bpy.types.Operator):
@@ -574,7 +635,7 @@ class MoveQueryInfoField(bpy.types.Operator):
 class ResetQueryInfoFields(bpy.types.Operator):
     bl_idname = "bim.reset_query_info_fields"
     bl_label = "Reset Fields"
-    bl_description = "Go back to the default fields: LoadBearing, IsExternal, Width, Height, Diameter"
+    bl_description = "Go back to the default fields: Storey/Room, LoadBearing, IsExternal, Width, Height, Diameter"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -644,11 +705,14 @@ classes = (
 def register() -> None:
     bpy.types.Scene.BIMQueryInfoFields = bpy.props.PointerProperty(type=QueryInfoFieldSettings)
     bpy.types.WindowManager.BIMQueryInfoAvailable = bpy.props.PointerProperty(type=QueryInfoAvailableFields)
+    bpy.app.handlers.load_post.append(_add_new_defaults_on_load)
     if not bpy.app.background:
         QueryInfoOverlay.install()
 
 
 def unregister() -> None:
+    if _add_new_defaults_on_load in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_add_new_defaults_on_load)
     QueryInfoOverlay.uninstall()
     del bpy.types.WindowManager.BIMQueryInfoAvailable
     del bpy.types.Scene.BIMQueryInfoFields

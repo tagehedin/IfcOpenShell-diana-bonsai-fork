@@ -463,13 +463,18 @@ class LaserDecorator(tool.Blender.ViewportDecorator):
         settings = context.scene.MeasureToolSettings
         labels = []
 
+        def same(a, b):
+            # Tolerant compare: widgets restored from the .blend carry their colour through a
+            # float32 property, so 0.9 comes back as 0.89999997 and == would miss it.
+            return all(abs(x - y) < 1e-4 for x, y in zip(a, b))
+
         def collect(axes):
             for pt_a, pt_b, color in axes:
-                if color == cls._COLOR_RED_LINE:
+                if same(color, cls._COLOR_RED_LINE):
                     text_color = tuple(settings.text_color_red)
-                elif color == cls._COLOR_GREEN_LINE:
+                elif same(color, cls._COLOR_GREEN_LINE):
                     text_color = tuple(settings.text_color_green)
-                elif color == cls._COLOR_Z_LINE:
+                elif same(color, cls._COLOR_Z_LINE):
                     text_color = tuple(settings.text_color_blue)
                 else:
                     text_color = color

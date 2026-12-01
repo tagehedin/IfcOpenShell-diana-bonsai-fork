@@ -539,6 +539,17 @@ class Patcher(ifcpatch.BasePatcher):
             for idx, layer in enumerate(layers):
                 properties.append(PropertyRow(i, "IFC Presentation Layer Assignment", f"Layer {idx + 1}", layer.Name))
 
+            # Spatial container (storey, space, site, building) as a pseudo property set, so the
+            # Explore Query overlay can show "Storey: Plan 10" from IFC containment rather than a
+            # user-set Pset. Parts of an aggregate get the container of the whole.
+            container = ifcopenshell.util.element.get_container(element)
+            if container is not None:
+                properties.append(PropertyRow(i, "IFC Spatial Container", "Name", container.Name or "Unnamed"))
+                properties.append(PropertyRow(i, "IFC Spatial Container", "Class", container.is_a()))
+                long_name = getattr(container, "LongName", None)
+                if long_name:
+                    properties.append(PropertyRow(i, "IFC Spatial Container", "Long Name", long_name))
+
             relating_type = ifcopenshell.util.element.get_type(element)
             if relating_type and relating_type != element:
                 relationships.append(RelationshipRow(i, "IfcRelDefinesByType", id_map[relating_type.id()]))
