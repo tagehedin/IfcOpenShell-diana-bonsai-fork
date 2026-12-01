@@ -1099,7 +1099,7 @@ def _rounded_rect_points(x: float, y: float, w: float, h: float, radius: float, 
 
 
 def _draw_label_backgrounds(
-    placed: list, padding: float = 4.0, radius: float = 4.0, color: tuple = (0.05, 0.05, 0.05, 0.55)
+    placed: list, padding: float = 4.0, radius: float = 4.0, color: tuple = (0.03, 0.03, 0.03, 0.72)
 ) -> None:
     """Dark, semi-transparent rounded-rect backdrop behind each already-
     deconflicted label, sized to its actual measured text footprint plus

@@ -806,9 +806,10 @@ class MeasureToolSettings(PropertyGroup):
     # labels — adjustable in case a default is hard to read against a
     # particular background. Deliberately only affects text (see each
     # decorator's gather_labels); the drawn lines/points/markers keep their
-    # fixed default colors. Defaults match what was previously hardcoded.
+    # fixed default colors. Defaults match what was previously hardcoded, except red text: warmer
+    # (1.0, 0.25, 0.18) since 2026-12-01 because the old (0.9, 0.25, 0.25) read poorly.
     text_color_red: bpy.props.FloatVectorProperty(
-        name="Red Text Color", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.9, 0.25, 0.25)
+        name="Red Text Color", subtype="COLOR", size=3, min=0.0, max=1.0, default=(1.0, 0.25, 0.18)
     )
     text_color_green: bpy.props.FloatVectorProperty(
         name="Green Text Color", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.25, 0.85, 0.25)

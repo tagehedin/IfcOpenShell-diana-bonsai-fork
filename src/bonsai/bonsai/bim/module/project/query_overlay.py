@@ -44,11 +44,13 @@ MAX_CHARS = 90
 PACK_CHARS = 60  # short fields share a line, joined with " · "
 DEFAULT_FIELDS = (("", "LoadBearing"), ("", "IsExternal"), ("", "Width"), ("", "Height"), ("", "Diameter"))
 ANY_SET = "any set"
-HIDDEN_COLOR = (1.0, 0.38, 0.38, 1.0)
+HIDDEN_COLOR = (1.0, 0.25, 0.18, 1.0)  # same warm red as the measurement red text
 ISOLATED_COLOR = (0.45, 0.68, 1.0, 1.0)
 MORE_COLOR = (0.8, 0.8, 0.8, 1.0)
 VISIBILITY_OBJECTS = 5  # individually listed objects per class before "+ N more"
 VISIBILITY_LINES = 14
+BG_PAD = 6  # px of dark backdrop around each text block
+BG_COLOR = (0.02, 0.02, 0.02, 0.88)  # darker than the measurement labels: these panels sit in a corner, hiding little
 GAP = 24  # px between the green block and the red/blue block
 MIN_BESIDE = 220  # px; narrower than this beside the green block and the red/blue block goes above it
 
@@ -233,6 +235,17 @@ def _visibility_lines(token: str) -> list[tuple]:
     return lines
 
 
+def _draw_backdrop(x: float, y: float, w: float, h: float, scale: float) -> None:
+    """One dark, semi-transparent rounded box behind a whole text block, reusing the
+    measurement tools' label backdrop so both look the same. (x, y) is the first
+    (bottom) line's baseline; w/h span the block's text."""
+    from bonsai.bim.module.project.decorator import _draw_label_backgrounds
+
+    _draw_label_backgrounds(
+        [{"x": x, "y": y, "w": w, "h": h}], padding=BG_PAD * scale, radius=4.0 * scale, color=BG_COLOR
+    )
+
+
 def _redraw_viewports(context=None) -> None:
     screen = (context or bpy.context).screen
     for area in screen.areas if screen else []:
@@ -312,16 +325,23 @@ class QueryInfoOverlay:
             if len(cls.cache) > 200:
                 cls.cache.clear()
             cls.cache[key] = _lines(db, guid, obj.get("ifc_filepath", ""), fields)
+        lines = cls.cache[key]
+        if not lines:
+            return None
         x = PAD * scale + cls._side_regions(context)[0]
-        y = PAD * scale
+        y0 = PAD * scale
+        step = size * 1.45
+        width = max(blf.dimensions(0, line)[0] for line in lines)
+        top_h = blf.dimensions(0, lines[0])[1]
+        _draw_backdrop(x, y0, width, (len(lines) - 1) * step + top_h, scale)
         blf.color(0, *COLOR)
-        right = x
-        for line in reversed(cls.cache[key]):
+        y = y0
+        for line in reversed(lines):
             blf.position(0, x, y, 0)
             blf.draw(0, line)
-            right = max(right, x + blf.dimensions(0, line)[0])
-            y += size * 1.45
-        return right, y
+            y += step
+        # Right edge includes the backdrop, so the red/blue block keeps clear of the box, not just the text.
+        return x + width + BG_PAD * scale, y + BG_PAD * scale
 
     @classmethod
     def draw_visibility(cls, context, scale: float, size: float, green: tuple[float, float] | None) -> None:
@@ -347,11 +367,17 @@ class QueryInfoOverlay:
             else:
                 y = green[1] + size * 0.6
         lines = [(color, l) for color, text, tail in cls.visibility_lines for l in _wrap(text, tail, max_width)]
+        if not lines:
+            return
+        step = size * 1.45
+        width = max(blf.dimensions(0, line)[0] for _, line in lines)
+        top_h = blf.dimensions(0, lines[0][1])[1]
+        _draw_backdrop(x_right - width, y, width, (len(lines) - 1) * step + top_h, scale)
         for color, line in reversed(lines):
             blf.color(0, *color)
             blf.position(0, x_right - blf.dimensions(0, line)[0], y, 0)
             blf.draw(0, line)
-            y += size * 1.45
+            y += step
 
 
 # --- Fields dialog -----------------------------------------------------------------------------
