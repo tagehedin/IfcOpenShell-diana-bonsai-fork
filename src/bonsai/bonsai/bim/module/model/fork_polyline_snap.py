@@ -277,7 +277,8 @@ class ForkPolylineSnap:
             snap_prop.z = z
 
     def _use_gpu_snapping(self) -> bool:
-        return getattr(tool.Snap.get_snap_props(), "use_gpu_snapping", False)
+        # Upstream moved the toggle from BIMSnapProperties to BIMSnapGroups (2026-12 merge).
+        return getattr(tool.Snap.get_snap_groups(), "use_gpu_snapping", False)
 
     # "Use GPU Snapping" in the snap menu switches to upstream's own snapping (GPU object detection)
     # instead of Snap Setup 2 - the same steps as upstream's PolylineOperator.handle_mouse_move. The
