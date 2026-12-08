@@ -121,6 +121,18 @@ class PolylineOperator(ForkPolylineSnap):
             tool.Blender.update_viewport()
             return is_valid
 
+    def set_initial_plane_method(self, context: bpy.types.Context, event: bpy.types.Event, plane_method: str) -> None:
+        self.tool_state.plane_method = plane_method
+        detected_snaps = tool.Snap.detect_snapping_points(context, event, self.objs_2d_bbox, self.tool_state)
+        self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
+        tool.Polyline.calculate_distance_and_angle(context, self.input_ui, self.tool_state)
+        tool.Blender.update_viewport()
+
+    def has_polyline_points(self) -> bool:
+        polyline_props = tool.Model.get_polyline_props()
+        polyline_data = polyline_props.insertion_polyline
+        return len(polyline_data) > 0
+
     def choose_axis(self, event: bpy.types.Event, x: bool = True, y: bool = True, z: bool = False) -> None:
         options = {"X", "Y"}
         if z:
@@ -188,10 +200,7 @@ class PolylineOperator(ForkPolylineSnap):
             for action, settings in instructions.items():
                 if settings["icons"]:
                     for key in settings["keys"]:
-                        if bpy.app.version < (4, 3, 0) and key == "MOUSE_MMB_SCROLL":
-                            self.layout.label(text="MMB")
-                        else:
-                            self.layout.label(text="", icon=key)
+                        self.layout.label(text="", icon=key)
                     self.layout.label(text=action)
                 else:
                     key = settings["keys"][0]
@@ -458,7 +467,7 @@ class PolylineOperator(ForkPolylineSnap):
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
         PolylineDecorator.install(context)
-        GpuSnapDecorator.install(context, event, detection=tool.Raycast.detect_gpu_snaps)
+        GpuSnapDecorator.install(context, detection=tool.Raycast.detect_gpu_snaps)
         tool.Snap.clear_snapping_point()
 
         self.tool_state.use_default_container = False

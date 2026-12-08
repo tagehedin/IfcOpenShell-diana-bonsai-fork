@@ -25,9 +25,7 @@ import re
 import zipfile
 from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Optional, TypedDict, Union, overload
-
-from typing_extensions import assert_never
+from typing import TYPE_CHECKING, Any, Literal, Optional, TypedDict, Union, assert_never, overload
 
 import ifcopenshell
 from ifcopenshell.util.mvd_info import LARK_AVAILABLE, MvdInfo
@@ -87,16 +85,14 @@ class UndoSystemError(Exception):
 
 class Transaction:
     operations: list[TransactionOperation]
-    batch_inverses: list[ElementInverses]
-    batch_delete_ids: set[int]
+    batch_inverses: ElementInverses
 
     def __init__(self, ifc_file: ifcopenshell.file):
         self.file: ifcopenshell.file = ifc_file
         self.operations = []
         self.is_batched = False
         self.batch_delete_index = 0
-        self.batch_delete_ids = set()
-        self.batch_inverses = []
+        self.batch_inverses = {}
 
     def serialise_entity_instance(self, element: ifcopenshell.entity_instance) -> dict[str, Any]:
         info = element.get_info()
@@ -121,17 +117,14 @@ class Transaction:
     def batch(self) -> None:
         self.is_batched = True
         self.batch_delete_index = len(self.operations)
-        self.batch_delete_ids = set()
-        self.batch_inverses = []
+        self.batch_inverses = {}
 
     def unbatch(self) -> None:
-        for inverses in self.batch_inverses:
-            if inverses:
-                self.operations.insert(self.batch_delete_index, {"action": "batch_delete", "inverses": inverses})
+        if self.batch_inverses:
+            self.operations.insert(self.batch_delete_index, {"action": "batch_delete", "inverses": self.batch_inverses})
         self.is_batched = False
         self.batch_delete_index = 0
-        self.batch_delete_ids = set()
-        self.batch_inverses = []
+        self.batch_inverses = {}
 
     def store_create(self, element: ifcopenshell.entity_instance) -> None:
         if element.id():
@@ -150,34 +143,31 @@ class Transaction:
             )
 
     def store_delete(self, element: ifcopenshell.entity_instance) -> None:
-        inverses = {}
-        if self.is_batched:
-            if element.id() not in self.batch_delete_ids:
-                self.batch_inverses.append(self.get_element_inverses(element))
-            self.batch_delete_ids.add(element.id())
-        else:
-            inverses = self.get_element_inverses(element)
+        inverses: ElementInverses = {}
+        for inverse in self.file.get_inverse(element):
+            if self.is_batched:
+                # Record an inverse once per batch, when the first instance it
+                # references is deleted. Recording it again for every member of
+                # a large aggregate is quadratic in the aggregate's length.
+                if inverse.id() not in self.batch_inverses:
+                    self.batch_inverses[inverse.id()] = self.get_entity_references(inverse)
+            else:
+                inverses[inverse.id()] = self.get_entity_references(inverse)
         self.operations.append(
             {"action": "delete", "inverses": inverses, "value": self.serialise_entity_instance(element)}
         )
 
-    def get_element_inverses(self, element: ifcopenshell.entity_instance) -> ElementInverses:
-        inverses: ElementInverses = {}
-        for inverse in self.file.get_inverse(element):
-            inverse_references: list[InverseReference] = []
-            for i, attribute in enumerate(inverse):
-                if self.has_element_reference(attribute, element):
-                    inverse_references.append((i, self.serialise_value(inverse, attribute)))
-            inverses[inverse.id()] = inverse_references
-        return inverses
+    def get_entity_references(self, inverse: ifcopenshell.entity_instance) -> list[InverseReference]:
+        return [
+            (i, self.serialise_value(inverse, attribute))
+            for i, attribute in enumerate(inverse)
+            if self.has_entity_reference(attribute)
+        ]
 
-    def has_element_reference(self, value: Any, element: ifcopenshell.entity_instance) -> bool:
+    def has_entity_reference(self, value: Any) -> bool:
         if isinstance(value, (tuple, list)):
-            for v in value:
-                if self.has_element_reference(v, element):
-                    return True
-            return False
-        return value == element
+            return any(self.has_entity_reference(v) for v in value)
+        return isinstance(value, ifcopenshell.entity_instance)
 
     def rollback(self) -> None:
         for operation in self.operations[::-1]:
@@ -339,29 +329,31 @@ class rocksdb_lazy_instance:
         attr = attribute_lookup(self.storage.schema_identifier, self.is_a()).get(name)
         if isinstance(attr, int):
             return self[attr]
+        elif attr is None:
+            raise AttributeError("entity instance of type '%s' has no attribute '%s'" % (self.is_a(), name))
         else:
             entity_indices, attribute_index = attr
 
             def _():
                 for index_in_schema in entity_indices:
-                    buffer = self.storage.read(f"v|{self.name[2:]}|{index_in_schema}|{attribute_index}") or b""
+                    buffer = (
+                        self.storage.read(f"v|{self.name[2:]}|{index_in_schema:016x}|{attribute_index:016x}") or b""
+                    )
                     yield from map(self.storage.by_id, struct.unpack("<" + "I" * (len(buffer) // 4), buffer))
 
             return list(_())
 
     def __getitem__(self, index):
-        return self._transform_value(self.storage.read(f"{self.name}|{index}"))
+        return self._transform_value(self.storage.read(f"{self.name}|{index:016x}"))
 
     @functools.cache
     def __len__(self):
         return (
             max(
-                map(
-                    int,
-                    filter(
-                        lambda s: s.isdigit(),
-                        (k.split(b"|")[2] for k, v in self.storage.prefix(f"{self.name}|").items()),
-                    ),
+                (
+                    int(k.split(b"|")[2], 16)
+                    for k, v in self.storage.prefix(f"{self.name}|").items()
+                    if k.split(b"|")[2] != b"_"
                 ),
                 default=-1,
             )
@@ -373,12 +365,12 @@ class rocksdb_lazy_instance:
             yield self[i]
 
     def __repr__(self):
-        pre = f"#{self.name[2:]}=" if self.name.startswith("i|") else ""
+        pre = f"#{self.id()}=" if self.name.startswith("i|") else ""
 
         def val_repr(val):
             if isinstance(val, rocksdb_lazy_instance):
                 if val.name[0] == "i":
-                    return f"#{val.name[2:]}"
+                    return f"#{val.id()}"
                 else:
                     return repr(val)
             elif isinstance(val, (tuple, list)):
@@ -392,7 +384,7 @@ class rocksdb_lazy_instance:
 
     def id(self):
         if self.name.startswith("i|"):
-            return int(self.name[2:])
+            return int(self.name[2:], 16)
         else:
             # compatibility with C++
             return 0
@@ -429,9 +421,9 @@ class rocksdb_file_storage:
 
     def by_id(self, name):
         if isinstance(name, tuple):
-            inst = rocksdb_lazy_instance(self, f"{'i' if name[0] else 't'}|{name[1]}")
+            inst = rocksdb_lazy_instance(self, f"{'i' if name[0] else 't'}|{name[1]:016x}")
         else:
-            inst = rocksdb_lazy_instance(self, f"i|{name}")
+            inst = rocksdb_lazy_instance(self, f"i|{name:016x}")
         if not inst:
             raise KeyError(f"Instance with name {name} not found in file")
         return inst
@@ -446,7 +438,7 @@ class rocksdb_file_storage:
 
         def _():
             for index in visit(decl):
-                buff = self.read(f"t|{index}") or b""
+                buff = self.read(f"t|{index:016x}") or b""
                 yield from map(self.by_id, struct.unpack("@" + "q" * (len(buff) // 8), buff))
 
         return list(_())
@@ -457,10 +449,10 @@ class rocksdb_file_storage:
         previous = None
         for k, v in self.items():
             if k.startswith(b"i|"):
-                name = int(k[2:].split(b"|")[0])
+                name = int(k[2:].split(b"|")[0], 16)
                 if name != previous:
                     previous = name
-                    yield rocksdb_lazy_instance(self, f"i|{name}")
+                    yield rocksdb_lazy_instance(self, f"i|{name:016x}")
 
     def prefix(self, prefix):
         return rocksdb_file_storage(self.file, self._prefix + prefix)
@@ -915,9 +907,6 @@ class file_mixin:
                 )
                 unzipped_path.unlink()
         return
-
-    def to_string(self) -> str:
-        return self.to_string()
 
     @staticmethod
     def _determine_schema_identifier(

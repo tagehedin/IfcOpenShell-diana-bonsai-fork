@@ -389,6 +389,10 @@ class CreateDrawing(bpy.types.Operator):
         if self.print_all:
             original_drawing_id = active_drawing_id
             drawings_to_print = [d.ifc_definition_id for d in self.props.drawings if d.is_selected and d.is_drawing]
+            # Only print drawings shown in the list, so respect the sheeted drawings filter.
+            if self.props.show_drawings_on_sheets_only:
+                sheeted_ids = tool.Drawing.get_sheeted_drawing_ids()
+                drawings_to_print = [d for d in drawings_to_print if d in sheeted_ids]
         else:
             drawings_to_print = [active_drawing_id]
 
@@ -868,8 +872,17 @@ class CreateDrawing(bpy.types.Operator):
             else:
                 assert False, usage
             no *= sense_factor
-            last_i = len(layer_set.MaterialLayers) - 1
-            for i, layer in enumerate(layer_set.MaterialLayers):
+            # Detect non-conformant exports (e.g. Revit) where DirectionSense=POSITIVE
+            # but the geometry extrudes in the negative direction. If the mesh centroid
+            # in object local space is on the wrong side of the starting plane, flip no.
+            bb = [Vector(v) for v in obj.bound_box]
+            mesh_centroid = sum(bb, Vector((0.0, 0.0, 0.0))) / 8
+            layers = list(layer_set.MaterialLayers)
+            if (mesh_centroid - co).dot(no) < 0:
+                no = -no
+                layers = list(reversed(layers))
+            last_i = len(layers) - 1
+            for i, layer in enumerate(layers):
                 prev_co = co.copy()
                 co += no * layer.LayerThickness * self.unit_scale
 
@@ -2831,8 +2844,8 @@ class AddAnnotation(bpy.types.Operator, tool.Ifc.Operator):
         return tool.Ifc.get() and context.scene.camera
 
     @classmethod
-    def description(cls, context, operator):
-        return operator.description or ""
+    def description(cls, context, properties):
+        return properties.description or ""
 
     def _execute(self, context):
         props = tool.Drawing.get_annotation_props()
@@ -3403,8 +3416,6 @@ class ActivateModel(bpy.types.Operator):
             element.id(): model for element, model in refined_elements.items() if element.is_a("IfcProduct")
         }
         if representation_targets:
-            for element in refined_elements:
-                tool.Geometry.clear_cache(element)
             tool.Geometry.reimport_elements_batch(representation_targets)
         time_switch_representations = time.time() - t
 
