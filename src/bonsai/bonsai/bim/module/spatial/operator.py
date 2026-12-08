@@ -66,18 +66,29 @@ def _get_link_storey_elevations(link_filepath: Path) -> dict[str, float]:
 
     print(f"[Bonsai] Building storey elevation cache for linked file: {link_filepath.name}...")
     t0 = time.perf_counter()
-    link_ifc = ifcopenshell.open(str(link_filepath))
+    elevations = write_link_storey_sidecar(link_filepath, ifcopenshell.open(str(link_filepath)))
+    print(f"[Bonsai] Storey elevation cache for {link_filepath.name} built in {time.perf_counter() - t0:.1f}s")
+    return elevations
+
+
+def write_link_storey_sidecar(link_filepath: Path, link_ifc: ifcopenshell.file) -> dict[str, float]:
+    """Compute a link's storey elevations (metres) from an already-open IFC and persist them in the
+    .ifc.cache.storeys.json sidecar. The link reload's background Blender calls this with the IFC it
+    has open anyway, so the first storey toggle after a reload doesn't re-open the raw IFC (that cost
+    ~31 s across 9 links on H8-2, 2026-12-08, as a main-thread freeze)."""
+    mtime = link_filepath.stat().st_mtime
     unit_scale = ifcopenshell.util.unit.calculate_unit_scale(link_ifc)
     elevations = {
         (s.Name or f"Storey {s.id()}"): ifcopenshell.util.placement.get_storey_elevation(s) * unit_scale
         for s in link_ifc.by_type("IfcBuildingStorey")
     }
-    _link_storey_elevations_cache[key] = (mtime, elevations)
+    _link_storey_elevations_cache[str(link_filepath)] = (mtime, elevations)
     try:
-        sidecar_path.write_text(json.dumps({"mtime": mtime, "elevations": elevations}))
+        link_filepath.with_suffix(".ifc.cache.storeys.json").write_text(
+            json.dumps({"mtime": mtime, "elevations": elevations})
+        )
     except OSError:
         pass  # Sidecar is a pure optimization - a failed write just means no persistence this time.
-    print(f"[Bonsai] Storey elevation cache for {link_filepath.name} built in {time.perf_counter() - t0:.1f}s")
     return elevations
 
 
@@ -1011,12 +1022,12 @@ def sync_linked_storeys(scene, depsgraph):
     if not loaded_links:
         return
 
-    main_unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc)
-    sorted_storeys = sorted(storeys, key=lambda s: ifcopenshell.util.placement.get_storey_elevation(s))
-    sorted_zs = [ifcopenshell.util.placement.get_storey_elevation(s) * main_unit_scale for s in sorted_storeys]
-    last_index = len(sorted_storeys) - 1
-
-    for index, storey in enumerate(sorted_storeys):
+    # Cheap pass first: this runs on every depsgraph update (every drag step, selection,
+    # move), and almost always nothing has changed. Storey elevations go through the
+    # geometry kernel (~4-9 ms for 8 storeys, measured 2026-12-08), so only compute them
+    # once we know at least one storey's visibility actually changed.
+    changed: dict[int, bool] = {}
+    for storey in storeys:
         storey_obj = tool.Ifc.get_object(storey)
         if not storey_obj:
             continue
@@ -1036,6 +1047,21 @@ def sync_linked_storeys(scene, depsgraph):
         if _last_known_storey_hidden[storey.id()] == hidden:
             continue
         _last_known_storey_hidden[storey.id()] = hidden
+        changed[storey.id()] = hidden
+
+    if not changed:
+        return
+
+    main_unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc)
+    elevations = {s.id(): ifcopenshell.util.placement.get_storey_elevation(s) for s in storeys}
+    sorted_storeys = sorted(storeys, key=lambda s: elevations[s.id()])
+    sorted_zs = [elevations[s.id()] * main_unit_scale for s in sorted_storeys]
+    last_index = len(sorted_storeys) - 1
+
+    for index, storey in enumerate(sorted_storeys):
+        if storey.id() not in changed:
+            continue
+        hidden = changed[storey.id()]
 
         main_z = sorted_zs[index]
         lower_bound = -math.inf if index == 0 else (main_z + sorted_zs[index - 1]) / 2

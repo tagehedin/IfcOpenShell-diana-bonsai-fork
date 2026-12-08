@@ -20,7 +20,18 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import clipping_plane_fill, decorator, gizmo, link_visibility, operator, prop, query_overlay, ui, workspace
+from . import (
+    clipping_plane_fill,
+    decorator,
+    gizmo,
+    link_jobs,
+    link_visibility,
+    operator,
+    prop,
+    query_overlay,
+    ui,
+    workspace,
+)
 
 classes = (
     clipping_plane_fill.ToggleClippingPlaneFill,
@@ -151,6 +162,7 @@ def register():
     bpy.types.Scene.BIMProjectProperties = bpy.props.PointerProperty(type=prop.BIMProjectProperties)
     bpy.types.Scene.MeasureToolSettings = bpy.props.PointerProperty(type=prop.MeasureToolSettings)
     query_overlay.register()
+    link_jobs.register()
     bpy.app.handlers.load_post.append(decorator.check_outdated_links_on_load)
     bpy.app.handlers.load_post.append(decorator.toggle_decorations_on_load)
     bpy.app.handlers.load_post.append(decorator.restore_measurement_widgets_on_load)
@@ -205,6 +217,7 @@ def unregister():
     ):
         dec.uninstall()
     query_overlay.unregister()
+    link_jobs.unregister()
     del bpy.types.Scene.BIMProjectProperties
     del bpy.types.Scene.MeasureToolSettings
     bpy.app.handlers.load_post.remove(decorator.check_outdated_links_on_load)

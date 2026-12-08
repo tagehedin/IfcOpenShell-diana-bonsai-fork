@@ -69,7 +69,7 @@ from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.model import preview_base
 from bonsai.bim.module.model.decorator import FaceAreaDecorator, PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
-from bonsai.bim.module.project import clipping_plane_fill, link_visibility
+from bonsai.bim.module.project import clipping_plane_fill, link_visibility, mep_sizes
 from bonsai.bim.module.project.data import LinksData, ProjectLibraryData
 from bonsai.bim.module.project.decorator import (
     AllToolsTextDecorator,
@@ -1763,6 +1763,91 @@ class UnloadLink(bpy.types.Operator, tool.Ifc.Operator):
         ProjectDecorator.uninstall()
 
 
+def build_link_cache_command(
+    filepath: Path, tmp_blend_filepath: Path, query: str, detect_pipe_duct_profiles: bool
+) -> list[str]:
+    """Command line for a background Blender that builds a link's cache (.cache.blend at
+    tmp_blend_filepath, plus .cache.sqlite/.cache.json/.cache.storeys.json next to the IFC).
+    Used by LoadLink (waits for it) and by link_jobs (runs it in the background)."""
+    pprops = tool.Project.get_project_props()
+    gprops = tool.Georeference.get_georeference_props()
+    # Wall-clock time just before the spawn, baked into the script so the
+    # child can report how long its own startup took.
+    spawn_time = time.time()
+
+    code = f"""
+import bpy
+import sys
+import time
+
+def run():
+    print(f"[Bonsai] Background Blender ready after {{time.time() - {spawn_time!r}:.1f}}s (startup + Bonsai registration)", flush=True)
+    import bonsai.tool as tool
+    gprops = tool.Georeference.get_georeference_props()
+    # Our model origin becomes their host model origin
+    gprops.has_blender_offset = {gprops.has_blender_offset}
+    gprops.blender_offset_x = "{gprops.blender_offset_x}"
+    gprops.blender_offset_y = "{gprops.blender_offset_y}"
+    gprops.blender_offset_z = "{gprops.blender_offset_z}"
+    gprops.blender_x_axis_abscissa = "{gprops.blender_x_axis_abscissa}"
+    gprops.blender_x_axis_ordinate = "{gprops.blender_x_axis_ordinate}"
+    pprops = tool.Project.get_project_props()
+    pprops.distance_limit = {pprops.distance_limit}
+    pprops.false_origin_mode = "{pprops.false_origin_mode}"
+    pprops.false_origin_keep_height = {pprops.false_origin_keep_height}
+    pprops.false_origin = "{pprops.false_origin}"
+    pprops.project_north = "{pprops.project_north}"
+    # Use absolute path to be safe from cwd changes.
+    try:
+        bpy.ops.bim.load_linked_project(
+            filepath=r"{str(filepath)}",
+            query={repr(query)},
+            detect_pipe_duct_profiles={detect_pipe_duct_profiles},
+        )
+    except RuntimeError as e:
+        # Operator failed (returned CANCELLED with error report)
+        print(f"Failed to load linked project: {{e}}")
+        sys.exit(1)
+    # Storey elevations for the N-panel storey sync, from the IFC that is open here anyway.
+    # Optional: a failure only means the first storey toggle reads the raw IFC instead.
+    try:
+        from pathlib import Path
+        from bonsai.bim.module.spatial.operator import write_link_storey_sidecar
+        if (link_ifc := tool.Ifc.get()) is not None:
+            write_link_storey_sidecar(Path(r"{str(filepath)}"), link_ifc)
+            print("[Bonsai] Wrote storey elevation cache", flush=True)
+    except Exception as e:
+        print(f"[Bonsai] Storey elevation cache skipped: {{e}}", flush=True)
+    # Use str instead of as_posix to avoid issues with Windows shared paths.
+    print("[Bonsai] Saving link cache .blend...", flush=True)
+    t = time.time()
+    bpy.ops.wm.save_as_mainfile(filepath=r"{str(tmp_blend_filepath)}")
+    print(f"[Bonsai] Saved link cache in {{time.time() - t:.1f}}s", flush=True)
+
+try:
+    run()
+except Exception as e:
+    import traceback
+    traceback.print_exc()
+    exit(1)
+    """
+
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as temp_file:
+        temp_file.write(code)
+    return [
+        bpy.app.binary_path,
+        "-b",
+        # Explicitly ask to enable Bonsai for this Blender instance
+        # as Bonsai may be just enabled and user preferences are not saved.
+        "--addons",
+        tool.Blender.get_blender_addon_package_name(),
+        "--python",
+        temp_file.name,
+        "--python-exit-code",
+        "1",
+    ]
+
+
 class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.load_link"
     bl_label = "Load Link"
@@ -1858,62 +1943,10 @@ class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
             # reason), the previous working cache is left intact instead of being
             # deleted upfront with nothing to replace it.
             tmp_blend_filepath = blend_filepath.with_suffix(".tmp.blend")
-            pprops = tool.Project.get_project_props()
-            gprops = tool.Georeference.get_georeference_props()
-            # Wall-clock time just before the spawn, baked into the script so the
-            # child can report how long its own startup took.
-            spawn_time = time.time()
-
-            code = f"""
-import bpy
-import sys
-import time
-
-def run():
-    print(f"[Bonsai] Background Blender ready after {{time.time() - {spawn_time!r}:.1f}}s (startup + Bonsai registration)", flush=True)
-    import bonsai.tool as tool
-    gprops = tool.Georeference.get_georeference_props()
-    # Our model origin becomes their host model origin
-    gprops.has_blender_offset = {gprops.has_blender_offset}
-    gprops.blender_offset_x = "{gprops.blender_offset_x}"
-    gprops.blender_offset_y = "{gprops.blender_offset_y}"
-    gprops.blender_offset_z = "{gprops.blender_offset_z}"
-    gprops.blender_x_axis_abscissa = "{gprops.blender_x_axis_abscissa}"
-    gprops.blender_x_axis_ordinate = "{gprops.blender_x_axis_ordinate}"
-    pprops = tool.Project.get_project_props()
-    pprops.distance_limit = {pprops.distance_limit}
-    pprops.false_origin_mode = "{pprops.false_origin_mode}"
-    pprops.false_origin_keep_height = {pprops.false_origin_keep_height}
-    pprops.false_origin = "{pprops.false_origin}"
-    pprops.project_north = "{pprops.project_north}"
-    # Use absolute path to be safe from cwd changes.
-    try:
-        bpy.ops.bim.load_linked_project(
-            filepath=r"{str(self.filepath_)}",
-            query={repr(self.query)},
-            detect_pipe_duct_profiles={self.detect_pipe_duct_profiles},
-        )
-    except RuntimeError as e:
-        # Operator failed (returned CANCELLED with error report)
-        print(f"Failed to load linked project: {{e}}")
-        sys.exit(1)
-    # Use str instead of as_posix to avoid issues with Windows shared paths.
-    print("[Bonsai] Saving link cache .blend...", flush=True)
-    t = time.time()
-    bpy.ops.wm.save_as_mainfile(filepath=r"{str(tmp_blend_filepath)}")
-    print(f"[Bonsai] Saved link cache in {{time.time() - t:.1f}}s", flush=True)
-
-try:
-    run()
-except Exception as e:
-    import traceback
-    traceback.print_exc()
-    exit(1)
-            """
-
+            command = build_link_cache_command(
+                self.filepath_, tmp_blend_filepath, self.query, self.detect_pipe_duct_profiles
+            )
             t = time.time()
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as temp_file:
-                temp_file.write(code)
             # This spawns a whole separate Blender process, which has to finish its
             # own full startup (registering every enabled addon, including Bonsai's
             # own dependency tree) before any of our code below runs - there's no
@@ -1924,20 +1957,7 @@ except Exception as e:
                 "(starting Blender + Bonsai, usually the longest silent wait)...",
                 flush=True,
             )
-            run = subprocess.run(
-                [
-                    bpy.app.binary_path,
-                    "-b",
-                    # Explicitly ask to enable Bonsai for this Blender instance
-                    # as Bonsai may be just enabled and user preferences are not saved.
-                    "--addons",
-                    tool.Blender.get_blender_addon_package_name(),
-                    "--python",
-                    temp_file.name,
-                    "--python-exit-code",
-                    "1",
-                ]
-            )
+            run = subprocess.run(command)
             if run.returncode == 1 or not tmp_blend_filepath.exists() or tmp_blend_filepath.stat().st_mtime < t:
                 print("An error occurred while processing your IFC.")
                 if tmp_blend_filepath.exists():
@@ -2041,6 +2061,15 @@ class ReloadLink(bpy.types.Operator):
             link.query = self.query
         if self.properties.is_property_set("detect_pipe_duct_profiles"):
             link.detect_pipe_duct_profiles = self.detect_pipe_duct_profiles
+        if not bpy.app.background:
+            # Rebuild in a background Blender while the old link stays loaded; swapped when done.
+            from bonsai.bim.module.project.link_jobs import LinkJobs
+
+            if LinkJobs.queue([self.link_index]):
+                self.report({"INFO"}, f"Reloading '{link.name}' in the background - keep working")
+            else:
+                self.report({"INFO"}, f"'{link.name}' is already being reloaded")
+            return {"FINISHED"}
         bpy.ops.bim.unload_link(link_index=self.link_index)
         return bpy.ops.bim.load_link(
             link_index=self.link_index,
@@ -2200,6 +2229,14 @@ class ReloadLatestLinks(bpy.types.Operator):
         props = tool.Project.get_project_props()
         outdated_indices = [i for i, link in enumerate(props.links) if _is_link_outdated(link)]
         total = len(outdated_indices)
+        if not bpy.app.background:
+            from bonsai.bim.module.project.link_jobs import LinkJobs
+
+            n = LinkJobs.queue(outdated_indices)
+            self.report(
+                {"INFO"}, f"Reloading {n} outdated link(s) in the background" if total else "All links are up to date"
+            )
+            return {"FINISHED"}
         for n, i in enumerate(outdated_indices, start=1):
             link = props.links[i]
             print(f"[Bonsai] Reload Latest: outdated link {n}/{total} - '{link.name}'", flush=True)
@@ -2223,6 +2260,12 @@ class ReloadAllLinks(bpy.types.Operator):
     def execute(self, context):
         props = tool.Project.get_project_props()
         count = len(props.links)
+        if not bpy.app.background:
+            from bonsai.bim.module.project.link_jobs import LinkJobs
+
+            n = LinkJobs.queue(list(range(count)))
+            self.report({"INFO"}, f"Reloading {n} link(s) in the background")
+            return {"FINISHED"}
         for i, link in enumerate(props.links):
             print(f"[Bonsai] Reload All: link {i + 1}/{count} - '{link.name}'", flush=True)
             if link.is_loaded:
@@ -4427,6 +4470,8 @@ class BMeasureTool(bpy.types.Operator, PolylineOperator):
         pipe = tool.Raycast.get_pipe_center_radius(obj, point, Vector(normal), face_index)
         if pipe:
             snap_point["point"], snap_point["pipe_radius"], snap_point["pipe_axis"] = pipe
+            # Pipe + insulation sizes from the element's properties (diana-bonsai-fork, mep_sizes.py).
+            snap_point["mep_text"], snap_point["mep_offset"] = mep_sizes.round_info(obj, face_index, pipe[1])
         else:
             duct = tool.Raycast.get_duct_center_dims(obj, point, Vector(normal), face_index)
             if duct:
@@ -4437,19 +4482,29 @@ class BMeasureTool(bpy.types.Operator, PolylineOperator):
                     snap_point["duct_axis"],
                     snap_point["duct_ortho"],
                 ) = duct
+                snap_point["mep_text"], snap_point["mep_offset"] = mep_sizes.rect_info(
+                    obj, face_index, duct[1], duct[2]
+                )
         self.snapping_points = [snap_point]
 
     @staticmethod
     def _pipe_from_snap(snap: dict) -> "tuple[float, Vector] | None":
         if "pipe_radius" not in snap:
             return None
-        return snap["pipe_radius"], snap["pipe_axis"]
+        return snap["pipe_radius"], snap["pipe_axis"], snap.get("mep_text"), snap.get("mep_offset", 0.0)
 
     @staticmethod
     def _duct_from_snap(snap: dict) -> "tuple[float, float, Vector, Vector] | None":
         if "duct_width" not in snap:
             return None
-        return snap["duct_width"], snap["duct_height"], snap["duct_axis"], snap["duct_ortho"]
+        return (
+            snap["duct_width"],
+            snap["duct_height"],
+            snap["duct_axis"],
+            snap["duct_ortho"],
+            snap.get("mep_text"),
+            snap.get("mep_offset", 0.0),
+        )
 
     def _do_snap(self, context, event):
         if event.ctrl:

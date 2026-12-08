@@ -401,6 +401,12 @@ class MeasureBMeasureWidget(PropertyGroup):
     p2_duct_height: FloatProperty()
     p2_duct_axis: FloatVectorProperty(size=3, subtype="XYZ")
     p2_duct_ortho: FloatVectorProperty(size=3, subtype="XYZ")
+    # Pipe/duct + insulation size text (mep_sizes.py); empty = plain measured size.
+    p1_mep_text: StringProperty(default="")
+    p2_mep_text: StringProperty(default="")
+    # Insulation outside the measured surface (m), for the free distance "df" (0 = none / hit on insulation).
+    p1_mep_offset: FloatProperty(default=0.0)
+    p2_mep_offset: FloatProperty(default=0.0)
 
     if TYPE_CHECKING:
         p1: tuple[float, float, float]

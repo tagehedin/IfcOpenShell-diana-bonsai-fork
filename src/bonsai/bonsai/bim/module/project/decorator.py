@@ -111,15 +111,37 @@ def restore_measurement_widgets_on_load(*args):
             "p1": Vector(w.p1),
             "p2": Vector(w.p2),
             "p1_normal": Vector(w.p1_normal) if w.has_p1_normal else None,
-            "p1_pipe": (w.p1_pipe_radius, Vector(w.p1_pipe_axis)) if w.has_p1_pipe else None,
-            "p2_pipe": (w.p2_pipe_radius, Vector(w.p2_pipe_axis)) if w.has_p2_pipe else None,
+            "p1_pipe": (
+                (w.p1_pipe_radius, Vector(w.p1_pipe_axis), w.p1_mep_text or None, w.p1_mep_offset)
+                if w.has_p1_pipe
+                else None
+            ),
+            "p2_pipe": (
+                (w.p2_pipe_radius, Vector(w.p2_pipe_axis), w.p2_mep_text or None, w.p2_mep_offset)
+                if w.has_p2_pipe
+                else None
+            ),
             "p1_duct": (
-                (w.p1_duct_width, w.p1_duct_height, Vector(w.p1_duct_axis), Vector(w.p1_duct_ortho))
+                (
+                    w.p1_duct_width,
+                    w.p1_duct_height,
+                    Vector(w.p1_duct_axis),
+                    Vector(w.p1_duct_ortho),
+                    w.p1_mep_text or None,
+                    w.p1_mep_offset,
+                )
                 if w.has_p1_duct
                 else None
             ),
             "p2_duct": (
-                (w.p2_duct_width, w.p2_duct_height, Vector(w.p2_duct_axis), Vector(w.p2_duct_ortho))
+                (
+                    w.p2_duct_width,
+                    w.p2_duct_height,
+                    Vector(w.p2_duct_axis),
+                    Vector(w.p2_duct_ortho),
+                    w.p2_mep_text or None,
+                    w.p2_mep_offset,
+                )
                 if w.has_p2_duct
                 else None
             ),
@@ -553,6 +575,33 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
         cls._sync_to_props()
 
     @staticmethod
+    def _outer_reach(direction: Vector, pipe, duct) -> float | None:
+        """Distance from a pipe/duct center to its outer surface (insulation included) along
+        `direction` (unit vector), for the free distance "df" (diana-bonsai-fork). 0 when the end
+        is no pipe/duct; None when the line runs (nearly) along the pipe/duct, where a free
+        distance means nothing."""
+        if pipe is not None:
+            offset = pipe[3] if len(pipe) > 3 and pipe[3] else 0.0
+            axis = pipe[1].normalized()
+            across = (direction - direction.dot(axis) * axis).length
+            if across < 0.1:
+                return None
+            return (pipe[0] + offset) / across
+        if duct is not None:
+            offset = duct[5] if len(duct) > 5 and duct[5] else 0.0
+            axis, ortho = duct[2].normalized(), duct[3].normalized()
+            if (direction - direction.dot(axis) * axis).length < 0.1:
+                return None
+            cross = axis.cross(ortho).normalized()
+            reach = []
+            for half, side in ((duct[0] / 2 + offset, ortho), (duct[1] / 2 + offset, cross)):
+                component = abs(direction.dot(side))
+                if component > 1e-6:
+                    reach.append(half / component)
+            return min(reach) if reach else None
+        return 0.0
+
+    @staticmethod
     def _local_axes(normal) -> tuple[Vector, Vector]:
         """(x_axis, y_axis) for measuring X/Y/Z relative to a face instead of
         plain global X/Y - x along the face (horizontal), y the face's own
@@ -601,15 +650,23 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
             if pipe := w["p1_pipe"]:
                 item.has_p1_pipe = True
                 item.p1_pipe_radius, item.p1_pipe_axis = pipe[0], pipe[1]
+                item.p1_mep_text = (pipe[2] if len(pipe) > 2 else None) or ""
+                item.p1_mep_offset = (pipe[3] if len(pipe) > 3 else None) or 0.0
             if pipe := w["p2_pipe"]:
                 item.has_p2_pipe = True
                 item.p2_pipe_radius, item.p2_pipe_axis = pipe[0], pipe[1]
+                item.p2_mep_text = (pipe[2] if len(pipe) > 2 else None) or ""
+                item.p2_mep_offset = (pipe[3] if len(pipe) > 3 else None) or 0.0
             if duct := w["p1_duct"]:
                 item.has_p1_duct = True
-                item.p1_duct_width, item.p1_duct_height, item.p1_duct_axis, item.p1_duct_ortho = duct
+                item.p1_duct_width, item.p1_duct_height, item.p1_duct_axis, item.p1_duct_ortho = duct[:4]
+                item.p1_mep_text = (duct[4] if len(duct) > 4 else None) or ""
+                item.p1_mep_offset = (duct[5] if len(duct) > 5 else None) or 0.0
             if duct := w["p2_duct"]:
                 item.has_p2_duct = True
-                item.p2_duct_width, item.p2_duct_height, item.p2_duct_axis, item.p2_duct_ortho = duct
+                item.p2_duct_width, item.p2_duct_height, item.p2_duct_axis, item.p2_duct_ortho = duct[:4]
+                item.p2_mep_text = (duct[4] if len(duct) > 4 else None) or ""
+                item.p2_mep_offset = (duct[5] if len(duct) > 5 else None) or 0.0
         cls.point1_normal = None
         cls.point1_pipe = None
         cls.cursor_pipe = None
@@ -630,7 +687,7 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
     def _draw_pipe_circle(self, line_shader, center, pipe) -> None:
         if pipe is None or center is None:
             return
-        radius, axis = pipe
+        radius, axis = pipe[0], pipe[1]
         points = self._circle_points(center, radius, axis, self._PIPE_CIRCLE_SEGMENTS)
         batch = batch_for_shader(line_shader, "LINE_LOOP", {"pos": points})
         line_shader.uniform_float("color", (*self._COLOR_PIPE, 1.0))
@@ -652,7 +709,7 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
     def _draw_duct_rect(self, line_shader, center, duct) -> None:
         if duct is None or center is None:
             return
-        width, height, axis, ortho = duct
+        width, height, axis, ortho = duct[:4]
         points = self._rect_points(center, width, height, axis, ortho)
         batch = batch_for_shader(line_shader, "LINE_LOOP", {"pos": points})
         line_shader.uniform_float("color", (*self._COLOR_PIPE, 1.0))
@@ -756,18 +813,15 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
             # Pipe diameter/duct WxH are always shown in mm regardless of magnitude,
             # unlike the X/Y/Z/d auto-scaling `fmt()` above — more useful for typical
             # pipe/duct sizes.
-            if p1 is not None and p1_pipe is not None:
-                radius, _axis = p1_pipe
-                labels.append((p1, cls._COLOR_PIPE, f"d: {radius * 2 * 1000:.0f} mm"))
-            if p2 is not None and p2_pipe is not None:
-                radius, _axis = p2_pipe
-                labels.append((p2, cls._COLOR_PIPE, f"d: {radius * 2 * 1000:.0f} mm"))
-            if p1 is not None and p1_duct is not None:
-                width, height, _axis, _ortho = p1_duct
-                labels.append((p1, cls._COLOR_PIPE, f"{width * 1000:.0f} x {height * 1000:.0f} mm"))
-            if p2 is not None and p2_duct is not None:
-                width, height, _axis, _ortho = p2_duct
-                labels.append((p2, cls._COLOR_PIPE, f"{width * 1000:.0f} x {height * 1000:.0f} mm"))
+            # A third/fifth tuple item is the pipe + insulation text from mep_sizes (diana-bonsai-fork).
+            for point, pipe in ((p1, p1_pipe), (p2, p2_pipe)):
+                if point is not None and pipe is not None:
+                    text = pipe[2] if len(pipe) > 2 and pipe[2] else f"d: {pipe[0] * 2 * 1000:.0f} mm"
+                    labels.append((point, cls._COLOR_PIPE, text))
+            for point, duct in ((p1, p1_duct), (p2, p2_duct)):
+                if point is not None and duct is not None:
+                    text = duct[4] if len(duct) > 4 and duct[4] else f"{duct[0] * 1000:.0f} x {duct[1] * 1000:.0f} mm"
+                    labels.append((point, cls._COLOR_PIPE, text))
 
             if p1 is not None and p2 is not None:
                 x_axis, y_axis = cls._local_axes(p1_normal)
@@ -785,9 +839,19 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
                 # midpoint — reads as a callout near the top of the run instead of
                 # competing for the same visual centre as the X/Y/Z labels above.
                 top, bottom = (p1, p2) if p1.z >= p2.z else (p2, p1)
-                labels.append(
-                    (top + (bottom - top) / 3, tuple(settings.text_color_white), f"d: {fmt((p2 - p1).length)}")
-                )
+                anchor = top + (bottom - top) / 3
+                # "df" (free distance): to the outer surface of a pipe/duct and its insulation at
+                # either end, not its center (diana-bonsai-fork). Appended before "d" so the label
+                # deconfliction puts it below "d".
+                if (p1_pipe or p1_duct or p2_pipe or p2_duct) and delta.length > 1e-6:
+                    direction = delta.normalized()
+                    reach1 = cls._outer_reach(direction, p1_pipe, p1_duct)
+                    reach2 = cls._outer_reach(-direction, p2_pipe, p2_duct)
+                    if reach1 is not None and reach2 is not None:
+                        free = delta.length - reach1 - reach2
+                        if free > 0:
+                            labels.append((anchor, tuple(settings.text_color_white), f"df: {fmt(free)}"))
+                labels.append((anchor, tuple(settings.text_color_white), f"d: {fmt((p2 - p1).length)}"))
 
         for w in cls.widgets:
             collect_one(w["p1"], w["p2"], w.get("p1_normal"), w["p1_pipe"], w["p2_pipe"], w["p1_duct"], w["p2_duct"])
