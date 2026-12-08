@@ -106,7 +106,7 @@ def _profile_and_local_axis_from_solid(item):
         # IfcCircleHollowProfileDef is a subtype — is_a() matches it too, and its
         # Radius is still the outer radius (WallThickness reduces inward from it).
         if profile is not None and profile.is_a("IfcCircleProfileDef") and profile.Radius:
-            local_matrix = ifcopenshell.util.placement.get_axis2placement(item.Position) if item.Position else np.eye(4)
+            local_matrix = ifcopenshell.util.placement.get_placement(item.Position) if item.Position else np.eye(4)
             direction = item.ExtrudedDirection.DirectionRatios if item.ExtrudedDirection else (0.0, 0.0, 1.0)
             return profile.Radius, local_matrix, direction
     return None
@@ -140,7 +140,7 @@ def _get_circular_profile(element) -> tuple[float, tuple[float, float, float]] |
             if not placement:
                 return None
             try:
-                element_matrix = ifcopenshell.util.placement.get_local_placement(placement)
+                element_matrix = ifcopenshell.util.placement.get_placement(placement)
             except Exception:
                 return None
         full = element_matrix @ extra_matrix
@@ -309,6 +309,94 @@ def _get_representation_layers(element) -> list:
     return layers
 
 
+def _raw_shell_vertices(element, unit_scale: float):
+    """World-space vertices (metres) of an element's shell-model Body, read straight from the IFC
+    points instead of tessellating with the geometry kernel (~1 ms instead of ~100 ms per element).
+
+    Only for bodies made of IfcShellBasedSurfaceModel faces bounded by IfcPolyLoops (possibly
+    behind IfcMappedItems); anything else returns None and the caller uses the kernel instead.
+    Points are deduplicated, like the kernel's welded vertices, so the fit's centroid (a mean of
+    the vertices) isn't weighted by how many faces share a corner.
+    """
+    placement = getattr(element, "ObjectPlacement", None)
+    try:
+        element_matrix = ifcopenshell.util.placement.get_placement(placement) if placement else np.eye(4)
+    except Exception:
+        return None
+    chunks = []
+    for rep in element.Representation.Representations:
+        if rep.RepresentationIdentifier != "Body":
+            continue
+        for item in rep.Items:
+            if item.is_a("IfcMappedItem"):
+                try:
+                    matrix = element_matrix @ ifcopenshell.util.placement.get_mappeditem_transformation(item)
+                except Exception:
+                    return None
+                sub_items = item.MappingSource.MappedRepresentation.Items
+            else:
+                matrix = element_matrix
+                sub_items = [item]
+            for sub in sub_items:
+                if not sub.is_a("IfcShellBasedSurfaceModel"):
+                    return None
+                points = []
+                for shell in sub.SbsmBoundary:
+                    for face in shell.CfsFaces:
+                        for bound in face.Bounds:
+                            loop = bound.Bound
+                            if not loop.is_a("IfcPolyLoop"):
+                                return None
+                            for point in loop.Polygon:
+                                c = point.Coordinates
+                                points.append((c[0], c[1], c[2] if len(c) > 2 else 0.0, 1.0))
+                if points:
+                    chunks.append((np.array(points) @ matrix.T)[:, :3])
+    if not chunks:
+        return None
+    verts = np.vstack(chunks) * unit_scale
+    # Rounding only decides which points are duplicates; the exact values are returned (rounded
+    # ones tipped a very thin box under the fit's degenerate-eigenvalue check).
+    _, first = np.unique(np.round(verts, 6), axis=0, return_index=True)
+    return verts[np.sort(first)]
+
+
+def _mesh_fit_shell_bodies(file, elements, settings) -> dict:
+    """{element id: _fit_mesh_duct_profile(...) result} for elements whose Body is a bare shell model.
+
+    One multi-threaded geometry iterator pass instead of one ``create_shape`` per element: on
+    VS-50 (47k elements, MEP) the per-element loop didn't finish in 15 minutes (2026-12-08).
+    Elements the iterator can't process are missing from the result and count as failed fits;
+    if the iterator itself fails, falls back to per-element ``create_shape``.
+    """
+    import os
+
+    results = {}
+    if not elements:
+        return results
+    try:
+        iterator = ifcopenshell.geom.iterator(settings, file, max(1, os.cpu_count() or 1), include=elements)
+        if iterator.initialize():
+            while True:
+                shape = iterator.get()
+                verts = np.array(shape.geometry.verts).reshape(-1, 3)
+                results[shape.id] = _fit_mesh_duct_profile(verts)
+                if not iterator.next():
+                    break
+        return results
+    except Exception as e:
+        print(f"[ExtractPropertiesToSQLite] Geometry iterator failed ({e}); fitting one element at a time")
+    for element in elements:
+        if element.id() in results:
+            continue
+        try:
+            shape = ifcopenshell.geom.create_shape(settings, element)
+        except Exception:
+            continue
+        results[element.id()] = _fit_mesh_duct_profile(np.array(shape.geometry.verts).reshape(-1, 3))
+    return results
+
+
 class Patcher(ifcpatch.BasePatcher):
     def __init__(
         self,
@@ -440,6 +528,39 @@ class Patcher(ifcpatch.BasePatcher):
         mesh_fit_failed = 0
         print(f"[ExtractPropertiesToSQLite] Processing {total} elements...")
 
+        # Pipe/duct profiles first, in one pass, so the slow mesh fallback can be tessellated
+        # with one multi-threaded iterator instead of element by element in the loop below.
+        circular_found: dict = {}
+        mesh_fits: dict = {}
+        mesh_candidates: set = set()
+        if self.detect_pipe_duct_profiles:
+            to_mesh = []
+            for element in elements:
+                if (found := _get_circular_profile(element)) is not None:
+                    circular_found[element.id()] = found
+                elif _has_shell_based_body(element):
+                    to_mesh.append(element)
+            mesh_candidates = {e.id() for e in to_mesh}
+            print(
+                f"[ExtractPropertiesToSQLite] Pipe/duct profiles: {len(circular_found)} from geometry, "
+                f"{len(to_mesh)} to fit from meshes...",
+                flush=True,
+            )
+            # Raw IFC points first (fast); the geometry kernel only for bodies they can't describe.
+            needs_kernel = []
+            for element in to_mesh:
+                verts = _raw_shell_vertices(element, unit_scale)
+                if verts is None:
+                    needs_kernel.append(element)
+                else:
+                    mesh_fits[element.id()] = _fit_mesh_duct_profile(verts)
+            if needs_kernel:
+                print(
+                    f"[ExtractPropertiesToSQLite] {len(needs_kernel)} body/bodies need the geometry kernel",
+                    flush=True,
+                )
+                mesh_fits.update(_mesh_fit_shell_bodies(self.file, needs_kernel, mesh_settings))
+
         # Report every ~10% rather than every element: big links have tens of
         # thousands of elements, and a line each floods (and slows) the console.
         report_every = max(1, total // 10)
@@ -469,18 +590,14 @@ class Patcher(ifcpatch.BasePatcher):
 
             if not self.detect_pipe_duct_profiles:
                 pass
-            elif (found := _get_circular_profile(element)) is not None:
+            elif (found := circular_found.get(element.id())) is not None:
                 radius, axis = found
                 circular_profiles.append(CircularProfileRow(i, radius * unit_scale, axis[0], axis[1], axis[2]))
-            elif _has_shell_based_body(element):
-                try:
-                    shape = ifcopenshell.geom.create_shape(mesh_settings, element)
-                except Exception:
-                    shape = None
+            elif element.id() in mesh_candidates:
+                if element.id() not in mesh_fits:
                     mesh_fit_failed += 1
-                if shape is not None:
-                    verts = np.array(shape.geometry.verts).reshape(-1, 3)
-                    fit = _fit_mesh_duct_profile(verts)
+                else:
+                    fit = mesh_fits[element.id()]
                     if fit is not None and fit[0] == "round":
                         _, radius, axis, centroid = fit
                         circular_profiles.append(CircularProfileRow(i, radius, *axis, *centroid))
