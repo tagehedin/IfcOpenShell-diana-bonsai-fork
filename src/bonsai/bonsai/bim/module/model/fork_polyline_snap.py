@@ -59,6 +59,11 @@ class ForkPolylineSnap:
     # wall without moving would show no snap. scene.ray_cast() is a cheap C
     # call so running it at 10Hz idle is negligible.
     def _handle_snap_timer(self, context: bpy.types.Context, event: bpy.types.Event) -> bool:
+        # Coalesce mouse events: Blender sends hundreds of INBETWEEN_MOUSEMOVE per second (measured
+        # 2026-12-08: ~490/s, 1.9 ms each in the wall tool = 94% busy, viewport redraws starved, lag
+        # growing with every long move). The next MOUSEMOVE carries the latest position anyway.
+        if event.type == "INBETWEEN_MOUSEMOVE":
+            return True
         if event.type != "TIMER":
             return False
         if event.ctrl and not self._is_navigating and not self._use_gpu_snapping():

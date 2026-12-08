@@ -4468,6 +4468,8 @@ class BMeasureTool(bpy.types.Operator, PolylineOperator):
         )
 
     def _handle_snap_timer(self, context, event):
+        if event.type == "INBETWEEN_MOUSEMOVE":  # coalesce, see ForkPolylineSnap._handle_snap_timer
+            return True
         if event.type != "TIMER":
             return False
         if event.ctrl and not self._is_navigating:
@@ -4681,6 +4683,8 @@ class DIMTool(bpy.types.Operator, PolylineOperator):
         DIMDecorator.update(DIMDecorator.anchor, DIMDecorator.direction, DIMDecorator.points, preview_point, point)
 
     def _handle_snap_timer(self, context, event):
+        if event.type == "INBETWEEN_MOUSEMOVE":  # coalesce, see ForkPolylineSnap._handle_snap_timer
+            return True
         if event.type != "TIMER":
             return False
         if event.ctrl and not self._is_navigating:
@@ -4815,6 +4819,8 @@ class XYZTool(bpy.types.Operator, PolylineOperator):
         XYZDecorator.update(XYZDecorator.points, snap.get("point"))
 
     def _handle_snap_timer(self, context, event):
+        if event.type == "INBETWEEN_MOUSEMOVE":  # coalesce, see ForkPolylineSnap._handle_snap_timer
+            return True
         if event.type != "TIMER":
             return False
         if event.ctrl and not self._is_navigating:
@@ -4936,6 +4942,8 @@ class ZTool(bpy.types.Operator, PolylineOperator):
         ZDecorator.update(ZDecorator.points, snap.get("point"))
 
     def _handle_snap_timer(self, context, event):
+        if event.type == "INBETWEEN_MOUSEMOVE":  # coalesce, see ForkPolylineSnap._handle_snap_timer
+            return True
         if event.type != "TIMER":
             return False
         if event.ctrl and not self._is_navigating:
