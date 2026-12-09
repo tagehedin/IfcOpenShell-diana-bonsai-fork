@@ -143,3 +143,6 @@ CLAUDE.local.md
 # bonsaiviewer-autodesk connector build artifacts
 /src/bonsaiviewer-autodesk/build/
 /src/bonsaiviewer-autodesk/dist/
+
+# Bonsai runtime log, written while running (diana-bonsai-fork: IFC names and local paths, never commit)
+/src/bonsai/bonsai/bim/data/process.log
