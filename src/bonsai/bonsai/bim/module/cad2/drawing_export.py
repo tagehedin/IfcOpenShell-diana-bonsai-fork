@@ -183,6 +183,28 @@ def _fmt(v: float) -> str:
     return f"{v:.4f}"
 
 
+MIN_PAPER_LENGTH = 0.002  # mm on paper: only degenerate pieces. Small pipes are rings of 0.01-0.04 mm
+# edges at 1:50, so a larger limit erased their circles (tested 2026-12-09).
+DEDUPE_GRID = 100  # 1/100 mm on paper: segments with the same ends at this precision are one line
+
+
+def _clean(paper: np.ndarray) -> np.ndarray:
+    """Drop dots and repeated lines (paper mm, (S,2,2)). Repeats come from faces shared by two
+    elements of one layer and from coplanar faces; dots from tiny visible runs and degenerate edges."""
+    if not len(paper):
+        return paper
+    keep = np.linalg.norm(paper[:, 1] - paper[:, 0], axis=1) >= MIN_PAPER_LENGTH
+    paper = paper[keep]
+    if not len(paper):
+        return paper
+    q = np.round(paper * DEDUPE_GRID).astype(np.int64)
+    # direction-free key: the smaller endpoint first
+    swap = (q[:, 0, 0] > q[:, 1, 0]) | ((q[:, 0, 0] == q[:, 1, 0]) & (q[:, 0, 1] > q[:, 1, 1]))
+    q[swap] = q[swap][:, ::-1]
+    _, first = np.unique(q.reshape(-1, 4), axis=0, return_index=True)
+    return paper[np.sort(first)]
+
+
 def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> str:
     """Called by CreateDrawing for Linework Mode "CAD2": write the linework SVG and return its path."""
     t0 = time.perf_counter()
@@ -221,7 +243,7 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         group_classes.append(f"scale-{round(1 / operator.scale):g}")
     group.set("class", " ".join(group_classes))
 
-    n_kept = n_in = 0
+    n_kept = n_in = n_out = 0
     for key in sorted(layers):
         pts = layers[key]
         name, link_color = drawing_view.split_layer_key(key)
@@ -237,7 +259,10 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             continue
         if not len(seg):
             continue
-        paper = to_paper(seg.reshape(-1, 3)).reshape(-1, 2, 2)
+        paper = _clean(to_paper(seg.reshape(-1, 3)).reshape(-1, 2, 2))
+        n_out += len(paper)
+        if not len(paper):
+            continue
         g = etree.SubElement(group, f"{{{SVG_NS}}}g")
         g.set("class", f"{stem} material-null {kind}")
         if link_color:
@@ -257,7 +282,7 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     print(
         f"[CAD2] linework: lines {t1 - t0:.2f} s, depth image {image.width}x{image.height} "
         f"({len(tris)} triangles) {t2 - t1:.2f} s, visibility + SVG {t3 - t2:.2f} s; "
-        f"projection lines kept {n_kept} pieces of {n_in}",
+        f"projection lines kept {n_kept} pieces of {n_in}; {n_out} lines written after removing dots and repeats",
         flush=True,
     )
     return svg_path

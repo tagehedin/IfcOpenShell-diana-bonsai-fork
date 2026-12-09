@@ -255,6 +255,32 @@ def _box_interval(
 # (silhouettes, seen from the camera) and open borders always.
 RIDGE_DEGREES = 45.0
 VALLEY_DEGREES = 12.0
+# Round, finely tessellated parts (pipes, bends, radiators, valves, WCs): their facets meet at small
+# angles, so the ridge/valley rule above drew every facet step (rings across pipe bends, ribs on
+# radiators - Martin's DXF 2026-12-09). For these only outlines, open borders and real corners count.
+SMOOTH_DEGREES = 60.0
+SMOOTH_CLASS_PREFIXES = (
+    "IfcFlow",
+    "IfcDistribution",
+    "IfcEnergyConversionDevice",
+    "IfcPipe",
+    "IfcDuct",
+    "IfcCable",
+    "IfcSanitaryTerminal",
+    "IfcSpaceHeater",
+    "IfcValve",
+    "IfcAirTerminal",
+    "IfcLightFixture",
+    "IfcPump",
+    "IfcFan",
+    "IfcTank",
+)
+
+
+def is_smooth_class(stem: str | None) -> bool:
+    return bool(stem) and stem.startswith(SMOOTH_CLASS_PREFIXES)
+
+
 WELD_PER_M = 2000  # vertices closer than 0.5 mm (within one element) count as one
 # Projection lines are lifted this far towards the camera so they win the depth test against the
 # face they lie on, but stay behind the 2 mm near clip (they start 4 mm from the camera).
@@ -262,7 +288,7 @@ PROJECTION_LIFT = 0.001
 
 
 def feature_edges(
-    wco: np.ndarray, tris: np.ndarray, elem: np.ndarray, view: np.ndarray
+    wco: np.ndarray, tris: np.ndarray, elem: np.ndarray, view: np.ndarray, smooth: np.ndarray | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
     """Edges worth drawing of a triangle mesh in world space: (segments (S,2,3), element per segment).
 
@@ -297,6 +323,9 @@ def feature_edges(
     edge_point = wco[vert_of[edges[i1, 0]]]
     convex = ((wco[vert_of[opposite[i2]]] - edge_point) * n1).sum(1) < 0
     sharp = np.where(convex, angle > RIDGE_DEGREES, angle > VALLEY_DEGREES)
+    if smooth is not None and smooth.any():
+        # smooth[e]: element e is a round MEP-like part - see SMOOTH_DEGREES
+        sharp = np.where(smooth[elem[face[i1]]], angle > SMOOTH_DEGREES, sharp)
     s1, s2 = n1 @ view, n2 @ view
     s1 = np.where(np.abs(s1) < 1e-6, 0.0, np.sign(s1))
     s2 = np.where(np.abs(s2) < 1e-6, 0.0, np.sign(s2))
@@ -481,7 +510,8 @@ def compute_drawing_lines(
             wco = co @ matrix[:3, :3].T + matrix[:3, 3]
             if triangles_out is not None:
                 triangles_out.append(wco[tris].astype(np.float32))
-            seg, seg_elem = feature_edges(wco, tris, elem, normal)
+            smooth = np.array([is_smooth_class(st) for st in stems] + [False])
+            seg, seg_elem = feature_edges(wco, tris, elem, normal, smooth)
             seg, kept = clip_to_depth(seg, point, normal, depth)
             seg_elem = seg_elem[kept]
             seg = seg - normal * PROJECTION_LIFT
