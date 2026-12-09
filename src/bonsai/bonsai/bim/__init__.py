@@ -51,6 +51,7 @@ modules = {
     "header_tabs": None,
     "context": None,
     "drawing": None,
+    "cad2": None,  # diana-bonsai-fork: CAD2 engine + drawing view (after drawing: its panel sits in the Drawings tab)
     "misc": None,
     "attribute": None,
     "type": None,

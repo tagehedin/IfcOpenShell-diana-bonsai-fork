@@ -22,7 +22,25 @@
 CAD annotations. Named cad2 because upstream Bonsai already has its own `cad` module (CAD Tool:
 trim, fillet, offset); a fork-only name can never collide with upstream in a merge.
 
-Nothing to register yet: the engine is plain Python used by decorators.
+drawing_view.py shows the active drawing's cut and projection lines in their DXF layer colours.
 """
 
-classes = ()
+import bpy
+
+from . import drawing_view, operator, prop, ui
+
+classes = (
+    prop.BIMCad2Properties,
+    operator.RefreshCad2DrawingLines,
+    ui.BIM_PT_cad2_drawing_view,
+)
+
+
+def register():
+    bpy.types.Scene.BIMCad2Properties = bpy.props.PointerProperty(type=prop.BIMCad2Properties)
+    drawing_view.install()
+
+
+def unregister():
+    drawing_view.uninstall()
+    del bpy.types.Scene.BIMCad2Properties
