@@ -5648,8 +5648,11 @@ class SelectSimilarTextLiteralValue(bpy.types.Operator):
         return {"FINISHED"}
 
 
+# Always in the list (architecture). diana-bonsai-fork 2026-12-09, Martin: "only the ones relevant to
+# us, or present in the model" - structure (footings, piles, rebar), MEP and every other element class
+# are added by Populate Layers only when the model or a link actually contains them.
 _STANDARD_IFC_LAYER_CLASSES = [
-    # ── Walls (architecture) ──────────────────────────────────────────────
+    # ── Walls ─────────────────────────────────────────────────────────────
     "IfcWallExternalLoadBearing",
     "IfcWallExternal",
     "IfcWallLoadBearing",
@@ -5663,9 +5666,6 @@ _STANDARD_IFC_LAYER_CLASSES = [
     "IfcBeam",
     "IfcMember",
     "IfcPlate",
-    "IfcFooting",
-    "IfcPile",
-    "IfcReinforcingBar",
     # ── Openings & infill ─────────────────────────────────────────────────
     "IfcDoor",
     "IfcWindow",
@@ -5676,18 +5676,62 @@ _STANDARD_IFC_LAYER_CLASSES = [
     "IfcRamp",
     "IfcRampFlight",
     "IfcRailing",
-    # ── Finishes ──────────────────────────────────────────────────────────
+    "IfcTransportElement",
+    # ── Finishes, fixtures, exterior ──────────────────────────────────────
     "IfcCovering",
-    # ── MEP ───────────────────────────────────────────────────────────────
-    "IfcFlowSegment",
-    "IfcFlowFitting",
-    "IfcFlowTerminal",
-    "IfcFlowController",
-    "IfcFlowTreatmentDevice",
-    "IfcEnergyConversionDevice",
+    "IfcSanitaryTerminal",
+    "IfcShadingDevice",
+    "IfcChimney",
+    # ── Furniture ─────────────────────────────────────────────────────────
+    "IfcFurniture",
+    "IfcFurnishingElement",
+    "IfcSystemFurnitureElement",
     # ── Catch-all ─────────────────────────────────────────────────────────
     "IfcBuildingElementProxy",
 ]
+
+# Element classes that never get a layer of their own in the drawing linework.
+_NO_LAYER_CLASSES = {"IfcOpeningElement", "IfcVirtualElement", "IfcAnnotation", "IfcGrid", "IfcSpace"}
+
+
+def _model_element_classes() -> set[str]:
+    """Every element class in the active IFC model and in all loaded links (from each link's
+    .ifc.cache.sqlite)."""
+    import sqlite3
+
+    classes: set[str] = set()
+    ifc = tool.Ifc.get()
+    if ifc:
+        classes.update(e.is_a() for e in ifc.by_type("IfcElement"))
+    db_paths = {obj["db"] for obj in bpy.data.objects if "db" in obj and "guids" in obj}
+    for db_path in db_paths:
+        try:
+            con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                classes.update(c for (c,) in con.execute("SELECT DISTINCT ifc_class FROM elements") if c)
+            finally:
+                con.close()
+        except sqlite3.Error:
+            continue
+    return {c for c in classes if c not in _NO_LAYER_CLASSES and _is_element_class(c)}
+
+
+def _is_element_class(name: str) -> bool:
+    """True for IfcElement subclasses in IFC4 or IFC2X3 (link databases also list types, storeys, groups)."""
+    import ifcopenshell.ifcopenshell_wrapper as w
+
+    for schema_name in ("IFC4", "IFC2X3", "IFC4X3"):
+        try:
+            decl = w.schema_by_name(schema_name).declaration_by_name(name)
+        except Exception:
+            continue
+        while decl is not None:
+            if decl.name() == "IfcElement":
+                return True
+            decl = decl.supertype()
+        return False
+    return False
+
 
 # Cut-only layers (no projection variant makes sense)
 _CUT_ONLY_LAYERS = {"IfcMaterialLayer", "IfcOpeningElement"}
@@ -5725,14 +5769,20 @@ def _apply_layer_defaults(item) -> None:
 class RescanLayerStyles(bpy.types.Operator):
     bl_idname = "bim.rescan_layer_styles"
     bl_label = "Populate Layers"
-    bl_description = "Add all standard IFC layer names to the list (existing entries are kept)"
+    bl_description = (
+        "Add the standard IFC layers plus a layer for every element class in the model and its links "
+        "(existing entries are kept)"
+    )
 
     def execute(self, context):
         props = tool.Drawing.get_document_props()
         existing = {s.name for s in props.layer_styles}
 
         added = 0
-        for cls in _STANDARD_IFC_LAYER_CLASSES:
+        # diana-bonsai-fork 2026-12-09: also every class actually in the model and links (e.g. IFC4
+        # IfcDuctSegment, IfcFurniture), otherwise those layers export without a colour of their own.
+        model_classes = sorted(_model_element_classes() - set(_STANDARD_IFC_LAYER_CLASSES))
+        for cls in list(_STANDARD_IFC_LAYER_CLASSES) + model_classes:
             for suffix in ("-cut", "-projection"):
                 if cls in _CUT_ONLY_LAYERS and suffix == "-projection":
                     continue
@@ -5751,6 +5801,62 @@ class RescanLayerStyles(bpy.types.Operator):
             added += 1
 
         self.report({"INFO"}, f"Added {added} new layers ({len(props.layer_styles)} total)")
+        return {"FINISHED"}
+
+
+def _layer_style_is_default(item) -> bool:
+    """True when nothing on the layer differs from what Populate Layers would give it."""
+    defaults = _LAYER_DEFAULTS.get(item.name)
+    if defaults is None:
+        defaults = _LAYER_DEFAULTS.get("-cut" if item.name.endswith("-cut") else "-projection", {})
+    expected = {
+        "visible": True,
+        "svg_color": "#000000",
+        "svg_fill": "",
+        "dxf_layer_name": "",
+        "dxf_color": 256,
+        "line_weight": 0.25,
+        "linetype": "CONTINUOUS",
+    }
+    expected.update(defaults)
+    for key, value in expected.items():
+        current = getattr(item, key)
+        if isinstance(value, float):
+            if abs(current - value) > 1e-4:
+                return False
+        elif str(current).lower() != str(value).lower():
+            return False
+    return True
+
+
+class RemoveUnusedLayerStyles(bpy.types.Operator):
+    bl_idname = "bim.remove_unused_layer_styles"
+    bl_label = "Remove Unused Layers"
+    bl_description = (
+        "Remove layers that are neither standard nor used by an element in the model or its links. "
+        "Layers you have changed (colour, weight, DXF name, ...) are always kept"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        props = tool.Drawing.get_document_props()
+        keep_classes = set(_STANDARD_IFC_LAYER_CLASSES) | _model_element_classes() | {"IfcMaterialLayer"}
+        removed, kept_changed = 0, 0
+        for index in reversed(range(len(props.layer_styles))):
+            item = props.layer_styles[index]
+            stem = item.name.rsplit("-", 1)[0] if item.name.endswith(("-cut", "-projection")) else item.name
+            if stem in keep_classes:
+                continue
+            if not _layer_style_is_default(item):
+                kept_changed += 1
+                continue
+            props.layer_styles.remove(index)
+            removed += 1
+        props.active_layer_style_index = min(props.active_layer_style_index, max(0, len(props.layer_styles) - 1))
+        msg = f"Removed {removed} unused layers"
+        if kept_changed:
+            msg += f", kept {kept_changed} unused layers you have changed"
+        self.report({"INFO"}, msg)
         return {"FINISHED"}
 
 

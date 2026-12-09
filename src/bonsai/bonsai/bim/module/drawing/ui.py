@@ -408,6 +408,21 @@ class BIM_UL_layer_styles(bpy.types.UIList):
             layout.alignment = "CENTER"
             layout.label(text=item.name)
 
+    def filter_items(self, context, data, propname):
+        # Always alphabetical (case-insensitive), whatever order layers were added or loaded in.
+        # Display order only: the stored list and its indices are untouched. Name search still works.
+        items = getattr(data, propname)
+        helper = bpy.types.UI_UL_list
+        flags = helper.filter_items_by_name(self.filter_name, self.bitflag_filter_item, items, "name")
+        names = [item.name.lower() for item in items]
+        order = sorted(range(len(items)), key=lambda i: names[i])
+        if self.use_filter_sort_reverse:
+            order.reverse()
+        new_order = [0] * len(items)
+        for position, index in enumerate(order):
+            new_order[index] = position
+        return flags, new_order
+
 
 class BIM_PT_layer_properties(Panel):
     bl_label = "Layer Properties"
@@ -424,6 +439,7 @@ class BIM_PT_layer_properties(Panel):
 
         row = layout.row(align=True)
         row.operator("bim.rescan_layer_styles", icon="FILE_REFRESH", text="Populate Layers")
+        row.operator("bim.remove_unused_layer_styles", icon="TRASH", text="")
         row.operator("bim.save_layer_styles_to_ifc", icon="FILE_TICK", text="", emboss=True)
         row.operator("bim.load_layer_styles_from_ifc", icon="LOOP_BACK", text="", emboss=True)
         row.operator("bim.save_layer_styles_to_json", icon="EXPORT", text="")

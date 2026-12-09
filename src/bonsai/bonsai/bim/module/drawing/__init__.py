@@ -114,6 +114,7 @@ classes = (
     operator.ToggleDrawingCategorySelection,
     operator.OpenDocumentationWebUi,
     operator.RescanLayerStyles,
+    operator.RemoveUnusedLayerStyles,
     operator.SaveLayerStylesToIfc,
     operator.LoadLayerStylesFromIfc,
     operator.SaveLayerStylesToJSON,
