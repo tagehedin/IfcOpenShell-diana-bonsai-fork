@@ -958,6 +958,16 @@ class Loader(bonsai.core.tool.Loader):
             key=lambda e: any(r.RepresentationType in ("CSG", "Clipping") for r in e.Representation.Representations)
         )
 
+        # diana-bonsai-fork 2026-12-09: read the point from the IFC data first. Since upstream's "let
+        # geometry decide the false origin" this step runs on every import, and building one shape
+        # here took 201 s on Windows (B311-15L-A-46-V-001_HG.ifc; 0.01 s on Linux, cause there not
+        # found). Placement + mapping + the first 3D coordinate of the body needs no geometry kernel;
+        # it can sit a few metres from the first vertex, which is fine for a false origin.
+        for element in elements[:50]:
+            point = cls.get_ifc_data_point(element)
+            if point is not None:
+                return point
+
         for element in elements:
             shape = cls.create_generic_shape(element, is_gross=True)
             if not shape:
@@ -967,6 +977,48 @@ class Loader(bonsai.core.tool.Loader):
             if verts.size == 0:
                 continue
             return (mat @ np_to_4d(verts[0]))[:3]
+
+    @classmethod
+    def get_ifc_data_point(cls, element: ifcopenshell.entity_instance) -> Union[npt.NDArray[np.float64], None]:
+        """A point on the element's body in metres, from placements and coordinates only (no shape is
+        built). None if no 3D coordinate is found."""
+        try:
+            matrix = ifcopenshell.util.placement.get_placement(element.ObjectPlacement)
+            representations = sorted(
+                element.Representation.Representations, key=lambda r: r.RepresentationIdentifier != "Body"
+            )
+            for representation in representations:
+                for item in representation.Items:
+                    local = cls._ifc_item_point(item, np.eye(4))
+                    if local is not None:
+                        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(element.file)
+                        return (matrix @ local)[:3] * unit_scale
+        except Exception:
+            return None
+        return None
+
+    @classmethod
+    def _ifc_item_point(
+        cls, item: ifcopenshell.entity_instance, matrix: npt.NDArray[np.float64], depth: int = 0
+    ) -> Union[npt.NDArray[np.float64], None]:
+        """First 3D coordinate of a representation item (through mapped items), as a 4D point in the
+        representation's frame, in the file's length unit."""
+        if depth > 5:
+            return None
+        if item.is_a("IfcMappedItem"):
+            matrix = matrix @ ifcopenshell.util.placement.get_mappeditem_transformation(item)
+            for sub in item.MappingSource.MappedRepresentation.Items:
+                point = cls._ifc_item_point(sub, matrix, depth + 1)
+                if point is not None:
+                    return point
+            return None
+        for entity in item.file.traverse(item):
+            if entity.is_a("IfcCartesianPointList3D"):
+                if entity.CoordList:
+                    return matrix @ np.array([*entity.CoordList[0], 1.0])
+            elif entity.is_a("IfcCartesianPoint") and len(entity.Coordinates) == 3:
+                return matrix @ np.array([*entity.Coordinates, 1.0])
+        return None
 
     @classmethod
     def guess_false_origin(cls, ifc_file: ifcopenshell.file) -> None:
