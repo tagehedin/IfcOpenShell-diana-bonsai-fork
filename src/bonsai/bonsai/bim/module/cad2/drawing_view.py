@@ -146,6 +146,120 @@ def _link_layers(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connect
     return layers
 
 
+BOX_TYPE_CLASSES = ("IfcSpaceHeaterType",)
+BOX_CLASSES = ("IfcSpaceHeater",)
+
+
+def _link_boxed(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connection]) -> list[bool]:
+    """Per GUID of a linked-model chunk: draw it as a box (a radiator)? IFC2X3 exports (Revit, MagiCAD)
+    make radiators IfcFlowTerminal typed by IfcSpaceHeaterType; IFC4 has the IfcSpaceHeater class."""
+    con = cons[db_path]  # opened by _link_layers
+    marks = ",".join("?" * len(guids))
+    type_marks = ",".join("?" * len(BOX_TYPE_CLASSES))
+    class_marks = ",".join("?" * len(BOX_CLASSES))
+    rows = con.execute(
+        f"SELECT e.global_id FROM elements e WHERE e.global_id IN ({marks}) AND (e.ifc_class IN ({class_marks}) "
+        "OR EXISTS (SELECT 1 FROM relationships r JOIN elements t ON t.id = r.to_id "
+        f"WHERE r.from_id = e.id AND r.type = 'IfcRelDefinesByType' AND t.ifc_class IN ({type_marks})))",
+        [*guids, *BOX_CLASSES, *BOX_TYPE_CLASSES],
+    ).fetchall()
+    boxed = {r[0] for r in rows}
+    return [g in boxed for g in guids]
+
+
+def _is_boxed_entity(entity) -> bool:
+    if entity.is_a() in BOX_CLASSES:
+        return True
+    import ifcopenshell.util.element
+
+    element_type = ifcopenshell.util.element.get_type(entity)
+    return bool(element_type and element_type.is_a() in BOX_TYPE_CLASSES)
+
+
+def _convex_hull_2d(p: np.ndarray) -> np.ndarray:
+    """Convex hull (monotone chain) of 2D points, counter-clockwise."""
+    p = np.unique(p, axis=0)
+    if len(p) < 3:
+        return p
+
+    def half(points):
+        out: list = []
+        for q in points:
+            while (
+                len(out) >= 2
+                and ((out[-1][0] - out[-2][0]) * (q[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (q[0] - out[-2][0]))
+                <= 0
+            ):
+                out.pop()
+            out.append(q)
+        return out
+
+    lower, upper = half(p), half(p[::-1])
+    return np.array(lower[:-1] + upper[:-1])
+
+
+_BOX_TRIS = np.array(
+    [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4],
+     [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]],
+    np.int64,
+)  # fmt: skip
+
+
+def box_around(points: np.ndarray, normal: np.ndarray, axis_x: np.ndarray, axis_y: np.ndarray) -> np.ndarray:
+    """The 8 world corners of the smallest box around points that stands straight in the view: its
+    depth runs along the view normal, and in the drawing plane it is the minimum-area rectangle (turned
+    to the radiator's long side, whatever its angle to the drawing)."""
+    # 1 mm grid: a radiator has thousands of vertices, the outline needs a few dozen.
+    p2 = np.unique(np.round(np.column_stack((points @ axis_x, points @ axis_y)) * 1000), axis=0) / 1000
+    hull = _convex_hull_2d(p2)
+    best = None
+    if len(hull) >= 3:
+        edge = np.roll(hull, -1, axis=0) - hull
+        angles = np.unique(np.round(np.arctan2(edge[:, 1], edge[:, 0]) % (np.pi / 2), 9))
+        for a in angles:
+            u = np.array([np.cos(a), np.sin(a)])
+            v = np.array([-u[1], u[0]])
+            pu, pv = hull @ u, hull @ v
+            area = (pu.max() - pu.min()) * (pv.max() - pv.min())
+            if best is None or area < best[0]:
+                best = (area, u, v, pu.min(), pu.max(), pv.min(), pv.max())
+    if best is None:
+        u, v = np.array([1.0, 0.0]), np.array([0.0, 1.0])
+        best = (0, u, v, p2[:, 0].min(), p2[:, 0].max(), p2[:, 1].min(), p2[:, 1].max())
+    _, u, v, u0, u1, v0, v1 = best
+    wu = u[0] * axis_x + u[1] * axis_y
+    wv = v[0] * axis_x + v[1] * axis_y
+    d = points @ normal
+    d0, d1 = d.min(), d.max()
+    corners = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+    return np.array([cu * wu + cv * wv + dd * normal for dd in (d0, d1) for cu, cv in corners])
+
+
+def replace_with_boxes(
+    wco: np.ndarray,
+    tris: np.ndarray,
+    elem: np.ndarray,
+    boxed: np.ndarray,
+    normal: np.ndarray,
+    axis_x: np.ndarray,
+    axis_y: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Swap the triangles of boxed elements (boxed[e]) for one box each. World space in and out."""  # fmt: skip
+    hit = boxed[elem]
+    if not hit.any():
+        return wco, tris, elem
+    keep = ~hit
+    new_co, new_tris, new_elem = [wco], [tris[keep]], [elem[keep]]
+    n = len(wco)
+    for e in np.unique(elem[hit]):
+        points = wco[np.unique(tris[elem == e])]
+        new_co.append(box_around(points, normal, axis_x, axis_y))
+        new_tris.append(_BOX_TRIS + n)
+        new_elem.append(np.full(12, e, elem.dtype))
+        n += 8
+    return np.concatenate(new_co), np.concatenate(new_tris), np.concatenate(new_elem)
+
+
 # --- slicing --------------------------------------------------------------------------------------
 
 
@@ -168,6 +282,18 @@ def _link_drawing_settings() -> dict[str, int | None]:
     except Exception:
         pass
     return settings
+
+
+def _link_silhouettes() -> set[str]:
+    """IFC paths of loaded links drawn as silhouettes (per-link toggle in Linked Projects to Draw)."""
+    try:
+        return {
+            os.path.normcase(os.path.abspath(link.filepath))
+            for link in tool.Project.get_project_props().get_loaded_links()
+            if getattr(link, "use_silhouette", False)
+        }
+    except Exception:
+        return set()
 
 
 def cut_plane(camera: bpy.types.Object) -> tuple[np.ndarray, np.ndarray]:
@@ -287,19 +413,237 @@ WELD_PER_M = 2000  # vertices closer than 0.5 mm (within one element) count as o
 PROJECTION_LIFT = 0.001
 
 
+# Pipe joints: MEP parts (pipes, bends, tees) end in open rings, and at a joint two parts' rings lie on
+# top of each other. Seen edge-on (a horizontal pipe in plan) each ring is a line across the pipe - the
+# "cross lines at every joint". Rings that match another element's ring within these tolerances are a
+# joint and are not drawn; a free pipe end has no partner and keeps its line. Measured on PLAN 10 / V-50
+# 2026-12-09: 7,277 rings, 3,222 joint rings seen edge-on, all on real joints.
+JOINT_TOLERANCE = 0.003  # m, between ring centres and between ring radii
+JOINT_EDGE_ON = 0.5  # |ring normal . view| below this: the ring is seen edge-on (draws as a line)
+
+
+def _components(pairs: np.ndarray, n: int) -> np.ndarray:
+    """Connected-component label per node of an undirected graph given as (E,2) node pairs."""
+    label = np.arange(n)
+    while True:
+        low = np.minimum(label[pairs[:, 0]], label[pairs[:, 1]])
+        new = label.copy()
+        np.minimum.at(new, pairs[:, 0], low)
+        np.minimum.at(new, pairs[:, 1], low)
+        new = new[new]  # pointer jumping: converges in a few rounds
+        if np.array_equal(new, label):
+            return label
+        label = new
+
+
+def _rings(
+    wco: np.ndarray, vert_of: np.ndarray, border: np.ndarray, border_elem: np.ndarray
+) -> tuple[np.ndarray, dict]:
+    """Group open-border edges (welded vertex pairs) into planar rings: (ring id per edge, -1 if none;
+    ring data: centre (R,3), normal (R,3), radius (R,), elem (R,))."""
+    ring_of = np.full(len(border), -1, np.int64)
+    empty = {
+        "centre": np.empty((0, 3)),
+        "normal": np.empty((0, 3)),
+        "radius": np.empty(0),
+        "elem": np.empty(0, np.int64),
+    }
+    if not len(border):
+        return ring_of, empty
+    nodes, local = np.unique(border, return_inverse=True)
+    local = local.reshape(-1, 2)
+    comp = _components(local, len(nodes))[local[:, 0]]
+    centres, normals, radii, elems = [], [], [], []
+    for cid in np.unique(comp):
+        sel = np.nonzero(comp == cid)[0]
+        if len(sel) < 6:
+            continue  # too few edges for a round pipe end
+        pts = wco[vert_of[np.unique(border[sel])]]
+        centre = pts.mean(axis=0)
+        _, sv, vt = np.linalg.svd(pts - centre, full_matrices=False)
+        if sv[-1] > 0.05 * sv[0]:
+            continue  # not flat: not a pipe end
+        ring_of[sel] = len(centres)
+        centres.append(centre)
+        normals.append(vt[-1])
+        radii.append(np.linalg.norm(pts - centre, axis=1).mean())
+        elems.append(border_elem[sel[0]])
+    if not centres:
+        return ring_of, empty
+    return ring_of, {
+        "centre": np.array(centres), "normal": np.array(normals), "radius": np.array(radii), "elem": np.array(elems, np.int64)
+    }  # fmt: skip
+
+
+def joint_rings(rings: dict, view: np.ndarray) -> np.ndarray:
+    """Mask of rings that are a pipe joint seen edge-on (see JOINT_TOLERANCE). rings["elem"] must be unique
+    per element across all objects."""
+    centre, normal, radius, elem = rings["centre"], rings["normal"], rings["radius"], rings["elem"]
+    joint = np.zeros(len(centre), bool)
+    if len(centre) < 2:
+        return joint
+    # Sort along one axis and compare each ring with its neighbours inside the tolerance window.
+    order = np.argsort(centre[:, 0], kind="stable")
+    xs = centre[order, 0]
+    for k in range(1, len(order)):
+        a, b = order[:-k], order[k:]
+        near = xs[k:] - xs[:-k] <= JOINT_TOLERANCE
+        if not near.any():
+            break
+        a, b = a[near], b[near]
+        match = (
+            (np.linalg.norm(centre[a] - centre[b], axis=1) <= JOINT_TOLERANCE)
+            & (np.abs(radius[a] - radius[b]) <= JOINT_TOLERANCE)
+            & (np.abs((normal[a] * normal[b]).sum(1)) > 0.95)
+            & (elem[a] != elem[b])
+        )
+        joint[a[match]] = True
+        joint[b[match]] = True
+    return joint & (np.abs(normal @ view) < JOINT_EDGE_ON)
+
+
+# Silhouettes (per-link option, Martin 2026-12-09: "DXF should contain as few lines as possible"). Same method
+# as our 2D-representation silhouettes (tool.Geometry.generate_silhouette_mesh): lay the element's faces flat
+# in the drawing plane, merge them, keep the outer outline only. Per element, so touching parts don't melt
+# into one blob (June's Projection Union merged whole link chunks).
+SILHOUETTE_SIMPLIFY = 0.001  # m: a 1 mm smoothing keeps round pipes round with a fraction of the points
+SILHOUETTE_GRID = 1e-5  # m: snapping grid for the merge, avoids slivers between faces
+
+
+def silhouette_segments(
+    wco: np.ndarray,
+    tris: np.ndarray,
+    elem: np.ndarray,
+    point: np.ndarray,
+    normal: np.ndarray,
+    axis_x: np.ndarray,
+    axis_y: np.ndarray,
+    depth: float,
+    visible: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, set[int]]:
+    """Outline segments (S,2,3) in world space, the element of each, and the elements that have no outline:
+    seen exactly edge-on (a riser or its insulation seen from above has no area when laid flat), which the
+    caller draws with their normal lines instead. Only the part between the cut and
+    the view depth counts. Each outline point gets the depth of the element's nearest point (seen from the
+    camera), so the export's hidden-line test still works. visible: per triangle, not hidden behind other
+    surfaces - like our 2D silhouettes (generate_silhouette_mesh), only visible faces make the outline, so
+    a floor drain's flange under the floor doesn't replace its visible rim. Holes (slab openings, shafts)
+    are kept. Measured on PLAN 10 / V-50 (1,160 MEP elements):
+    110,138 feature lines -> 5,672 outline lines, about 3 s on the Linux laptop."""
+    import shapely
+
+    d = (wco - point) @ normal  # distance behind the cut
+    a, b, c = wco[tris[:, 0]], wco[tris[:, 1]], wco[tris[:, 2]]
+    facing = np.cross(b - a, c - a) @ normal < 0  # faces turned towards the camera cover the outline
+    dt = d[tris]
+    in_range = (dt.max(axis=1) > 0) & (dt.min(axis=1) < depth)
+    rel = wco - point
+    xy = np.column_stack((rel @ axis_x, rel @ axis_y))
+    out_seg: list[np.ndarray] = []
+    out_elem: list[np.ndarray] = []
+    no_outline: set[int] = set()
+    for e in np.unique(elem):
+        mine = (elem == e) & in_range
+        if visible is not None:
+            mine &= visible
+        if not mine.any():
+            continue
+        use = mine & facing
+        if not use.any():
+            use = mine  # all faces edge-on or turned away (open or flipped mesh): use them all
+        t = tris[use]
+        dtt = d[t]
+        crossing = dtt.min(axis=1) < 0  # partly in front of the cut: keep only the part behind it
+        polys = list(shapely.polygons(xy[t[~crossing]]))
+        for tri in t[crossing]:
+            ring = []
+            for i in range(3):
+                v0, v1 = tri[i], tri[(i + 1) % 3]
+                if d[v0] >= 0:
+                    ring.append(xy[v0])
+                if (d[v0] >= 0) != (d[v1] >= 0):
+                    f = d[v0] / (d[v0] - d[v1])
+                    ring.append(xy[v0] + (xy[v1] - xy[v0]) * f)
+            if len(ring) >= 3:
+                polys.append(shapely.Polygon(ring))
+        polys = [g for g in polys if g.is_valid and g.area > 1e-10]
+        if not polys:
+            no_outline.add(int(e))
+            continue
+        merged = shapely.union_all(polys, grid_size=SILHOUETTE_GRID)
+        verts = np.unique(t)
+        vxy, vd = xy[verts], np.maximum(d[verts], 0.0)
+        rings = [
+            np.array(r.simplify(SILHOUETTE_SIMPLIFY).coords)
+            for geom in getattr(merged, "geoms", [merged])
+            if geom.geom_type == "Polygon" and not geom.is_empty
+            for r in (geom.exterior, *geom.interiors)
+        ]
+        for ring in rings:
+            if len(ring) < 3:
+                continue
+            # Depth per outline point: the nearest point of the element in the drawing plane, the one
+            # closest to the camera among those within 2 mm.
+            dist = np.linalg.norm(ring[:, None, :] - vxy[None, :, :], axis=2)
+            near = dist <= np.maximum(dist.min(axis=1, keepdims=True), 0.002)
+            rd = np.where(near, vd[None, :], np.inf).min(axis=1)
+            p3 = point + ring[:, :1] * axis_x + ring[:, 1:2] * axis_y + rd[:, None] * normal
+            out_seg.append(np.stack((p3[:-1], p3[1:]), axis=1))
+            out_elem.append(np.full(len(ring) - 1, e, np.int64))
+    if not out_seg:
+        return np.empty((0, 2, 3)), np.empty(0, np.int64), no_outline
+    return np.concatenate(out_seg), np.concatenate(out_elem), no_outline
+
+
+def on_joint_lines(
+    seg: np.ndarray, rings: dict, joint: np.ndarray, axis_x: np.ndarray, axis_y: np.ndarray, tol: float = 0.003
+) -> np.ndarray:
+    """Mask of outline segments lying on a pipe joint seen edge-on (the line across a pipe where two parts
+    meet): both ends within tol of the joint ring's line in the drawing plane."""
+    hit = np.zeros(len(seg), bool)
+    if not len(seg) or not joint.any():
+        return hit
+    centre = rings["centre"][joint]
+    c2 = np.column_stack((centre @ axis_x, centre @ axis_y))
+    n2 = np.column_stack((rings["normal"][joint] @ axis_x, rings["normal"][joint] @ axis_y))
+    n2 /= np.maximum(np.linalg.norm(n2, axis=1, keepdims=True), 1e-12)
+    along = np.column_stack((-n2[:, 1], n2[:, 0]))
+    half = rings["radius"][joint] + tol
+    ends = [np.column_stack((seg[:, k] @ axis_x, seg[:, k] @ axis_y)) for k in (0, 1)]
+    for i in range(0, len(c2), 256):  # rings in blocks: memory stays small
+        cc, aa, nn, hh = c2[i : i + 256], along[i : i + 256], n2[i : i + 256], half[i : i + 256]
+        ok = np.ones((len(seg), len(cc)), bool)
+        for p in ends:
+            rel = p[:, None, :] - cc[None, :, :]
+            ok &= (np.abs((rel * nn[None]).sum(2)) <= tol) & (np.abs((rel * aa[None]).sum(2)) <= hh[None])
+        hit |= ok.any(axis=1)
+    return hit
+
+
 def feature_edges(
-    wco: np.ndarray, tris: np.ndarray, elem: np.ndarray, view: np.ndarray, smooth: np.ndarray | None = None
-) -> tuple[np.ndarray, np.ndarray]:
+    wco: np.ndarray,
+    tris: np.ndarray,
+    elem: np.ndarray,
+    view: np.ndarray,
+    smooth: np.ndarray | None = None,
+    rings_out: list | None = None,
+) -> tuple[np.ndarray, np.ndarray] | tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Edges worth drawing of a triangle mesh in world space: (segments (S,2,3), element per segment).
 
     Vertices are welded per element first, because triangulated IFC meshes often repeat vertices per
-    face; without welding every triangle diagonal would look like an open border."""
+    face; without welding every triangle diagonal would look like an open border.
+
+    rings_out: if given (a list), the pipe-end rings of smooth elements are found too: the ring data
+    dict is appended to it and a third array is returned, the ring id per segment (-1: not a ring)."""
     a, b, c = wco[tris[:, 0]], wco[tris[:, 1]], wco[tris[:, 2]]
     n = np.cross(b - a, c - a)
     area = np.linalg.norm(n, axis=1)
     ok = area > 1e-12
     tris, elem, n = tris[ok], elem[ok], n[ok] / area[ok][:, None]
     if not len(tris):
+        if rings_out is not None:
+            rings_out.append(_rings(wco, np.empty(0, np.int64), np.empty((0, 2), np.int64), np.empty(0, np.int64))[1])
+            return np.empty((0, 2, 3)), np.empty(0, np.int64), np.empty(0, np.int64)
         return np.empty((0, 2, 3)), np.empty(0, np.int64)
     corner_v = tris.reshape(-1)
     q = np.round(wco * WELD_PER_M).astype(np.int64)
@@ -315,7 +659,8 @@ def feature_edges(
     key = edges[:, 0].astype(np.int64) * (len(first) + 1) + edges[:, 1]
     order = np.argsort(key, kind="stable")
     _, start, counts = np.unique(key[order], return_index=True, return_counts=True)
-    picked = [order[start[counts != 2]]]  # open borders and non-manifold edges
+    border = order[start[counts == 1]]  # open borders
+    picked = [border, order[start[counts > 2]]]  # and non-manifold edges
     two = counts == 2
     i1, i2 = order[start[two]], order[start[two] + 1]
     n1, n2 = n[face[i1]], n[face[i2]]
@@ -333,7 +678,18 @@ def feature_edges(
     sel = np.concatenate(picked)
     ends = edges[sel]
     seg = np.stack((wco[vert_of[ends[:, 0]]], wco[vert_of[ends[:, 1]]]), axis=1)
-    return seg, elem[face[sel]]
+    if rings_out is None:
+        return seg, elem[face[sel]]
+    ring_of = np.full(len(sel), -1, np.int64)
+    if smooth is not None and smooth.any() and len(border):
+        in_smooth = smooth[elem[face[border]]]
+        b = np.nonzero(in_smooth)[0]
+        ring_ids, rings = _rings(wco, vert_of, edges[border[b]], elem[face[border[b]]])
+        ring_of[b] = ring_ids  # border edges come first in sel
+    else:
+        rings = _rings(wco, vert_of, np.empty((0, 2), np.int64), np.empty(0, np.int64))[1]
+    rings_out.append(rings)
+    return seg, elem[face[sel]], ring_of
 
 
 def _wire_segments(mesh: bpy.types.Mesh, matrix: np.ndarray) -> np.ndarray:
@@ -425,6 +781,18 @@ def compute_drawing_lines(
     n_objects = 0
     n_unmapped = 0
     link_settings = _link_drawing_settings()
+    silhouette_links = _link_silhouettes()
+    n_silhouette = 0
+    all_triangles: list[np.ndarray] = []  # for the visibility image of the silhouettes
+    radiators_as_boxes = bpy.context.scene.BIMCad2Properties.radiators_as_boxes
+    n_boxed = 0
+    # Projection lines of objects with pipe-end rings wait until every ring is known, because a pipe and
+    # its bend can sit in different objects: (stems, suffix, segments, element per segment, global ring id).
+    pending: list[tuple] = []
+    all_rings: list[dict] = []
+    n_rings = 0
+    n_elems = 0  # global element id offset, so ring matching never pairs an element with itself
+    n_joint = 0
     suffix = ""  # "@<aci>" for lines of a link with a print colour
 
     def add(name: str, seg: np.ndarray) -> None:
@@ -447,18 +815,21 @@ def compute_drawing_lines(
                 continue  # outside the drawing frame
             is_link_chunk = "guids" in obj and "db" in obj
             suffix = ""
+            as_silhouette = False
             if is_link_chunk:
                 link_path = os.path.normcase(os.path.abspath(obj.get("ifc_filepath", "")))
                 link_color = link_settings.get(link_path, 0)
                 if link_color is None:
                     continue  # this link is not drawn
                 suffix = f"@{link_color}" if link_color else ""
+                as_silhouette = link_path in silhouette_links
                 try:
                     stems = _link_layers(list(obj["guids"]), obj["db"], cons)
                 except sqlite3.Error:
                     continue
                 if not any(stems):
                     continue
+                boxed = _link_boxed(list(obj["guids"]), obj["db"], cons) if radiators_as_boxes else []
                 if obj.data is not None and not len(obj.data.polygons):
                     # A linked 2D chunk: plan symbols swapped in for a Plan drawing (doors, furniture).
                     parts = _link_wire_parts(obj, matrix, stems)
@@ -481,6 +852,7 @@ def compute_drawing_lines(
                 if not stem:
                     continue
                 stems = [stem]
+                boxed = [radiators_as_boxes and _is_boxed_entity(entity)]
             mesh = obj.data
             if not mesh:
                 continue
@@ -502,21 +874,87 @@ def compute_drawing_lines(
                 tris, poly, elem = tris[valid], poly[valid], elem[valid]
             else:
                 elem = np.zeros(len(tris), np.int64)
+            wco = co @ matrix[:3, :3].T + matrix[:3, 3]
+            if any(boxed):
+                is_boxed = np.array(list(boxed) + [False] * (len(stems) + 1 - len(boxed)))
+                n_boxed += len(np.unique(elem[is_boxed[elem]]))
+                wco, tris, elem = replace_with_boxes(wco, tris, elem, is_boxed, normal, axis_x, axis_y)
+                co, matrix = wco, np.eye(4)  # the boxes are built in world space
             if lo < 0 < hi:
                 seg, tri_idx = slice_mesh(co, tris, matrix, point, normal)
                 tri_elem = elem[tri_idx]
                 for e in np.unique(tri_elem):
                     add(f"{stems[e]}-cut", seg[tri_elem == e])
-            wco = co @ matrix[:3, :3].T + matrix[:3, 3]
+            world_tris = wco[tris].astype(np.float32)
+            all_triangles.append(world_tris)
             if triangles_out is not None:
-                triangles_out.append(wco[tris].astype(np.float32))
+                triangles_out.append(world_tris)
             smooth = np.array([is_smooth_class(st) for st in stems] + [False])
-            seg, seg_elem = feature_edges(wco, tris, elem, normal, smooth)
+            rings: list[dict] = []
+            seg, seg_elem, seg_ring = feature_edges(wco, tris, elem, normal, smooth, rings_out=rings)
+            sil_job = (wco, tris, elem) if as_silhouette else None  # outlines: after the loop (visibility)
             seg, kept = clip_to_depth(seg, point, normal, depth)
-            seg_elem = seg_elem[kept]
+            seg_elem, seg_ring = seg_elem[kept], seg_ring[kept]
             seg = seg - normal * PROJECTION_LIFT
-            for e in np.unique(seg_elem):
-                add(f"{stems[e]}-projection", seg[seg_elem == e])
+            if len(rings[0]["centre"]) or as_silhouette:
+                ring_data = dict(rings[0])
+                ring_data["elem"] = ring_data["elem"] + n_elems
+                all_rings.append(ring_data)
+                seg_ring = np.where(seg_ring >= 0, seg_ring + n_rings, -1)
+                n_rings += len(ring_data["centre"])
+                pending.append([stems, suffix, seg, seg_elem, seg_ring, sil_job])
+            else:
+                for e in np.unique(seg_elem):
+                    add(f"{stems[e]}-projection", seg[seg_elem == e])
+            n_elems += len(stems) + 1
+        if any(p[5] is not None for p in pending):
+            # Silhouettes from visible faces only: one hidden-line image of everything drawn.
+            from bonsai.bim.module.cad2.drawing_export import DepthImage
+
+            image = DepthImage(camera, np.concatenate(all_triangles), depth)
+            for job in pending:
+                if job[5] is None:
+                    continue
+                wco, tris, elem = job[5]
+                a, b, c = wco[tris[:, 0]], wco[tris[:, 1]], wco[tris[:, 2]]
+                centre = (a + b + c) / 3
+                visible = np.zeros(len(tris), bool)
+                for corner in (None, a, b, c):  # the centre, and halfway to each corner
+                    sample = centre if corner is None else (centre + corner) / 2
+                    visible |= image.visible_points(sample - normal * PROJECTION_LIFT)
+                sil, sil_elem, no_outline = silhouette_segments(
+                    wco, tris, elem, point, normal, axis_x, axis_y, depth, visible
+                )
+                n_silhouette += len(np.unique(sil_elem))
+                sil, kept = clip_to_depth(sil, point, normal, depth)
+                sil, sil_elem = sil - normal * PROJECTION_LIFT, sil_elem[kept]
+                # Edge-on elements keep their normal lines (a riser's circle seen from above).
+                _, _, seg, seg_elem, seg_ring, _ = job
+                fallback = np.isin(seg_elem, list(no_outline))
+                job[2] = np.concatenate((sil, seg[fallback]))
+                job[3] = np.concatenate((sil_elem, seg_elem[fallback]))
+                job[4] = np.concatenate((np.full(len(sil), -2, np.int64), seg_ring[fallback]))  # -2: outline
+        if pending:
+            empty_rings = {
+                "centre": np.empty((0, 3)),
+                "normal": np.empty((0, 3)),
+                "radius": np.empty(0),
+                "elem": np.empty(0, np.int64),
+            }
+            merged = {
+                k: np.concatenate([empty_rings[k]] + [r[k] for r in all_rings])
+                for k in ("centre", "normal", "radius", "elem")
+            }
+            joint = joint_rings(merged, normal)
+            n_joint = int(joint.sum())
+            for stems, suffix, seg, seg_elem, seg_ring, _ in pending:
+                keep = (seg_ring < 0) | ~joint[np.maximum(seg_ring, 0)]
+                outline = seg_ring == -2
+                if outline.any():
+                    keep[outline] = ~on_joint_lines(seg[outline], merged, joint, axis_x, axis_y)
+                seg, seg_elem = seg[keep], seg_elem[keep]
+                for e in np.unique(seg_elem):
+                    add(f"{stems[e]}-projection", seg[seg_elem == e])
     finally:
         for con in cons.values():
             con.close()
@@ -527,6 +965,12 @@ def compute_drawing_lines(
         f"{n_cut} cut + {n_proj} projection lines, {len(result)} layers, {n_objects} objects, "
         f"{(time.perf_counter() - t0):.2f} s"
     )
+    if n_boxed:
+        stats += f", {n_boxed} radiators as boxes"
+    if n_joint:
+        stats += f", {n_joint} pipe joints"
+    if n_silhouette:
+        stats += f", {n_silhouette} as silhouettes"
     if n_unmapped:
         stats += f" - {n_unmapped} linked 2D objects skipped: rebuild their link cache"
     return result, stats
@@ -592,8 +1036,10 @@ def _geom_key(scene: bpy.types.Scene, camera: bpy.types.Object) -> tuple:
         tuple(round(v, 5) for row in m for v in row),
         round(camera.data.clip_start, 6),
         scene.BIMCad2Properties.refresh_count,
+        scene.BIMCad2Properties.radiators_as_boxes,
         # A link's print colour or drawing eye changes which layer keys its lines get.
         tuple(sorted(_link_drawing_settings().items())),
+        tuple(sorted(_link_silhouettes())),
     )
 
 

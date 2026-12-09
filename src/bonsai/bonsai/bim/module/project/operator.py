@@ -1867,6 +1867,14 @@ class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         self.link = tool.Project.get_project_props().links[self.link_index]
+        if not bpy.app.background:
+            # diana-bonsai-fork 2026-12-09: a link being rebuilt in the background loads when its new
+            # cache is ready; loading now would read the files the worker is rewriting.
+            from bonsai.bim.module.project.link_jobs import LinkJobs
+
+            if LinkJobs.request_load(self.link.filepath):
+                self.report({"INFO"}, f"'{self.link.name}' is being reloaded in the background; it loads when ready")
+                return {"FINISHED"}
         # Fall back to the Link's stored query/flag so callers that omit them
         # still replay the settings the link was created with.
         if not self.query and self.link.query:
@@ -2301,11 +2309,20 @@ class LoadAllLinks(bpy.types.Operator):
     def execute(self, context):
         props = tool.Project.get_project_props()
         count = 0
+        deferred = 0
+        from bonsai.bim.module.project.link_jobs import LinkJobs
+
         for i, link in enumerate(props.links):
             if not link.is_loaded:
+                # diana-bonsai-fork: a link being rebuilt in the background loads when ready (LoadLink).
+                if not bpy.app.background and LinkJobs.is_busy(link.filepath):
+                    deferred += 1
                 bpy.ops.bim.load_link(link_index=i, use_cache=True)
                 count += 1
-        self.report({"INFO"}, f"Loaded {count} link(s)")
+        message = f"Loaded {count - deferred} link(s)"
+        if deferred:
+            message += f"; {deferred} being reloaded in the background, they load when ready"
+        self.report({"INFO"}, message)
         return {"FINISHED"}
 
 

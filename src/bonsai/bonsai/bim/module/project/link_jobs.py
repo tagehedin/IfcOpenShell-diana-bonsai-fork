@@ -103,6 +103,8 @@ class _Job:
         self.started = 0.0
         self.finished = 0.0
         self.stage = "waiting"
+        self.log_pos = 0  # bytes of the worker's log already echoed to the console
+        self.load_after = False  # the user asked to load this (unloaded) link while it was rebuilding
 
 
 class LinkJobs:
@@ -138,6 +140,17 @@ class LinkJobs:
             cls._ensure_timer()
             _redraw()
         return n
+
+    @classmethod
+    def request_load(cls, filepath: str) -> bool:
+        """Load All / Load Link on a link that is being rebuilt: loading now would read the cache files
+        the worker is rewriting (or start a second rebuild on the same files). Instead the swap loads
+        it when the new cache is ready. Returns True if the link is busy (and will load then)."""
+        for job in cls.queued + cls.running + cls.ready:
+            if job.filepath == filepath:
+                job.load_after = True
+                return True
+        return False
 
     @classmethod
     def status(cls) -> str:
@@ -232,11 +245,13 @@ class LinkJobs:
     def _poll_workers(cls) -> None:
         for job in list(cls.running):
             code = job.process.poll()
+            cls._echo(job)
             if code is None:
                 job.stage = cls._last_stage(job) or job.stage
                 continue
             cls.running.remove(job)
             cls._close(job)
+            cls._echo(job)
             job.finished = time.time()
             ok = code == 0 and job.tmp_blend.exists() and job.tmp_blend.stat().st_mtime >= job.started
             if ok:
@@ -250,6 +265,25 @@ class LinkJobs:
                     flush=True,
                 )
                 cls._finish_message(f"Link reload failed: {job.name} (old link kept, see console)")
+
+    @staticmethod
+    def _echo(job: _Job) -> None:
+        """Copy the worker's new output lines to the console, as the old (waiting) reload showed them."""
+        try:
+            if job.log:
+                job.log.flush()
+            with open(job.log_path, "rb") as f:
+                f.seek(job.log_pos)
+                data = f.read()
+        except (OSError, ValueError, TypeError):
+            return
+        end = data.rfind(b"\n")
+        if end < 0:
+            return  # no complete line yet
+        job.log_pos += end + 1
+        for line in data[: end + 1].decode("utf-8", "replace").splitlines():
+            if line.strip():
+                print(f"  [{job.name}] {line}", flush=True)
 
     @staticmethod
     def _last_stage(job: _Job) -> str:
@@ -292,6 +326,7 @@ class LinkJobs:
             return
         link = props.links[index]
         was_loaded = link.is_loaded
+        load = was_loaded or job.load_after
 
         view_layer = bpy.context.view_layer
         selected = [o.name for o in view_layer.objects if o.select_get()]
@@ -302,7 +337,7 @@ class LinkJobs:
             if was_loaded:
                 bpy.ops.bim.unload_link(link_index=index)
             cls._replace_cache(job, blend)
-            if was_loaded:
+            if load:
                 bpy.ops.bim.load_link(
                     link_index=index,
                     use_cache=True,

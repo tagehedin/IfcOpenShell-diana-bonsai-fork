@@ -272,31 +272,13 @@ class Link(PropertyGroup):
         default=0,
         options=set(),
     )
-    use_obb_simplification: BoolProperty(
-        name="OBB Simplification",
-        description="Draw elements from this link as oriented bounding boxes — faster and cleaner for MEP coordination",
+    # diana-bonsai-fork 2026-12-09 (Martin): only the outer outline of each element of this link, as few
+    # lines as possible in DXF. Replaces June's OBB / Trace Silhouette / Projection Union modes.
+    use_silhouette: BoolProperty(
+        name="Silhouette",
+        description="Draw each element of this link as its outline only (seen from the drawing), no inner lines. "
+        "Cut lines stay as they are. Hidden lines are still removed. CAD2 linework and the CAD View",
         default=False,
-        options=set(),
-    )
-    use_trace_silhouette: BoolProperty(
-        name="Trace Silhouette",
-        description="Draw visible silhouette edges from this link's mesh geometry — accurate pipe outlines for MEP plans",
-        default=False,
-        options=set(),
-    )
-    use_projection_union: BoolProperty(
-        name="Projection Union",
-        description="Project front-facing mesh faces onto the drawing plane and union them — true 2D silhouette outline without interior lines",
-        default=False,
-        options=set(),
-    )
-    simplification_tolerance_mm: FloatProperty(
-        name="Simplification Tolerance",
-        description="Douglas-Peucker tolerance in paper mm — removes outline vertices within this distance of the simplified curve. 0 = off, 1.0 = good for pipes, 3.0+ = abstract",
-        default=1.0,
-        min=0.0,
-        soft_max=5.0,
-        precision=2,
         options=set(),
     )
     empty_handle: PointerProperty(
@@ -335,10 +317,7 @@ class Link(PropertyGroup):
         generate_cut_fills: bool
         include_in_drawings: bool
         drawing_color: int
-        use_obb_simplification: bool
-        use_trace_silhouette: bool
-        use_projection_union: bool
-        simplification_tolerance_mm: float
+        use_silhouette: bool
         empty_handle: Union[bpy.types.Object, None]
         ifc_definition_id: int
         query: str

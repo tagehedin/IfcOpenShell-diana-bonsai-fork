@@ -42,4 +42,14 @@ class BIMCad2Properties(PropertyGroup):
         default=True,
         update=_redraw,
     )
+    radiators_as_boxes: BoolProperty(
+        name="Radiators as Boxes",
+        description=(
+            "Draw each radiator (IfcSpaceHeater, or an element typed by IfcSpaceHeaterType) as one box "
+            "fitted around it, instead of its ribs and valves. Hidden lines are still removed. Applies to "
+            "the CAD View and to drawings made with Linework Mode CAD2"
+        ),
+        default=True,
+        update=_redraw,
+    )
     refresh_count: IntProperty(default=0, options={"HIDDEN", "SKIP_SAVE"})

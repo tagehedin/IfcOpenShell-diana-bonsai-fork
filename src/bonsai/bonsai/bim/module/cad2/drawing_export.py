@@ -142,6 +142,14 @@ class DepthImage:
                 np.maximum(lenient, padded[dy : dy + self.height, dx : dx + self.width], out=lenient)
         return lenient
 
+    def visible_points(self, p: np.ndarray) -> np.ndarray:
+        """Mask of points (N,3) not hidden behind a drawn surface."""
+        rel = p - self.origin
+        ax, ay = self.axis_x, self.axis_y
+        u = np.clip(((rel @ ax) + self.width * self.pixel / 2) / self.pixel, 0, self.width - 1).astype(np.int64)
+        v = np.clip(((rel @ ay) + self.height * self.pixel / 2) / self.pixel, 0, self.height - 1).astype(np.int64)
+        return (p - self.point) @ self.normal <= self.image[v, u] + VISIBILITY_TOLERANCE
+
     def visible_parts(self, seg: np.ndarray) -> np.ndarray:
         """Only the visible parts of segments (N,2,3): sampled every pixel along each line."""
         if not len(seg):

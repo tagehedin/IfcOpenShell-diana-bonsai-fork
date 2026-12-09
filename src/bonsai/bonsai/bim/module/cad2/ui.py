@@ -44,6 +44,7 @@ class BIM_PT_cad2_drawing_view(Panel):
         sub.enabled = props.show_drawing_lines
         sub.prop(props, "show_line_weights", text="", icon="MOD_THICKNESS")
         sub.operator("bim.cad2_refresh_drawing_lines", text="", icon="FILE_REFRESH")
+        layout.prop(props, "radiators_as_boxes", icon="MESH_CUBE")
         if not props.show_drawing_lines:
             return
         if not tool.Drawing.is_drawing_active():

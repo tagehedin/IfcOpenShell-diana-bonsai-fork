@@ -1165,7 +1165,9 @@ class CreateDrawing(bpy.types.Operator):
                 # full HLR so their outlines are visible. Elements with >100 edges (radiators,
                 # complex fittings) use profile/silhouette mode, bypassing the O(n²) HLR cost.
                 # IfcWall and IfcSlab are hardcoded HLR exceptions in C++ regardless of this setting.
-                self.serialiser.setProfileThreshold(100)
+                # 0.9.0 core: setProfileThreshold() is gone, and the serializer keeps its own copy of
+                # the settings (changing self.svg_settings now has no effect - checked 2026-12-09).
+                self.serialiser.settings().set_("profile-threshold", 100)
 
                 if ifc_path in obb_link_paths:
                     # Extract per-element vertex arrays from already-loaded chunk meshes.

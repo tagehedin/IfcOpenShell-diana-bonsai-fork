@@ -131,12 +131,7 @@ class BIM_PT_camera(Panel):
                         aci_picker.draw_button(sub, "LINK", list(pprops.links).index(link), link.drawing_color)
                         sub = right.row(align=True)
                         sub.enabled = link.include_in_drawings
-                        sub.prop(link, "use_obb_simplification", text="", icon="MESH_CUBE")
-                        sub.prop(link, "use_trace_silhouette", text="", icon="MOD_WIREFRAME")
-                        sub.prop(link, "use_projection_union", text="", icon="SNAP_FACE")
-                        if link.use_projection_union:
-                            tol_row = panel.row(align=True)
-                            tol_row.prop(link, "simplification_tolerance_mm", text="Simplify (mm)")
+                        sub.prop(link, "use_silhouette", text="", icon="MOD_OUTLINE")
                 else:
                     panel.label(text="No IFC projects linked and loaded.")
 
