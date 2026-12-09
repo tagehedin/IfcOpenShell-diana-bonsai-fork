@@ -500,6 +500,40 @@ class BIM_PT_project_library(Panel):
         )
 
 
+# diana-bonsai-fork 2026-12-09: link filepath -> (root collection name, library filepath as stored by Blender).
+# The Links panel is rebuilt on every redraw of the Properties editor; finding a link's root collection
+# means scanning every collection and resolving file paths on disk, which is slow on Windows (network /
+# OneDrive paths) and made the panel block menus. Each hit is re-validated cheaply (by name + stored library
+# path, no disk access); if the link was unloaded, reloaded or replaced, it is simply looked up again.
+_link_root_cache: dict[str, tuple[str, str]] = {}
+
+
+def _link_root_collection(link_filepath: str) -> bpy.types.Collection | None:
+    cached = _link_root_cache.get(link_filepath)
+    if cached:
+        name, lib_path = cached
+        for c in bpy.data.collections:
+            if c.name == name and c.library and c.library.filepath == lib_path:
+                return c
+        _link_root_cache.pop(link_filepath, None)
+    library_filepath = tool.Blender.ensure_blender_path_is_abs(
+        Path(link_filepath).with_suffix(".ifc.cache.blend")
+    ).resolve()
+    root_col = next(
+        (
+            c
+            for c in bpy.data.collections
+            if "IfcProject" in c.name
+            and c.library
+            and Path(bpy.path.abspath(c.library.filepath)).resolve() == library_filepath
+        ),
+        None,
+    )
+    if root_col:
+        _link_root_cache[link_filepath] = (root_col.name, root_col.library.filepath)
+    return root_col
+
+
 class BIM_PT_links(Panel):
     bl_label = "Links"
     bl_idname = "BIM_PT_links"
@@ -566,19 +600,7 @@ class BIM_PT_links(Panel):
         if self.props.active_link and self.props.active_link.is_loaded:
             link = self.props.active_link
             index = self.props.active_link_index
-            library_filepath = tool.Blender.ensure_blender_path_is_abs(
-                Path(link.filepath).with_suffix(".ifc.cache.blend")
-            ).resolve()
-            root_col = next(
-                (
-                    c
-                    for c in bpy.data.collections
-                    if "IfcProject" in c.name
-                    and c.library
-                    and Path(bpy.path.abspath(c.library.filepath)).resolve() == library_filepath
-                ),
-                None,
-            )
+            root_col = _link_root_collection(link.filepath)
             if root_col and root_col.children:
                 box = self.layout.box()
                 box.label(text="Storey Visibility", icon="OUTLINER_COLLECTION")

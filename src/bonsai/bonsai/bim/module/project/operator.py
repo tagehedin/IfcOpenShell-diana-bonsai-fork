@@ -57,7 +57,7 @@ from bpy_extras.view3d_utils import (
     region_2d_to_origin_3d,
     region_2d_to_vector_3d,
 )
-from mathutils import Matrix, Vector
+from mathutils import Vector
 from mathutils.geometry import intersect_line_plane
 
 import bonsai.bim.handler
@@ -3852,10 +3852,6 @@ class RefreshClippingPlanes(bpy.types.Operator):
     bl_options = {"REGISTER"}
 
     is_running: bool = False  # class-level guard — prevents multiple concurrent modals
-    # diana-bonsai-fork 2026-12-09: plane object name -> world matrix to cut with instead of the object's own.
-    # Set by the ClippingPlane gizmo while its arrow is dragged: the cut follows the arrow, the object
-    # only moves once on release (each object move costs a full depsgraph update, slow with big links).
-    matrix_override: dict[str, Matrix] = {}
 
     # 2026-09-08: per-tick GPU clip refresh below is deliberately kept
     # exactly as shipped (see git history around commit c5bd2c025 for a
@@ -4053,7 +4049,7 @@ class RefreshClippingPlanes(bpy.types.Operator):
                     bm = bmesh.new()
                     bm.from_mesh(obj.data)
 
-                    world_matrix = RefreshClippingPlanes.matrix_override.get(obj.name, obj.matrix_world)
+                    world_matrix = obj.matrix_world
 
                     bm.faces.ensure_lookup_table()
                     face = bm.faces[0]
@@ -4080,7 +4076,10 @@ class RefreshClippingPlanes(bpy.types.Operator):
                 data.clip_planes = [tuple(next(clip_planes)) for i in range(0, 6)]
         data.update()
         region.tag_redraw()
-        [a.tag_redraw() for a in bpy.context.screen.areas]
+        # diana-bonsai-fork 2026-12-09: only 3D views show the cut. Upstream redrew EVERY area here, and this
+        # runs on every mouse step of a clip plane drag, so open panels (e.g. Links, slow on Windows) were
+        # rebuilt on every step too.
+        [a.tag_redraw() for a in bpy.context.screen.areas if a.type == "VIEW_3D"]
         return {"FINISHED"}
 
 
