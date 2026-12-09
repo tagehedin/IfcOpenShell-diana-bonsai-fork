@@ -41,6 +41,7 @@ crosses is shown), except a fixed list of classes that are never drawn as cut el
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 
@@ -50,6 +51,7 @@ import numpy as np
 from mathutils import Vector
 
 import bonsai.tool as tool
+from bonsai.bim.module.cad2 import plot_styles
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 
 # Never shown as cut lines (spaces are drawn by the export as room polygons, not as cut elements).
@@ -145,6 +147,27 @@ def _link_layers(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connect
 
 
 # --- slicing --------------------------------------------------------------------------------------
+
+
+def split_layer_key(name: str) -> tuple[str, int | None]:
+    """ "IfcFlowSegment-projection@8" -> ("IfcFlowSegment-projection", 8): a link's print colour override
+    rides along in the layer key; the lines stay on their normal layer."""
+    base, _, aci = name.partition("@")
+    return base, (int(aci) if aci else None)
+
+
+def _link_drawing_settings() -> dict[str, int | None]:
+    """IFC path of each loaded link -> its print colour (0 = layer colours), or None when the link is
+    left out of drawings (Drawings > Draw Linked Projects and the per-link eye)."""
+    settings: dict[str, int | None] = {}
+    try:
+        draw_links = tool.Drawing.get_document_props().should_draw_linked_projects
+        for link in tool.Project.get_project_props().get_loaded_links():
+            path = os.path.normcase(os.path.abspath(link.filepath))
+            settings[path] = getattr(link, "drawing_color", 0) if draw_links and link.include_in_drawings else None
+    except Exception:
+        pass
+    return settings
 
 
 def cut_plane(camera: bpy.types.Object) -> tuple[np.ndarray, np.ndarray]:
@@ -294,6 +317,43 @@ def _wire_segments(mesh: bpy.types.Mesh, matrix: np.ndarray) -> np.ndarray:
     return co[ev.reshape(-1, 2)]
 
 
+def _link_wire_parts(obj: bpy.types.Object, matrix: np.ndarray, stems: list) -> list | None:
+    """(layer stem, world segments) per element of a line-only linked chunk, or None if the lines
+    can't be traced to their elements (old cache with mixed classes)."""
+    mesh = obj.data
+    if not len(mesh.edges):
+        return []
+    seg = _wire_segments(mesh, matrix)
+    n = len(seg)
+    if "edge_ids" in obj:
+        ends = np.array([int(e) for e in obj["edge_ids"]], np.int64)
+    else:
+        # Caches built before 2026-12-09 have no edge_ids. Each element's lines use their own
+        # contiguous block of vertices, in element order, so an element boundary is where every
+        # later edge uses higher vertex indices than every earlier one. Trust it only when that
+        # gives exactly one block per element; else fall back to a single shared class.
+        ev = np.empty(n * 2, np.int32)
+        mesh.edges.foreach_get("vertices", ev)
+        ev = ev.reshape(-1, 2)
+        lo, hi = ev.min(1), ev.max(1)
+        prefix_max = np.maximum.accumulate(hi)
+        suffix_min = np.minimum.accumulate(lo[::-1])[::-1]
+        cuts = np.nonzero(suffix_min[1:] > prefix_max[:-1])[0] + 1
+        if len(cuts) + 1 == len(stems):
+            ends = np.append(cuts, n)
+        else:
+            distinct = {x for x in stems if x}
+            if len(distinct) == 1:
+                return [(distinct.pop(), seg)]
+            return None
+    element = np.searchsorted(ends, np.arange(n), side="right")
+    parts = []
+    for e in np.unique(element):
+        if e < len(stems) and stems[e]:
+            parts.append((stems[e], seg[element == e]))
+    return parts
+
+
 def clip_to_depth(
     seg: np.ndarray, point: np.ndarray, normal: np.ndarray, depth: float
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -313,8 +373,13 @@ def clip_to_depth(
     return out, keep
 
 
-def compute_drawing_lines(camera: bpy.types.Object) -> tuple[dict[str, np.ndarray], str]:
-    """Cut and projection lines of everything in the drawing camera's view box, per export layer."""
+def compute_drawing_lines(
+    camera: bpy.types.Object, triangles_out: list | None = None
+) -> tuple[dict[str, np.ndarray], str]:
+    """Cut and projection lines of everything in the drawing camera's view box, per export layer.
+
+    triangles_out: if given, the world-space triangles (T,3,3) of every drawn element are appended to
+    it, for the export's hidden-line depth image (drawing_export.py)."""
     t0 = time.perf_counter()
     point, normal = cut_plane(camera)
     m = camera.matrix_world
@@ -329,8 +394,12 @@ def compute_drawing_lines(camera: bpy.types.Object) -> tuple[dict[str, np.ndarra
     per_layer: dict[str, list[np.ndarray]] = {}
     cons: dict[str, sqlite3.Connection] = {}
     n_objects = 0
+    n_unmapped = 0
+    link_settings = _link_drawing_settings()
+    suffix = ""  # "@<aci>" for lines of a link with a print colour
 
     def add(name: str, seg: np.ndarray) -> None:
+        name += suffix
         if len(seg):
             per_layer.setdefault(name, []).append(seg.reshape(-1, 3).astype(np.float32))
 
@@ -348,12 +417,28 @@ def compute_drawing_lines(camera: bpy.types.Object) -> tuple[dict[str, np.ndarra
             if hi_x < -half_x or lo_x > half_x or hi_y < -half_y or lo_y > half_y:
                 continue  # outside the drawing frame
             is_link_chunk = "guids" in obj and "db" in obj
+            suffix = ""
             if is_link_chunk:
+                link_path = os.path.normcase(os.path.abspath(obj.get("ifc_filepath", "")))
+                link_color = link_settings.get(link_path, 0)
+                if link_color is None:
+                    continue  # this link is not drawn
+                suffix = f"@{link_color}" if link_color else ""
                 try:
                     stems = _link_layers(list(obj["guids"]), obj["db"], cons)
                 except sqlite3.Error:
                     continue
                 if not any(stems):
+                    continue
+                if obj.data is not None and not len(obj.data.polygons):
+                    # A linked 2D chunk: plan symbols swapped in for a Plan drawing (doors, furniture).
+                    parts = _link_wire_parts(obj, matrix, stems)
+                    if parts is None:
+                        n_unmapped += 1
+                    else:
+                        n_objects += 1
+                        for stem, seg in parts:
+                            add(f"{stem}-projection", seg - normal * PROJECTION_LIFT)
                     continue
                 # Polygon index where each element's faces end (cumulative, as written by LoadLink).
                 ends = np.array(
@@ -394,6 +479,8 @@ def compute_drawing_lines(camera: bpy.types.Object) -> tuple[dict[str, np.ndarra
                 for e in np.unique(tri_elem):
                     add(f"{stems[e]}-cut", seg[tri_elem == e])
             wco = co @ matrix[:3, :3].T + matrix[:3, 3]
+            if triangles_out is not None:
+                triangles_out.append(wco[tris].astype(np.float32))
             seg, seg_elem = feature_edges(wco, tris, elem, normal)
             seg, kept = clip_to_depth(seg, point, normal, depth)
             seg_elem = seg_elem[kept]
@@ -404,12 +491,14 @@ def compute_drawing_lines(camera: bpy.types.Object) -> tuple[dict[str, np.ndarra
         for con in cons.values():
             con.close()
     result = {name: np.concatenate(parts) for name, parts in per_layer.items()}
-    n_cut = sum(len(a) for k, a in result.items() if k.endswith("-cut")) // 2
-    n_proj = sum(len(a) for k, a in result.items() if k.endswith("-projection")) // 2
+    n_cut = sum(len(a) for k, a in result.items() if split_layer_key(k)[0].endswith("-cut")) // 2
+    n_proj = sum(len(a) for k, a in result.items() if split_layer_key(k)[0].endswith("-projection")) // 2
     stats = (
         f"{n_cut} cut + {n_proj} projection lines, {len(result)} layers, {n_objects} objects, "
         f"{(time.perf_counter() - t0):.2f} s"
     )
+    if n_unmapped:
+        stats += f" - {n_unmapped} linked 2D objects skipped: rebuild their link cache"
     return result, stats
 
 
@@ -449,12 +538,15 @@ def _fill_canvases(show_weights: bool, styles: dict) -> None:
     _canvas.clear()
     _proj_canvas.clear()
     dark = _background_is_dark()
-    for name, pts in _state["layers"].items():
+    for key, pts in _state["layers"].items():
+        name, link_color = split_layer_key(key)
         ls = styles.get(name)
         if ls is not None and not ls.visible:
             continue
-        color = aci_rgba(ls.dxf_color if ls is not None else 256, dark)
-        weight = ls.line_weight if ls is not None else 0.25
+        aci = link_color or (ls.dxf_color if ls is not None else 256)
+        color = aci_rgba(aci, dark)
+        # Printed weight from the office pen of this colour (plot_styles), so screen = paper.
+        weight = plot_styles.resolve(aci, ls.line_weight if ls is not None else 0.25)[1]
         width = max(1.0, weight * PX_PER_MM) if show_weights else 1.0
         canvas = _proj_canvas if name.endswith("-projection") else _canvas
         canvas.add_segments(pts.tolist(), color, width)
@@ -470,6 +562,8 @@ def _geom_key(scene: bpy.types.Scene, camera: bpy.types.Object) -> tuple:
         tuple(round(v, 5) for row in m for v in row),
         round(camera.data.clip_start, 6),
         scene.BIMCad2Properties.refresh_count,
+        # A link's print colour or drawing eye changes which layer keys its lines get.
+        tuple(sorted(_link_drawing_settings().items())),
     )
 
 
@@ -527,6 +621,10 @@ def draw_callback() -> None:
             _state["pending_key"] = key
             bpy.app.timers.register(_compute_timer, first_interval=0.3)
         return  # old lines belong to another cut: show nothing until the new ones are ready
+    decorators = _bonsai_decorator_handles()
+    if decorators != _state.get("decorators") and not bpy.app.timers.is_registered(_move_to_top):
+        # A Bonsai decorator was (re)installed after us: move on top (not from inside a draw callback).
+        bpy.app.timers.register(_move_to_top, first_interval=0.0)
     styles = _layer_styles()
     if _canvas.needs_rebuild((_state["version"], _styles_fingerprint(styles), props.show_line_weights)):
         _fill_canvases(props.show_line_weights, styles)
@@ -545,10 +643,34 @@ def draw_callback() -> None:
     gpu.state.blend_set("NONE")
 
 
+def _bonsai_decorator_handles() -> tuple:
+    """Handles of Bonsai's own POST_VIEW decorators that Activate Drawing switches on. Blender draws
+    handlers in the order they were added, so one added after ours paints over our lines: the
+    CutDecorator's black outlines covered every cut wall of the active model (Martin 2026-12-09)."""
+    try:
+        from bonsai.bim.module.drawing import decoration
+
+        return (decoration.CutDecorator.installed,)
+    except Exception:
+        return ()
+
+
+def _move_to_top():
+    """Re-add our draw handler so it is drawn last, on top of decorators added after it."""
+    global _handle
+    if _handle is not None:
+        bpy.types.SpaceView3D.draw_handler_remove(_handle, "WINDOW")
+        _handle = bpy.types.SpaceView3D.draw_handler_add(draw_callback, (), "WINDOW", "POST_VIEW")
+        _state["decorators"] = _bonsai_decorator_handles()
+        _redraw_3d_views()
+    return None
+
+
 def install() -> None:
     global _handle
     if _handle is None:
         _handle = bpy.types.SpaceView3D.draw_handler_add(draw_callback, (), "WINDOW", "POST_VIEW")
+        _state["decorators"] = _bonsai_decorator_handles()
 
 
 def uninstall() -> None:
@@ -558,6 +680,8 @@ def uninstall() -> None:
         _handle = None
     if bpy.app.timers.is_registered(_compute_timer):
         bpy.app.timers.unregister(_compute_timer)
+    if bpy.app.timers.is_registered(_move_to_top):
+        bpy.app.timers.unregister(_move_to_top)
     _state["pending_key"] = None
     _state["geom_key"] = None
     _state["layers"] = {}

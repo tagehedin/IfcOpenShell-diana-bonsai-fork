@@ -262,6 +262,16 @@ class Link(PropertyGroup):
         default=False,
     )
     include_in_drawings: BoolProperty(name="Include in Drawings", default=True, options=set())
+    # diana-bonsai-fork 2026-12-09 (Martin): one print colour for a whole link, e.g. MEP in grey.
+    drawing_color: IntProperty(
+        name="Print Colour",
+        description="DXF colour (ACI 1-255) for every line of this link in drawings, printed with that colour's "
+        "office pen. 0 = the normal layer colours",
+        min=0,
+        max=255,
+        default=0,
+        options=set(),
+    )
     use_obb_simplification: BoolProperty(
         name="OBB Simplification",
         description="Draw elements from this link as oriented bounding boxes — faster and cleaner for MEP coordination",
@@ -324,6 +334,7 @@ class Link(PropertyGroup):
         is_hidden: bool
         generate_cut_fills: bool
         include_in_drawings: bool
+        drawing_color: int
         use_obb_simplification: bool
         use_trace_silhouette: bool
         use_projection_union: bool

@@ -27,11 +27,14 @@ drawing_view.py shows the active drawing's cut and projection lines in their DXF
 
 import bpy
 
-from . import drawing_view, operator, prop, ui
+from . import aci_picker, drawing_view, operator, prop, ui
 
 classes = (
     prop.BIMCad2Properties,
     operator.RefreshCad2DrawingLines,
+    aci_picker.Cad2AciPicker,
+    aci_picker.Cad2SetAci,
+    aci_picker.Cad2StepAci,
     ui.BIM_PT_cad2_drawing_view,
 )
 
@@ -39,8 +42,10 @@ classes = (
 def register():
     bpy.types.Scene.BIMCad2Properties = bpy.props.PointerProperty(type=prop.BIMCad2Properties)
     drawing_view.install()
+    aci_picker.register_icons()
 
 
 def unregister():
     drawing_view.uninstall()
+    aci_picker.unregister_icons()
     del bpy.types.Scene.BIMCad2Properties

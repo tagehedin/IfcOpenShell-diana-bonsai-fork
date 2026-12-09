@@ -3001,6 +3001,13 @@ class Drawing(bonsai.core.tool.Drawing):
             "OVERHEAD": [1.0, 0.625, -0.125, 0.125, -0.125],
         }
 
+        def _dxf_lineweight(mm: float) -> int:
+            # diana-bonsai-fork 2026-12-09: DXF only allows the standard weights (0.13, 0.18, 0.25 ...);
+            # snap to the nearest instead of failing on e.g. 0.27.
+            from ezdxf.lldxf.const import VALID_DXF_LINEWEIGHTS
+
+            return min((w for w in VALID_DXF_LINEWEIGHTS if w > 0), key=lambda w: abs(w - mm * 100))
+
         def _ensure_linetype(name: str) -> None:
             if name == "CONTINUOUS" or name in doc.linetypes:
                 return
@@ -3041,15 +3048,32 @@ class Drawing(bonsai.core.tool.Drawing):
                 if ls:
                     if ls.dxf_color != 256:
                         layer.dxf.color = ls.dxf_color
-                    if ls.line_weight > 0:
+                    # diana-bonsai-fork 2026-12-09: the printed weight of the layer's colour (office
+                    # pen, cad2/plot_styles.py), so DXF and PDF agree.
+                    from bonsai.bim.module.cad2 import plot_styles
+
+                    line_weight = plot_styles.resolve(ls.dxf_color, ls.line_weight)[1]
+                    if line_weight > 0:
                         # ezdxf lineweight is in 1/100 mm; nearest standard value
-                        lw_hundredths = round(ls.line_weight * 100)
+                        lw_hundredths = _dxf_lineweight(line_weight)
                         layer.dxf.lineweight = lw_hundredths
                     if ls.linetype != "CONTINUOUS":
                         _ensure_linetype(ls.linetype)
                         layer.dxf.linetype = ls.linetype
 
             paths = element_g.findall(f"{SVG}path")
+            # diana-bonsai-fork 2026-12-09: a link's print colour (CAD2 data-aci) as entity colour, so the
+            # lines stay on their normal layer but show and plot in the link's colour.
+            entity_attribs = {"layer": dxf_layer}
+            if element_g.get("data-aci"):
+                from bonsai.bim.module.cad2 import plot_styles
+
+                aci = int(element_g.get("data-aci"))
+                entity_attribs["color"] = aci
+                # ... and that colour's pen weight, as on paper (the layer's weight belongs to its own colour)
+                pen_weight = plot_styles.resolve(aci, ls.line_weight if ls else 0.25)[1]
+                if pen_weight > 0:
+                    entity_attribs["lineweight"] = _dxf_lineweight(pen_weight)
 
             for path in paths:
                 # For some reason `<path/>` without "d" attribute can occur too. See #6871.
@@ -3078,9 +3102,9 @@ class Drawing(bonsai.core.tool.Drawing):
                     # Z marks closed polylines
                     is_closed_polyline = polyline_path.rstrip().endswith("Z")
                     if is_closed_polyline or len(points) > 2:
-                        msp.add_lwpolyline(points, close=is_closed_polyline, dxfattribs={"layer": dxf_layer})
+                        msp.add_lwpolyline(points, close=is_closed_polyline, dxfattribs=entity_attribs)
                     else:  # LINE
-                        msp.add_line(*points, dxfattribs={"layer": dxf_layer})
+                        msp.add_line(*points, dxfattribs=entity_attribs)
 
         finalize_dxf()
 

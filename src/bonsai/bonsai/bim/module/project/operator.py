@@ -1933,7 +1933,14 @@ class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
             # Missing 'detect_pipe_duct_profiles' - cache predates this feature, treat as
             # the old always-on behaviour so existing caches with pipe data aren't
             # needlessly invalidated.
-            return data.get("detect_pipe_duct_profiles", True) != self.detect_pipe_duct_profiles
+            if data.get("detect_pipe_duct_profiles", True) != self.detect_pipe_duct_profiles:
+                return True
+            # diana-bonsai-fork 2026-12-09: caches with 2D plan symbols built before edge_ids existed
+            # can't show those symbols in their layer colours (CAD View) - rebuild them once.
+            # Reading the collection names is cheap; links without 2D symbols are left alone.
+            if not data.get("edge_ids") and _cache_has_2d_symbols(blend_filepath):
+                return True
+            return False
 
         needs_rebuild = should_clear_cache() or not blend_filepath.exists()
 
@@ -2156,6 +2163,15 @@ def _is_link_outdated(link) -> bool:
         if not ifc_path.exists() or not cache_path.exists():
             return False
         return ifc_path.stat().st_mtime > cache_path.stat().st_mtime
+    except Exception:
+        return False
+
+
+def _cache_has_2d_symbols(blend_filepath: Path) -> bool:
+    """Does a link cache contain "(2D)" plan-symbol collections? Reads names only."""
+    try:
+        with bpy.data.libraries.load(str(blend_filepath), link=True) as (data_from, _data_to):
+            return any(name.endswith(" (2D)") for name in data_from.collections)
     except Exception:
         return False
 
@@ -3114,6 +3130,8 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
             "project_north": pprops.project_north,
             "query": self.query,
             "detect_pipe_duct_profiles": self.detect_pipe_duct_profiles,
+            # diana-bonsai-fork 2026-12-09: 2D chunks carry per-element edge_ids (CAD View colours).
+            "edge_ids": True,
         }
         with open(self.json_filepath, "w") as f:
             json.dump(data, f)
@@ -3254,6 +3272,7 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
             return {
                 "guids": [],
                 "guid_ids": [],
+                "edge_ids": [],
                 "verts": [],
                 "faces": [],
                 "edges": [],
@@ -3290,6 +3309,7 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
                 midx,
                 buf["guids"],
                 buf["guid_ids"],
+                buf["edge_ids"],
             )
             col_bufs[target_col] = _empty_buf()
 
@@ -3359,6 +3379,9 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
                     buf["guid_ids"].append((len(fs) // 3) + buf["guid_ids"][-1])
                 else:
                     buf["guid_ids"].append(len(fs) // 3)
+                # Same for edges (cumulative edge count per element), so line-only 2D chunks can be
+                # traced back to their elements too (CAD View layer colours, diana-bonsai-fork).
+                buf["edge_ids"].append((len(es) // 2) + (buf["edge_ids"][-1] if buf["edge_ids"] else 0))
 
                 if buf["offset"] > chunk_size:
                     _flush_buf(target_col)
@@ -3444,6 +3467,7 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
         material_ids: np.ndarray,
         guids: list[str],
         guid_ids: list[int],
+        edge_ids: list[int] | None = None,
     ) -> None:
         num_vertices = len(verts) // 3
         if not num_vertices:
@@ -3462,12 +3486,17 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
             num_edges = len(edges) // 2
             mesh.edges.add(num_edges)
             mesh.edges.foreach_set("vertices", edges)
+            is_wire_only = True
+        else:
+            is_wire_only = False
 
         mesh.update()
 
         obj = bpy.data.objects.new("Chunk", mesh)
         obj["guids"] = list(guids)
         obj["guid_ids"] = list(guid_ids)
+        if is_wire_only and edge_ids:
+            obj["edge_ids"] = list(edge_ids)
         obj["db"] = self.db_filepath
         obj["ifc_filepath"] = self.filepath
 

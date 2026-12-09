@@ -722,6 +722,8 @@ class BIMCameraProperties(PropertyGroup):
         items=[
             ("OPENCASCADE", "OpenCASCADE", "Slower, more accurate, with more features"),
             ("FREESTYLE", "Freestyle", "Faster, less accurate, no fill support"),
+            # diana-bonsai-fork 2026-12-09: the CAD View's lines (bim/module/cad2/drawing_export.py)
+            ("CAD2", "CAD2", "Fastest: the lines the CAD View shows, hidden lines removed, no fill support"),
         ],
         default="OPENCASCADE",
         name="Linework Mode",
@@ -856,7 +858,7 @@ class BIMCameraProperties(PropertyGroup):
     )
 
     if TYPE_CHECKING:
-        linework_mode: Literal["OPENCASCADE", "FREESTYLE"]
+        linework_mode: Literal["OPENCASCADE", "FREESTYLE", "CAD2"]
         fill_mode: Literal["NONE", "SHAPELY", "SVGFILL"]
         cut_mode: Literal["BISECT", "OPENCASCADE"]
 

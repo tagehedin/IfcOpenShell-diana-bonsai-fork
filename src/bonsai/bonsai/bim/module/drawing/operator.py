@@ -476,6 +476,8 @@ class CreateDrawing(bpy.types.Operator):
                             linework_svg = self.generate_linework(context)
                         elif self.cprops.linework_mode == "FREESTYLE":
                             linework_svg = self.generate_freestyle_linework(context)
+                        elif self.cprops.linework_mode == "CAD2":  # diana-bonsai-fork
+                            linework_svg = self.generate_cad2_linework(context)
                     elif self.cprops.linework_mode == "FREESTYLE":
                         linework_svg = self.generate_freestyle_linework(context)
 
@@ -1039,6 +1041,17 @@ class CreateDrawing(bpy.types.Operator):
             svg.write(etree.tostring(root))
 
         return svg_path
+
+    def generate_cad2_linework(self, context: bpy.types.Context) -> Union[str, None]:
+        # diana-bonsai-fork 2026-12-09: Linework Mode "CAD2" - see bim/module/cad2/drawing_export.py
+        if not ifcopenshell.util.element.get_pset(self.drawing, "EPset_Drawing", "HasLinework"):
+            return
+        svg_path = self.get_svg_path(cache_type="linework")
+        if os.path.isfile(svg_path) and self.props.should_use_linework_cache:
+            return svg_path
+        from bonsai.bim.module.cad2 import drawing_export
+
+        return drawing_export.write_linework_svg(self, context, svg_path)
 
     def generate_linework(self, context: bpy.types.Context) -> Union[str, None]:
         if not ifcopenshell.util.element.get_pset(self.drawing, "EPset_Drawing", "HasLinework"):
@@ -2416,6 +2429,9 @@ class CreateDrawing(bpy.types.Operator):
 
         styles = {ls.name: ls for ls in props.layer_styles}
         hidden_parents: list = []
+        # diana-bonsai-fork 2026-12-09: printed colour and weight come from the built-in office pen of
+        # the layer's DXF colour (cad2/plot_styles.py, values from A-Sidan's CTB), as in AutoCAD.
+        from bonsai.bim.module.cad2 import plot_styles
 
         for g in root.iter(f"{SVG}g"):
             classes = g.get("class", "").split()
@@ -2430,22 +2446,24 @@ class CreateDrawing(bpy.types.Operator):
                 continue
 
             ls = styles.get(layer_name)
-            if ls is None:
+            # diana-bonsai-fork 2026-12-09: a link's print colour (CAD2 sets data-aci) wins over the layer's.
+            link_color = int(g.get("data-aci") or 0)
+            if ls is None and not link_color:
                 continue
 
-            if not ls.visible:
+            if ls is not None and not ls.visible:
                 parent = g.getparent()
                 if parent is not None:
                     hidden_parents.append((parent, g))
                 continue
 
             parts = []
-            if ls.svg_color and ls.svg_color != "#000000":
-                parts.append(f"stroke:{ls.svg_color}")
-            if ls.svg_fill:
+            stroke, weight = plot_styles.resolve(link_color or ls.dxf_color, ls.line_weight if ls is not None else 0.25)
+            parts.append(f"stroke:{stroke}")
+            if ls is not None and ls.svg_fill:
                 parts.append(f"fill:{ls.svg_fill}")
-            if ls.line_weight > 0:
-                parts.append(f"stroke-width:{ls.line_weight:.3f}mm")
+            if weight > 0:
+                parts.append(f"stroke-width:{weight:.3f}mm")
             if parts:
                 existing = g.get("style", "")
                 combined = (existing + ";" if existing else "") + ";".join(parts)
@@ -5739,12 +5757,14 @@ _CUT_ONLY_LAYERS = {"IfcMaterialLayer", "IfcOpeningElement"}
 # Default styles — suffix keys apply to all layers of that type,
 # full layer-name keys override for specific layers.
 _LAYER_DEFAULTS: dict[str, dict] = {
-    "-cut": {"dxf_color": 3, "line_weight": 0.30, "svg_color": "#000000"},
-    "-projection": {"dxf_color": 1, "line_weight": 0.13, "svg_color": "#888888"},
+    # diana-bonsai-fork 2026-12-09: colours picked so the office pen (cad2/plot_styles.py) prints the
+    # intended weight: 3 = 0.35, 4 = 0.13, 1 = 0.25, 7 = 0.53. Placeholder until the SB11 layer list.
+    "-cut": {"dxf_color": 3, "line_weight": 0.35, "svg_color": "#000000"},
+    "-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#888888"},
     # ── Exceptions ────────────────────────────────────────────────────────
-    "IfcWall-cut": {"dxf_color": 1, "line_weight": 0.13, "svg_color": "#000000"},
-    "IfcWallExternal-cut": {"dxf_color": 7, "line_weight": 0.50, "svg_color": "#000000"},
-    "IfcWallExternalLoadBearing-cut": {"dxf_color": 7, "line_weight": 0.50, "svg_color": "#000000"},
+    "IfcWall-cut": {"dxf_color": 1, "line_weight": 0.25, "svg_color": "#000000"},
+    "IfcWallExternal-cut": {"dxf_color": 7, "line_weight": 0.53, "svg_color": "#000000"},
+    "IfcWallExternalLoadBearing-cut": {"dxf_color": 7, "line_weight": 0.53, "svg_color": "#000000"},
     "IfcSlab-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#aaaaaa"},
     "IfcFlowSegment-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#aaaaaa"},
     "IfcFlowFitting-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#aaaaaa"},

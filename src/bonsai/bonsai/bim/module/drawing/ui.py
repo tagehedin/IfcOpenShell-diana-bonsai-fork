@@ -119,10 +119,16 @@ class BIM_PT_camera(Panel):
                 if links:
                     for link in links:
                         row = panel.row(align=True)
-                        split = row.split(factor=0.8)
+                        split = row.split(factor=0.7)
                         split.label(text=link.filepath, icon="FILE")
                         right = split.row(align=True)
                         right.prop(link, "include_in_drawings", text="", icon="HIDE_OFF")
+                        # diana-bonsai-fork 2026-12-09: print colour for the whole link (0 = layer colours).
+                        sub = right.row(align=True)
+                        sub.enabled = link.include_in_drawings
+                        from bonsai.bim.module.cad2 import aci_picker
+
+                        aci_picker.draw_button(sub, "LINK", list(pprops.links).index(link), link.drawing_color)
                         sub = right.row(align=True)
                         sub.enabled = link.include_in_drawings
                         sub.prop(link, "use_obb_simplification", text="", icon="MESH_CUBE")
@@ -455,7 +461,8 @@ class BIM_PT_layer_properties(Panel):
             col.prop(ls, "visible")
             col.separator()
             col.label(text="SVG")
-            col.prop(ls, "svg_color_picker", text="Stroke")
+            # diana-bonsai-fork 2026-12-09: no SVG stroke colour per layer any more - printed colours
+            # come from the office pen of the DXF colour below (cad2/plot_styles.py).
             row = col.row(align=True)
             sub = row.row(align=True)
             sub.enabled = not ls.svg_fill_is_null
@@ -478,8 +485,18 @@ class BIM_PT_layer_properties(Panel):
                 text="",
                 icon="RADIOBUT_OFF" if ls.dxf_layer_name_is_null else "RADIOBUT_ON",
             )
-            col.prop(ls, "dxf_color")
-            col.prop(ls, "line_weight")
+            # diana-bonsai-fork 2026-12-09: colour swatch + AutoCAD-style palette instead of a number.
+            from bonsai.bim.module.cad2 import aci_picker, plot_styles
+
+            row = col.row(align=True)
+            row.label(text="Colour")
+            aci_picker.draw_button(row, "LAYER", props.active_layer_style_index, ls.dxf_color)
+            # diana-bonsai-fork 2026-12-09: what this colour prints as (built-in office pens).
+            col.label(text=f"Prints: {plot_styles.describe(ls.dxf_color, ls.line_weight)}", icon="OUTPUT")
+            row = col.row()
+            # The layer weight only counts for colours whose pen has no weight of its own.
+            row.enabled = plot_styles.OFFICE_PENS.get(ls.dxf_color, (None, 100, None))[2] is None
+            row.prop(ls, "line_weight")
             col.prop(ls, "linetype")
 
 
