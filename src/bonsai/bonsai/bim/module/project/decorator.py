@@ -30,6 +30,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 
 import bonsai.tool as tool
+from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 from bonsai.bim.module.model.decorator import PolylineDecorator
 
 
@@ -371,6 +372,9 @@ class LaserDecorator(tool.Blender.ViewportDecorator):
     origin = None  # Vector — live hover face hit point, or None
     axes = []  # live hover: list of (hit_point: Vector, color: tuple)
     widgets: list = []  # committed readings: [(origin: Vector, axes: list), ...]
+    # CAD2 engine canvases (diana-bonsai-fork): committed widgets (cached) and the live one.
+    _static_canvas = Cad2Canvas()
+    _live_canvas = Cad2Canvas()
 
     # Axis lines stay these fixed colors — must match LaserTool._COLORS.
     # Their text labels instead read the user-adjustable colors from
@@ -435,35 +439,27 @@ class LaserDecorator(tool.Blender.ViewportDecorator):
         gpu.state.blend_set("ALPHA")
         gpu.state.depth_test_set("NONE")
 
-        line_shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
-        line_shader.bind()
-        line_shader.uniform_float("viewportSize", (context.region.width, context.region.height))
-        line_shader.uniform_float("lineWidth", 2.0)
-        point_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-
-        def draw_one(origin, axes):
-            line_shader.bind()
+        # CAD2 engine (diana-bonsai-fork): committed widgets are packed once into cached batches and only
+        # rebuilt when the list changes; the live widget is a handful of items, rebuilt each redraw.
+        def add_one(canvas, origin, axes):
             for pt_a, pt_b, color in axes:
-                batch = batch_for_shader(line_shader, "LINES", {"pos": [pt_a, pt_b]})
-                line_shader.uniform_float("color", (*color, 0.9))
-                batch.draw(line_shader)
-
-            point_shader.bind()
-            gpu.state.point_size_set(8)
-            batch = batch_for_shader(point_shader, "POINTS", {"pos": [origin]})
-            point_shader.uniform_float("color", (1.0, 1.0, 1.0, 1.0))
-            batch.draw(point_shader)
-
-            gpu.state.point_size_set(5)
+                canvas.add_segments([pt_a, pt_b], (*color, 0.9), width=2.0, order=0)
+            canvas.add_points([origin], (1.0, 1.0, 1.0, 1.0), size=8, order=1)
             for pt_a, pt_b, color in axes:
-                batch = batch_for_shader(point_shader, "POINTS", {"pos": [pt_a, pt_b]})
-                point_shader.uniform_float("color", (*color, 1.0))
-                batch.draw(point_shader)
+                canvas.add_points([pt_a, pt_b], (*color, 1.0), size=5, order=2)
 
-        for origin, axes in LaserDecorator.widgets:
-            draw_one(origin, axes)
+        widgets = LaserDecorator.widgets
+        static = LaserDecorator._static_canvas
+        if static.needs_rebuild((widgets, len(widgets), widgets[-1] if widgets else None)):
+            static.clear()
+            for origin, axes in widgets:
+                add_one(static, origin, axes)
+        static.draw(context)
         if LaserDecorator.origin and LaserDecorator.axes:
-            draw_one(LaserDecorator.origin, LaserDecorator.axes)
+            live = LaserDecorator._live_canvas
+            live.clear()
+            add_one(live, LaserDecorator.origin, LaserDecorator.axes)
+            live.draw(context)
 
         gpu.state.blend_set("NONE")
         gpu.state.depth_test_set("LESS_EQUAL")
@@ -525,6 +521,9 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
     # instead of each decorator drawing its own text independently.
     draw_methods = (("draw_geometry", "POST_VIEW"),)
     widgets: list = []  # committed: [{"p1","p2","p1_normal","p1_pipe","p2_pipe","p1_duct","p2_duct"}, ...]
+    # CAD2 engine canvases (diana-bonsai-fork): committed widgets (cached) and the live one.
+    _static_canvas = Cad2Canvas()
+    _live_canvas = Cad2Canvas()
     point1 = None  # in-progress start point, or None
     cursor = None  # live hover point
     # World-space face normal at point1 (or None) - see _local_axes below.
@@ -684,15 +683,6 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
             for t in (2 * math.pi * i / segments for i in range(segments))
         ]
 
-    def _draw_pipe_circle(self, line_shader, center, pipe) -> None:
-        if pipe is None or center is None:
-            return
-        radius, axis = pipe[0], pipe[1]
-        points = self._circle_points(center, radius, axis, self._PIPE_CIRCLE_SEGMENTS)
-        batch = batch_for_shader(line_shader, "LINE_LOOP", {"pos": points})
-        line_shader.uniform_float("color", (*self._COLOR_PIPE, 1.0))
-        batch.draw(line_shader)
-
     @staticmethod
     def _rect_points(center: Vector, width: float, height: float, axis: Vector, ortho: Vector) -> list:
         axis = axis.normalized()
@@ -706,15 +696,6 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
             center + hw * ortho - hh * cross,
         ]
 
-    def _draw_duct_rect(self, line_shader, center, duct) -> None:
-        if duct is None or center is None:
-            return
-        width, height, axis, ortho = duct[:4]
-        points = self._rect_points(center, width, height, axis, ortho)
-        batch = batch_for_shader(line_shader, "LINE_LOOP", {"pos": points})
-        line_shader.uniform_float("color", (*self._COLOR_PIPE, 1.0))
-        batch.draw(line_shader)
-
     def draw_geometry(self, context):
         if not BMeasureDecorator.widgets and BMeasureDecorator.point1 is None and BMeasureDecorator.cursor is None:
             return
@@ -722,29 +703,23 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
         gpu.state.blend_set("ALPHA")
         gpu.state.depth_test_set("NONE")
 
-        point_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-        line_shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
-        line_shader.bind()
-        line_shader.uniform_float("viewportSize", (context.region.width, context.region.height))
-
-        def draw_one(p1, p2, p1_normal, p1_pipe, p2_pipe, p1_duct, p2_duct):
-            point_shader.bind()
-            gpu.state.point_size_set(8)
-            for pt in (p1, p2):
-                if pt is not None:
-                    batch = batch_for_shader(point_shader, "POINTS", {"pos": [pt]})
-                    point_shader.uniform_float("color", (1.0, 1.0, 1.0, 1.0))
-                    batch.draw(point_shader)
+        # CAD2 engine (diana-bonsai-fork): committed widgets are packed once into cached batches and only
+        # rebuilt when the list changes; the live widget is a handful of items, rebuilt each redraw.
+        # `order` keeps the old drawing order: endpoints, then 2 px lines, total line, corner points.
+        def add_one(canvas, p1, p2, p1_normal, p1_pipe, p2_pipe, p1_duct, p2_duct):
+            canvas.add_points([pt for pt in (p1, p2) if pt is not None], (1.0, 1.0, 1.0, 1.0), size=8, order=0)
 
             # Pipe/circular-profile highlight — set up regardless of whether a full
             # two-point widget exists yet, so just hovering a pipe (before any click)
             # still shows its cross-section outline.
-            line_shader.bind()
-            line_shader.uniform_float("lineWidth", 2.0)
-            self._draw_pipe_circle(line_shader, p1, p1_pipe)
-            self._draw_pipe_circle(line_shader, p2, p2_pipe)
-            self._draw_duct_rect(line_shader, p1, p1_duct)
-            self._draw_duct_rect(line_shader, p2, p2_duct)
+            for center, pipe in ((p1, p1_pipe), (p2, p2_pipe)):
+                if pipe is not None and center is not None:
+                    points = self._circle_points(center, pipe[0], pipe[1], self._PIPE_CIRCLE_SEGMENTS)
+                    canvas.add_polyline(points, (*self._COLOR_PIPE, 1.0), width=2.0, closed=True, order=1)
+            for center, duct in ((p1, p1_duct), (p2, p2_duct)):
+                if duct is not None and center is not None:
+                    points = self._rect_points(center, *duct[:4])
+                    canvas.add_polyline(points, (*self._COLOR_PIPE, 1.0), width=2.0, closed=True, order=1)
 
             if p1 is None or p2 is None:
                 return
@@ -759,25 +734,26 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
                 ([corner_a, corner_b], self._COLOR_Y),
                 ([corner_b, p2], self._COLOR_Z),
             ]:
-                batch = batch_for_shader(line_shader, "LINES", {"pos": pts})
-                line_shader.uniform_float("color", (*color, 0.9))
-                batch.draw(line_shader)
+                canvas.add_segments(pts, (*color, 0.9), width=2.0, order=1)
 
-            line_shader.uniform_float("lineWidth", 1.0)
-            batch = batch_for_shader(line_shader, "LINES", {"pos": [p1, p2]})
-            line_shader.uniform_float("color", (*self._COLOR_TOTAL, 0.3))
-            batch.draw(line_shader)
+            canvas.add_segments([p1, p2], (*self._COLOR_TOTAL, 0.3), width=1.0, order=2)
 
-            point_shader.bind()
-            gpu.state.point_size_set(5)
             for pt, color in [(corner_a, self._COLOR_X), (corner_b, self._COLOR_Y)]:
-                batch = batch_for_shader(point_shader, "POINTS", {"pos": [pt]})
-                point_shader.uniform_float("color", (*color, 0.7))
-                batch.draw(point_shader)
+                canvas.add_points([pt], (*color, 0.7), size=5, order=3)
 
-        for w in BMeasureDecorator.widgets:
-            draw_one(w["p1"], w["p2"], w.get("p1_normal"), w["p1_pipe"], w["p2_pipe"], w["p1_duct"], w["p2_duct"])
-        draw_one(
+        widgets = BMeasureDecorator.widgets
+        static = BMeasureDecorator._static_canvas
+        if static.needs_rebuild((widgets, len(widgets), widgets[-1] if widgets else None)):
+            static.clear()
+            for w in widgets:
+                add_one(
+                    static, w["p1"], w["p2"], w.get("p1_normal"), w["p1_pipe"], w["p2_pipe"], w["p1_duct"], w["p2_duct"]
+                )
+        static.draw(context)
+        live = BMeasureDecorator._live_canvas
+        live.clear()
+        add_one(
+            live,
             BMeasureDecorator.point1,
             BMeasureDecorator.cursor,
             BMeasureDecorator.point1_normal,
@@ -786,6 +762,7 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
             BMeasureDecorator.point1_duct,
             BMeasureDecorator.cursor_duct,
         )
+        live.draw(context)
 
         gpu.state.blend_set("NONE")
         gpu.state.depth_test_set("LESS_EQUAL")
@@ -906,6 +883,9 @@ class DIMDecorator(tool.Blender.ViewportDecorator):
     # shared AllToolsTextDecorator (see gather_labels below).
     draw_methods = (("draw_geometry", "POST_VIEW"),)
     widgets: list = []  # committed: [{"points": [Vector, ...]}, ...], >= 2 points each, sorted along the line
+    # CAD2 engine canvases (diana-bonsai-fork): committed widgets (cached) and the live one.
+    _static_canvas = Cad2Canvas()
+    _live_canvas = Cad2Canvas()
     anchor = None  # Vector — first point of the in-progress string, or None
     direction = None  # Vector — unit normal fixing the in-progress line's direction
     points: list = []  # in-progress points, sorted by distance-along-the-line from anchor
@@ -1002,57 +982,41 @@ class DIMDecorator(tool.Blender.ViewportDecorator):
         gpu.state.blend_set("ALPHA")
         gpu.state.depth_test_set("NONE")
 
-        point_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-        line_shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
-        line_shader.bind()
-        line_shader.uniform_float("viewportSize", (context.region.width, context.region.height))
-        line_shader.uniform_float("lineWidth", 2.0)
-
-        if DIMDecorator.cursor is not None:
-            point_shader.bind()
-            gpu.state.point_size_set(6)
-            batch = batch_for_shader(point_shader, "POINTS", {"pos": [DIMDecorator.cursor]})
-            point_shader.uniform_float("color", (*self._COLOR_CURSOR, 1.0))
-            batch.draw(point_shader)
-
-        def draw_polyline(points, alpha=0.9):
+        # CAD2 engine (diana-bonsai-fork): committed dimension strings are packed once into cached batches
+        # and only rebuilt when the list changes; the string being placed is rebuilt each redraw.
+        # `order` keeps the old drawing order: cursor, then lines, then vertex points.
+        def add_polyline(canvas, points, alpha=0.9):
             if len(points) < 2:
                 return
-            line_shader.bind()
-            batch = batch_for_shader(line_shader, "LINE_STRIP", {"pos": points})
-            line_shader.uniform_float("color", (*self._COLOR_LINE, alpha))
-            batch.draw(line_shader)
+            canvas.add_polyline(points, (*self._COLOR_LINE, alpha), width=2.0, order=1)
+            canvas.add_points(points, (*self._COLOR_LINE, 1.0), size=6, order=2)
 
-            point_shader.bind()
-            gpu.state.point_size_set(6)
-            batch = batch_for_shader(point_shader, "POINTS", {"pos": points})
-            point_shader.uniform_float("color", (*self._COLOR_LINE, 1.0))
-            batch.draw(point_shader)
+        widgets = DIMDecorator.widgets
+        static = DIMDecorator._static_canvas
+        if static.needs_rebuild((widgets, len(widgets), widgets[-1] if widgets else None)):
+            static.clear()
+            for w in widgets:
+                add_polyline(static, w["points"])
 
-        for w in DIMDecorator.widgets:
-            draw_polyline(w["points"])
+        live = DIMDecorator._live_canvas
+        live.clear()
+        if DIMDecorator.cursor is not None:
+            live.add_points([DIMDecorator.cursor], (*self._COLOR_CURSOR, 1.0), size=6, order=0)
 
         pts = DIMDecorator.points
         if len(pts) == 1 and DIMDecorator.direction is not None:
             # No face picked yet — draw the long bidirectional reference line.
             anchor = pts[0]
             d = DIMDecorator.direction
-            line_shader.bind()
-            batch = batch_for_shader(
-                line_shader,
-                "LINES",
-                {"pos": [anchor - d * self._PREVIEW_LENGTH, anchor + d * self._PREVIEW_LENGTH]},
+            live.add_segments(
+                [anchor - d * self._PREVIEW_LENGTH, anchor + d * self._PREVIEW_LENGTH],
+                (*self._COLOR_LINE, 0.35),
+                width=2.0,
+                order=1,
             )
-            line_shader.uniform_float("color", (*self._COLOR_LINE, 0.35))
-            batch.draw(line_shader)
-
-            point_shader.bind()
-            gpu.state.point_size_set(6)
-            batch = batch_for_shader(point_shader, "POINTS", {"pos": [anchor]})
-            point_shader.uniform_float("color", (*self._COLOR_LINE, 1.0))
-            batch.draw(point_shader)
+            live.add_points([anchor], (*self._COLOR_LINE, 1.0), size=6, order=2)
         elif len(pts) >= 2:
-            draw_polyline(pts)
+            add_polyline(live, pts)
 
         if DIMDecorator.preview_point is not None and pts:
             # Draw only the 1-2 segments the preview point would actually
@@ -1061,9 +1025,12 @@ class DIMDecorator(tool.Blender.ViewportDecorator):
             # alpha to read as not-yet-committed.
             display, idx = DIMDecorator.sorted_insert(pts, DIMDecorator.preview_point)
             if idx > 0:
-                draw_polyline([display[idx - 1], display[idx]], alpha=0.5)
+                add_polyline(live, [display[idx - 1], display[idx]], alpha=0.5)
             if idx < len(display) - 1:
-                draw_polyline([display[idx], display[idx + 1]], alpha=0.5)
+                add_polyline(live, [display[idx], display[idx + 1]], alpha=0.5)
+
+        static.draw(context)
+        live.draw(context)
 
         gpu.state.blend_set("NONE")
         gpu.state.depth_test_set("LESS_EQUAL")
