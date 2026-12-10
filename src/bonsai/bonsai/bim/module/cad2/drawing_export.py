@@ -213,6 +213,247 @@ def _clean(paper: np.ndarray) -> np.ndarray:
     return paper[np.sort(first)]
 
 
+# Cut outlines of round columns and pipes come out of the triangle mesh in pieces of ~2-3 mm
+# (measured on PLAN 10, 2026-12-10: 4768 column cut lines, median 3 mm, every point shared by exactly
+# two lines). Martin 2026-12-10: "export to circles when possible, not small edges". So the pieces are
+# joined into chains, round parts become real circles and arcs (CIRCLE / ARC in the DXF), and only the
+# straight parts stay lines, with points closer than SIMPLIFY_TOLERANCE to the line dropped.
+SIMPLIFY_TOLERANCE = 0.01  # mm on paper, far below the thinnest pen (0.13 mm)
+# How far a chain's points may lie from the fitted circle (the mesh points of a round part lie on it).
+ARC_TOLERANCE = 0.01  # mm on paper
+# A curve made of triangles turns a little at every point; a corner turns a lot. Points turning more
+# than this end an arc, so rectangles (whose 4 corners also lie on a circle) never become circles.
+ARC_MAX_TURN = np.radians(40)
+ARC_MIN_POINTS = 4  # an arc needs at least 3 pieces
+# A round part of a mesh is made of equal pieces. A side and a rounded corner of a square profile are
+# not, though a few of their points can lie on one circle by symmetry (tested on PLAN 10's steel
+# columns, 2026-12-10: without this check they got large wrong circles).
+ARC_MAX_PIECE_RATIO = 3.0  # longest / shortest piece of one arc or circle
+# Safety limit: between two of the model's points, an arc or circle may stand at most this far from
+# the model's own straight piece; otherwise the pieces stay lines. (A 16-sided DN150 pipe at 1:50: 0.03 mm.)
+ARC_MAX_GAP = 0.1  # mm on paper
+
+
+def _gap(r: float, pieces: np.ndarray) -> float:
+    """How far an arc of radius r stands from the longest of its chords (the sagitta)."""
+    half = float(pieces.max()) / 2
+    return r - float(np.sqrt(max(r * r - half * half, 0.0)))
+
+
+CIRCLE_MIN_POINTS = 8
+ARC_MAX_ANGLE = np.radians(300)  # longer open runs are split into two arcs
+
+
+def _douglas_peucker(points: np.ndarray, tol: float) -> np.ndarray:
+    """Indices of the points kept by Douglas-Peucker on an open polyline (first and last kept)."""
+    keep = np.zeros(len(points), bool)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(points) - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j <= i + 1:
+            continue
+        a, b = points[i], points[j]
+        ab = b - a
+        n = float(np.hypot(ab[0], ab[1]))
+        rel = points[i + 1 : j] - a
+        if n < 1e-12:
+            dist = np.hypot(rel[:, 0], rel[:, 1])
+        else:
+            dist = np.abs(ab[0] * rel[:, 1] - ab[1] * rel[:, 0]) / n
+        k = int(np.argmax(dist))
+        if dist[k] > tol:
+            m = i + 1 + k
+            keep[m] = True
+            stack.append((i, m))
+            stack.append((m, j))
+    return np.nonzero(keep)[0]
+
+
+def _fit_circle(points: np.ndarray) -> tuple[float, float, float, float] | None:
+    """Least-squares circle (cx, cy, r) through points (Kasa fit, solved directly around the points'
+    mean), and the largest distance of a point from it."""
+    mx, my = points.mean(axis=0)
+    u = points[:, 0] - mx
+    v = points[:, 1] - my
+    uu, vv, uv = float(u @ u), float(v @ v), float(u @ v)
+    det = uu * vv - uv * uv
+    if det <= 1e-18:
+        return None  # points on one line
+    w = u * u + v * v
+    bu, bv = 0.5 * float(u @ w), 0.5 * float(v @ w)
+    uc = (bu * vv - bv * uv) / det
+    vc = (uu * bv - uv * bu) / det
+    r = float(np.sqrt(uc * uc + vc * vc + (uu + vv) / len(points)))
+    cx, cy = float(mx + uc), float(my + vc)
+    return cx, cy, r, float(np.abs(np.hypot(u - uc, v - vc) - r).max())
+
+
+def _turns(pts: np.ndarray) -> np.ndarray:
+    """Signed turning angle at each inner point of a polyline (len(pts) - 2 values)."""
+    d = np.diff(pts, axis=0)
+    cross = d[:-1, 0] * d[1:, 1] - d[:-1, 1] * d[1:, 0]
+    dot = (d[:-1] * d[1:]).sum(axis=1)
+    return np.arctan2(cross, dot)
+
+
+def _arc_record(pts: np.ndarray, cx: float, cy: float, r: float) -> tuple | None:
+    """(x0, y0, x1, y1, r, large, sweep) of the arc from the first to the last point, as SVG writes it,
+    or None if the points don't go round the centre in one direction."""
+    a = pts - (cx, cy)
+    step = np.arctan2(a[:-1, 0] * a[1:, 1] - a[:-1, 1] * a[1:, 0], (a[:-1] * a[1:]).sum(axis=1))
+    if not (np.all(step > 0) or np.all(step < 0)):
+        return None
+    total = float(step.sum())
+    if abs(total) > ARC_MAX_ANGLE:
+        return None
+    (x0, y0), (x1, y1) = pts[0], pts[-1]
+    return (float(x0), float(y0), float(x1), float(y1), r, int(abs(total) > np.pi), int(total > 0))
+
+
+def _fit_chain(pts: np.ndarray, closed: bool, lines: list, arcs: list, circles: list) -> None:
+    """Split one chain of points into a circle, or arcs and straight polylines."""
+    if closed:
+        ring = pts[:-1]
+        t = _turns(np.vstack((ring[-1], ring, ring[0])))
+        smooth = (np.abs(t) <= ARC_MAX_TURN) & (np.abs(t) > 1e-4)
+        pieces = np.hypot(*np.diff(pts, axis=0).T)
+        even = pieces.max() <= ARC_MAX_PIECE_RATIO * max(pieces.min(), 1e-9)
+        if len(ring) >= CIRCLE_MIN_POINTS and even and smooth.all() and (np.all(t > 0) or np.all(t < 0)):
+            fit = _fit_circle(ring)
+            if fit and fit[3] <= ARC_TOLERANCE and _gap(fit[2], pieces) <= ARC_MAX_GAP:
+                circles.append(fit[:3])
+                return
+        # Start the loop where no arc can be: at its sharpest corner, or, if it has none (a rounded
+        # rectangle), at the start of its longest piece, which is a straight side.
+        if np.abs(t).max() > ARC_MAX_TURN:
+            k = int(np.argmax(np.abs(t)))
+        else:
+            k = int(np.argmax(np.hypot(*np.diff(np.vstack((ring, ring[:1])), axis=0).T)))
+        pts = np.vstack((ring[k:], ring[:k], ring[k : k + 1]))
+    n = len(pts)
+    t = np.concatenate(([0.0], _turns(pts), [0.0]))  # turn at each point, 0 at the ends
+    smooth = (np.abs(t) <= ARC_MAX_TURN) & (np.abs(t) > 1e-4)
+    smooth_at = np.flatnonzero(smooth)
+    if len(smooth_at) < ARC_MIN_POINTS - 2:  # no bend that could be part of an arc: straight lines only
+        p = pts[_douglas_peucker(pts, SIMPLIFY_TOLERANCE)]
+        lines.append(np.stack((p[:-1], p[1:]), axis=1))
+        return
+    pieces = np.hypot(*np.diff(pts, axis=0).T)
+    # run_end[j]: the last point of the run of smooth points turning the same way that contains j
+    same = smooth[:-1] & smooth[1:] & (t[:-1] * t[1:] > 0)  # point j and j + 1 are in one run
+    breaks = np.flatnonzero(~same)  # runs end at these points (and at the last point)
+    run_end = np.append(breaks, n - 1)[np.searchsorted(breaks, np.arange(n))]
+
+    def arc(i: int, k: int) -> tuple | str | None:
+        """The arc through points i..k if it fits them and is clearly curved; "flat" if it fits but is
+        not curved enough yet (more points may make it so); None if it doesn't fit (nor will longer)."""
+        run = pieces[i:k]
+        if run.max() > ARC_MAX_PIECE_RATIO * max(run.min(), 1e-9):
+            return None
+        fit = _fit_circle(pts[i : k + 1])
+        if not fit or fit[3] > ARC_TOLERANCE or _gap(fit[2], run) > ARC_MAX_GAP:
+            return None
+        rec = _arc_record(pts[i : k + 1], *fit[:3])
+        if rec is None:
+            return None
+        # clearly curved: the arc stands further from its chord than the straight-line tolerance
+        chord = float(np.hypot(*(pts[k] - pts[i])))
+        if fit[2] - np.sqrt(max(fit[2] ** 2 - (chord / 2) ** 2, 0.0)) > SIMPLIFY_TOLERANCE or rec[5]:
+            return rec
+        return "flat"
+
+    start = i = 0
+    while i < n - 1:
+        # an arc from i needs point i + 1 to be smooth: jump to the next such i (straight runs are skipped)
+        nxt = np.searchsorted(smooth_at, i + 1)
+        if nxt == len(smooth_at):
+            break
+        i = int(smooth_at[nxt]) - 1
+        k_max = min(int(run_end[i + 1]) + 1, n - 1)
+        best = None
+        if k_max - i >= ARC_MIN_POINTS - 1:
+            rec = arc(i, k_max)  # usually the whole curved run is one arc: one fit
+            if isinstance(rec, tuple):
+                best = (k_max, rec)
+            else:
+                # the longest arc from i: growing stops at the first misfit (more points won't fit better)
+                for k in range(i + ARC_MIN_POINTS - 1, k_max):
+                    rec = arc(i, k)
+                    if rec is None:
+                        break
+                    if isinstance(rec, tuple):
+                        best = (k, rec)
+        if best:
+            if i > start:
+                p = pts[start : i + 1][_douglas_peucker(pts[start : i + 1], SIMPLIFY_TOLERANCE)]
+                lines.append(np.stack((p[:-1], p[1:]), axis=1))
+            arcs.append(best[1])
+            start = i = best[0]
+        else:
+            i += 1
+    if start < n - 1:
+        p = pts[start:][_douglas_peucker(pts[start:], SIMPLIFY_TOLERANCE)]
+        lines.append(np.stack((p[:-1], p[1:]), axis=1))
+
+
+def _simplify_outlines(paper: np.ndarray) -> tuple[np.ndarray, list[tuple], list[tuple]]:
+    """Join lines (paper mm, (S,2,2)) into chains through points shared by exactly two lines, and turn
+    each chain into circles, arcs and fewer straight lines. Points shared by 1 or 3+ lines stay chain
+    ends, so corners and T-junctions are never moved. Returns (lines, arcs, circles); an arc is
+    (x0, y0, x1, y1, r, large_arc_flag, sweep_flag) as in SVG's "A" command, a circle (cx, cy, r)."""
+    if len(paper) < 3:
+        return paper, [], []
+    q = np.round(paper * DEDUPE_GRID).astype(np.int64).reshape(-1, 2)
+    nodes, node_of = np.unique(q, axis=0, return_inverse=True)
+    node_of = node_of.reshape(-1, 2)
+    degree = np.bincount(node_of.ravel(), minlength=len(nodes))
+    # The grid only decides which ends meet; the shape is fitted on the real (mean) positions, because
+    # 1/100 mm steps are as large as the bends between the ~0.06 mm pieces of a round column.
+    xy = np.zeros((len(nodes), 2))
+    np.add.at(xy, node_of.ravel(), paper.reshape(-1, 2))
+    xy /= np.maximum(degree, 1)[:, None]
+    at_node: list[list[int]] = [[] for _ in range(len(nodes))]
+    for s, (u, v) in enumerate(node_of.tolist()):
+        at_node[u].append(s)
+        at_node[v].append(s)
+    used = np.zeros(len(paper), bool)
+    lines: list[np.ndarray] = []
+    arcs: list[tuple] = []
+    circles: list[tuple] = []
+
+    def walk(s: int, start: int) -> list[int]:
+        """Node sequence from node start along line s until a chain end or back at start."""
+        seq = [start]
+        node = start
+        while True:
+            used[s] = True
+            u, v = node_of[s]
+            node = v if u == node else u
+            seq.append(node)
+            if node == start or degree[node] != 2:
+                return seq
+            a, b = at_node[node]
+            s = b if a == s else a
+            if used[s]:
+                return seq
+
+    # open chains first (they start at a node that is not degree 2), then the closed loops that remain
+    starts = [n for n in range(len(nodes)) if degree[n] != 2] + [n for n in range(len(nodes)) if degree[n] == 2]
+    for n in starts:
+        for s in at_node[n]:
+            if used[s]:
+                continue
+            seq = walk(s, n)
+            pts = xy[seq]
+            if len(pts) < ARC_MIN_POINTS:  # too short for an arc
+                p = pts[_douglas_peucker(pts, SIMPLIFY_TOLERANCE)] if len(pts) == 3 else pts
+                lines.append(np.stack((p[:-1], p[1:]), axis=1))
+                continue
+            _fit_chain(pts, len(seq) > 3 and seq[0] == seq[-1], lines, arcs, circles)
+    return (np.concatenate(lines) if lines else paper[:0]), arcs, circles
+
+
 def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> str:
     """Called by CreateDrawing for Linework Mode "CAD2": write the linework SVG and return its path."""
     t0 = time.perf_counter()
@@ -251,7 +492,7 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         group_classes.append(f"scale-{round(1 / operator.scale):g}")
     group.set("class", " ".join(group_classes))
 
-    n_kept = n_in = n_out = 0
+    n_kept = n_in = n_out = n_round_in = n_round_out = n_arcs = n_circles = 0
     for key in sorted(layers):
         pts = layers[key]
         name, link_color = drawing_view.split_layer_key(key)
@@ -268,8 +509,13 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         if not len(seg):
             continue
         paper = _clean(to_paper(seg.reshape(-1, 3)).reshape(-1, 2, 2))
+        n_round_in += len(paper)
+        paper, arcs, circles = _simplify_outlines(paper)
+        n_round_out += len(paper) + len(arcs) + len(circles)
+        n_arcs += len(arcs)
+        n_circles += len(circles)
         n_out += len(paper)
-        if not len(paper):
+        if not (len(paper) or arcs or circles):
             continue
         g = etree.SubElement(group, f"{{{SVG_NS}}}g")
         g.set("class", f"{stem} material-null {kind}")
@@ -288,6 +534,22 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             chunk = paper[i : i + 500]
             d = " ".join(f"M{_fmt(a[0])},{_fmt(a[1])} L{_fmt(b[0])},{_fmt(b[1])}" for a, b in chunk)
             etree.SubElement(g, f"{{{SVG_NS}}}path").set("d", d)
+        # Arcs and circles (read back as ARC / CIRCLE by the DXF conversion). fill:none inline, because
+        # an arc or circle has an inside that the layer's CSS would otherwise fill.
+        for i in range(0, len(arcs), 500):
+            d = " ".join(
+                f"M{_fmt(x0)},{_fmt(y0)} A{_fmt(r)},{_fmt(r)} 0 {large},{sweep} {_fmt(x1)},{_fmt(y1)}"
+                for x0, y0, x1, y1, r, large, sweep in arcs[i : i + 500]
+            )
+            arc_path = etree.SubElement(g, f"{{{SVG_NS}}}path")
+            arc_path.set("d", d)
+            arc_path.set("style", "fill: none")
+        for cx, cy, r in circles:
+            circle = etree.SubElement(g, f"{{{SVG_NS}}}circle")
+            circle.set("cx", _fmt(cx))
+            circle.set("cy", _fmt(cy))
+            circle.set("r", _fmt(r))
+            circle.set("style", "fill: none")
 
     operator.apply_layer_styles_to_svg(root)
     with open(svg_path, "wb") as f:
@@ -298,7 +560,7 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     print(
         f"[CAD2] linework: lines {t1 - t0:.2f} s, depth image {image.width}x{image.height} "
         f"({len(tris)} triangles) {t2 - t1:.2f} s, visibility + SVG {t3 - t2:.2f} s; "
-        f"projection lines kept {n_kept} pieces of {n_in}; {n_out} lines written after removing dots and repeats",
+        f"projection lines kept {n_kept} pieces of {n_in}; {n_out} lines written after removing dots and repeats; joined outlines: {n_round_in} lines -> {n_round_out} ({n_circles} circles, {n_arcs} arcs)",
         flush=True,
     )
     return svg_path

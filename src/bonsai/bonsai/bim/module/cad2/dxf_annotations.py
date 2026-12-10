@@ -449,3 +449,55 @@ def add_annotations_to_dxf(doc, msp, root, drawing_group, ensure_layer: Callable
         return 0
     writer = AnnotationWriter(doc, msp, root, make_layer_for(doc, ensure_layer))
     return writer.write(elements)
+
+
+# CAD2 linework arcs (drawing_export._simplify_outlines, Martin 2026-12-10: "export to circles when
+# possible"): paths of "M x0,y0 A r,r 0 large,sweep x1,y1" pieces and <circle> elements, in paper mm.
+_ARC_PIECE = re.compile(
+    r"M\s*(-?[\d.]+)[ ,](-?[\d.]+)\s*A\s*(-?[\d.]+)[ ,](-?[\d.]+)\s+(-?[\d.]+)\s+([01])[ ,]?([01])\s+(-?[\d.]+)[ ,](-?[\d.]+)"
+)
+
+
+def svg_arc_center(
+    x0: float, y0: float, r: float, large: int, sweep: int, x1: float, y1: float
+) -> tuple[float, float, float]:
+    """Centre and radius of an SVG circular arc (no rotation) from its end points, as the SVG spec
+    computes it; r grows to half the chord if it is too small to reach (SVG does the same)."""
+    hx, hy = (x0 - x1) / 2, (y0 - y1) / 2
+    d2 = hx * hx + hy * hy
+    if d2 == 0:
+        return x0, y0, r
+    r = max(r, math.sqrt(d2))
+    k = math.sqrt(max(r * r - d2, 0.0) / d2)
+    if large == sweep:
+        k = -k
+    cx = k * hy + (x0 + x1) / 2
+    cy = -k * hx + (y0 + y1) / 2
+    return cx, cy, r
+
+
+def add_svg_arcs(msp, d: str, dxfattribs: dict) -> int:
+    """Add the arcs of one CAD2 arc path as DXF ARC entities (y negated, as all of the DXF). Returns
+    how many were added (0: the path is not an arc path)."""
+    n = 0
+    for m in _ARC_PIECE.finditer(d):
+        x0, y0, r, _ry, _rot, large, sweep, x1, y1 = (float(v) for v in m.groups())
+        cx, cy, r = svg_arc_center(x0, y0, r, int(large), int(sweep), x1, y1)
+        a0 = math.degrees(math.atan2(-(y0 - cy), x0 - cx))
+        a1 = math.degrees(math.atan2(-(y1 - cy), x1 - cx))
+        # SVG sweep 1 turns the positive way in SVG's y-down space, which is clockwise once y is
+        # negated; a DXF ARC always runs counter-clockwise from its start to its end angle.
+        start, end = (a1, a0) if int(sweep) else (a0, a1)
+        msp.add_arc((cx, -cy), r, start, end, dxfattribs=dxfattribs)
+        n += 1
+    return n
+
+
+def add_svg_circle(msp, circle, dxfattribs: dict) -> bool:
+    """Add one CAD2 <circle> as a DXF CIRCLE (y negated)."""
+    try:
+        cx, cy, r = (float(circle.get(k)) for k in ("cx", "cy", "r"))
+    except (TypeError, ValueError):
+        return False
+    msp.add_circle((cx, -cy), r, dxfattribs=dxfattribs)
+    return True

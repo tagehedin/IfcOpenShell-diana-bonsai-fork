@@ -3090,6 +3090,13 @@ class Drawing(bonsai.core.tool.Drawing):
                     continue
                 path = path.attrib["d"]
 
+                # diana-bonsai-fork 2026-12-10 (Martin): CAD2 writes round outlines as arcs -> DXF ARC.
+                if " A" in path:
+                    from bonsai.bim.module.cad2 import dxf_annotations
+
+                    if dxf_annotations.add_svg_arcs(msp, path, entity_attribs):
+                        continue
+
                 if not re.match(MULTI_POLYLINE_PATTERN, path):
                     # print(f'Path "{path}" doesn\'t match expected pattern {MULTI_POLYLINE_PATTERN}')
                     continue
@@ -3112,6 +3119,14 @@ class Drawing(bonsai.core.tool.Drawing):
                         msp.add_lwpolyline(points, close=is_closed_polyline, dxfattribs=entity_attribs)
                     else:  # LINE
                         msp.add_line(*points, dxfattribs=entity_attribs)
+
+            # diana-bonsai-fork 2026-12-10 (Martin): CAD2 round outlines as circles -> DXF CIRCLE.
+            circles = element_g.findall(f"{SVG}circle")
+            if circles:
+                from bonsai.bim.module.cad2 import dxf_annotations
+
+                for circle in circles:
+                    dxf_annotations.add_svg_circle(msp, circle, entity_attribs)
 
         # diana-bonsai-fork 2026-12-10 (Martin): texts, dimensions and other annotations, dropped before.
         from bonsai.bim.module.cad2 import dxf_annotations, plot_styles
