@@ -3113,6 +3113,24 @@ class Drawing(bonsai.core.tool.Drawing):
                     else:  # LINE
                         msp.add_line(*points, dxfattribs=entity_attribs)
 
+        # diana-bonsai-fork 2026-12-10 (Martin): texts, dimensions and other annotations, dropped before.
+        from bonsai.bim.module.cad2 import dxf_annotations, plot_styles
+
+        def _ensure_annotation_layer(name: str, aci: int, linetype: str) -> None:
+            if name in doc.layers:
+                return
+            layer = doc.layers.add(name)
+            layer.dxf.color = aci
+            weight = plot_styles.resolve(aci, 0.25)[1]
+            if weight > 0:
+                layer.dxf.lineweight = _dxf_lineweight(weight)
+            if linetype:
+                _ensure_linetype(linetype)
+                if linetype in doc.linetypes:
+                    layer.dxf.linetype = linetype
+
+        dxf_annotations.add_annotations_to_dxf(doc, msp, svg, drawing, _ensure_annotation_layer)
+
         finalize_dxf()
 
     @classmethod

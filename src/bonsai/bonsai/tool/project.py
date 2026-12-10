@@ -427,6 +427,52 @@ class Project(bonsai.core.tool.Project):
                     break
         return linked_docs
 
+    # diana-bonsai-fork 2026-12-10 (Martin): links keep their settings, and stay loaded, through an in-session
+    # IFC reload. Before, the reload deleted the link empties (they carry an ifc_definition_id) but left the
+    # linked libraries, so every link came back unloaded and "Load" warned "already linked".
+    _links_kept_for_reload: dict[str, tuple[str, dict]] = {}
+    _LINK_SETTINGS_SKIP = {
+        "rna_type",
+        "name",
+        "filepath",
+        "ifc_definition_id",
+        "empty_handle",
+        "is_loaded",
+        "has_transformation",
+    }
+
+    @classmethod
+    def remember_links_for_reload(cls) -> set[str]:
+        """Call before an in-session reload removes the IFC objects. Returns the names of the loaded links'
+        empties, which the reload must keep; load_linked_models_from_ifc re-attaches them."""
+        cls._links_kept_for_reload = {}
+        for link in tool.Project.get_project_props().links:
+            settings = {
+                p.identifier: getattr(link, p.identifier)
+                for p in link.bl_rna.properties
+                if p.identifier not in cls._LINK_SETTINGS_SKIP and p.type not in {"POINTER", "COLLECTION"}
+            }
+            empty = cls.get_link_empty_handle(link) if link.is_loaded else None
+            keep = empty if empty is not None and empty.instance_collection is not None else None
+            cls._links_kept_for_reload[link.filepath] = (keep.name if keep else "", settings)
+        return {name for name, _ in cls._links_kept_for_reload.values() if name}
+
+    @classmethod
+    def _restore_link_after_reload(cls, link: Link) -> None:
+        kept = cls._links_kept_for_reload.get(link.filepath)
+        if not kept:
+            return
+        empty_name, settings = kept
+        for key, value in settings.items():
+            try:
+                setattr(link, key, value)
+            except (AttributeError, TypeError, ValueError):
+                pass
+        empty = bpy.data.objects.get(empty_name) if empty_name else None
+        if empty is not None and empty.instance_collection is not None:
+            cls.set_link_empty_handle(link, empty)
+            link.is_loaded = True
+
     @classmethod
     def load_linked_models_from_ifc(cls) -> None:
         links = tool.Project.get_project_props().links
@@ -452,6 +498,8 @@ class Project(bonsai.core.tool.Project):
                         link.query = json.loads(json_filepath.read_text()).get("query", "")
                     except (OSError, json.JSONDecodeError):
                         pass
+                cls._restore_link_after_reload(link)
+        cls._links_kept_for_reload = {}
 
     @classmethod
     def get_project_library_elements(

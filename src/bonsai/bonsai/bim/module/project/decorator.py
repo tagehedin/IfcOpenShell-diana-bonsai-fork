@@ -1067,6 +1067,50 @@ class DIMDecorator(tool.Blender.ViewportDecorator):
         return labels
 
 
+LABEL_PAD = 4
+LABEL_MARGIN = 200  # px
+LABEL_GRID = 64  # px: screen cells for finding labels that may overlap
+
+
+def _deconflict(placed: list, pad: float = LABEL_PAD) -> None:
+    """Nudge overlapping labels apart vertically, in place. Only labels sharing a screen cell are compared
+    (2026-12-10: every pair was compared, 6 rounds per frame - slow with hundreds of measurements)."""
+    for _ in range(6):
+        cells: dict = {}
+        for i, a in enumerate(placed):
+            x0, x1 = int(a["x"] // LABEL_GRID), int((a["x"] + a["w"] + pad) // LABEL_GRID)
+            y0, y1 = int(a["y"] // LABEL_GRID), int((a["y"] + a["h"] + pad) // LABEL_GRID)
+            for cx in range(x0, x1 + 1):
+                for cy in range(y0, y1 + 1):
+                    cells.setdefault((cx, cy), []).append(i)
+        pairs = set()
+        for members in cells.values():
+            if len(members) > 1:
+                for k, i in enumerate(members):
+                    for j in members[k + 1 :]:
+                        pairs.add((i, j))
+        moved = False
+        for i, j in sorted(pairs):  # same order as comparing every pair
+            a, b = placed[i], placed[j]
+            if (
+                a["x"] < b["x"] + b["w"] + pad
+                and a["x"] + a["w"] + pad > b["x"]
+                and a["y"] < b["y"] + b["h"] + pad
+                and a["y"] + a["h"] + pad > b["y"]
+            ):
+                overlap_y = min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"]) + pad
+                shift = overlap_y / 2 + 1
+                if a["y"] <= b["y"]:
+                    a["y"] -= shift
+                    b["y"] += shift
+                else:
+                    a["y"] += shift
+                    b["y"] -= shift
+                moved = True
+        if not moved:
+            break
+
+
 def _deconflict_and_draw(font_id, region, rv3d, labels) -> None:
     """Project each (pos_3d, color, text) to screen space, measure its actual
     pixel footprint via blf.dimensions, then nudge any that would overlap
@@ -1080,32 +1124,15 @@ def _deconflict_and_draw(font_id, region, rv3d, labels) -> None:
         screen_co = view3d_utils.location_3d_to_region_2d(region, rv3d, pos_3d)
         if screen_co is None:
             continue
+        # Off screen (with a margin, so labels just outside still push those at the edge): not drawn.
+        if not (-LABEL_MARGIN < screen_co.x < region.width + LABEL_MARGIN) or not (
+            -LABEL_MARGIN < screen_co.y < region.height + LABEL_MARGIN
+        ):
+            continue
         w, h = blf.dimensions(font_id, text)
         placed.append({"x": screen_co.x + 5, "y": screen_co.y + 5, "w": w, "h": h, "color": color, "text": text})
 
-    pad = 4
-    for _ in range(6):
-        moved = False
-        for i in range(len(placed)):
-            for j in range(i + 1, len(placed)):
-                a, b = placed[i], placed[j]
-                if (
-                    a["x"] < b["x"] + b["w"] + pad
-                    and a["x"] + a["w"] + pad > b["x"]
-                    and a["y"] < b["y"] + b["h"] + pad
-                    and a["y"] + a["h"] + pad > b["y"]
-                ):
-                    overlap_y = min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"]) + pad
-                    shift = overlap_y / 2 + 1
-                    if a["y"] <= b["y"]:
-                        a["y"] -= shift
-                        b["y"] += shift
-                    else:
-                        a["y"] += shift
-                        b["y"] -= shift
-                    moved = True
-        if not moved:
-            break
+    _deconflict(placed)
 
     _draw_label_backgrounds(placed)
 
@@ -1146,6 +1173,8 @@ def _draw_label_backgrounds(
     shader = gpu.shader.from_builtin("UNIFORM_COLOR")
     shader.bind()
     shader.uniform_float("color", color)
+    # One batch for all labels (2026-12-10: one batch per label was slow with many measurements).
+    tris = []
     for item in placed:
         x = item["x"] - padding
         y = item["y"] - padding
@@ -1153,8 +1182,9 @@ def _draw_label_backgrounds(
         h = item["h"] + padding * 2
         outline = _rounded_rect_points(x, y, w, h, radius)
         center = (x + w / 2, y + h / 2)
-        batch = batch_for_shader(shader, "TRI_FAN", {"pos": [center, *outline, outline[0]]})
-        batch.draw(shader)
+        for k in range(len(outline)):
+            tris += (center, outline[k], outline[(k + 1) % len(outline)])
+    batch_for_shader(shader, "TRIS", {"pos": tris}).draw(shader)
     gpu.state.blend_set("NONE")
 
 

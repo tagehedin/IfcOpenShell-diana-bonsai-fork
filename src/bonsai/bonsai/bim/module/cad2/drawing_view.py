@@ -621,22 +621,32 @@ def silhouette_segments(
     in_range = (dt.max(axis=1) > 0) & (dt.min(axis=1) < depth)
     rel = wco - point
     xy = np.column_stack((rel @ axis_x, rel @ axis_y))
+    # Area of each triangle laid flat: a flat triangle with area is always a valid polygon, so the shapely
+    # validity check is only needed for the few cut by the cut plane (speed, 2026-12-10: 38,000 checks).
+    txy = xy[tris]
+    flat_area = 0.5 * np.abs(
+        (txy[:, 1, 0] - txy[:, 0, 0]) * (txy[:, 2, 1] - txy[:, 0, 1])
+        - (txy[:, 2, 0] - txy[:, 0, 0]) * (txy[:, 1, 1] - txy[:, 0, 1])
+    )
+    crossing_all = dt.min(axis=1) < 0  # partly in front of the cut: keep only the part behind it
+    candidate = in_range if visible is None else in_range & visible
+    idx = np.flatnonzero(candidate)
+    idx = idx[np.argsort(elem[idx], kind="stable")]  # triangles grouped per element, found once
+    group_elem, starts = np.unique(elem[idx], return_index=True)
+    ends = np.append(starts[1:], len(idx))
     out_seg: list[np.ndarray] = []
     out_elem: list[np.ndarray] = []
     no_outline: set[int] = set()
-    for e in np.unique(elem):
-        mine = (elem == e) & in_range
-        if visible is not None:
-            mine &= visible
-        if not mine.any():
-            continue
-        use = mine & facing
-        if not use.any():
+    for e, s0, s1 in zip(group_elem, starts, ends):
+        mine = idx[s0:s1]
+        use = mine[facing[mine]]
+        if not len(use):
             use = mine  # all faces edge-on or turned away (open or flipped mesh): use them all
         t = tris[use]
-        dtt = d[t]
-        crossing = dtt.min(axis=1) < 0  # partly in front of the cut: keep only the part behind it
-        polys = list(shapely.polygons(xy[t[~crossing]]))
+        crossing = crossing_all[use]
+        whole = use[~crossing & (flat_area[use] > 1e-10)]
+        polys = list(shapely.polygons(txy[whole])) if len(whole) else []
+        n_whole = len(polys)
         for tri in t[crossing]:
             ring = []
             for i in range(3):
@@ -648,7 +658,7 @@ def silhouette_segments(
                     ring.append(xy[v0] + (xy[v1] - xy[v0]) * f)
             if len(ring) >= 3:
                 polys.append(shapely.Polygon(ring))
-        polys = [g for g in polys if g.is_valid and g.area > 1e-10]
+        polys = polys[:n_whole] + [g for g in polys[n_whole:] if g.is_valid and g.area > 1e-10]
         if not polys:
             no_outline.add(int(e))
             continue
@@ -675,6 +685,40 @@ def silhouette_segments(
     if not out_seg:
         return np.empty((0, 2, 3)), np.empty(0, np.int64), no_outline
     return np.concatenate(out_seg), np.concatenate(out_elem), no_outline
+
+
+_SILHOUETTE_CACHE: dict[bytes, tuple[np.ndarray, np.ndarray, set[int]]] = {}
+_SILHOUETTE_CACHE_MAX = 512
+
+
+def cached_silhouette_segments(
+    wco: np.ndarray,
+    tris: np.ndarray,
+    elem: np.ndarray,
+    point: np.ndarray,
+    normal: np.ndarray,
+    axis_x: np.ndarray,
+    axis_y: np.ndarray,
+    depth: float,
+    visible: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, set[int]]:
+    """silhouette_segments, reused while its exact input is unchanged (2026-12-10: silhouettes took the CAD View
+    from 2 to 8 s, recomputed on every refresh). The key is a hash of all the input, the visibility of each
+    triangle included, so a change anywhere that hides or shows part of an element computes it again."""
+    import hashlib
+
+    h = hashlib.blake2b(digest_size=20)
+    for arr in (wco, tris, elem, point, normal, axis_x, axis_y, np.float64(depth)):
+        h.update(np.ascontiguousarray(arr).tobytes())
+    h.update(b"-" if visible is None else np.packbits(visible).tobytes())
+    key = h.digest()
+    hit = _SILHOUETTE_CACHE.get(key)
+    if hit is None:
+        hit = silhouette_segments(wco, tris, elem, point, normal, axis_x, axis_y, depth, visible)
+        if len(_SILHOUETTE_CACHE) >= _SILHOUETTE_CACHE_MAX:
+            _SILHOUETTE_CACHE.clear()
+        _SILHOUETTE_CACHE[key] = hit
+    return hit[0], hit[1], set(hit[2])
 
 
 def on_joint_lines(
@@ -1010,7 +1054,7 @@ def compute_drawing_lines(
                 for corner in (None, a, b, c):  # the centre, and halfway to each corner
                     sample = centre if corner is None else (centre + corner) / 2
                     visible |= image.visible_points(sample - normal * PROJECTION_LIFT)
-                sil, sil_elem, no_outline = silhouette_segments(
+                sil, sil_elem, no_outline = cached_silhouette_segments(
                     wco, tris, elem, point, normal, axis_x, axis_y, depth, visible
                 )
                 n_silhouette += len(np.unique(sil_elem))

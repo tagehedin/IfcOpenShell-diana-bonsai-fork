@@ -1210,13 +1210,15 @@ class LoadProject(bpy.types.Operator, IFCFileSelector, ImportHelper):
             # To be safe from any accidental IFC data in the previous session.
             if not self.is_advanced and not self.should_start_fresh_session:
                 shader_assignments = self._save_shader_assignments()
+                # diana-bonsai-fork 2026-12-10 (Martin): loaded links stay loaded, with their settings.
+                kept_link_empties = tool.Project.remember_links_for_reload()
                 # Record names before converting so we can remove the leftover Blender
                 # objects/collections after — prevents .001 duplicates when reloading.
                 ifc_obj_names = {
                     obj.name
                     for obj in bpy.data.objects
                     if not obj.library and tool.Blender.get_object_bim_props(obj).ifc_definition_id
-                }
+                } - kept_link_empties
                 ifc_col_names = {
                     col.name
                     for col in bpy.data.collections
