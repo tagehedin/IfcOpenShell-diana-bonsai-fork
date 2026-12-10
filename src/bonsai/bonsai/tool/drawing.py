@@ -3042,24 +3042,31 @@ class Drawing(bonsai.core.tool.Drawing):
                 suffix = ""
             layer_name = (ifc_class + suffix) if ifc_class else "0"
             ls = layer_styles.get(layer_name)
-            dxf_layer = (ls.dxf_layer_name if (ls and ls.dxf_layer_name) else None) or layer_name
+            # diana-bonsai-fork 2026-12-10: a CAD2 group carries its SB11 layer name (data-layer) and, for
+            # a layer of the office standard, its colour and linetype. A DXF name typed into the layer
+            # list still wins (the user's explicit choice).
+            sb11_layer = element_g.get("data-layer")
+            dxf_layer = (ls.dxf_layer_name if (ls and ls.dxf_layer_name) else None) or sb11_layer or layer_name
             if dxf_layer != "0" and dxf_layer not in doc.layers:
                 layer = doc.layers.add(dxf_layer)
-                if ls:
-                    if ls.dxf_color != 256:
-                        layer.dxf.color = ls.dxf_color
+                office_aci = int(element_g.get("data-layer-aci") or 0)
+                if ls or office_aci:
+                    layer_aci = office_aci or ls.dxf_color
+                    if layer_aci != 256:
+                        layer.dxf.color = layer_aci
                     # diana-bonsai-fork 2026-12-09: the printed weight of the layer's colour (office
                     # pen, cad2/plot_styles.py), so DXF and PDF agree.
                     from bonsai.bim.module.cad2 import plot_styles
 
-                    line_weight = plot_styles.resolve(ls.dxf_color, ls.line_weight)[1]
+                    line_weight = plot_styles.resolve(layer_aci, ls.line_weight if ls else 0.25)[1]
                     if line_weight > 0:
                         # ezdxf lineweight is in 1/100 mm; nearest standard value
                         lw_hundredths = _dxf_lineweight(line_weight)
                         layer.dxf.lineweight = lw_hundredths
-                    if ls.linetype != "CONTINUOUS":
-                        _ensure_linetype(ls.linetype)
-                        layer.dxf.linetype = ls.linetype
+                    linetype = element_g.get("data-layer-linetype") or (ls.linetype if ls else "CONTINUOUS")
+                    if linetype != "CONTINUOUS":
+                        _ensure_linetype(linetype)
+                        layer.dxf.linetype = linetype
 
             paths = element_g.findall(f"{SVG}path")
             # diana-bonsai-fork 2026-12-09: a link's print colour (CAD2 data-aci) as entity colour, so the

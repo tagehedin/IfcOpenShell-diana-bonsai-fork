@@ -219,6 +219,19 @@ class FilterCategory(PropertyGroup):
         total_elements: int
 
 
+_SB11_PART_ITEMS: list[tuple[str, str, str]] = []
+
+
+def _sb11_part_items(self, context) -> list[tuple[str, str, str]]:
+    # Dynamic (imported on first use, not at registration) and cached, as Blender needs for enum strings.
+    if not _SB11_PART_ITEMS:
+        from bonsai.bim.module.cad2 import layer_standard
+
+        _SB11_PART_ITEMS.append(("AUTO", "Auto", "Guess from the file name"))
+        _SB11_PART_ITEMS.extend((code, f"{code} {name}", name) for code, name in layer_standard.PARTS.items())
+    return _SB11_PART_ITEMS
+
+
 class Link(PropertyGroup):
     name: StringProperty(name="Name")
     filepath: StringProperty(
@@ -281,6 +294,14 @@ class Link(PropertyGroup):
         default=False,
         options=set(),
     )
+    # diana-bonsai-fork 2026-12-10 (Martin): SB11 DXF layer names start with the responsible party.
+    sb11_part: EnumProperty(
+        name="SB11 Part",
+        description="Who is responsible for this link: the first two characters of its SB11 DXF layer names. "
+        "Auto guesses it from the file name (K-20-V-0001.ifc -> K-)",
+        items=_sb11_part_items,
+        options=set(),
+    )
     empty_handle: PointerProperty(
         name="Empty Object Handle",
         description="Storage for empty handle. Used in non-IFC scenarios or temporarily during link creation",
@@ -318,6 +339,7 @@ class Link(PropertyGroup):
         include_in_drawings: bool
         drawing_color: int
         use_silhouette: bool
+        sb11_part: str
         empty_handle: Union[bpy.types.Object, None]
         ifc_definition_id: int
         query: str

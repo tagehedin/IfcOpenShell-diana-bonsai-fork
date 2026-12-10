@@ -19,8 +19,10 @@
 # This file was generated with the assistance of an AI coding tool.
 """CAD2 settings (Scene.BIMCad2Properties)."""
 
-from bpy.props import BoolProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty, IntProperty
 from bpy.types import PropertyGroup
+
+from bonsai.bim.module.cad2 import layer_standard
 
 
 def _redraw(self, context):
@@ -50,6 +52,25 @@ class BIMCad2Properties(PropertyGroup):
             "the CAD View and to drawings made with Linework Mode CAD2"
         ),
         default=True,
+        update=_redraw,
+    )
+    # Martin 2026-12-10: DXF layers follow SB11 (BSAB 96), the office standard.
+    layer_standard: EnumProperty(
+        name="DXF Layer Names",
+        description="How the drawing export names its DXF layers",
+        items=[
+            ("SB11", "SB11 (BSAB 96)", "SB11 layer names, e.g. A-27C---E-N, with the office colours and linetypes"),
+            ("IFC", "IFC Classes", "One layer per IFC class, e.g. IfcWall-cut, with the Layer Properties colours"),
+        ],
+        default="SB11",
+        update=_redraw,
+    )
+    sb11_part: EnumProperty(
+        name="SB11 Part",
+        description="Who is responsible for this project's own elements: the first two characters of their "
+        "SB11 layer names (links have their own, under Linked Projects to Draw)",
+        items=[(code, f"{code} {name}", name) for code, name in layer_standard.PARTS.items()],
+        default="A-",
         update=_redraw,
     )
     refresh_count: IntProperty(default=0, options={"HIDDEN", "SKIP_SAVE"})

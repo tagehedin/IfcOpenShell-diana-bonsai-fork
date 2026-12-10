@@ -275,6 +275,14 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         g.set("class", f"{stem} material-null {kind}")
         if link_color:
             g.set("data-aci", str(link_color))  # a link's print colour (read by the styling and the DXF)
+        sb11 = drawing_view.sb11_layer(key)
+        if sb11:
+            # Martin 2026-12-10: SB11 DXF layer name, plus the office colour/linetype of that layer.
+            g.set("data-layer", sb11[0])
+            if sb11[1]:
+                g.set("data-layer-aci", str(sb11[1][0]))
+                if sb11[1][1]:
+                    g.set("data-layer-linetype", sb11[1][1])
         # Many segments per path element (each "M a L b" is one line, also for the DXF conversion).
         for i in range(0, len(paper), 500):
             chunk = paper[i : i + 500]

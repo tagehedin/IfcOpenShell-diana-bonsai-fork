@@ -148,6 +148,10 @@ class BIM_PT_camera(Panel):
 
         row = self.layout.row()
         row.prop(props, "linework_mode")
+        # diana-bonsai-fork 2026-12-10 (Martin): DXF layer names, IFC classes or SB11, chosen here.
+        from bonsai.bim.module.cad2 import ui as cad2_ui
+
+        cad2_ui.draw_layer_settings(self.layout, context, props.linework_mode)
         row = self.layout.row()
         row.prop(props, "generate_material_layers")
         if props.linework_mode == "OPENCASCADE":

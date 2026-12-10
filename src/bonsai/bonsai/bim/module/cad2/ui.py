@@ -17,10 +17,12 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 # This file was generated with the assistance of an AI coding tool.
+import os
+
 from bpy.types import Panel
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import drawing_view
+from bonsai.bim.module.cad2 import drawing_view, layer_standard
 
 
 class BIM_PT_cad2_drawing_view(Panel):
@@ -52,3 +54,22 @@ class BIM_PT_cad2_drawing_view(Panel):
         elif drawing_view._state["stats"]:
             layout.label(text=drawing_view._state["stats"])
         layout.label(text="Colours and weights: Layer Properties", icon="RENDERLAYERS")
+
+
+def draw_layer_settings(layout, context, linework_mode: str) -> None:
+    """DXF layer names (Martin 2026-12-10): IFC classes as before, or SB11. Drawn in the drawing's
+    settings, under Linework Mode."""
+    props = context.scene.BIMCad2Properties
+    layout.row().prop(props, "layer_standard", text="DXF Layers")
+    if props.layer_standard != "SB11":
+        return
+    if linework_mode != "CAD2":
+        layout.label(text="SB11 names need Linework Mode CAD2", icon="INFO")
+        return
+    box = layout.box()
+    box.prop(props, "sb11_part", text="This Project")
+    for link in tool.Project.get_project_props().get_loaded_links():
+        row = box.row(align=True)
+        row.prop(link, "sb11_part", text=os.path.basename(link.filepath))
+        if link.sb11_part == "AUTO":
+            row.label(text=layer_standard.guess_part(link.filepath))

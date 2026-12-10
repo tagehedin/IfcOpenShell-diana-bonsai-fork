@@ -51,7 +51,7 @@ import numpy as np
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import plot_styles
+from bonsai.bim.module.cad2 import layer_standard, plot_styles
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 
 # Never shown as cut lines (spaces are drawn by the export as room polygons, not as cut elements).
@@ -264,10 +264,92 @@ def replace_with_boxes(
 
 
 def split_layer_key(name: str) -> tuple[str, int | None]:
-    """ "IfcFlowSegment-projection@8" -> ("IfcFlowSegment-projection", 8): a link's print colour override
-    rides along in the layer key; the lines stay on their normal layer."""
+    """ "IfcFlowSegment~V-N-projection@8" -> ("IfcFlowSegment-projection", 8): a link's print colour override
+    rides along in the layer key; the lines stay on their normal layer. The SB11 tag "~V-N" (Part +
+    Status, see layer_standard.TAG) is dropped here: read it with layer_tag()."""
     base, _, aci = name.partition("@")
+    i = base.find(layer_standard.TAG)
+    if i >= 0:
+        base = base[:i] + base[i + 1 + layer_standard.TAG_LEN :]
     return base, (int(aci) if aci else None)
+
+
+def layer_tag(name: str) -> tuple[str, str, str]:
+    """SB11 (Part, Status, exterior flag) of a layer key; ("A-", "N", "-") for a key without a tag."""
+    i = name.find(layer_standard.TAG)
+    if i < 0:
+        return "A-", layer_standard.DEFAULT_STATUS, "-"
+    return name[i + 1 : i + 3], name[i + 3], name[i + 4]
+
+
+def sb11_layer(key: str) -> tuple[str, tuple[int, str] | None] | None:
+    """(SB11 layer name, office (ACI, linetype) or None) of a layer key; None when the project does not
+    use SB11 layers or the key is neither cut nor projection."""
+    props = getattr(bpy.context.scene, "BIMCad2Properties", None)
+    if props is None or props.layer_standard != "SB11":
+        return None
+    name, _ = split_layer_key(key)
+    for kind in ("cut", "projection"):
+        if name.endswith(f"-{kind}"):
+            part, status, exterior = layer_tag(key)
+            sb11 = layer_standard.layer_name(name[: -len(kind) - 1], kind, part, status, exterior)
+            return sb11, layer_standard.office_style(sb11)
+    return None
+
+
+def _link_parts() -> dict[str, str]:
+    """IFC path of each loaded link -> its SB11 Part (its own setting, or guessed from the file name)."""
+    parts: dict[str, str] = {}
+    try:
+        for link in tool.Project.get_project_props().get_loaded_links():
+            part = getattr(link, "sb11_part", "AUTO")
+            if part not in layer_standard.PARTS:
+                part = layer_standard.guess_part(link.filepath)
+            parts[os.path.normcase(os.path.abspath(link.filepath))] = part
+    except Exception:
+        pass
+    return parts
+
+
+def _link_tags(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connection]) -> list[tuple[str, str]]:
+    """SB11 (status letter, exterior flag) per GUID of a linked-model chunk, from Pset_*Common.Status and
+    IsExternal (doors and windows) in the link cache."""
+    con = cons[db_path]  # opened by _link_layers
+    marks = ",".join("?" * len(guids))
+    rows = con.execute(
+        f"SELECT e.global_id, p.name, p.value FROM elements e JOIN properties p ON p.element_id = e.id "
+        f"WHERE e.global_id IN ({marks}) AND p.name IN ('Status', 'IsExternal') "
+        "AND p.set_name LIKE 'Pset\\_%Common' ESCAPE '\\'",
+        guids,
+    ).fetchall()
+    status: dict[str, str] = {}
+    exterior: dict[str, str] = {}
+    for guid, name, value in rows:
+        if name == "Status":
+            status[guid] = layer_standard.status_code(value)
+        else:
+            exterior[guid] = "X" if _truthy(value) else "I"
+    return [(status.get(g, layer_standard.DEFAULT_STATUS), exterior.get(g, "-")) for g in guids]
+
+
+def _entity_tag(entity) -> tuple[str, str]:
+    """SB11 (status letter, exterior flag) of a native element, from its Pset_*Common Status and
+    IsExternal (occurrence property sets only)."""
+    status, exterior = layer_standard.DEFAULT_STATUS, "-"
+    for rel in getattr(entity, "IsDefinedBy", None) or ():
+        if not rel.is_a("IfcRelDefinesByProperties"):
+            continue
+        pset = rel.RelatingPropertyDefinition
+        name = getattr(pset, "Name", None) or ""
+        if not (pset.is_a("IfcPropertySet") and name.startswith("Pset_") and name.endswith("Common")):
+            continue
+        for prop in pset.HasProperties or ():
+            if prop.Name == "Status" and prop.is_a("IfcPropertyEnumeratedValue"):
+                values = prop.EnumerationValues or ()
+                status = layer_standard.status_code(values[0].wrappedValue if values else None)
+            elif prop.Name == "IsExternal" and prop.is_a("IfcPropertySingleValue") and prop.NominalValue:
+                exterior = "X" if _truthy(prop.NominalValue.wrappedValue) else "I"
+    return status, exterior
 
 
 def _link_drawing_settings() -> dict[str, int | None]:
@@ -782,6 +864,8 @@ def compute_drawing_lines(
     n_unmapped = 0
     link_settings = _link_drawing_settings()
     silhouette_links = _link_silhouettes()
+    link_parts = _link_parts()
+    own_part = bpy.context.scene.BIMCad2Properties.sb11_part
     n_silhouette = 0
     all_triangles: list[np.ndarray] = []  # for the visibility image of the silhouettes
     radiators_as_boxes = bpy.context.scene.BIMCad2Properties.radiators_as_boxes
@@ -829,6 +913,10 @@ def compute_drawing_lines(
                     continue
                 if not any(stems):
                     continue
+                # SB11 Part + Status ride along in the layer stem ("IfcWall~K-N").
+                part = link_parts.get(link_path) or layer_standard.guess_part(link_path)
+                tags = _link_tags(list(obj["guids"]), obj["db"], cons)
+                stems = [f"{s}{layer_standard.tag(part, *t)}" if s else s for s, t in zip(stems, tags)]
                 boxed = _link_boxed(list(obj["guids"]), obj["db"], cons) if radiators_as_boxes else []
                 if obj.data is not None and not len(obj.data.polygons):
                     # A linked 2D chunk: plan symbols swapped in for a Plan drawing (doors, furniture).
@@ -851,7 +939,7 @@ def compute_drawing_lines(
                 stem = _layer_of_entity(entity) if entity else None
                 if not stem:
                     continue
-                stems = [stem]
+                stems = [f"{stem}{layer_standard.tag(own_part, *_entity_tag(entity))}"]
                 boxed = [radiators_as_boxes and _is_boxed_entity(entity)]
             mesh = obj.data
             if not mesh:
@@ -1017,7 +1105,9 @@ def _fill_canvases(show_weights: bool, styles: dict) -> None:
         ls = styles.get(name)
         if ls is not None and not ls.visible:
             continue
-        aci = link_color or (ls.dxf_color if ls is not None else 256)
+        sb11 = sb11_layer(key)
+        office_aci = sb11[1][0] if sb11 and sb11[1] else 0
+        aci = link_color or office_aci or (ls.dxf_color if ls is not None else 256)
         color = aci_rgba(aci, dark)
         # Printed weight from the office pen of this colour (plot_styles), so screen = paper.
         weight = plot_styles.resolve(aci, ls.line_weight if ls is not None else 0.25)[1]
@@ -1040,6 +1130,8 @@ def _geom_key(scene: bpy.types.Scene, camera: bpy.types.Object) -> tuple:
         # A link's print colour or drawing eye changes which layer keys its lines get.
         tuple(sorted(_link_drawing_settings().items())),
         tuple(sorted(_link_silhouettes())),
+        scene.BIMCad2Properties.sb11_part,
+        tuple(sorted(_link_parts().items())),
     )
 
 
@@ -1102,7 +1194,9 @@ def draw_callback() -> None:
         # A Bonsai decorator was (re)installed after us: move on top (not from inside a draw callback).
         bpy.app.timers.register(_move_to_top, first_interval=0.0)
     styles = _layer_styles()
-    if _canvas.needs_rebuild((_state["version"], _styles_fingerprint(styles), props.show_line_weights)):
+    if _canvas.needs_rebuild(
+        (_state["version"], _styles_fingerprint(styles), props.show_line_weights, props.layer_standard)
+    ):
         _fill_canvases(props.show_line_weights, styles)
     gpu.state.blend_set("ALPHA")
     # Projection lines: always depth tested, so edges behind other elements stay hidden.

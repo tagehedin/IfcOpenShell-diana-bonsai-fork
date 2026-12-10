@@ -2450,7 +2450,9 @@ class CreateDrawing(bpy.types.Operator):
             ls = styles.get(layer_name)
             # diana-bonsai-fork 2026-12-09: a link's print colour (CAD2 sets data-aci) wins over the layer's.
             link_color = int(g.get("data-aci") or 0)
-            if ls is None and not link_color:
+            # diana-bonsai-fork 2026-12-10: an SB11 layer of the office standard brings its own colour.
+            layer_color = int(g.get("data-layer-aci") or 0)
+            if ls is None and not link_color and not layer_color:
                 continue
 
             if ls is not None and not ls.visible:
@@ -2460,8 +2462,12 @@ class CreateDrawing(bpy.types.Operator):
                 continue
 
             parts = []
-            stroke, weight = plot_styles.resolve(link_color or ls.dxf_color, ls.line_weight if ls is not None else 0.25)
+            aci = link_color or layer_color or (ls.dxf_color if ls is not None else 256)
+            stroke, weight = plot_styles.resolve(aci, ls.line_weight if ls is not None else 0.25)
             parts.append(f"stroke:{stroke}")
+            dashes = _SVG_DASHES.get(g.get("data-layer-linetype", ""))
+            if dashes:
+                parts.append(f"stroke-dasharray:{dashes}")
             if ls is not None and ls.svg_fill:
                 parts.append(f"fill:{ls.svg_fill}")
             if weight > 0:
@@ -5752,6 +5758,10 @@ def _is_element_class(name: str) -> bool:
         return False
     return False
 
+
+# diana-bonsai-fork 2026-12-10: dash patterns on paper (mm) for the SB11 office linetypes
+# (demolished "R" layers are dashed, beams dash-dotted in A-Sidan's standard).
+_SVG_DASHES = {"DASHED": "2,1", "CENTER": "6,1,1,1"}
 
 # Cut-only layers (no projection variant makes sense)
 _CUT_ONLY_LAYERS = {"IfcMaterialLayer", "IfcOpeningElement"}
