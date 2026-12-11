@@ -2982,6 +2982,7 @@ class Drawing(bonsai.core.tool.Drawing):
         doc = ezdxf.new("R2010")
         msp = doc.modelspace()
         svg = ET.parse(svg_filepath).getroot()
+        our_blocks: set[str] = set()  # CAD2 plan symbols, drawn in paper mm until finalize_dxf()
 
         def finalize_dxf():
             # diana-bonsai-fork 2026-12-11: real millimetres, as Martin's Revit DXF (A-40-P-08-11): the SVG is in
@@ -2989,16 +2990,37 @@ class Drawing(bonsai.core.tool.Drawing):
             # entity by the scale denominator, declare mm, and scale the linetype patterns (paper mm) with it.
             match = re.fullmatch(r"\s*1\s*:\s*([\d.]+)\s*", svg.get("data-scale", "") or "")
             denominator = float(match.group(1)) if match else 1.0
-            if denominator != 1.0:
-                from ezdxf.math import Matrix44
+            from ezdxf.math import Matrix44
 
-                scale = Matrix44.scale(denominator, denominator, denominator)
-                for entity in msp:
-                    try:
-                        entity.transform(scale)
-                    except (NotImplementedError, AttributeError):
-                        pass
+            from bonsai.bim.module.cad2 import dxf_annotations as _dims
+
+            # A plan carries its map to model millimetres (svgwriter data-world-affine): the DXF then lies in model
+            # coordinates, so plans of different storeys and consultants' DXFs overlay. Otherwise: scale only.
+            affine = [float(v) for v in (svg.get("data-world-affine") or "").split()]
+            if len(affine) == 6:
+                a, b, c, d, e, f = affine
+                to_model = Matrix44([a, b, 0, 0, c, d, 0, 0, 0, 0, math.hypot(a, b), 0, e, f, 0, 1])
+            else:
+                to_model = Matrix44.scale(denominator, denominator, denominator)
+            for entity in msp:
+                try:
+                    entity.transform(to_model)
+                except (NotImplementedError, AttributeError):
+                    pass
+            # The plan symbols' blocks were drawn in paper mm: make them model mm, and their inserts scale 1.
+            k = math.hypot(affine[0], affine[1]) if len(affine) == 6 else denominator
+            if our_blocks and k not in (0.0, 1.0):
+                for name in our_blocks:
+                    for entity in doc.blocks.get(name):
+                        entity.transform(Matrix44.scale(k, k, k))
+                for insert in msp.query("INSERT"):
+                    if insert.dxf.name in our_blocks:
+                        insert.dxf.xscale /= k
+                        insert.dxf.yscale /= k
+                        insert.dxf.zscale /= k
+            if denominator != 1.0:
                 doc.header["$LTSCALE"] = denominator
+            _dims.add_dimensions(doc, msp, denominator, to_model)
             doc.header["$INSUNITS"] = 4  # millimetres
             doc.header["$MEASUREMENT"] = 1  # metric
             doc.saveas(dxf_filepath)
@@ -3029,6 +3051,11 @@ class Drawing(bonsai.core.tool.Drawing):
             if name == "CONTINUOUS" or name in doc.linetypes:
                 return
             pattern = _LINETYPES.get(name)
+            if not pattern:  # diana-bonsai-fork 2026-12-11: fire compartment boundaries (cad2/fire_lines.py)
+                from bonsai.bim.module.cad2 import fire_lines
+
+                elements = fire_lines.PATTERNS.get(name)
+                pattern = [sum(abs(x) for x in elements)] + elements if elements else None
             if pattern:
                 doc.linetypes.new(name, dxfattribs={"description": name.capitalize(), "pattern": pattern})
 
@@ -3046,6 +3073,64 @@ class Drawing(bonsai.core.tool.Drawing):
         COORD = rf"{NUMBER},{NUMBER}"
         POLYLINE_PATTERN = rf"M{COORD} (?:L{COORD} ?)+Z? ?"
         MULTI_POLYLINE_PATTERN = rf"^({POLYLINE_PATTERN})+$"
+
+        def _write_svg_geometry(target, container, entity_attribs: dict) -> None:
+            for path in container.findall(f"{SVG}path"):
+                # For some reason `<path/>` without "d" attribute can occur too. See #6871.
+                # It's unclear whether this issue is still present with the updated ifcopenshell core,
+                # but adding this fix for now. Could be reveted later.
+                if "d" not in path.attrib:
+                    continue
+                is_polyline = path.get("data-polyline") == "1"
+                path = path.attrib["d"]
+
+                # diana-bonsai-fork 2026-12-10 (Martin): a CAD2 silhouette profile -> one LWPOLYLINE.
+                if is_polyline:
+                    from bonsai.bim.module.cad2 import dxf_annotations
+
+                    if dxf_annotations.add_svg_polyline(target, path, entity_attribs):
+                        continue
+
+                # diana-bonsai-fork 2026-12-10 (Martin): CAD2 writes round outlines as arcs -> DXF ARC.
+                if " A" in path:
+                    from bonsai.bim.module.cad2 import dxf_annotations
+
+                    if dxf_annotations.add_svg_arcs(target, path, entity_attribs):
+                        continue
+
+                if not re.match(MULTI_POLYLINE_PATTERN, path):
+                    # print(f'Path "{path}" doesn\'t match expected pattern {MULTI_POLYLINE_PATTERN}')
+                    continue
+
+                for polyline_path in re.findall(POLYLINE_PATTERN, path):
+                    points = re.findall(rf"{NUMBER}", polyline_path)
+                    points = [float(p) for p in points]
+                    POINT_SIZE = 2
+
+                    grouped_points = []
+                    for i in range(0, len(points), POINT_SIZE):
+                        point = points[i : i + POINT_SIZE]
+                        point[1] *= -1
+                        grouped_points.append(point)
+                    points = grouped_points
+
+                    # Z marks closed polylines
+                    is_closed_polyline = polyline_path.rstrip().endswith("Z")
+                    if is_closed_polyline or len(points) > 2:
+                        target.add_lwpolyline(points, close=is_closed_polyline, dxfattribs=entity_attribs)
+                    else:  # LINE
+                        target.add_line(*points, dxfattribs=entity_attribs)
+
+            # diana-bonsai-fork 2026-12-10 (Martin): CAD2 round outlines as circles -> DXF CIRCLE.
+            circles = container.findall(f"{SVG}circle")
+            if circles:
+                from bonsai.bim.module.cad2 import dxf_annotations
+
+                for circle in circles:
+                    dxf_annotations.add_svg_circle(target, circle, entity_attribs)
+
+        symbol_ids = {el.get("id"): el for el in drawing.iter(f"{SVG}symbol") if el.get("id")}
+        made_blocks: dict = {}
 
         for element_g in drawing.findall(f"{SVG}g"):
             css_classes = element_g.get("class", "").split()
@@ -3078,6 +3163,8 @@ class Drawing(bonsai.core.tool.Drawing):
                     from bonsai.bim.module.cad2 import plot_styles
 
                     line_weight = plot_styles.resolve(layer_aci, ls.line_weight if ls else 0.25)[1]
+                    if element_g.get("data-layer-weight"):  # a layer with its own weight (fire boundaries)
+                        line_weight = float(element_g.get("data-layer-weight"))
                     if line_weight > 0:
                         # ezdxf lineweight is in 1/100 mm; nearest standard value
                         lw_hundredths = _dxf_lineweight(line_weight)
@@ -3087,7 +3174,6 @@ class Drawing(bonsai.core.tool.Drawing):
                         _ensure_linetype(linetype)
                         layer.dxf.linetype = linetype
 
-            paths = element_g.findall(f"{SVG}path")
             # diana-bonsai-fork 2026-12-09: a link's print colour (CAD2 data-aci) as entity colour, so the
             # lines stay on their normal layer but show and plot in the link's colour.
             entity_attribs = {"layer": dxf_layer}
@@ -3101,59 +3187,40 @@ class Drawing(bonsai.core.tool.Drawing):
                 if pen_weight > 0:
                     entity_attribs["lineweight"] = _dxf_lineweight(pen_weight)
 
-            for path in paths:
-                # For some reason `<path/>` without "d" attribute can occur too. See #6871.
-                # It's unclear whether this issue is still present with the updated ifcopenshell core,
-                # but adding this fix for now. Could be reveted later.
-                if "d" not in path.attrib:
+            _write_svg_geometry(msp, element_g, entity_attribs)
+
+            # diana-bonsai-fork 2026-12-11 (Martin): CAD2 plan symbols (<use> of a <defs> symbol) -> BLOCK + INSERT.
+            for use in element_g.findall(f"{SVG}use"):
+                ref = (use.get("{http://www.w3.org/1999/xlink}href") or use.get("href") or "").lstrip("#")
+                symbol = symbol_ids.get(ref)
+                match = re.fullmatch(r"\s*matrix\(([^)]*)\)\s*", use.get("transform", ""))
+                if symbol is None or not match:
                     continue
-                is_polyline = path.get("data-polyline") == "1"
-                path = path.attrib["d"]
-
-                # diana-bonsai-fork 2026-12-10 (Martin): a CAD2 silhouette profile -> one LWPOLYLINE.
-                if is_polyline:
-                    from bonsai.bim.module.cad2 import dxf_annotations
-
-                    if dxf_annotations.add_svg_polyline(msp, path, entity_attribs):
-                        continue
-
-                # diana-bonsai-fork 2026-12-10 (Martin): CAD2 writes round outlines as arcs -> DXF ARC.
-                if " A" in path:
-                    from bonsai.bim.module.cad2 import dxf_annotations
-
-                    if dxf_annotations.add_svg_arcs(msp, path, entity_attribs):
-                        continue
-
-                if not re.match(MULTI_POLYLINE_PATTERN, path):
-                    # print(f'Path "{path}" doesn\'t match expected pattern {MULTI_POLYLINE_PATTERN}')
-                    continue
-
-                for polyline_path in re.findall(POLYLINE_PATTERN, path):
-                    points = re.findall(rf"{NUMBER}", polyline_path)
-                    points = [float(p) for p in points]
-                    POINT_SIZE = 2
-
-                    grouped_points = []
-                    for i in range(0, len(points), POINT_SIZE):
-                        point = points[i : i + POINT_SIZE]
-                        point[1] *= -1
-                        grouped_points.append(point)
-                    points = grouped_points
-
-                    # Z marks closed polylines
-                    is_closed_polyline = polyline_path.rstrip().endswith("Z")
-                    if is_closed_polyline or len(points) > 2:
-                        msp.add_lwpolyline(points, close=is_closed_polyline, dxfattribs=entity_attribs)
-                    else:  # LINE
-                        msp.add_line(*points, dxfattribs=entity_attribs)
-
-            # diana-bonsai-fork 2026-12-10 (Martin): CAD2 round outlines as circles -> DXF CIRCLE.
-            circles = element_g.findall(f"{SVG}circle")
-            if circles:
-                from bonsai.bim.module.cad2 import dxf_annotations
-
-                for circle in circles:
-                    dxf_annotations.add_svg_circle(msp, circle, entity_attribs)
+                block_key = (ref, dxf_layer, entity_attribs.get("color"))
+                block_name = made_blocks.get(block_key)
+                if block_name is None:
+                    base = (
+                        re.sub(r'[<>/\\":;?*|=`,]', "_", symbol.get("data-block-name") or "SYMBOL").strip() or "SYMBOL"
+                    )
+                    block_name, n = base, 1
+                    while block_name in doc.blocks:
+                        n += 1
+                        block_name = f"{base} ({n})"
+                    _write_svg_geometry(doc.blocks.new(name=block_name), symbol, entity_attribs)
+                    made_blocks[block_key] = block_name
+                    our_blocks.add(block_name)
+                ma, mb, mc, md, me, mf = (float(v) for v in re.split(r"[\s,]+", match.group(1).strip()))
+                # SVG y down -> DXF y up: the placement in DXF axes is F.T.F (F = diag(1, -1)).
+                xa, xb, xc, xd = ma, -mb, -mc, md
+                if xa * xd - xb * xc >= 0:
+                    rotation, xscale = math.degrees(math.atan2(xb, xa)), 1.0
+                else:  # a mirrored element: mirror the block in its own x
+                    rotation, xscale = math.degrees(math.atan2(-xb, -xa)), -1.0
+                msp.add_blockref(
+                    block_name,
+                    (me, -mf),
+                    dxfattribs={**entity_attribs, "rotation": rotation, "xscale": xscale},
+                )
 
         # diana-bonsai-fork 2026-12-10 (Martin): texts, dimensions and other annotations, dropped before.
         from bonsai.bim.module.cad2 import dxf_annotations, plot_styles

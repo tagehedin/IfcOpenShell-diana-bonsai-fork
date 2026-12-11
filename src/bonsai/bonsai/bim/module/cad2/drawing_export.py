@@ -43,7 +43,7 @@ from gpu_extras.batch import batch_for_shader
 from lxml import etree
 from mathutils import Matrix
 
-from bonsai.bim.module.cad2 import drawing_view
+from bonsai.bim.module.cad2 import drawing_view, fire_lines, plot_styles
 
 if TYPE_CHECKING:
     pass
@@ -535,8 +535,9 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     camera = operator.camera
     triangles: list[np.ndarray] = []
     silhouette_keys: set[str] = set()
+    blocks: list = []
     layers, _stats = drawing_view.compute_drawing_lines(
-        camera, triangles_out=triangles, silhouette_keys_out=silhouette_keys
+        camera, triangles_out=triangles, silhouette_keys_out=silhouette_keys, blocks_out=blocks
     )
     depth = max(1e-3, camera.data.clip_end - camera.data.clip_start * drawing_view.CUT_OFFSET_FACTOR)
     tris = np.concatenate(triangles) if triangles else np.empty((0, 3, 3), np.float32)
@@ -581,6 +582,10 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             # diana-bonsai-fork 2026-12-11: above the cut plane (above_cut.py) - drawn over everything, no hiding
             kind, stem = "above", name[: -len("-above")]
             seg = pts.reshape(-1, 2, 3)
+        elif name.endswith(f"-{fire_lines.KIND}"):
+            # diana-bonsai-fork 2026-12-11: fire compartment boundaries (fire_lines.py), over everything
+            kind, stem = fire_lines.KIND, name[: -len(fire_lines.KIND) - 1]
+            seg = pts.reshape(-1, 2, 3)
         elif name.endswith("-projection"):
             kind, stem = "projection", name[: -len("-projection")]
             n_in += len(pts) // 2
@@ -615,45 +620,17 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             n_out += len(paper)
         if not (len(paper) or arcs or circles or polylines):
             continue
-        g = etree.SubElement(group, f"{{{SVG_NS}}}g")
-        g.set("class", f"{stem} material-null {kind}")
-        if link_color:
-            g.set("data-aci", str(link_color))  # a link's print colour (read by the styling and the DXF)
-        sb11 = drawing_view.sb11_layer(key)
-        if sb11:
-            # Martin 2026-12-10: SB11 DXF layer name, plus the office colour/linetype of that layer.
-            g.set("data-layer", sb11[0])
-            if sb11[1]:
-                g.set("data-layer-aci", str(sb11[1][0]))
-                if sb11[1][1]:
-                    g.set("data-layer-linetype", sb11[1][1])
-        # Many segments per path element (each "M a L b" is one line, also for the DXF conversion).
-        for i in range(0, len(paper), 500):
-            chunk = paper[i : i + 500]
-            d = " ".join(f"M{_fmt(a[0])},{_fmt(a[1])} L{_fmt(b[0])},{_fmt(b[1])}" for a, b in chunk)
-            etree.SubElement(g, f"{{{SVG_NS}}}path").set("d", d)
-        # Arcs and circles (read back as ARC / CIRCLE by the DXF conversion). fill:none inline, because
-        # an arc or circle has an inside that the layer's CSS would otherwise fill.
-        for i in range(0, len(arcs), 500):
-            d = " ".join(
-                f"M{_fmt(x0)},{_fmt(y0)} A{_fmt(r)},{_fmt(r)} 0 {large},{sweep} {_fmt(x1)},{_fmt(y1)}"
-                for x0, y0, x1, y1, r, large, sweep in arcs[i : i + 500]
-            )
-            arc_path = etree.SubElement(g, f"{{{SVG_NS}}}path")
-            arc_path.set("d", d)
-            arc_path.set("style", "fill: none")
+        g = _layer_group(group, key, stem, kind, link_color)
+        _write_geometry(g, paper, arcs, circles=[])
         # Silhouette profiles: one path each, read back as one LWPOLYLINE (arcs as bulges) by the DXF.
         for d in polylines:
             poly = etree.SubElement(g, f"{{{SVG_NS}}}path")
             poly.set("d", d)
             poly.set("style", "fill: none")
             poly.set("data-polyline", "1")
-        for cx, cy, r in circles:
-            circle = etree.SubElement(g, f"{{{SVG_NS}}}circle")
-            circle.set("cx", _fmt(cx))
-            circle.set("cy", _fmt(cy))
-            circle.set("r", _fmt(r))
-            circle.set("style", "fill: none")
+        _write_geometry(g, paper[:0], [], circles)
+
+    n_blocks, n_inserts = _write_blocks(group, blocks, to_paper, svg_scale, operator.drawing_name)
 
     operator.apply_layer_styles_to_svg(root)
     with open(svg_path, "wb") as f:
@@ -665,10 +642,119 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         f"[CAD2] linework: lines {t1 - t0:.2f} s, depth image {image.width}x{image.height} "
         f"({len(tris)} triangles) {t2 - t1:.2f} s, visibility + SVG {t3 - t2:.2f} s; "
         f"projection lines kept {n_kept} pieces of {n_in}; {n_out} lines written after removing dots and repeats; joined outlines: {n_round_in} lines -> {n_round_out} ({n_circles} circles, {n_arcs} arcs, "
-        f"{n_polylines} silhouette polylines)",
+        f"{n_polylines} silhouette polylines); plan symbols: {n_blocks} blocks, {n_inserts} placed",
         flush=True,
     )
     return svg_path
+
+
+def _layer_group(group, key: str, stem: str, kind: str, link_color) -> etree._Element:
+    g = etree.SubElement(group, f"{{{SVG_NS}}}g")
+    g.set("class", f"{stem} material-null {kind}")
+    if link_color:
+        g.set("data-aci", str(link_color))  # a link's print colour (read by the styling and the DXF)
+    sb11 = drawing_view.sb11_layer(key)
+    if sb11:
+        # Martin 2026-12-10: SB11 DXF layer name, plus the office colour/linetype of that layer.
+        g.set("data-layer", sb11[0])
+        if sb11[1]:
+            g.set("data-layer-aci", str(sb11[1][0]))
+            if sb11[1][1]:
+                g.set("data-layer-linetype", sb11[1][1])
+    if kind == fire_lines.KIND and sb11 and sb11[1]:
+        # printed in its own colour (not the office pen of that ACI), 0.70 mm, the Revit pattern
+        g.set("data-layer-weight", f"{fire_lines.WEIGHT:.2f}")
+        g.set(
+            "style",
+            f"stroke:{plot_styles.aci_hex(sb11[1][0])};stroke-width:{fire_lines.WEIGHT:.2f};"
+            f"stroke-dasharray:{fire_lines.SVG_DASHES.get(sb11[1][1], '')};fill:none",
+        )
+    return g
+
+
+def _write_geometry(g, paper: np.ndarray, arcs: list, circles: list) -> None:
+    # Many segments per path element (each "M a L b" is one line, also for the DXF conversion).
+    for i in range(0, len(paper), 500):
+        chunk = paper[i : i + 500]
+        d = " ".join(f"M{_fmt(a[0])},{_fmt(a[1])} L{_fmt(b[0])},{_fmt(b[1])}" for a, b in chunk)
+        etree.SubElement(g, f"{{{SVG_NS}}}path").set("d", d)
+    # Arcs and circles (read back as ARC / CIRCLE by the DXF conversion). fill:none inline, because
+    # an arc or circle has an inside that the layer's CSS would otherwise fill.
+    for i in range(0, len(arcs), 500):
+        d = " ".join(
+            f"M{_fmt(x0)},{_fmt(y0)} A{_fmt(r)},{_fmt(r)} 0 {large},{sweep} {_fmt(x1)},{_fmt(y1)}"
+            for x0, y0, x1, y1, r, large, sweep in arcs[i : i + 500]
+        )
+        arc_path = etree.SubElement(g, f"{{{SVG_NS}}}path")
+        arc_path.set("d", d)
+        arc_path.set("style", "fill: none")
+    for cx, cy, r in circles:
+        circle = etree.SubElement(g, f"{{{SVG_NS}}}circle")
+        circle.set("cx", _fmt(cx))
+        circle.set("cy", _fmt(cy))
+        circle.set("r", _fmt(r))
+        circle.set("style", "fill: none")
+
+
+def _write_blocks(group, blocks: list, to_paper, svg_scale: float, drawing_name: str) -> tuple[int, int]:
+    """diana-bonsai-fork 2026-12-11 (Martin: the DXF as Revit's, with blocks): each distinct plan symbol once as a
+    <symbol> (in its element's own axes, paper mm) and one <use> per element with its placement. The DXF conversion
+    turns them into BLOCK + INSERT; the SVG looks the same. Symbols are drawn whole (no hidden-line cutting),
+    as a block in CAD is. A symbol that is not flat in the drawing plane is written as plain lines."""
+    if not blocks:
+        return 0, 0
+    import hashlib
+
+    prefix = "cad2-" + hashlib.md5(drawing_name.encode()).hexdigest()[:6]
+    # <symbol>, not <defs>: Bonsai's combine_svgs drops the linework's <defs> lines (it has its own boilerplate).
+    # A symbol is never drawn by itself; overflow visible, as its content lies around the element's origin.
+    defs = etree.SubElement(group, f"{{{SVG_NS}}}g")
+    defs.set("class", "cad2-symbols")
+    symbols: dict[tuple, str] = {}
+    by_layer: dict[str, etree._Element] = {}
+    n_inserts = 0
+    flip = np.diag([1.0, -1.0])
+    for key, local, matrix, block_name in blocks:
+        local = local.reshape(-1, 3)
+        if not len(local):
+            continue
+        name, link_color = drawing_view.split_layer_key(key)
+        kind = name.rsplit("-", 1)[1]
+        stem = name[: -len(kind) - 1]
+        g = by_layer.get(key)
+        if g is None:
+            g = by_layer[key] = _layer_group(group, key, stem, kind, link_color)
+        unit = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], np.float64)
+        world = unit @ matrix[:3, :3].T + matrix[:3, 3]
+        p = to_paper(world)
+        o, ex, ey, ez = p[0], p[1] - p[0], p[2] - p[0], p[3] - p[0]
+        t = np.column_stack((ex, ey)) @ flip / svg_scale  # content (paper mm, element axes) -> paper
+        flat = np.abs(ez).max() < 1e-6 * svg_scale or np.abs(local[:, 2]).max() < 1e-9
+        if not flat or not np.allclose(t.T @ t, np.eye(2), atol=1e-4):
+            world_pts = local @ matrix[:3, :3].T + matrix[:3, 3]
+            paper = _clean(to_paper(world_pts).reshape(-1, 2, 2))
+            _write_geometry(g, paper, [], [])
+            continue
+        content = _clean((local[:, :2] * svg_scale @ flip).reshape(-1, 2, 2))
+        signature = (key, block_name, np.round(content, 3).tobytes())
+        ref = symbols.get(signature)
+        if ref is None:
+            ref = f"{prefix}-blk-{len(symbols)}"
+            symbols[signature] = ref
+            sym = etree.SubElement(defs, f"{{{SVG_NS}}}symbol")
+            sym.set("id", ref)
+            sym.set("overflow", "visible")
+            sym.set("style", "overflow: visible")
+            sym.set("data-block-name", block_name)
+            lines, arcs, circles = _simplify_outlines(content)
+            _write_geometry(sym, lines, arcs, circles)
+        use = etree.SubElement(g, f"{{{SVG_NS}}}use")
+        use.set("{http://www.w3.org/1999/xlink}href", "#" + ref)
+        use.set(
+            "transform", "matrix(" + " ".join(_fmt(v) for v in (t[0, 0], t[1, 0], t[0, 1], t[1, 1], o[0], o[1])) + ")"
+        )
+        n_inserts += 1
+    return len(symbols), n_inserts
 
 
 def _canonical(name: str) -> str:

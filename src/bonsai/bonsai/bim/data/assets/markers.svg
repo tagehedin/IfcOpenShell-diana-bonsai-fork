@@ -49,6 +49,13 @@
             <path d="M 10 0 L 10 14" class="annotation" style="stroke-width:1;" />
         </g>
     </marker>
+    <!-- A-Sidan dimension tick (Martin 2026-12-11): sizes in paper mm (userSpaceOnUse), not stroke widths.
+         Oblique tick 1 x 1 mm (0.35 mm), witness line 1.5 mm each side, dimension line 1 mm past the tick. -->
+    <marker id="asidan-dimension-tick" markerUnits="userSpaceOnUse" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto" overflow="visible" style="overflow: visible">
+        <path d="M 1 2 L 3 2" style="stroke: black; stroke-width: 0.18; fill: none;" />
+        <path d="M 2 0.5 L 2 3.5" style="stroke: black; stroke-width: 0.18; fill: none;" />
+        <path d="M 1.5 2.5 L 2.5 1.5" style="stroke: black; stroke-width: 0.35; fill: none;" />
+    </marker>
     <marker id="dimension-marker-start" markerHeight="30" markerWidth="20" refX="10" refY="15" orient="auto">
         <g>
             <path d="M 0 15 L 20 15" class="annotation" style="stroke-width:1;" />

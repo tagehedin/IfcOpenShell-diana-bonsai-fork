@@ -11,7 +11,10 @@ import numpy as np
 # How far above the cut an element may start and still be drawn: a storey height above the usual 1.2 m cut.
 ABOVE_RANGE = 2.5  # m
 # Classes drawn above the cut. Coverings only as ceilings: window trim and claddings above the cut are not drawn.
-ABOVE_CLASSES = ("IfcBeam", "IfcFurnishingElement", "IfcFurniture", "IfcSystemFurnitureElement")
+ABOVE_CLASSES = ("IfcBeam", "IfcFurnishingElement", "IfcFurniture", "IfcSystemFurnitureElement", "IfcStairFlight")
+# diana-bonsai-fork 2026-12-11: a stair flight above the cut (the upper run in a stairwell) shows its steps, as the
+# A-40 Revit plans draw it (A-45C---EL): every tread's outline, not only the flight's.
+STEPPED_CLASSES = ("IfcStairFlight",)
 
 
 def is_drawn_above(entity) -> bool:
@@ -20,6 +23,25 @@ def is_drawn_above(entity) -> bool:
     if entity.is_a("IfcCovering"):
         return entity.PredefinedType == "CEILING"
     return any(entity.is_a(c) for c in ABOVE_CLASSES)
+
+
+def steps(
+    wco: np.ndarray, tris: np.ndarray, point: np.ndarray, normal: np.ndarray, axis_x: np.ndarray, axis_y: np.ndarray
+) -> np.ndarray:
+    """Outline of each tread of a stair flight: its faces that look up (towards the viewer below the cut, i.e.
+    against the drawing's view direction), grouped by height, each group laid flat."""
+    t = wco[tris]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    length = np.linalg.norm(n, axis=1)
+    keep = length > 1e-12
+    up = np.zeros(len(t), bool)
+    up[keep] = (n[keep] @ normal) / length[keep] < -0.9
+    if not up.any():
+        return np.zeros((0, 2, 3))
+    height = np.round((t[up].mean(axis=1) - point) @ normal, 3)
+    parts = [outline(wco, tris[up][height == h], point, normal, axis_x, axis_y) for h in np.unique(height)]
+    parts = [p for p in parts if len(p)]
+    return np.concatenate(parts) if parts else np.zeros((0, 2, 3))
 
 
 def outline(

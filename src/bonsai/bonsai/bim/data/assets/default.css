@@ -103,3 +103,8 @@ text.GRID, tspan.GRID { /* 5mm */ font-size: 8.25px; }
 .PredefinedType-STEEL { fill: url(#steel); stroke: black; stroke-width: 0.5; }
 .PredefinedType-CONCRETE { fill: url(#concrete); stroke: black; stroke-width: 0.5; }
 .PredefinedType-PLASTERBOARD { fill: url(#sand); stroke: black; stroke-width: 0.25; }
+
+/* diana-bonsai-fork 2026-12-11: A-Sidan dimension style is the default (Martin): oblique 1 x 1 mm ticks of
+   0.35 mm, thin dimension line, figures 1.8 mm (Bonsai "small") above the line, as Revit's A-40-1-08-11. */
+.PredefinedType-DIMENSION { marker-start: url(#asidan-dimension-tick); marker-end: url(#asidan-dimension-tick); stroke-width: 0.18; }
+text.DIMENSION, tspan.DIMENSION { /* 1.8mm */ font-size: 2.97px; }

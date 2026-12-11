@@ -96,6 +96,7 @@ ELEMENT_CODES: dict[str, str] = {
     "IfcClearanceZone": "46B--C",  # betjäningsarea of furniture/fittings; presentation E2 (see CLEARANCE_STEM)
     "IfcFurnishingElement": "46B--C",
     "IfcSystemFurnitureElement": "46B--B",  # Fast inredning
+    "IfcFurnitureBuiltIn": "46B--B",  # IfcFurniture with Pset_FurnitureTypeCommon.IsBuiltIn (drawing_view)
     "IfcSanitaryTerminal": "46C---",  # Utrustning
     "IfcTransportElement": "71----",  # Hissystem
     "IfcSpaceHeater": "56----",  # Värmesystem
@@ -134,7 +135,11 @@ ELEMENT_PREFIXES: tuple[tuple[str, str], ...] = (
 )
 
 ABOVE = "EL"  # diana-bonsai-fork 2026-12-11: above the cut plane (Martin's Revit DXF)
-PRESENTATION = {"cut": "E-", "projection": "E-", "above": ABOVE}
+# Martin 2026-12-11: cut lines get "EI" (Snitt, skuren, as his Revit DXF) so cut and projection are separate layers
+# in CAD; the status character (N/E/R/T) stays instead of Revit's "_". The office file has no EI layers: they
+# take the colour and linetype of the element's E- layer (office_style).
+CUT = "EI"
+PRESENTATION = {"cut": CUT, "projection": "E-", "above": ABOVE}
 # diana-bonsai-fork 2026-12-11: betjäningsareor / friytor (SS 91 42 21) are proxies with this ObjectType. They get
 # a layer stem of their own and SB11 presentation E2 "Normerade friutrymmen", drawn dashed, so the whole layer can
 # be switched off in a drawing or in CAD.
@@ -142,6 +147,11 @@ CLEARANCE_STEM = "IfcClearanceZone"
 CLEARANCE_OBJECT_TYPES = frozenset({"betjäningsarea", "friyta"})
 CLEARANCE_PRESENTATION = "E2"
 BEYOND = "EJ"
+BUILT_IN_FURNITURE_STEM = "IfcFurnitureBuiltIn"
+# Martin 2026-12-11 (as the A-40 PDF prints it): loose furniture (beds, tables, chairs, sofas) grey, built-in
+# furniture and sanitary black. The office file has ACI 1 (black) for 46B--C; its plan lines print grey ACI 8.
+LOOSE_FURNITURE_CODE = "46B--C"
+LOOSE_FURNITURE_ACI = 8
 # Martin 2026-12-11: windows - cut red (the office layer's ACI 1), projection grey ACI 9. A DXF layer has one
 # colour, so a window's projection lines get a layer of their own: the window's layer with presentation EJ.
 WINDOW_CODES = frozenset({"42D--B", "43CC-B"})
@@ -366,7 +376,11 @@ def office_style(name: str) -> tuple[int, str] | None:
         # not in the office file: grey, with the linetype of the window's E- layer (dashed when demolished)
         base = OFFICE_LAYERS.get(f"A-{name[2:8]}E-{name[10:]}")
         return (WINDOW_PROJECTION_ACI, base[1] if base else "")
+    if name[8:10] == CUT and not (OFFICE_LAYERS.get(name) or OFFICE_LAYERS.get(f"A-{name[2:]}")):
+        name = f"{name[:8]}E-{name[10:]}"  # a cut layer prints as the element's E- layer
     style = OFFICE_LAYERS.get(name) or OFFICE_LAYERS.get(f"A-{name[2:]}")
+    if name[2:8] == LOOSE_FURNITURE_CODE and name[8:10] == "E-" and style is not None:
+        return (LOOSE_FURNITURE_ACI, style[1])
     if style is None and name[8:10] == BEYOND:
         base = OFFICE_LAYERS.get(f"A-{name[2:8]}E-{name[10:]}")
         return (BEYOND_ACI, base[1] if base else "")

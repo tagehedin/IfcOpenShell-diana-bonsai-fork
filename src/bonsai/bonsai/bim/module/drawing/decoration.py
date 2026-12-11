@@ -636,6 +636,10 @@ class BaseDecorator:
                 line_i += 1 if not reverse_lines_order else -1
 
 
+# viewportDrawingScale units per paper millimetre (the drawing text calibration: 2.5 mm font = 0.00412 x mm_to_px)
+ASIDAN_PAPER_MM = 6.6
+
+
 class DimensionDecorator(BaseDecorator):
     """Decorator for dimension objects
     - each edge of a segment with arrow
@@ -657,7 +661,15 @@ class DimensionDecorator(BaseDecorator):
         if not dimension_data:
             return
         dimension_style = dimension_data["dimension_style"]
-        if dimension_style == "oblique":
+        # diana-bonsai-fork 2026-12-11 (Martin): dimensions look in the viewport as they print. The fork's
+        # default.css prints every DIMENSION with the A-Sidan tick (markers.svg "asidan-dimension-tick": 1 x 1 mm
+        # oblique stroke, the line run on 1 mm, a 3 mm witness stroke), so the viewport draws that too.
+        dimension_style = "asidan"
+        if dimension_style == "asidan":
+            paper_mm = viewportDrawingScale * ASIDAN_PAPER_MM
+            size = paper_mm
+            angle = radians(45)
+        elif dimension_style == "oblique":
             size = viewportDrawingScale * 10  # OLBIQUE_SYMBOL_SIZE
             angle = radians(45)
         else:
@@ -679,7 +691,17 @@ class DimensionDecorator(BaseDecorator):
             edge_dir = (v1 - v0).normalized()
             start_i = len(output_verts)
 
-            if dimension_style == "oblique":
+            if dimension_style == "asidan":
+                d3 = edge_dir.to_3d() if len(edge_dir) == 2 else edge_dir
+                ortho = Vector((-d3.y, d3.x, 0))
+                for k, v in enumerate((v0, v1)):
+                    i = start_i + k * 6
+                    add_verts_sequence([v - d3 * paper_mm, v + d3 * paper_mm], i, **out_kwargs)  # line run-on
+                    add_verts_sequence([v - ortho * 1.5 * paper_mm, v + ortho * 1.5 * paper_mm], i + 2, **out_kwargs)
+                    tick = (d3 + ortho) * 0.5 * paper_mm
+                    add_verts_sequence([v - tick, v + tick], i + 4, **out_kwargs)  # the oblique tick
+                add_verts_sequence([v0, v1], start_i + 12, **out_kwargs)
+            elif dimension_style == "oblique":
                 ortho = Vector((-edge_dir.y, edge_dir.x)).to_3d()
                 # oblique dimension head
                 head = []
@@ -744,6 +766,7 @@ class DimensionDecorator(BaseDecorator):
                 "context": context,
                 "multiline": True,
                 "text_dir": text_dir,
+                "font_size_mm": 1.8,  # diana-bonsai-fork: as printed (default.css text.DIMENSION, 1.8 mm)
             }
             base_pos = p0 + text_dir * 0.5
 

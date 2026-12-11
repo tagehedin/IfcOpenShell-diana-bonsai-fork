@@ -41,17 +41,19 @@ crosses is shown), except a fixed list of classes that are never drawn as cut el
 
 from __future__ import annotations
 
+import itertools
 import os
 import sqlite3
 import time
 
 import bpy
 import gpu
+import ifcopenshell.util.element
 import numpy as np
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import above_cut, layer_standard, plot_styles, wall_layers
+from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_standard, plot_styles, wall_layers
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 
 # Never shown as cut lines (spaces are drawn by the export as room polygons, not as cut elements).
@@ -109,6 +111,33 @@ def _is_clearance_zone(entity) -> bool:
     return any(str(n or "").strip().lower() in layer_standard.CLEARANCE_OBJECT_TYPES for n in names)
 
 
+class _HiddenInstance:
+    """An object the drawing hid (Bonsai's drawing activation hides what lies above the camera), offered to the
+    above-the-cut pass only."""
+
+    is_instance = False
+    instance_object = None
+    only_above = True
+
+    def __init__(self, obj):
+        self.object = obj
+        self.matrix_world = obj.matrix_world
+
+
+def _hidden_above_candidates(depsgraph):
+    """diana-bonsai-fork 2026-12-11: wall cabinets and upper stair flights lie above the plan camera, so Bonsai's
+    drawing activation hides them and they are not in the depsgraph. They are still drawn dash-dotted above the
+    cut (as the Revit plans do), so look at hidden IFC objects of those classes too. Objects hidden in the
+    viewport (monitor icon) or excluded collections stay out: only the eye toggle is ignored here."""
+    view_layer = depsgraph.view_layer
+    for obj in view_layer.objects:
+        if obj.type != "MESH" or not obj.hide_get(view_layer=view_layer) or obj.hide_viewport:
+            continue
+        entity = tool.Ifc.get_entity(obj)
+        if entity is not None and above_cut.is_drawn_above(entity):
+            yield _HiddenInstance(obj)
+
+
 def _layer_of_entity(entity) -> str | None:
     """Layer stem of an element (the export adds "-cut" / "-projection"), None if never drawn."""
     cls = entity.is_a()
@@ -118,6 +147,13 @@ def _layer_of_entity(entity) -> str | None:
         return None
     if entity.is_a("IfcBuildingElementProxy") and _is_clearance_zone(entity):
         return layer_standard.CLEARANCE_STEM
+    if entity.is_a("IfcFurnishingElement") and not entity.is_a("IfcSystemFurnitureElement"):
+        # diana-bonsai-fork 2026-12-11: built-in furniture (kitchen units, wardrobes) is "Fast inredning" 46B--B,
+        # loose furniture "Lös inredning" 46B--C, as in Martin's Revit DXF; IFC says which: IsBuiltIn.
+        import ifcopenshell.util.element
+
+        if ifcopenshell.util.element.get_pset(entity, "Pset_FurnitureTypeCommon", "IsBuiltIn") is True:
+            return layer_standard.BUILT_IN_FURNITURE_STEM
     if entity.is_a("IfcWall"):
         import ifcopenshell.util.element
 
@@ -299,10 +335,14 @@ def layer_tag(name: str) -> tuple[str, str, str]:
 def sb11_layer(key: str) -> tuple[str, tuple[int, str] | None] | None:
     """(SB11 layer name, office (ACI, linetype) or None) of a layer key; None when the project does not
     use SB11 layers or the key is neither cut nor projection."""
+    name, _ = split_layer_key(key)
+    ei = fire_lines.ei_of_key(name)
+    if ei:  # fire compartment boundaries: their own layers, in any layer standard
+        layer, aci, linetype = fire_lines.style(ei)
+        return layer, (aci, linetype)
     props = getattr(bpy.context.scene, "BIMCad2Properties", None)
     if props is None or props.layer_standard != "SB11":
         return None
-    name, _ = split_layer_key(key)
     for kind in ("cut", "projection", "above"):
         if name.endswith(f"-{kind}"):
             part, status, exterior = layer_tag(key)
@@ -946,6 +986,14 @@ def feature_edges(
     return seg, elem[face[sel]], ring_of
 
 
+def _block_name(entity) -> str:
+    """The DXF block name of an element's plan symbol: its type's name (as a Revit family type), else its class."""
+    element_type = ifcopenshell.util.element.get_type(entity) if entity else None
+    return (element_type.Name if element_type and element_type.Name else None) or (
+        entity.is_a() if entity else "SYMBOL"
+    )
+
+
 def _wire_segments(mesh: bpy.types.Mesh, matrix: np.ndarray) -> np.ndarray:
     """World-space segments (E,2,3) of a mesh's edges."""
     co = np.empty(len(mesh.vertices) * 3, np.float32)
@@ -1013,12 +1061,18 @@ def clip_to_depth(
 
 
 def compute_drawing_lines(
-    camera: bpy.types.Object, triangles_out: list | None = None, silhouette_keys_out: set | None = None
+    camera: bpy.types.Object,
+    triangles_out: list | None = None,
+    silhouette_keys_out: set | None = None,
+    blocks_out: list | None = None,
 ) -> tuple[dict[str, np.ndarray], str]:
     """Cut and projection lines of everything in the drawing camera's view box, per export layer.
 
     triangles_out: if given, the world-space triangles (T,3,3) of every drawn element are appended to
-    it, for the export's hidden-line depth image (drawing_export.py)."""
+    it, for the export's hidden-line depth image (drawing_export.py).
+    blocks_out: if given, the 2D plan symbols of own elements (doors, furniture, ...) are not merged into the
+    layers but appended as (layer key, segments in the object's own coordinates, world matrix, block name), so
+    the export can write each symbol once and place it per element (DXF BLOCK + INSERT, as Revit does)."""
     t0 = time.perf_counter()
     point, normal = cut_plane(camera)
     m = camera.matrix_world
@@ -1059,13 +1113,15 @@ def compute_drawing_lines(
                 silhouette_keys_out.add(name)  # the export cleans these layers up (one line per profile)
 
     try:
-        for inst in depsgraph.object_instances:
+        for inst in itertools.chain(depsgraph.object_instances, _hidden_above_candidates(depsgraph)):
             obj = inst.object
             if obj.type != "MESH" or obj == camera:
                 continue
             matrix = np.array(inst.matrix_world, np.float64)
             lo, hi = _box_interval(obj, matrix, normal, point)
             is_above = hi <= 0 and lo > -above_cut.ABOVE_RANGE and obj.data is not None and "guids" not in obj
+            if getattr(inst, "only_above", False) and not is_above:
+                continue
             if (hi <= 0 and not is_above) or lo >= depth:
                 continue  # entirely in front of the cut or beyond the view depth
             lo_x, hi_x = _box_interval(obj, matrix, axis_x, origin)
@@ -1084,6 +1140,8 @@ def compute_drawing_lines(
                         co, tris, _ = _mesh_arrays(obj.data)
                         wco = co @ matrix[:3, :3].T + matrix[:3, 3]
                         seg = above_cut.outline(wco, tris, point, normal, axis_x, axis_y)
+                        if any(entity.is_a(c) for c in above_cut.STEPPED_CLASSES):
+                            seg = np.concatenate((seg, above_cut.steps(wco, tris, point, normal, axis_x, axis_y)))
                     else:
                         # its plan symbol (a Plan drawing shows the 2D representation), laid on the cut plane
                         seg = _wire_segments(obj.data, matrix)
@@ -1145,7 +1203,12 @@ def compute_drawing_lines(
                 # 2026-12-09: the door symbols were on IfcDoor-projection).
                 if not is_link_chunk and len(mesh.edges):
                     kind = "-cut" if _symbol_is_cut(entity, lo) else "-projection"
-                    add(f"{stems[0]}{kind}", _wire_segments(mesh, matrix) - normal * PROJECTION_LIFT)
+                    if blocks_out is not None:
+                        blocks_out.append(
+                            (f"{stems[0]}{kind}", _wire_segments(mesh, np.eye(4)), matrix, _block_name(entity))
+                        )
+                    else:
+                        add(f"{stems[0]}{kind}", _wire_segments(mesh, matrix) - normal * PROJECTION_LIFT)
                     n_objects += 1
                 continue
             co, tris, poly = _mesh_arrays(mesh)
@@ -1176,6 +1239,10 @@ def compute_drawing_lines(
                         f"{stems[0]}-projection",
                         wall_layers.layer_lines(entity, seg, matrix) - normal * PROJECTION_LIFT,
                     )
+                    # a fire compartment boundary: a line along the wall's middle (cad2/fire_lines.py)
+                    ei = fire_lines.rating(entity)
+                    if ei:
+                        add(fire_lines.layer_key(ei), fire_lines.centre_line(seg, matrix) - normal * PROJECTION_LIFT)
             world_tris = wco[tris].astype(np.float32)
             all_triangles.append(world_tris)
             if triangles_out is not None:
@@ -1297,6 +1364,14 @@ def compute_drawing_lines(
         for con in cons.values():
             con.close()
     result = {name: np.concatenate(parts) for name, parts in per_layer.items()}
+    fire_keys = [k for k in result if fire_lines.ei_of_key(k)]
+    if fire_keys:
+        wall_cuts = [a for k, a in result.items() if split_layer_key(k)[0].startswith("IfcWall") and k.endswith("-cut")]
+        if wall_cuts:
+            cuts = np.concatenate(wall_cuts).reshape(-1, 2, 3)
+            for k in fire_keys:
+                seg = fire_lines.extend_through_walls(result[k].reshape(-1, 2, 3), cuts, point, normal, axis_x, axis_y)
+                result[k] = seg.reshape(-1, 3).astype(np.float32)
     n_cut = sum(len(a) for k, a in result.items() if split_layer_key(k)[0].endswith("-cut")) // 2
     n_proj = sum(len(a) for k, a in result.items() if split_layer_key(k)[0].endswith("-projection")) // 2
     stats = (

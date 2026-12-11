@@ -210,6 +210,9 @@ class AnnotationWriter:
         self.ids = {el.get("id"): el for el in root.iter() if el.get("id")}
         self.heights, self.markers = parse_css(root)
         self.count = 0
+        # diana-bonsai-fork 2026-12-11: dimension segments (paper mm, DXF y up) and their layer; written as real
+        # DIMENSION entities by add_dimensions() once the DXF is scaled to model millimetres.
+        self.dims: list[tuple[tuple[float, float], tuple[float, float], str]] = []
 
     # Each element knows its annotation type from its own class, or from the nearest group above it.
     @staticmethod
@@ -228,9 +231,34 @@ class AnnotationWriter:
         return m.group(1) if m else inherited
 
     def write(self, elements) -> int:
-        for el in elements:
-            self._walk(el, np.eye(3), "", None)
+        self._walk_children(list(elements), np.eye(3), "", None)
         return self.count
+
+    def _walk_children(self, children, m: np.ndarray, kind: str, guid: str | None, in_marker: bool = False) -> None:
+        skip = set()
+        for i, child in enumerate(children):
+            if i in skip:
+                continue
+            nxt = children[i + 1] if i + 1 < len(children) else None
+            if (
+                not in_marker
+                and child.tag == f"{SVG}line"
+                and self._kind(child, kind) == "DIMENSION"
+                and nxt is not None
+                and nxt.tag == f"{SVG}text"
+                and "DIMENSION" in " ".join(t.get("class", "") for t in nxt.iter())
+            ):
+                # a dimension segment and its figure: one DIMENSION entity instead of line, ticks and text
+                cm = m @ parse_transform(child.get("transform"))
+                pts = [
+                    (float(child.get(a, 0) or 0), float(child.get(b, 0) or 0)) for a, b in (("x1", "y1"), ("x2", "y2"))
+                ]
+                a, b = _apply(cm, pts)
+                if math.dist(a, b) > 1e-6:
+                    self.dims.append((a, b, self.layer_for("DIMENSION", self._guid(child, guid))))
+                    skip.add(i + 1)
+                    continue
+            self._walk(child, m, kind, guid, in_marker)
 
     def _walk(self, el, m: np.ndarray, kind: str, guid: str | None, in_marker: bool = False) -> None:
         tag = el.tag.replace(SVG, "") if isinstance(el.tag, str) else ""
@@ -250,8 +278,7 @@ class AnnotationWriter:
                     break
         layer = self.layer_for(kind or "OTHER", guid)
         if tag == "g" or tag == "a":
-            for child in el:
-                self._walk(child, m, kind, guid, in_marker)
+            self._walk_children(list(el), m, kind, guid, in_marker)
         elif tag == "use":
             ref = self.ids.get((el.get(f"{XLINK}href") or el.get("href") or "").lstrip("#"))
             if ref is not None:
@@ -448,7 +475,56 @@ def add_annotations_to_dxf(doc, msp, root, drawing_group, ensure_layer: Callable
     if not elements:
         return 0
     writer = AnnotationWriter(doc, msp, root, make_layer_for(doc, ensure_layer))
-    return writer.write(elements)
+    count = writer.write(elements)
+    doc.cad2_pending_dimensions = writer.dims  # written by add_dimensions() after scaling to model mm
+    doc.cad2_dimension_height = writer.heights.get("DIMENSION") or writer.heights.get("", DEFAULT_TEXT_HEIGHT)
+    return count
+
+
+DIMSTYLE = "A-SIDAN"
+
+
+def add_dimensions(doc, msp, scale: float, to_model=None) -> int:
+    """diana-bonsai-fork 2026-12-11: the drawing's dimension segments as DIMENSION entities in model millimetres,
+    as Martin's Revit DXF has them (editable in CAD), with an office dimension style: oblique 1 mm ticks, text at
+    the drawing's dimension text height (its CSS) above the line, DIMSCALE = drawing scale."""
+    dims = getattr(doc, "cad2_pending_dimensions", None) or []
+    if not dims:
+        return 0
+    if DIMSTYLE not in doc.dimstyles:
+        style = doc.dimstyles.new(DIMSTYLE)
+        for key, value in {
+            "dimtxt": getattr(doc, "cad2_dimension_height", DEFAULT_TEXT_HEIGHT),
+            "dimasz": 1.0,
+            "dimblk": "OBLIQUE",
+            "dimexo": 0.0,
+            "dimexe": 1.5,
+            "dimdle": 1.0,
+            "dimgap": 0.6,
+            "dimtad": 1,
+            "dimtih": 0,
+            "dimtoh": 0,
+            "dimdec": 0,
+            "dimlunit": 2,
+            "dimzin": 8,
+            "dimscale": scale,
+        }.items():
+            style.dxf.set(key, value)
+    n = 0
+    for a, b, layer in dims:
+        if to_model is not None:
+            p1 = tuple(to_model.transform((a[0], a[1], 0.0)))[:2]
+            p2 = tuple(to_model.transform((b[0], b[1], 0.0)))[:2]
+        else:
+            p1 = (a[0] * scale, a[1] * scale)
+            p2 = (b[0] * scale, b[1] * scale)
+        try:
+            dim = msp.add_aligned_dim(p1=p1, p2=p2, distance=0.0, dimstyle=DIMSTYLE, dxfattribs={"layer": layer})
+            dim.render()
+            n += 1
+        except Exception as error:  # one bad dimension must not stop the export
+            print(f"DXF dimension skipped ({error})")
+    return n
 
 
 # CAD2 linework arcs (drawing_export._simplify_outlines, Martin 2026-12-10: "export to circles when
