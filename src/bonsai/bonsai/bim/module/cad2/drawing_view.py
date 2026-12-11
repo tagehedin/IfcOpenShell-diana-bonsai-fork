@@ -51,7 +51,7 @@ import numpy as np
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import layer_standard, plot_styles
+from bonsai.bim.module.cad2 import above_cut, layer_standard, plot_styles, wall_layers
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 
 # Never shown as cut lines (spaces are drawn by the export as room polygons, not as cut elements).
@@ -97,6 +97,18 @@ def _truthy(value) -> bool:
     return str(value).strip().lower() in {"true", "1", ".t.", "yes"}
 
 
+def _is_clearance_zone(entity) -> bool:
+    """diana-bonsai-fork 2026-12-11: a betjäningsarea / friyta (SS 91 42 21) is a proxy whose ObjectType (or its
+    type's ElementType) says so. It gets its own dashed layer (SB11 presentation E2), so it can be switched off."""
+    import ifcopenshell.util.element
+
+    names = [getattr(entity, "ObjectType", None)]
+    element_type = ifcopenshell.util.element.get_type(entity)
+    if element_type is not None:
+        names.append(getattr(element_type, "ElementType", None))
+    return any(str(n or "").strip().lower() in layer_standard.CLEARANCE_OBJECT_TYPES for n in names)
+
+
 def _layer_of_entity(entity) -> str | None:
     """Layer stem of an element (the export adds "-cut" / "-projection"), None if never drawn."""
     cls = entity.is_a()
@@ -104,6 +116,8 @@ def _layer_of_entity(entity) -> str | None:
     # export never draws them.
     if cls in SKIP_CLASSES or not entity.is_a("IfcProduct"):
         return None
+    if entity.is_a("IfcBuildingElementProxy") and _is_clearance_zone(entity):
+        return layer_standard.CLEARANCE_STEM
     if entity.is_a("IfcWall"):
         import ifcopenshell.util.element
 
@@ -289,7 +303,7 @@ def sb11_layer(key: str) -> tuple[str, tuple[int, str] | None] | None:
     if props is None or props.layer_standard != "SB11":
         return None
     name, _ = split_layer_key(key)
-    for kind in ("cut", "projection"):
+    for kind in ("cut", "projection", "above"):
         if name.endswith(f"-{kind}"):
             part, status, exterior = layer_tag(key)
             sb11 = layer_standard.layer_name(name[: -len(kind) - 1], kind, part, status, exterior)
@@ -366,16 +380,19 @@ def _link_drawing_settings() -> dict[str, int | None]:
     return settings
 
 
-def _link_silhouettes() -> set[str]:
-    """IFC paths of loaded links drawn as silhouettes (per-link toggle in Linked Projects to Draw)."""
+def _link_silhouettes() -> dict[str, str]:
+    """IFC paths of loaded links drawn as silhouettes (per-link toggle in Linked Projects to Draw) ->
+    "ELEMENT" (an outline per element) or "LINK" (one outline for the whole link, Martin 2026-12-10)."""
     try:
         return {
-            os.path.normcase(os.path.abspath(link.filepath))
+            os.path.normcase(os.path.abspath(link.filepath)): (
+                "LINK" if getattr(link, "silhouette_whole_link", False) else "ELEMENT"
+            )
             for link in tool.Project.get_project_props().get_loaded_links()
             if getattr(link, "use_silhouette", False)
         }
     except Exception:
-        return set()
+        return {}
 
 
 def cut_plane(camera: bpy.types.Object) -> tuple[np.ndarray, np.ndarray]:
@@ -495,6 +512,18 @@ WELD_PER_M = 2000  # vertices closer than 0.5 mm (within one element) count as o
 PROJECTION_LIFT = 0.001
 
 
+def _symbol_is_cut(entity, depth_below_cut: float) -> bool:
+    """Martin 2026-12-11: a window's plan symbol is its section at the cut, so it is drawn as cut (red), when
+    the window reaches through the cut plane. A window entirely below or above the cut stays projection
+    (grey). depth_below_cut: distance from the cut plane to the symbol (the window's base), in metres."""
+    if entity is None or not entity.is_a("IfcWindow") or not getattr(entity, "OverallHeight", None):
+        return False
+    import ifcopenshell.util.unit
+
+    height = entity.OverallHeight * ifcopenshell.util.unit.calculate_unit_scale(entity.file)
+    return 0.0 <= depth_below_cut < height
+
+
 # Pipe joints: MEP parts (pipes, bends, tees) end in open rings, and at a joint two parts' rings lie on
 # top of each other. Seen edge-on (a horizontal pipe in plan) each ring is a line across the pipe - the
 # "cross lines at every joint". Rings that match another element's ring within these tolerances are a
@@ -588,8 +617,12 @@ def joint_rings(rings: dict, view: np.ndarray) -> np.ndarray:
 # as our 2D-representation silhouettes (tool.Geometry.generate_silhouette_mesh): lay the element's faces flat
 # in the drawing plane, merge them, keep the outer outline only. Per element, so touching parts don't melt
 # into one blob (June's Projection Union merged whole link chunks).
-SILHOUETTE_SIMPLIFY = 0.001  # m: a 1 mm smoothing keeps round pipes round with a fraction of the points
+# m: only points that change the outline by less than 0.1 mm are dropped. 1 mm (until 2026-12-10) left
+# round shapes with uneven pieces, so the DXF export could not turn them into circles and arcs; the
+# export simplifies the outline itself (straight runs and arcs), on paper.
+SILHOUETTE_SIMPLIFY = 0.0001
 SILHOUETTE_GRID = 1e-5  # m: snapping grid for the merge, avoids slivers between faces
+SILHOUETTE_MIN_HOLE = 0.01  # m2 (100 x 100 mm): smaller holes inside an outline are gaps between parts
 
 
 def silhouette_segments(
@@ -614,6 +647,62 @@ def silhouette_segments(
     110,138 feature lines -> 5,672 outline lines, about 3 s on the Linux laptop."""
     import shapely
 
+    xy, d, groups, no_outline = _flat_polygons(wco, tris, elem, point, normal, axis_x, axis_y, depth, visible)
+    out_seg: list[np.ndarray] = []
+    out_elem: list[np.ndarray] = []
+    for e, polys, t in groups:
+        merged = shapely.union_all(polys, grid_size=SILHOUETTE_GRID)
+        verts = np.unique(t)
+        vxy, vd = xy[verts], np.maximum(d[verts], 0.0)
+        for ring in _outline_rings(merged):
+            # Depth per outline point: the nearest point of the element in the drawing plane, the one
+            # closest to the camera among those within 2 mm.
+            dist = np.linalg.norm(ring[:, None, :] - vxy[None, :, :], axis=2)
+            near = dist <= np.maximum(dist.min(axis=1, keepdims=True), 0.002)
+            rd = np.where(near, vd[None, :], np.inf).min(axis=1)
+            p3 = point + ring[:, :1] * axis_x + ring[:, 1:2] * axis_y + rd[:, None] * normal
+            out_seg.append(np.stack((p3[:-1], p3[1:]), axis=1))
+            out_elem.append(np.full(len(ring) - 1, e, np.int64))
+    if not out_seg:
+        return np.empty((0, 2, 3)), np.empty(0, np.int64), no_outline
+    return np.concatenate(out_seg), np.concatenate(out_elem), no_outline
+
+
+def _outline_rings(merged) -> list[np.ndarray]:
+    """Outer and inner rings of a merged shapely shape, smoothed, as (N,2) closed point arrays. Holes smaller
+    than SILHOUETTE_MIN_HOLE are dropped: gaps between the parts of a valve or fitting showed as stray bits
+    inside its outline (Martin 2026-12-10: "we are not actually seeing a silhouette"). Larger holes stay,
+    e.g. the inside of a pipe running round a room or a slab opening."""
+    import shapely
+
+    rings = [
+        np.array(r.simplify(SILHOUETTE_SIMPLIFY).coords)
+        for geom in getattr(merged, "geoms", [merged])
+        if geom.geom_type == "Polygon" and not geom.is_empty
+        for r in (
+            geom.exterior,
+            *[i for i in geom.interiors if shapely.Polygon(i).area >= SILHOUETTE_MIN_HOLE],
+        )
+    ]
+    return [r for r in rings if len(r) >= 3]
+
+
+def _flat_polygons(
+    wco: np.ndarray,
+    tris: np.ndarray,
+    elem: np.ndarray,
+    point: np.ndarray,
+    normal: np.ndarray,
+    axis_x: np.ndarray,
+    axis_y: np.ndarray,
+    depth: float,
+    visible: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, list[tuple[int, list, np.ndarray]], set[int]]:
+    """The visible faces between the cut and the view depth laid flat in the drawing plane, per element:
+    (2D point of each vertex, distance behind the cut of each vertex, [(element, shapely triangles, the
+    triangles used)], elements with no area when laid flat)."""
+    import shapely
+
     d = (wco - point) @ normal  # distance behind the cut
     a, b, c = wco[tris[:, 0]], wco[tris[:, 1]], wco[tris[:, 2]]
     facing = np.cross(b - a, c - a) @ normal < 0  # faces turned towards the camera cover the outline
@@ -634,8 +723,7 @@ def silhouette_segments(
     idx = idx[np.argsort(elem[idx], kind="stable")]  # triangles grouped per element, found once
     group_elem, starts = np.unique(elem[idx], return_index=True)
     ends = np.append(starts[1:], len(idx))
-    out_seg: list[np.ndarray] = []
-    out_elem: list[np.ndarray] = []
+    groups: list[tuple[int, list, np.ndarray]] = []
     no_outline: set[int] = set()
     for e, s0, s1 in zip(group_elem, starts, ends):
         mine = idx[s0:s1]
@@ -662,29 +750,59 @@ def silhouette_segments(
         if not polys:
             no_outline.add(int(e))
             continue
-        merged = shapely.union_all(polys, grid_size=SILHOUETTE_GRID)
-        verts = np.unique(t)
-        vxy, vd = xy[verts], np.maximum(d[verts], 0.0)
-        rings = [
-            np.array(r.simplify(SILHOUETTE_SIMPLIFY).coords)
-            for geom in getattr(merged, "geoms", [merged])
-            if geom.geom_type == "Polygon" and not geom.is_empty
-            for r in (geom.exterior, *geom.interiors)
-        ]
-        for ring in rings:
-            if len(ring) < 3:
-                continue
-            # Depth per outline point: the nearest point of the element in the drawing plane, the one
-            # closest to the camera among those within 2 mm.
-            dist = np.linalg.norm(ring[:, None, :] - vxy[None, :, :], axis=2)
-            near = dist <= np.maximum(dist.min(axis=1, keepdims=True), 0.002)
-            rd = np.where(near, vd[None, :], np.inf).min(axis=1)
-            p3 = point + ring[:, :1] * axis_x + ring[:, 1:2] * axis_y + rd[:, None] * normal
-            out_seg.append(np.stack((p3[:-1], p3[1:]), axis=1))
-            out_elem.append(np.full(len(ring) - 1, e, np.int64))
-    if not out_seg:
+        groups.append((int(e), polys, t))
+    return xy, d, groups, no_outline
+
+
+def whole_link_silhouette_segments(
+    wco: np.ndarray,
+    tris: np.ndarray,
+    elem: np.ndarray,
+    point: np.ndarray,
+    normal: np.ndarray,
+    axis_x: np.ndarray,
+    axis_y: np.ndarray,
+    depth: float,
+    visible: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, set[int]]:
+    """Like silhouette_segments, but one outline for all the elements given (a whole link, Martin 2026-12-10):
+    the visible faces of every element are laid flat and merged together, as our Trace Silhouette 2D
+    representation does for one object (tool.Geometry.generate_silhouette_mesh). Touching elements melt
+    into one shape, so a pipe and its bend or its insulation share one outline, with no line between them.
+    Holes are kept (the inside of a pipe loop is a real edge). Each outline piece goes to the layer of the
+    element nearest to it, and each point gets the depth of the nearest element point closest to the camera
+    (within 2 mm), as in silhouette_segments."""
+    import shapely
+
+    xy, d, groups, no_outline = _flat_polygons(wco, tris, elem, point, normal, axis_x, axis_y, depth, visible)
+    if not groups:
         return np.empty((0, 2, 3)), np.empty(0, np.int64), no_outline
-    return np.concatenate(out_seg), np.concatenate(out_elem), no_outline
+    merged = shapely.union_all([p for _, polys, _ in groups for p in polys], grid_size=SILHOUETTE_GRID)
+    rings = _outline_rings(merged)
+    if not rings:
+        return np.empty((0, 2, 3)), np.empty(0, np.int64), no_outline
+    used = np.concatenate([t for _, _, t in groups])
+    used_elem = np.concatenate([np.full(len(t), e, np.int64) for e, _, t in groups])
+    verts = np.unique(used)
+    vert_elem = np.empty(len(wco), np.int64)
+    vert_elem[used.ravel()] = np.repeat(used_elem, 3)
+    vxy, vd, ve = xy[verts], np.maximum(d[verts], 0.0), vert_elem[verts]
+    tree = shapely.STRtree(shapely.points(vxy))
+    pts = np.concatenate(rings)
+    first = np.cumsum([0] + [len(r) for r in rings])
+    # Depth: of the nearest element point, lowered to the closest-to-camera one within 2 mm.
+    (pi, vi), _ = tree.query_nearest(shapely.points(pts), return_distance=True, all_matches=False)
+    rd = np.full(len(pts), np.inf)
+    np.minimum.at(rd, pi, vd[vi])
+    pi, vi = tree.query(shapely.points(pts), predicate="dwithin", distance=0.002)
+    np.minimum.at(rd, pi, vd[vi])
+    p3 = point + pts[:, :1] * axis_x + pts[:, 1:2] * axis_y + rd[:, None] * normal
+    seg = np.concatenate([np.stack((p3[s0 : s1 - 1], p3[s0 + 1 : s1]), axis=1) for s0, s1 in zip(first, first[1:])])
+    mid = np.concatenate([(r[:-1] + r[1:]) / 2 for r in rings])
+    mi, mv = tree.query_nearest(shapely.points(mid), all_matches=False)
+    seg_elem = np.empty(len(mid), np.int64)
+    seg_elem[mi] = ve[mv]
+    return seg, seg_elem, no_outline
 
 
 _SILHOUETTE_CACHE: dict[bytes, tuple[np.ndarray, np.ndarray, set[int]]] = {}
@@ -701,8 +819,9 @@ def cached_silhouette_segments(
     axis_y: np.ndarray,
     depth: float,
     visible: np.ndarray | None = None,
+    whole_link: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, set[int]]:
-    """silhouette_segments, reused while its exact input is unchanged (2026-12-10: silhouettes took the CAD View
+    """silhouette_segments (whole_link: whole_link_silhouette_segments), reused while its exact input is unchanged (2026-12-10: silhouettes took the CAD View
     from 2 to 8 s, recomputed on every refresh). The key is a hash of all the input, the visibility of each
     triangle included, so a change anywhere that hides or shows part of an element computes it again."""
     import hashlib
@@ -711,10 +830,12 @@ def cached_silhouette_segments(
     for arr in (wco, tris, elem, point, normal, axis_x, axis_y, np.float64(depth)):
         h.update(np.ascontiguousarray(arr).tobytes())
     h.update(b"-" if visible is None else np.packbits(visible).tobytes())
+    h.update(b"L" if whole_link else b"E")
     key = h.digest()
     hit = _SILHOUETTE_CACHE.get(key)
     if hit is None:
-        hit = silhouette_segments(wco, tris, elem, point, normal, axis_x, axis_y, depth, visible)
+        fn = whole_link_silhouette_segments if whole_link else silhouette_segments
+        hit = fn(wco, tris, elem, point, normal, axis_x, axis_y, depth, visible)
         if len(_SILHOUETTE_CACHE) >= _SILHOUETTE_CACHE_MAX:
             _SILHOUETTE_CACHE.clear()
         _SILHOUETTE_CACHE[key] = hit
@@ -736,13 +857,20 @@ def on_joint_lines(
     along = np.column_stack((-n2[:, 1], n2[:, 0]))
     half = rings["radius"][joint] + tol
     ends = [np.column_stack((seg[:, k] @ axis_x, seg[:, k] @ axis_y)) for k in (0, 1)]
-    for i in range(0, len(c2), 256):  # rings in blocks: memory stays small
-        cc, aa, nn, hh = c2[i : i + 256], along[i : i + 256], n2[i : i + 256], half[i : i + 256]
-        ok = np.ones((len(seg), len(cc)), bool)
-        for p in ends:
-            rel = p[:, None, :] - cc[None, :, :]
-            ok &= (np.abs((rel * nn[None]).sum(2)) <= tol) & (np.abs((rel * aa[None]).sum(2)) <= hh[None])
-        hit |= ok.any(axis=1)
+    # Only rings near the line are tested (2026-12-10: testing every line against every ring took 5 s on
+    # PLAN 10 with a whole-link silhouette): a box index finds the rings whose box holds the first end.
+    import shapely
+
+    reach = half + tol  # the ring's rectangle fits in a square of this half-size around its centre
+    boxes = shapely.box(c2[:, 0] - reach, c2[:, 1] - reach, c2[:, 0] + reach, c2[:, 1] + reach)
+    si, ri = shapely.STRtree(boxes).query(shapely.points(ends[0]), predicate="intersects")
+    if not len(si):
+        return hit
+    ok = np.ones(len(si), bool)
+    for p in ends:
+        rel = p[si] - c2[ri]
+        ok &= (np.abs((rel * n2[ri]).sum(1)) <= tol) & (np.abs((rel * along[ri]).sum(1)) <= half[ri])
+    hit[si[ok]] = True
     return hit
 
 
@@ -885,7 +1013,7 @@ def clip_to_depth(
 
 
 def compute_drawing_lines(
-    camera: bpy.types.Object, triangles_out: list | None = None
+    camera: bpy.types.Object, triangles_out: list | None = None, silhouette_keys_out: set | None = None
 ) -> tuple[dict[str, np.ndarray], str]:
     """Cut and projection lines of everything in the drawing camera's view box, per export layer.
 
@@ -923,10 +1051,12 @@ def compute_drawing_lines(
     n_joint = 0
     suffix = ""  # "@<aci>" for lines of a link with a print colour
 
-    def add(name: str, seg: np.ndarray) -> None:
+    def add(name: str, seg: np.ndarray, sil: bool = False) -> None:
         name += suffix
         if len(seg):
             per_layer.setdefault(name, []).append(seg.reshape(-1, 3).astype(np.float32))
+            if sil and silhouette_keys_out is not None:
+                silhouette_keys_out.add(name)  # the export cleans these layers up (one line per profile)
 
     try:
         for inst in depsgraph.object_instances:
@@ -935,22 +1065,43 @@ def compute_drawing_lines(
                 continue
             matrix = np.array(inst.matrix_world, np.float64)
             lo, hi = _box_interval(obj, matrix, normal, point)
-            if hi <= 0 or lo >= depth:
+            is_above = hi <= 0 and lo > -above_cut.ABOVE_RANGE and obj.data is not None and "guids" not in obj
+            if (hi <= 0 and not is_above) or lo >= depth:
                 continue  # entirely in front of the cut or beyond the view depth
             lo_x, hi_x = _box_interval(obj, matrix, axis_x, origin)
             lo_y, hi_y = _box_interval(obj, matrix, axis_y, origin)
             if hi_x < -half_x or lo_x > half_x or hi_y < -half_y or lo_y > half_y:
                 continue  # outside the drawing frame
+            if is_above:
+                # diana-bonsai-fork 2026-12-11: wall cabinets, beams, ceilings above the cut: a dash-dotted
+                # outline (cad2/above_cut.py). Own elements only; links are not drawn above the cut yet.
+                entity = tool.Ifc.get_entity(inst.instance_object if inst.is_instance else obj)
+                stem = _layer_of_entity(entity) if above_cut.is_drawn_above(entity) else None
+                if stem:
+                    suffix = ""
+                    tag = layer_standard.tag(own_part, *_entity_tag(entity))
+                    if len(obj.data.polygons):
+                        co, tris, _ = _mesh_arrays(obj.data)
+                        wco = co @ matrix[:3, :3].T + matrix[:3, 3]
+                        seg = above_cut.outline(wco, tris, point, normal, axis_x, axis_y)
+                    else:
+                        # its plan symbol (a Plan drawing shows the 2D representation), laid on the cut plane
+                        seg = _wire_segments(obj.data, matrix)
+                        seg = seg - np.outer((seg.reshape(-1, 3) - point) @ normal, normal).reshape(seg.shape)
+                    add(f"{stem}{tag}-above", seg)
+                    n_objects += 1
+                continue
             is_link_chunk = "guids" in obj and "db" in obj
             suffix = ""
-            as_silhouette = False
+            as_silhouette = None
+            link_path = ""
             if is_link_chunk:
                 link_path = os.path.normcase(os.path.abspath(obj.get("ifc_filepath", "")))
                 link_color = link_settings.get(link_path, 0)
                 if link_color is None:
                     continue  # this link is not drawn
                 suffix = f"@{link_color}" if link_color else ""
-                as_silhouette = link_path in silhouette_links
+                as_silhouette = silhouette_links.get(link_path)  # None, "ELEMENT" or "LINK"
                 try:
                     stems = _link_layers(list(obj["guids"]), obj["db"], cons)
                 except sqlite3.Error:
@@ -993,7 +1144,8 @@ def compute_drawing_lines(
                 # The export puts these on "<class>-projection" (checked in a real exported DXF,
                 # 2026-12-09: the door symbols were on IfcDoor-projection).
                 if not is_link_chunk and len(mesh.edges):
-                    add(f"{stems[0]}-projection", _wire_segments(mesh, matrix) - normal * PROJECTION_LIFT)
+                    kind = "-cut" if _symbol_is_cut(entity, lo) else "-projection"
+                    add(f"{stems[0]}{kind}", _wire_segments(mesh, matrix) - normal * PROJECTION_LIFT)
                     n_objects += 1
                 continue
             co, tris, poly = _mesh_arrays(mesh)
@@ -1016,7 +1168,14 @@ def compute_drawing_lines(
                 seg, tri_idx = slice_mesh(co, tris, matrix, point, normal)
                 tri_elem = elem[tri_idx]
                 for e in np.unique(tri_elem):
-                    add(f"{stems[e]}-cut", seg[tri_elem == e])
+                    add(f"{stems[e]}-cut", seg[tri_elem == e], sil=bool(as_silhouette))
+                if not is_link_chunk and entity is not None and entity.is_a("IfcWall"):
+                    # the thin lines between the wall's material layers, inside its cut (cad2/wall_layers.py);
+                    # on the projection layer: thin pen, as Revit plans draw them
+                    add(
+                        f"{stems[0]}-projection",
+                        wall_layers.layer_lines(entity, seg, matrix) - normal * PROJECTION_LIFT,
+                    )
             world_tris = wco[tris].astype(np.float32)
             all_triangles.append(world_tris)
             if triangles_out is not None:
@@ -1024,7 +1183,9 @@ def compute_drawing_lines(
             smooth = np.array([is_smooth_class(st) for st in stems] + [False])
             rings: list[dict] = []
             seg, seg_elem, seg_ring = feature_edges(wco, tris, elem, normal, smooth, rings_out=rings)
-            sil_job = (wco, tris, elem) if as_silhouette else None  # outlines: after the loop (visibility)
+            sil_job = (
+                (wco, tris, elem, as_silhouette, link_path) if as_silhouette else None
+            )  # outlines: after the loop (visibility)
             seg, kept = clip_to_depth(seg, point, normal, depth)
             seg_elem, seg_ring = seg_elem[kept], seg_ring[kept]
             seg = seg - normal * PROJECTION_LIFT
@@ -1044,19 +1205,64 @@ def compute_drawing_lines(
             from bonsai.bim.module.cad2.drawing_export import DepthImage
 
             image = DepthImage(camera, np.concatenate(all_triangles), depth)
-            for job in pending:
-                if job[5] is None:
-                    continue
-                wco, tris, elem = job[5]
+            sil_jobs = [job for job in pending if job[5] is not None]
+            visibles = []
+            for job in sil_jobs:
+                wco, tris = job[5][0], job[5][1]
                 a, b, c = wco[tris[:, 0]], wco[tris[:, 1]], wco[tris[:, 2]]
                 centre = (a + b + c) / 3
                 visible = np.zeros(len(tris), bool)
                 for corner in (None, a, b, c):  # the centre, and halfway to each corner
                     sample = centre if corner is None else (centre + corner) / 2
                     visible |= image.visible_points(sample - normal * PROJECTION_LIFT)
+                visibles.append(visible)
+            # Whole-link silhouettes: every chunk of the link in one merge, so the outline crosses chunks.
+            # Element ids are made unique over the chunks, then the result is split back per chunk.
+            results: dict[int, tuple] = {}
+            per_link: dict[str, list[int]] = {}
+            for i, job in enumerate(sil_jobs):
+                if job[5][3] == "LINK":
+                    per_link.setdefault(job[5][4], []).append(i)
+                else:
+                    wco, tris, elem = job[5][:3]
+                    results[i] = cached_silhouette_segments(
+                        wco, tris, elem, point, normal, axis_x, axis_y, depth, visibles[i]
+                    )
+            for members in per_link.values():
+                offs, wcos, triss, elems, vis = 0, [], [], [], []
+                elem_base, base = [], 0
+                for i in members:
+                    wco, tris, elem = sil_jobs[i][5][:3]
+                    wcos.append(wco)
+                    triss.append(tris + offs)
+                    elems.append(elem + base)
+                    vis.append(visibles[i])
+                    elem_base.append(base)
+                    offs += len(wco)
+                    base += len(sil_jobs[i][0]) + 1
                 sil, sil_elem, no_outline = cached_silhouette_segments(
-                    wco, tris, elem, point, normal, axis_x, axis_y, depth, visible
+                    np.concatenate(wcos),
+                    np.concatenate(triss),
+                    np.concatenate(elems),
+                    point,
+                    normal,
+                    axis_x,
+                    axis_y,
+                    depth,
+                    np.concatenate(vis),
+                    whole_link=True,
                 )
+                bounds = elem_base + [base]
+                for k, i in enumerate(members):
+                    lo_e, hi_e = bounds[k], bounds[k + 1]
+                    mine = (sil_elem >= lo_e) & (sil_elem < hi_e)
+                    results[i] = (
+                        sil[mine],
+                        sil_elem[mine] - lo_e,
+                        {e - lo_e for e in no_outline if lo_e <= e < hi_e},
+                    )
+            for i, job in enumerate(sil_jobs):
+                sil, sil_elem, no_outline = results[i]
                 n_silhouette += len(np.unique(sil_elem))
                 sil, kept = clip_to_depth(sil, point, normal, depth)
                 sil, sil_elem = sil - normal * PROJECTION_LIFT, sil_elem[kept]
@@ -1079,14 +1285,14 @@ def compute_drawing_lines(
             }
             joint = joint_rings(merged, normal)
             n_joint = int(joint.sum())
-            for stems, suffix, seg, seg_elem, seg_ring, _ in pending:
+            for stems, suffix, seg, seg_elem, seg_ring, sil_job in pending:
                 keep = (seg_ring < 0) | ~joint[np.maximum(seg_ring, 0)]
                 outline = seg_ring == -2
                 if outline.any():
                     keep[outline] = ~on_joint_lines(seg[outline], merged, joint, axis_x, axis_y)
                 seg, seg_elem = seg[keep], seg_elem[keep]
                 for e in np.unique(seg_elem):
-                    add(f"{stems[e]}-projection", seg[seg_elem == e])
+                    add(f"{stems[e]}-projection", seg[seg_elem == e], sil=sil_job is not None)
     finally:
         for con in cons.values():
             con.close()
@@ -1156,7 +1362,7 @@ def _fill_canvases(show_weights: bool, styles: dict) -> None:
         # Printed weight from the office pen of this colour (plot_styles), so screen = paper.
         weight = plot_styles.resolve(aci, ls.line_weight if ls is not None else 0.25)[1]
         width = max(1.0, weight * PX_PER_MM) if show_weights else 1.0
-        canvas = _proj_canvas if name.endswith("-projection") else _canvas
+        canvas = _canvas if name.endswith("-cut") else _proj_canvas
         canvas.add_segments(pts.tolist(), color, width)
 
 
@@ -1173,7 +1379,7 @@ def _geom_key(scene: bpy.types.Scene, camera: bpy.types.Object) -> tuple:
         scene.BIMCad2Properties.radiators_as_boxes,
         # A link's print colour or drawing eye changes which layer keys its lines get.
         tuple(sorted(_link_drawing_settings().items())),
-        tuple(sorted(_link_silhouettes())),
+        tuple(sorted(_link_silhouettes().items())),
         scene.BIMCad2Properties.sb11_part,
         tuple(sorted(_link_parts().items())),
     )

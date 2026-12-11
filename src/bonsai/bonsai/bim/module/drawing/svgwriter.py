@@ -1591,6 +1591,11 @@ class SvgWriter:
         end = (offset + v1.xy * Vector((1, -1))) * self.svg_scale
         mid = ((end - start) / 2) + start
         vector = end - start
+        if vector.length < 1e-9:
+            # diana-bonsai-fork 2026-12-11: a zero-length segment (two dimension points in one place) has no
+            # direction; it stopped the export of the whole drawing (Vector.angle_signed). Skip just it.
+            print(f"Skipped a zero-length dimension segment at {tuple(round(c, 3) for c in v0_global)}")
+            return
         perpendicular = Vector((vector.y, -vector.x)).normalized()
         sheet_dimension = (end - start).length
 

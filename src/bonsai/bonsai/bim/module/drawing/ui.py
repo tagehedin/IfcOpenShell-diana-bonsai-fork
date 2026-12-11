@@ -132,6 +132,9 @@ class BIM_PT_camera(Panel):
                         sub = right.row(align=True)
                         sub.enabled = link.include_in_drawings
                         sub.prop(link, "use_silhouette", text="", icon="MOD_OUTLINE")
+                        sub = right.row(align=True)
+                        sub.enabled = link.include_in_drawings and link.use_silhouette
+                        sub.prop(link, "silhouette_whole_link", text="", icon="SELECT_EXTEND")
                 else:
                     panel.label(text="No IFC projects linked and loaded.")
 

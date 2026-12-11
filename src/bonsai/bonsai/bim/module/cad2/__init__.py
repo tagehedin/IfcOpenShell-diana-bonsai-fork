@@ -32,6 +32,7 @@ from . import aci_picker, drawing_view, operator, prop, ui
 classes = (
     prop.BIMCad2Properties,
     operator.RefreshCad2DrawingLines,
+    operator.ToggleDrawingWindowTrim,
     aci_picker.Cad2AciPicker,
     aci_picker.Cad2SetAci,
     aci_picker.Cad2StepAci,

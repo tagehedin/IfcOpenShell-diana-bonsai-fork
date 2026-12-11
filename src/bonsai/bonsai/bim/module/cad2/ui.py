@@ -22,7 +22,7 @@ import os
 from bpy.types import Panel
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import drawing_view, layer_standard
+from bonsai.bim.module.cad2 import drawing_trim, drawing_view, layer_standard
 
 
 class BIM_PT_cad2_drawing_view(Panel):
@@ -47,6 +47,16 @@ class BIM_PT_cad2_drawing_view(Panel):
         sub.prop(props, "show_line_weights", text="", icon="MOD_THICKNESS")
         sub.operator("bim.cad2_refresh_drawing_lines", text="", icon="FILE_REFRESH")
         layout.prop(props, "radiators_as_boxes", icon="MESH_CUBE")
+        if tool.Drawing.is_drawing_active():
+            # diana-bonsai-fork 2026-12-11: window trim per drawing (cad2/drawing_trim.py)
+            drawing = tool.Ifc.get_entity(context.scene.camera)
+            shown = drawing is not None and not drawing_trim.is_hidden(drawing)
+            layout.operator(
+                "bim.cad2_toggle_window_trim",
+                text="Window Trim: Shown" if shown else "Window Trim: Hidden",
+                icon="HIDE_OFF" if shown else "HIDE_ON",
+                depress=shown,
+            )
         if not props.show_drawing_lines:
             return
         if not tool.Drawing.is_drawing_active():

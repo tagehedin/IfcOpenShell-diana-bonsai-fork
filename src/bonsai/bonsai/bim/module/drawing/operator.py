@@ -1774,9 +1774,9 @@ class CreateDrawing(bpy.types.Operator):
         """Apply per-layer SVG styles (color, stroke-width) from DocProperties.layer_styles."""
         SVG = "{http://www.w3.org/2000/svg}"
         props = tool.Drawing.get_document_props()
-        if not props.layer_styles:
-            return
-
+        # diana-bonsai-fork 2026-12-11: no early return without layer styles - the SB11 office pens below (colour
+        # and line weight per layer) must apply also in a project that never defined any (all lines printed at
+        # the CSS default 0.35 mm, cut and projection alike, in the Plan 11 test).
         styles = {ls.name: ls for ls in props.layer_styles}
         hidden_parents: list = []
         # diana-bonsai-fork 2026-12-09: printed colour and weight come from the built-in office pen of
@@ -1792,6 +1792,8 @@ class CreateDrawing(bpy.types.Operator):
                 layer_name = f"{ifc_classes[0]}-cut"
             elif "projection" in classes:
                 layer_name = f"{ifc_classes[0]}-projection"
+            elif "above" in classes:  # diana-bonsai-fork 2026-12-11: CAD2 lines above the cut plane
+                layer_name = f"{ifc_classes[0]}-above"
             else:
                 continue
 
@@ -1813,13 +1815,15 @@ class CreateDrawing(bpy.types.Operator):
             aci = link_color or layer_color or (ls.dxf_color if ls is not None else 256)
             stroke, weight = plot_styles.resolve(aci, ls.line_weight if ls is not None else 0.25)
             parts.append(f"stroke:{stroke}")
-            dashes = _SVG_DASHES.get(g.get("data-layer-linetype", ""))
+            dashes = _SVG_DASHES.get(g.get("data-layer-linetype", "") or ("CENTER" if "above" in classes else ""))
             if dashes:
                 parts.append(f"stroke-dasharray:{dashes}")
             if ls is not None and ls.svg_fill:
                 parts.append(f"fill:{ls.svg_fill}")
             if weight > 0:
-                parts.append(f"stroke-width:{weight:.3f}mm")
+                # diana-bonsai-fork 2026-12-11: unitless - one drawing user unit is one paper mm (viewBox in mm);
+                # "mm" in CSS is an absolute 3.78 px and drew every line about four times too wide.
+                parts.append(f"stroke-width:{weight:.3f}")
             if parts:
                 existing = g.get("style", "")
                 combined = (existing + ";" if existing else "") + ";".join(parts)

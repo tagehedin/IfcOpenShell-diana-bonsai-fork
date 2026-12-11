@@ -19,7 +19,8 @@
 # This file was generated with the assistance of an AI coding tool.
 import bpy
 
-from bonsai.bim.module.cad2 import drawing_view
+import bonsai.tool as tool
+from bonsai.bim.module.cad2 import drawing_trim, drawing_view
 
 
 class RefreshCad2DrawingLines(bpy.types.Operator):
@@ -35,3 +36,29 @@ class RefreshCad2DrawingLines(bpy.types.Operator):
             if area.type == "VIEW_3D":
                 area.tag_redraw()
         return {"FINISHED"}
+
+
+class ToggleDrawingWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.cad2_toggle_window_trim"
+    bl_label = "Window Trim in Drawing"
+    bl_description = (
+        "Show or hide the window trim (reveal boards, sill, casings, flashings) in the active drawing. "
+        "Stored in the drawing's own filter (EPset_Drawing Exclude)"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Drawing.is_drawing_active():
+            cls.poll_message_set("Activate a drawing first")
+            return False
+        return True
+
+    def _execute(self, context):
+        drawing = tool.Ifc.get_entity(context.scene.camera)
+        if not drawing_trim.is_editable(drawing):
+            self.report({"ERROR"}, "This drawing's Exclude filter is a saved search - edit it in the drawing's filter")
+            return {"CANCELLED"}
+        drawing_trim.set_hidden(drawing, not drawing_trim.is_hidden(drawing))
+        bpy.ops.bim.activate_drawing(drawing=drawing.id())  # apply the filter now
+        drawing_view.request_refresh()

@@ -2984,6 +2984,23 @@ class Drawing(bonsai.core.tool.Drawing):
         svg = ET.parse(svg_filepath).getroot()
 
         def finalize_dxf():
+            # diana-bonsai-fork 2026-12-11: real millimetres, as Martin's Revit DXF (A-40-P-08-11): the SVG is in
+            # paper mm at the drawing scale, so a 1:50 plan came out 50 times too small and in metres. Scale every
+            # entity by the scale denominator, declare mm, and scale the linetype patterns (paper mm) with it.
+            match = re.fullmatch(r"\s*1\s*:\s*([\d.]+)\s*", svg.get("data-scale", "") or "")
+            denominator = float(match.group(1)) if match else 1.0
+            if denominator != 1.0:
+                from ezdxf.math import Matrix44
+
+                scale = Matrix44.scale(denominator, denominator, denominator)
+                for entity in msp:
+                    try:
+                        entity.transform(scale)
+                    except (NotImplementedError, AttributeError):
+                        pass
+                doc.header["$LTSCALE"] = denominator
+            doc.header["$INSUNITS"] = 4  # millimetres
+            doc.header["$MEASUREMENT"] = 1  # metric
             doc.saveas(dxf_filepath)
 
         drawing = svg.findall(f"{SVG}g[@{IFC}name]")
@@ -3038,6 +3055,8 @@ class Drawing(bonsai.core.tool.Drawing):
                 suffix = "-cut"
             elif "projection" in css_classes:
                 suffix = "-projection"
+            elif "above" in css_classes:  # diana-bonsai-fork 2026-12-11: CAD2 lines above the cut plane
+                suffix = "-above"
             else:
                 suffix = ""
             layer_name = (ifc_class + suffix) if ifc_class else "0"
@@ -3088,7 +3107,15 @@ class Drawing(bonsai.core.tool.Drawing):
                 # but adding this fix for now. Could be reveted later.
                 if "d" not in path.attrib:
                     continue
+                is_polyline = path.get("data-polyline") == "1"
                 path = path.attrib["d"]
+
+                # diana-bonsai-fork 2026-12-10 (Martin): a CAD2 silhouette profile -> one LWPOLYLINE.
+                if is_polyline:
+                    from bonsai.bim.module.cad2 import dxf_annotations
+
+                    if dxf_annotations.add_svg_polyline(msp, path, entity_attribs):
+                        continue
 
                 # diana-bonsai-fork 2026-12-10 (Martin): CAD2 writes round outlines as arcs -> DXF ARC.
                 if " A" in path:

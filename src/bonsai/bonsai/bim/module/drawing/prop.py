@@ -725,7 +725,8 @@ class BIMCameraProperties(PropertyGroup):
             # diana-bonsai-fork 2026-12-09: the CAD View's lines (bim/module/cad2/drawing_export.py)
             ("CAD2", "CAD2", "Fastest: the lines the CAD View shows, hidden lines removed, no fill support"),
         ],
-        default="OPENCASCADE",
+        # diana-bonsai-fork 2026-12-11: CAD2 by default - Plan 11 (1 500 objects): OpenCASCADE 1 460 s, CAD2 14 s.
+        default="CAD2",
         name="Linework Mode",
         update=get_update_layer_callback("linework_mode", "LineworkMode"),
     )

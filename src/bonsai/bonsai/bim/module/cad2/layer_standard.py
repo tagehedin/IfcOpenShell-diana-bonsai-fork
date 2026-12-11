@@ -93,6 +93,7 @@ ELEMENT_CODES: dict[str, str] = {
     "IfcDoor": "43CC-C",  # Dörrar i innerväggar
     "IfcCovering": "43E---",  # Innertak
     "IfcFurniture": "46B--C",  # Lös inredning
+    "IfcClearanceZone": "46B--C",  # betjäningsarea of furniture/fittings; presentation E2 (see CLEARANCE_STEM)
     "IfcFurnishingElement": "46B--C",
     "IfcSystemFurnitureElement": "46B--B",  # Fast inredning
     "IfcSanitaryTerminal": "46C---",  # Utrustning
@@ -132,8 +133,22 @@ ELEMENT_PREFIXES: tuple[tuple[str, str], ...] = (
     ("IfcAlarm", "8-----"),
 )
 
-PRESENTATION = {"cut": "E-", "projection": "E-"}
+ABOVE = "EL"  # diana-bonsai-fork 2026-12-11: above the cut plane (Martin's Revit DXF)
+PRESENTATION = {"cut": "E-", "projection": "E-", "above": ABOVE}
+# diana-bonsai-fork 2026-12-11: betjäningsareor / friytor (SS 91 42 21) are proxies with this ObjectType. They get
+# a layer stem of their own and SB11 presentation E2 "Normerade friutrymmen", drawn dashed, so the whole layer can
+# be switched off in a drawing or in CAD.
+CLEARANCE_STEM = "IfcClearanceZone"
+CLEARANCE_OBJECT_TYPES = frozenset({"betjäningsarea", "friyta"})
+CLEARANCE_PRESENTATION = "E2"
 BEYOND = "EJ"
+# Martin 2026-12-11: windows - cut red (the office layer's ACI 1), projection grey ACI 9. A DXF layer has one
+# colour, so a window's projection lines get a layer of their own: the window's layer with presentation EJ.
+WINDOW_CODES = frozenset({"42D--B", "43CC-B"})
+WINDOW_PROJECTION_ACI = 9
+# Martin 2026-12-11: projection lines ("EJ", Bortom synlig) that the office file has no layer for were drawn in the
+# IFC layer's colour (white on screen) - they are cyan instead.
+BEYOND_ACI = 4
 # Element codes whose projection lines are "beyond" lines (EJ), not symbols.
 BEYOND_CODES = frozenset(
     {
@@ -330,11 +345,15 @@ EXTERIOR_CODES = {"IfcDoor": ("42D--C", "43CC-C"), "IfcWindow": ("42D--B", "43CC
 
 
 def layer_name(stem: str, kind: str, part: str, status: str, exterior: str = "-") -> str:
-    """kind: "cut" or "projection"."""
+    """kind: "cut", "projection" or "above" (above the cut plane)."""
     code = element_code(stem)
     if stem in EXTERIOR_CODES and exterior in ("X", "I"):
         code = EXTERIOR_CODES[stem][0 if exterior == "X" else 1]
-    presentation = BEYOND if kind == "projection" and code in BEYOND_CODES else PRESENTATION[kind]
+    presentation = (
+        BEYOND if kind == "projection" and (code in BEYOND_CODES or code in WINDOW_CODES) else PRESENTATION[kind]
+    )
+    if stem == CLEARANCE_STEM:
+        presentation = CLEARANCE_PRESENTATION
     return f"{part}{code}{presentation}{status}"
 
 
@@ -343,7 +362,24 @@ def office_style(name: str) -> tuple[int, str] | None:
     file only has the architect's layers ("A-..."): another party's layer (a K- or V- link) takes the
     colour of the same element/presentation/status on the A- layer, so a column prints the same
     whoever drew it (a link's own print colour still overrides it)."""
-    return OFFICE_LAYERS.get(name) or OFFICE_LAYERS.get(f"A-{name[2:]}")
+    if name[2:8] in WINDOW_CODES and name[8:10] == BEYOND:
+        # not in the office file: grey, with the linetype of the window's E- layer (dashed when demolished)
+        base = OFFICE_LAYERS.get(f"A-{name[2:8]}E-{name[10:]}")
+        return (WINDOW_PROJECTION_ACI, base[1] if base else "")
+    style = OFFICE_LAYERS.get(name) or OFFICE_LAYERS.get(f"A-{name[2:]}")
+    if style is None and name[8:10] == BEYOND:
+        base = OFFICE_LAYERS.get(f"A-{name[2:8]}E-{name[10:]}")
+        return (BEYOND_ACI, base[1] if base else "")
+    if style is None and name[8:10] == ABOVE:
+        # diana-bonsai-fork 2026-12-11: above the cut (cad2/above_cut.py) - not in the office file: the colour of
+        # the element's E- layer, dash-dotted as in Martin's Revit DXF ("Punktstreckad")
+        base = OFFICE_LAYERS.get(f"A-{name[2:8]}E-{name[10:]}") or OFFICE_LAYERS.get(f"A-{name[2:8]}E-N")
+        return (base[0] if base else 1, "CENTER")
+    if style is None and name[8:10] == CLEARANCE_PRESENTATION:
+        # not in the office file: the colour of the element's E- layer, always dashed
+        base = OFFICE_LAYERS.get(f"A-{name[2:8]}E-{name[10:]}") or OFFICE_LAYERS.get(f"A-{name[2:8]}E-N")
+        style = (base[0] if base else 8, "DASHED")
+    return style
 
 
 # Layer keys of the CAD2 lines carry Part + Status + exterior flag as a fixed 4-character tag after "~":

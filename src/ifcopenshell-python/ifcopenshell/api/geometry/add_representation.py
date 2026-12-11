@@ -584,7 +584,24 @@ class Usecase:
                     return self.create_curves_from_mesh_ifc2x3(should_exclude_faces=should_exclude_faces, is_2d=is_2d)
                 return self.create_curves_from_mesh(should_exclude_faces=should_exclude_faces, is_2d=is_2d)
 
+        # diana-bonsai-fork 2026-12-11: a curve made only of polylines (dimensions, linework, most annotations)
+        # is read directly. The general path below copies the object, converts it to a mesh and back with
+        # operators, which cost ~2 s per annotation in a 1 500-object plan (11 min for 303 dimensions).
+        if (
+            isinstance(geom_data, bpy.types.Curve)
+            and geom_data.splines
+            and all(spline.type == "POLY" for spline in geom_data.splines)
+        ):
+            if self.file.schema == "IFC2X3":
+                return self.create_curves_from_curve_ifc2x3(is_2d=is_2d, curve_object_data=geom_data)
+            return self.create_curves_from_curve(is_2d=is_2d, curve_object_data=geom_data)
+
         import bonsai.tool as tool
+
+        if not hasattr(bpy.context, "selected_objects"):
+            # diana-bonsai-fork 2026-12-11: a script or timer context has no selection or active object, so the
+            # operator path below fails there. Chain the wire edges with the data API instead.
+            return self.create_curves_from_wire_edges(is_2d=is_2d)
 
         selected_objects = bpy.context.selected_objects
         active_object = bpy.context.active_object
@@ -638,6 +655,52 @@ class Usecase:
         for edge_loop in edge_loops:
             curves.append(self.file.createIfcIndexedPolyCurve(points, edge_loop))
         return curves
+
+    def create_curves_from_wire_edges(self, is_2d: bool = False) -> list[ifcopenshell.entity_instance]:
+        """diana-bonsai-fork: polylines from the object's wire edges (edges without faces), as Blender's
+        convert-to-curve makes them, without operators (works without a selection context)."""
+        mesh = bpy.data.meshes.new_from_object(self.blender_object)
+        try:
+            self.remove_doubles_from_mesh(mesh)
+            co = [v.co.copy() for v in mesh.vertices]
+            in_face = {key for poly in mesh.polygons for key in poly.edge_keys}
+            links: dict[int, list[int]] = {}  # each neighbour once (a mesh may hold the same edge twice)
+            for edge in mesh.edges:
+                a, b = edge.vertices
+                if edge.key in in_face or a == b:
+                    continue
+                if b not in links.setdefault(a, []):
+                    links[a].append(b)
+                    links.setdefault(b, []).append(a)
+        finally:
+            bpy.data.meshes.remove(mesh)
+        used: set[tuple[int, int]] = set()
+        dim = (lambda v: v.xy) if is_2d else (lambda v: v.xyz)
+        to_units = lambda v: Vector([self.convert_si_to_unit(i) for i in v])
+        builder = ifcopenshell.util.shape_builder.ShapeBuilder(self.file)
+        results = []
+        # start chains at ends and branch points first, then whatever is left is closed loops
+        starts = sorted(links, key=lambda i: len(links[i]) == 2)
+        for start in starts:
+            for nxt in links[start]:
+                if (min(start, nxt), max(start, nxt)) in used:
+                    continue
+                chain = [start]
+                prev, cur = start, nxt
+                while True:
+                    used.add((min(prev, cur), max(prev, cur)))
+                    chain.append(cur)
+                    if len(links[cur]) != 2 or cur == start:
+                        break
+                    following = next((i for i in links[cur] if i != prev), None)
+                    if following is None or (min(cur, following), max(cur, following)) in used:
+                        break
+                    prev, cur = cur, following
+                closed = chain[0] == chain[-1] and len(chain) > 2
+                if closed:
+                    chain = chain[:-1]
+                results.append(builder.polyline([to_units(dim(co[i])) for i in chain], closed=closed))
+        return results
 
     def remove_doubles_from_mesh(self, mesh: bpy.types.Mesh) -> None:
         import bonsai.tool as tool
@@ -709,6 +772,9 @@ class Usecase:
             points = spline.bezier_points[:] + spline.points[:]
 
             points = [to_units(dim(p.co)) for p in points]
+            # diana-bonsai-fork 2026-12-11: drop repeated points (a zero-length segment has no direction and
+            # broke the SVG writer's dimension drawing for the whole drawing)
+            points = [p for i, p in enumerate(points) if i == 0 or (p - points[i - 1]).length > 1e-9]
             closed_polyline = spline.use_cyclic_u and len(points) > 1
             results.append(builder.polyline(points, closed=closed_polyline))
 

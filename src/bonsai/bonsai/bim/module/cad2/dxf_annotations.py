@@ -493,6 +493,55 @@ def add_svg_arcs(msp, d: str, dxfattribs: dict) -> int:
     return n
 
 
+_POLY_TOKEN = re.compile(
+    rf"([MLA])\s*({_NUMBER})\s*,?\s*({_NUMBER})(?:\s*,?\s*0\s+([01])\s*,?\s*([01])\s*,?\s*({_NUMBER})\s*,?\s*({_NUMBER}))?"
+    r"|(Z)"
+)
+
+
+def add_svg_polyline(msp, d: str, dxfattribs: dict) -> bool:
+    """Add one CAD2 silhouette profile path ("M x,y L x,y A r,r 0 large,sweep x,y ... [Z]") as one DXF
+    LWPOLYLINE, its arcs as bulges (y negated, as all of the DXF). Martin 2026-12-10: one line per profile."""
+    points: list[list[float]] = []  # x, y, bulge of the piece that starts at this point
+    closed = False
+    for m in _POLY_TOKEN.finditer(d):
+        if m.group(8):
+            closed = True
+            continue
+        cmd = m.group(1)
+        if cmd in "ML":
+            x, y = float(m.group(2)), float(m.group(3))
+            if cmd == "M" and points:
+                return False  # one profile per path
+            points.append([x, -y, 0.0])
+        else:  # A r,r 0 large,sweep x,y
+            if not points or m.group(4) is None:
+                return False
+            r = float(m.group(2))
+            large, sweep = int(m.group(4)), int(m.group(5))
+            x1, y1 = float(m.group(6)), float(m.group(7))
+            x0, y0 = points[-1][0], -points[-1][1]
+            chord = math.hypot(x1 - x0, y1 - y0)
+            angle = 2 * math.asin(min(1.0, chord / (2 * r))) if r > 0 else 0.0
+            if large:
+                angle = 2 * math.pi - angle
+            # SVG sweep 1 turns the positive way in y-down space = clockwise once y is negated, and a
+            # DXF bulge is positive counter-clockwise.
+            points[-1][2] = math.tan(angle / 4) * (-1 if sweep else 1)
+            points.append([x1, -y1, 0.0])
+    if (
+        closed
+        and len(points) > 1
+        and math.isclose(points[0][0], points[-1][0], abs_tol=1e-6)
+        and math.isclose(points[0][1], points[-1][1], abs_tol=1e-6)
+    ):
+        points.pop()  # repeats the first point; the closed flag draws the last piece (its bulge stays put)
+    if len(points) < 2:
+        return False
+    msp.add_lwpolyline([tuple(p) for p in points], format="xyb", close=closed, dxfattribs=dxfattribs)
+    return True
+
+
 def add_svg_circle(msp, circle, dxfattribs: dict) -> bool:
     """Add one CAD2 <circle> as a DXF CIRCLE (y negated)."""
     try:

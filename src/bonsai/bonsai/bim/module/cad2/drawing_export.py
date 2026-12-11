@@ -311,8 +311,17 @@ def _arc_record(pts: np.ndarray, cx: float, cy: float, r: float) -> tuple | None
     return (float(x0), float(y0), float(x1), float(y1), r, int(abs(total) > np.pi), int(total > 0))
 
 
-def _fit_chain(pts: np.ndarray, closed: bool, lines: list, arcs: list, circles: list) -> None:
-    """Split one chain of points into a circle, or arcs and straight polylines."""
+def _fit_chain(
+    pts: np.ndarray, closed: bool, lines: list, arcs: list, circles: list, order: list | None = None
+) -> None:
+    """Split one chain of points into a circle, or arcs and straight polylines. order, if given, also gets
+    every piece in chain order: ("C", circle), ("A", arc) and ("L", points of a straight run)."""
+
+    def line_run(p: np.ndarray) -> None:
+        lines.append(np.stack((p[:-1], p[1:]), axis=1))
+        if order is not None:
+            order.append(("L", p))
+
     if closed:
         ring = pts[:-1]
         t = _turns(np.vstack((ring[-1], ring, ring[0])))
@@ -323,6 +332,8 @@ def _fit_chain(pts: np.ndarray, closed: bool, lines: list, arcs: list, circles: 
             fit = _fit_circle(ring)
             if fit and fit[3] <= ARC_TOLERANCE and _gap(fit[2], pieces) <= ARC_MAX_GAP:
                 circles.append(fit[:3])
+                if order is not None:
+                    order.append(("C", fit[:3]))
                 return
         # Start the loop where no arc can be: at its sharpest corner, or, if it has none (a rounded
         # rectangle), at the start of its longest piece, which is a straight side.
@@ -336,8 +347,7 @@ def _fit_chain(pts: np.ndarray, closed: bool, lines: list, arcs: list, circles: 
     smooth = (np.abs(t) <= ARC_MAX_TURN) & (np.abs(t) > 1e-4)
     smooth_at = np.flatnonzero(smooth)
     if len(smooth_at) < ARC_MIN_POINTS - 2:  # no bend that could be part of an arc: straight lines only
-        p = pts[_douglas_peucker(pts, SIMPLIFY_TOLERANCE)]
-        lines.append(np.stack((p[:-1], p[1:]), axis=1))
+        line_run(pts[_douglas_peucker(pts, SIMPLIFY_TOLERANCE)])
         return
     pieces = np.hypot(*np.diff(pts, axis=0).T)
     # run_end[j]: the last point of the run of smooth points turning the same way that contains j
@@ -386,15 +396,80 @@ def _fit_chain(pts: np.ndarray, closed: bool, lines: list, arcs: list, circles: 
                         best = (k, rec)
         if best:
             if i > start:
-                p = pts[start : i + 1][_douglas_peucker(pts[start : i + 1], SIMPLIFY_TOLERANCE)]
-                lines.append(np.stack((p[:-1], p[1:]), axis=1))
+                line_run(pts[start : i + 1][_douglas_peucker(pts[start : i + 1], SIMPLIFY_TOLERANCE)])
             arcs.append(best[1])
+            if order is not None:
+                order.append(("A", best[1]))
             start = i = best[0]
         else:
             i += 1
     if start < n - 1:
-        p = pts[start:][_douglas_peucker(pts[start:], SIMPLIFY_TOLERANCE)]
-        lines.append(np.stack((p[:-1], p[1:]), axis=1))
+        line_run(pts[start:][_douglas_peucker(pts[start:], SIMPLIFY_TOLERANCE)])
+
+
+# Silhouette layers (Martin 2026-12-10: "like AutoCAD OVERKILL or SketchUp's DXF export: one line per
+# profile"). Only layers with lines of a link drawn as Silhouette; walls and the rest keep their own system.
+OVERKILL_GRID = 0.001  # mm on paper: lines are merged on this grid (small pipes have 0.01 mm pieces)
+CUT_COVER = 0.02  # mm on paper: a projection line this close to a cut line of the same layer is dropped
+
+
+def _overkill(paper: np.ndarray, cut: np.ndarray | None = None) -> list[np.ndarray]:
+    """One line per profile, as AutoCAD's OVERKILL: lines (paper mm, (S,2,2)) lying on each other or
+    overlapping become one, and the result is joined into chains ((N,2) points each, closed chains end on
+    their first point) through points where exactly two lines meet. cut: the cut lines of the same layer;
+    projection lines lying on them are dropped (Martin: cut wins over projection on the same object)."""
+    import shapely
+
+    if not len(paper):
+        return []
+    merged = shapely.union_all(shapely.linestrings(paper), grid_size=OVERKILL_GRID)
+    if cut is not None and len(cut):
+        cover = shapely.union_all(shapely.linestrings(cut), grid_size=OVERKILL_GRID).buffer(CUT_COVER)
+        merged = merged.difference(cover, grid_size=OVERKILL_GRID)
+    merged = shapely.line_merge(merged)
+    chains = []
+    for g in getattr(merged, "geoms", [merged]):
+        if g.geom_type == "LineString" and not g.is_empty and g.length >= MIN_PAPER_LENGTH:
+            chains.append(np.array(g.coords))
+    return chains
+
+
+def _polyline_paths(chains: list[np.ndarray]) -> tuple[list[str], list[tuple], int, int]:
+    """SVG path data, one path per chain: "M x,y L x,y A r,r 0 large,sweep x,y ... [Z]", read back as one
+    LWPOLYLINE with arcs (bulges) by the DXF conversion; whole rings become circles instead. Returns
+    (paths, circles, number of arcs, number of straight pieces)."""
+    paths: list[str] = []
+    circles: list[tuple] = []
+    n_arcs = n_lines = 0
+    for pts in chains:
+        closed = len(pts) > 3 and np.allclose(pts[0], pts[-1])
+        order: list = []
+        if len(pts) < ARC_MIN_POINTS:
+            p = pts[_douglas_peucker(pts, SIMPLIFY_TOLERANCE)] if len(pts) == 3 else pts
+            order.append(("L", p))
+        else:
+            _fit_chain(pts, closed, [], [], [], order)
+        if len(order) == 1 and order[0][0] == "C":
+            circles.append(order[0][1])
+            continue
+        d: list[str] = []
+        for kind, item in order:
+            if kind == "L":
+                if not d:
+                    d.append(f"M{_fmt(item[0][0])},{_fmt(item[0][1])}")
+                d.extend(f"L{_fmt(x)},{_fmt(y)}" for x, y in item[1:])
+                n_lines += len(item) - 1
+            elif kind == "A":
+                x0, y0, x1, y1, r, large, sweep = item
+                if not d:
+                    d.append(f"M{_fmt(x0)},{_fmt(y0)}")
+                d.append(f"A{_fmt(r)},{_fmt(r)} 0 {large},{sweep} {_fmt(x1)},{_fmt(y1)}")
+                n_arcs += 1
+        if d:
+            if closed:
+                d.append("Z")
+            paths.append(" ".join(d))
+    return paths, circles, n_arcs, n_lines
 
 
 def _simplify_outlines(paper: np.ndarray) -> tuple[np.ndarray, list[tuple], list[tuple]]:
@@ -459,7 +534,10 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     t0 = time.perf_counter()
     camera = operator.camera
     triangles: list[np.ndarray] = []
-    layers, _stats = drawing_view.compute_drawing_lines(camera, triangles_out=triangles)
+    silhouette_keys: set[str] = set()
+    layers, _stats = drawing_view.compute_drawing_lines(
+        camera, triangles_out=triangles, silhouette_keys_out=silhouette_keys
+    )
     depth = max(1e-3, camera.data.clip_end - camera.data.clip_start * drawing_view.CUT_OFFSET_FACTOR)
     tris = np.concatenate(triangles) if triangles else np.empty((0, 3, 3), np.float32)
     t1 = time.perf_counter()
@@ -492,12 +570,16 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         group_classes.append(f"scale-{round(1 / operator.scale):g}")
     group.set("class", " ".join(group_classes))
 
-    n_kept = n_in = n_out = n_round_in = n_round_out = n_arcs = n_circles = 0
+    n_kept = n_in = n_out = n_round_in = n_round_out = n_arcs = n_circles = n_polylines = 0
     for key in sorted(layers):
         pts = layers[key]
         name, link_color = drawing_view.split_layer_key(key)
         if name.endswith("-cut"):
             kind, stem = "cut", name[: -len("-cut")]
+            seg = pts.reshape(-1, 2, 3)
+        elif name.endswith("-above"):
+            # diana-bonsai-fork 2026-12-11: above the cut plane (above_cut.py) - drawn over everything, no hiding
+            kind, stem = "above", name[: -len("-above")]
             seg = pts.reshape(-1, 2, 3)
         elif name.endswith("-projection"):
             kind, stem = "projection", name[: -len("-projection")]
@@ -510,12 +592,28 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             continue
         paper = _clean(to_paper(seg.reshape(-1, 3)).reshape(-1, 2, 2))
         n_round_in += len(paper)
-        paper, arcs, circles = _simplify_outlines(paper)
-        n_round_out += len(paper) + len(arcs) + len(circles)
-        n_arcs += len(arcs)
-        n_circles += len(circles)
-        n_out += len(paper)
-        if not (len(paper) or arcs or circles):
+        polylines: list[str] = []
+        if key in silhouette_keys:
+            # A Silhouette link's layer: one polyline per profile (overkill), cut over projection.
+            cut_paper = None
+            if kind == "projection":
+                cut_key = "-cut".join(key.rsplit("-projection", 1))
+                if cut_key in layers:
+                    cut_paper = to_paper(layers[cut_key].reshape(-1, 3)).reshape(-1, 2, 2)
+            polylines, circles, n_arc, n_line = _polyline_paths(_overkill(paper, cut_paper))
+            paper, arcs = paper[:0], []
+            n_polylines += len(polylines)
+            n_round_out += len(polylines) + len(circles)
+            n_arcs += n_arc
+            n_circles += len(circles)
+            n_out += n_line
+        else:
+            paper, arcs, circles = _simplify_outlines(paper)
+            n_round_out += len(paper) + len(arcs) + len(circles)
+            n_arcs += len(arcs)
+            n_circles += len(circles)
+            n_out += len(paper)
+        if not (len(paper) or arcs or circles or polylines):
             continue
         g = etree.SubElement(group, f"{{{SVG_NS}}}g")
         g.set("class", f"{stem} material-null {kind}")
@@ -544,6 +642,12 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             arc_path = etree.SubElement(g, f"{{{SVG_NS}}}path")
             arc_path.set("d", d)
             arc_path.set("style", "fill: none")
+        # Silhouette profiles: one path each, read back as one LWPOLYLINE (arcs as bulges) by the DXF.
+        for d in polylines:
+            poly = etree.SubElement(g, f"{{{SVG_NS}}}path")
+            poly.set("d", d)
+            poly.set("style", "fill: none")
+            poly.set("data-polyline", "1")
         for cx, cy, r in circles:
             circle = etree.SubElement(g, f"{{{SVG_NS}}}circle")
             circle.set("cx", _fmt(cx))
@@ -560,7 +664,8 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     print(
         f"[CAD2] linework: lines {t1 - t0:.2f} s, depth image {image.width}x{image.height} "
         f"({len(tris)} triangles) {t2 - t1:.2f} s, visibility + SVG {t3 - t2:.2f} s; "
-        f"projection lines kept {n_kept} pieces of {n_in}; {n_out} lines written after removing dots and repeats; joined outlines: {n_round_in} lines -> {n_round_out} ({n_circles} circles, {n_arcs} arcs)",
+        f"projection lines kept {n_kept} pieces of {n_in}; {n_out} lines written after removing dots and repeats; joined outlines: {n_round_in} lines -> {n_round_out} ({n_circles} circles, {n_arcs} arcs, "
+        f"{n_polylines} silhouette polylines)",
         flush=True,
     )
     return svg_path
