@@ -301,6 +301,17 @@ class Style(bonsai.core.tool.Style):
 
             set_prop(prop_blender, prop_value)
 
+        # diana-bonsai-fork 2026-12-11: setting a colour's class/value above runs its update, which clears the
+        # colour's "Null" - so a style without Diffuse opened as Diffuse = white, and saving it wrote that white
+        # into the IFC (the root of the white materials, Martin). Restore the Null flags as the IFC has them.
+        for prop_blender, prop_ifc in STYLE_PROPS_MAP.items():
+            if f"is_{prop_blender}_null" in available_props:
+                props[f"is_{prop_blender}_null"] = style_data.get(prop_ifc, None) is None
+        # diana-bonsai-fork 2026-12-11 (Martin): a Diffuse that is switched on starts as the Surface colour, not
+        # white (white Diffuse made materials white in Material Preview / Rendered)
+        if style_data.get("DiffuseColour") is None and style_data.get("SurfaceColour"):
+            props["diffuse_colour"] = tuple(style_data["SurfaceColour"])  # item access: no update, stays Null
+
         uv_mode = None
         props.textures.clear()
         if texture_style:

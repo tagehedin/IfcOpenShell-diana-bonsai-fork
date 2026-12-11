@@ -220,6 +220,13 @@ class Loader(bonsai.core.tool.Loader):
                     color_value = tuple(v * color_value for v in surface_style["SurfaceColour"])
                     bsdf.inputs["Base Color"].default_value = color_value + (1,)
 
+            # diana-bonsai-fork 2026-12-11: a missing or white Diffuse shows the Surface colour (own project and
+            # links), else Material Preview / Rendered paint the element white (bim/module/style/surface_diffuse.py)
+            from bonsai.bim.module.style import surface_diffuse
+
+            if surface_diffuse.unset_diffuse(surface_style["DiffuseColour"], surface_style["SurfaceColour"]):
+                bsdf.inputs["Base Color"].default_value = tuple(surface_style["SurfaceColour"]) + (1,)
+
             if surface_style["SpecularColour"]:
                 color_type, color_value = surface_style["SpecularColour"]
                 if color_type == "IfcNormalisedRatioMeasure":

@@ -18,7 +18,7 @@
 
 import bpy
 
-from . import operator, prop, ui
+from . import material_styles, operator, prop, ui
 
 classes = (
     operator.AddConstituent,
@@ -76,8 +76,10 @@ classes = (
 def register():
     bpy.types.Scene.BIMMaterialProperties = bpy.props.PointerProperty(type=prop.BIMMaterialProperties)
     bpy.types.Object.BIMObjectMaterialProperties = bpy.props.PointerProperty(type=prop.BIMObjectMaterialProperties)
+    material_styles.register()  # diana-bonsai-fork: every material has a surface style
 
 
 def unregister():
+    material_styles.unregister()
     del bpy.types.Scene.BIMMaterialProperties
     del bpy.types.Object.BIMObjectMaterialProperties

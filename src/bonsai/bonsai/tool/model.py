@@ -2121,7 +2121,26 @@ class Model(bonsai.core.tool.Model):
         old_representation = tool.Geometry.get_body_representation(opening)
         if old_representation is None:
             return voided_obj
+        body_representation = old_representation
         old_representation = tool.Geometry.resolve_mapped_representation(old_representation)
+
+        if body_representation == old_representation:
+            # diana-bonsai-fork 2026-12-11: an opening with a body of its own (not a mapped source - as Revit and
+            # other tools export them). Unassigning it below left the new body attached to nothing, so editing a
+            # door type silently removed every such opening's geometry and the walls lost their holes (28 doors
+            # in Plan 11). Swap the body on the opening itself.
+            filling_obj = tool.Ifc.get_object(filling)
+            new_representation = FilledOpeningGenerator().generate_opening_from_filling(
+                filling, filling_obj, voided_obj.dimensions[1]
+            )
+            ifcopenshell.api.geometry.unassign_representation(
+                ifc_file, product=opening, representation=old_representation
+            )
+            ifcopenshell.api.geometry.assign_representation(
+                ifc_file, product=opening, representation=new_representation
+            )
+            ifcopenshell.api.geometry.remove_representation(ifc_file, representation=old_representation)
+            return voided_obj
 
         ifcopenshell.api.geometry.unassign_representation(ifc_file, product=opening, representation=old_representation)
 

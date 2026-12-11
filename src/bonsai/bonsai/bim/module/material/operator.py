@@ -196,7 +196,13 @@ class AddMaterial(bpy.types.Operator, tool.Ifc.Operator):
         row.prop(self, "category", text="Category")
 
     def _execute(self, context):
-        core.add_material(tool.Ifc, tool.Material, name=self.name, category=self.category, description=self.description)
+        material = core.add_material(
+            tool.Ifc, tool.Material, name=self.name, category=self.category, description=self.description
+        )
+        # diana-bonsai-fork 2026-12-11 (Martin): a new material gets its own surface style at once
+        from bonsai.bim.module.material import material_styles
+
+        material_styles.ensure_style(tool.Ifc.get(), material)
 
 
 class DuplicateMaterial(bpy.types.Operator, tool.Ifc.Operator):

@@ -509,13 +509,27 @@ class AddPlanRepresentations(bpy.types.Operator, tool.Ifc.Operator):
             ):
                 skipped += 1
                 continue
+            # diana-bonsai-fork 2026-12-11: regenerating replaces the plan representation; before, a second
+            # Plan/Body one was added next to the old (on the type and every occurrence).
+            owner = element_type or element
+            old_plan = ifcopenshell.util.representation.get_representation(owner, "Plan", "Body", "PLAN_VIEW")
 
+            original_representation = tool.Geometry.get_active_representation(obj)
             if not isinstance(obj.data, bpy.types.Mesh) or not obj.data.polygons:
-                failed += 1
-                continue
+                # diana-bonsai-fork 2026-12-11: the object shows a 2D representation (e.g. its plan while a plan
+                # drawing is active) - trace from its 3D body instead of failing without a reason.
+                body = ifcopenshell.util.representation.get_representation(element, "Model", "Body", "MODEL_VIEW")
+                if body:
+                    core.switch_representation(tool.Ifc, tool.Geometry, obj=obj, representation=body)
+                if not isinstance(obj.data, bpy.types.Mesh) or not obj.data.polygons:
+                    if body and original_representation:
+                        core.switch_representation(
+                            tool.Ifc, tool.Geometry, obj=obj, representation=original_representation
+                        )
+                    failed += 1
+                    continue
 
             original_data = obj.data
-            original_representation = tool.Geometry.get_active_representation(obj)
 
             if self.representation_conversion_method == "OUTLINE":
                 new_rep_data = tool.Geometry.generate_outline_mesh(obj, axis="+Z")
@@ -544,6 +558,26 @@ class AddPlanRepresentations(bpy.types.Operator, tool.Ifc.Operator):
                 continue
 
             bpy.data.meshes.remove(new_rep_data)
+
+            if old_plan is not None:
+                if owner.is_a("IfcTypeProduct"):
+                    reps = [m.MappedRepresentation for m in owner.RepresentationMaps or []]
+                else:
+                    reps = list(owner.Representation.Representations) if owner.Representation else []
+                plans = [r for r in reps if r.ContextOfItems == old_plan.ContextOfItems]
+                newest = plans[-1] if plans else None
+                if newest is not None and newest != old_plan:
+                    showed_old = original_representation is not None and original_representation.ContextOfItems == (
+                        old_plan.ContextOfItems
+                    )
+                    ifcopenshell.api.geometry.unassign_representation(
+                        tool.Ifc.get(), product=owner, representation=old_plan
+                    )
+                    ifcopenshell.api.geometry.remove_representation(tool.Ifc.get(), representation=old_plan)
+                    if showed_old:
+                        original_representation = ifcopenshell.util.representation.get_representation(
+                            element, "Plan", "Body", "PLAN_VIEW"
+                        )
 
             if original_representation:
                 core.switch_representation(
