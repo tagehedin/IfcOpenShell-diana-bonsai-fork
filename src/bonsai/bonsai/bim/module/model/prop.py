@@ -1241,6 +1241,8 @@ class BIMDoorProperties(PropertyGroup):
         "lining_material",
         "framing_material",
         "glazing_material",
+        "sidelight_side",
+        "sidelight_transom",
     )
     is_editing: bpy.props.BoolProperty(default=False)
     door_type: bpy.props.EnumProperty(
@@ -1382,6 +1384,35 @@ class BIMDoorProperties(PropertyGroup):
         update=update_door,
     )
 
+    # diana-bonsai-fork 2026-12-11: sidelights (sidoljus), drawn by module/model/door_sidelight.py
+    sidelight_side: bpy.props.EnumProperty(
+        name="Sidelight",
+        description="Fixed glazed sidelight (sidoljus) beside the door, in the same lining",
+        items=(
+            ("NONE", "None", "No sidelight"),
+            ("LEFT", "Left", "Sidelight on the left side (extends to -X from the door's origin)"),
+            ("RIGHT", "Right", "Sidelight on the right side"),
+            ("BOTH", "Both Sides", "Sidelights on both sides"),
+        ),
+        default="NONE",
+        update=update_door,
+    )
+    sidelight_width: bpy.props.FloatProperty(
+        name="Sidelight Width",
+        description="Width of each sidelight, added beside the door's Overall Width",
+        default=0.4,
+        min=0.05,
+        subtype="DISTANCE",
+        update=update_door,
+    )
+    sidelight_transom: bpy.props.BoolProperty(
+        name="Sidelight Transom",
+        description="Divide the sidelight at the transom height (överljus over the sidelight too). "
+        "Off: one full-height pane",
+        default=True,
+        update=update_door,
+    )
+
     # Material properties
     lining_material: bpy.props.EnumProperty(name="Lining Material", items=get_materials, options=set())
     framing_material: bpy.props.EnumProperty(name="Framing Material", items=get_materials, options=set())
@@ -1429,10 +1460,15 @@ class BIMDoorProperties(PropertyGroup):
             "door_type": self.door_type,
             "overall_height": self.overall_height,
             "overall_width": self.overall_width,
+            "sidelight_side": self.sidelight_side,  # diana-bonsai-fork: sidelights
         }
+        if self.sidelight_side != "NONE":
+            kwargs["sidelight_width"] = self.sidelight_width
+            if self.transom_thickness:
+                kwargs["sidelight_transom"] = self.sidelight_transom
         if not convert_to_project_units:
             return kwargs
-        return tool.Model.convert_data_to_project_units(kwargs, ["door_type"])
+        return tool.Model.convert_data_to_project_units(kwargs, ["door_type", "sidelight_side", "sidelight_transom"])
 
     def get_lining_kwargs(self, convert_to_project_units=False, door_type=None, lining_data=None):
         if not door_type:

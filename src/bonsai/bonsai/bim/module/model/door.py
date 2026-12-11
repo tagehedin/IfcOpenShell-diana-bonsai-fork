@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING
 import bmesh
 import bpy
 import ifcopenshell
-import ifcopenshell.api.geometry
 import ifcopenshell.api.material
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
@@ -37,6 +36,7 @@ import bonsai.core.root
 import bonsai.tool as tool
 from bonsai.bim.module.drawing import gizmos as gizmo
 from bonsai.bim.module.drawing.gizmos import DimensionGizmoConfig
+from bonsai.bim.module.model import door_sidelight  # diana-bonsai-fork: sidelights (sidoljus)
 from bonsai.bim.module.model.wall_offset_gizmos import WALL_OFFSET_GIZMO_CONFIGS
 from bonsai.bim.module.model.window import create_bm_box, create_bm_window
 from bonsai.bim.parametric_lifecycle import FeatureModifierEditMixin, PickTypeMixin
@@ -81,6 +81,12 @@ def update_door_modifier_representation(obj: bpy.types.Object) -> None:
             "FrameDepth": props.frame_depth / si_conversion,
             "FrameThickness": props.frame_thickness / si_conversion,
         },
+        # diana-bonsai-fork: sidelights, drawn by door_sidelight (passes through when side is NONE)
+        "sidelight": {
+            "side": props.sidelight_side,
+            "width": props.sidelight_width / si_conversion,
+            "transom": props.sidelight_transom,
+        },
     }
 
     active_context = tool.Geometry.get_active_representation_context(obj)
@@ -89,7 +95,7 @@ def update_door_modifier_representation(obj: bpy.types.Object) -> None:
     profile = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Profile", "ELEVATION_VIEW")
     if profile:
         representation_data["context"] = profile
-        elevation_representation = ifcopenshell.api.geometry.add_door_representation(ifc_file, **representation_data)
+        elevation_representation = door_sidelight.add_door_representation(ifc_file, **representation_data)
         tool.Model.replace_object_ifc_representation(profile, obj, elevation_representation)
 
     # MODEL_VIEW representation
@@ -97,7 +103,7 @@ def update_door_modifier_representation(obj: bpy.types.Object) -> None:
     body = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
     representation_data["context"] = body
     representation_data["part_of_product"] = ifcopenshell.util.representation.get_part_of_product(element, body)
-    model_representation = ifcopenshell.api.geometry.add_door_representation(ifc_file, **representation_data)
+    model_representation = door_sidelight.add_door_representation(ifc_file, **representation_data)
     representation_data["part_of_product"] = None
     tool.Model.replace_object_ifc_representation(body, obj, model_representation)
     if fallback_material := (int(props.lining_material) or int(props.framing_material) or int(props.glazing_material)):
@@ -122,7 +128,7 @@ def update_door_modifier_representation(obj: bpy.types.Object) -> None:
     plan_body = ifcopenshell.util.representation.get_context(ifc_file, "Plan", "Body", "PLAN_VIEW")
     if plan_body:
         representation_data["context"] = plan_body
-        plan_representation = ifcopenshell.api.geometry.add_door_representation(ifc_file, **representation_data)
+        plan_representation = door_sidelight.add_door_representation(ifc_file, **representation_data)
         tool.Model.replace_object_ifc_representation(plan_body, obj, plan_representation)
 
     # Annotation/PLAN_VIEW representation
@@ -143,7 +149,7 @@ def update_door_modifier_representation(obj: bpy.types.Object) -> None:
                 )
         else:
             representation_data["context"] = plan_annotation
-            plan_representation = ifcopenshell.api.geometry.add_door_representation(ifc_file, **representation_data)
+            plan_representation = door_sidelight.add_door_representation(ifc_file, **representation_data)
             tool.Model.replace_object_ifc_representation(plan_annotation, obj, plan_representation)
 
     core.switch_representation(
@@ -160,7 +166,11 @@ def update_door_modifier_representation(obj: bpy.types.Object) -> None:
     # occurrences attributes
     occurrences = tool.Ifc.get_all_element_occurrences(element)
     for occurrence in occurrences:
-        occurrence.OverallWidth = props.overall_width / si_conversion
+        # diana-bonsai-fork: OverallWidth is the whole unit, sidelights included
+        x_min, x_max = door_sidelight.total_extents(
+            props.overall_width, {"side": props.sidelight_side, "width": props.sidelight_width}
+        )
+        occurrence.OverallWidth = (x_max - x_min) / si_conversion
         occurrence.OverallHeight = props.overall_height / si_conversion
 
     tool.Model.update_simple_openings(element)
@@ -476,6 +486,7 @@ def update_door_modifier_bmesh(context: bpy.types.Context) -> None:
         )
 
     lining_offset_verts = lining_verts + door_verts + window_lining_verts + frame_verts + glass_verts
+    lining_offset_verts += door_sidelight.add_bm_sidelights(bm, props)  # diana-bonsai-fork: sidelights
     bmesh.ops.translate(bm, vec=V_(0, lining_offset, 0), verts=lining_offset_verts)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0001)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)

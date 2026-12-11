@@ -123,7 +123,10 @@ def update_window_modifier_representation(context: bpy.types.Context) -> None:
     plan = ifcopenshell.util.representation.get_context(ifc_file, "Plan", "Body", "PLAN_VIEW")
     if plan:
         representation_data["context"] = plan
-        plan_representation = ifcopenshell.api.geometry.add_window_representation(ifc_file, **representation_data)
+        # diana-bonsai-fork 2026-12-11: A-Sidan's plan symbol (karm band, posts, glass line; no båge)
+        from bonsai.bim.module.model import window_plan
+
+        plan_representation = window_plan.representation(ifc_file, plan, representation_data)
         tool.Model.replace_object_ifc_representation(plan, obj, plan_representation)
 
     bonsai.core.geometry.switch_representation(
