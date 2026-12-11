@@ -270,7 +270,7 @@ def _draw_backdrop(x: float, y: float, w: float, h: float, scale: float) -> None
     """One dark, semi-transparent rounded box behind a whole text block, reusing the
     measurement tools' label backdrop so both look the same. (x, y) is the first
     (bottom) line's baseline; w/h span the block's text."""
-    from bonsai.bim.module.project.decorator import _draw_label_backgrounds
+    from bonsai.bim.module.project.measure_decorator import _draw_label_backgrounds
 
     _draw_label_backgrounds(
         [{"x": x, "y": y, "w": w, "h": h}], padding=BG_PAD * scale, radius=4.0 * scale, color=BG_COLOR

@@ -2097,7 +2097,11 @@ class Blender(bonsai.core.tool.Blender):
         # Get property group if available.
         base_path, _, attr = data_path.rpartition(".")
         if base_path:
-            data = data.path_resolve(base_path)
+            # Walk the path with getattr: at startup (load_post run from on_register)
+            # bpy.context.path_resolve can be None, which raised TypeError and
+            # aborted the rest of load_post.
+            for part in base_path.split("."):
+                data = getattr(data, part)
         return data, attr
 
     @classmethod

@@ -72,13 +72,15 @@ from bonsai.bim.module.model.polyline import PolylineOperator
 from bonsai.bim.module.project import clipping_plane_fill, link_visibility, mep_sizes
 from bonsai.bim.module.project.data import LinksData, ProjectLibraryData
 from bonsai.bim.module.project.decorator import (
-    AllToolsTextDecorator,
-    BMeasureDecorator,
     ClippingPlaneDecorator,
-    DIMDecorator,
-    LaserDecorator,
     MeasureDecorator,
     ProjectDecorator,
+)
+from bonsai.bim.module.project.measure_decorator import (
+    AllToolsTextDecorator,
+    BMeasureDecorator,
+    DIMDecorator,
+    LaserDecorator,
     XYZDecorator,
     ZDecorator,
 )
@@ -2789,6 +2791,26 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
                 return {"CANCELLED"}
 
         committed, failed_commits = tool.Parametric.commit_pending_edits()
+        # diana-bonsai-fork 2026-12-11: window trim (smyg, fönsterbänk, foder, bleck) follows the windows and walls;
+        # only windows whose inputs changed are rebuilt. Runs before the BIP pset so the new coverings get one.
+        try:
+            from bonsai.bim.module.model import reveal_trim
+
+            trim_stats = reveal_trim.sync_blender()
+            if trim_stats["created"] or trim_stats["updated"] or trim_stats["removed"]:
+                print(f"Window trim: {trim_stats}")
+        except Exception as error:
+            self.report({"WARNING"}, f"Window trim not updated: {error}")
+        # diana-bonsai-fork 2026-12-11: the BIP pset (A-Sidan's Revit export definition) is recomputed from the
+        # model on every save. It must never stop a save: on error, report and save anyway.
+        try:
+            from bonsai.bim.module.project import bip_pset
+
+            bip_stats = bip_pset.sync(tool.Ifc.get())
+            if bip_stats["changed"] or bip_stats["removed"]:
+                print(f"BIP pset: {bip_stats['changed']} updated, {bip_stats['removed']} removed")
+        except Exception as error:
+            self.report({"WARNING"}, f"BIP pset not updated: {error}")
         # Previews are session-transient — discard rather than commit. Sibling
         # gizmo polls gate on each preview's is_active flag, and a stuck flag
         # persisted through the save would silently hide them on reload.

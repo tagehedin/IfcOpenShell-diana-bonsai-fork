@@ -26,6 +26,7 @@ from . import (
     gizmo,
     link_jobs,
     link_visibility,
+    measure_decorator,
     operator,
     prop,
     query_overlay,
@@ -165,7 +166,7 @@ def register():
     link_jobs.register()
     bpy.app.handlers.load_post.append(decorator.check_outdated_links_on_load)
     bpy.app.handlers.load_post.append(decorator.toggle_decorations_on_load)
-    bpy.app.handlers.load_post.append(decorator.restore_measurement_widgets_on_load)
+    bpy.app.handlers.load_post.append(measure_decorator.restore_measurement_widgets_on_load)
     bpy.app.handlers.load_post.append(link_visibility.load_post)
     bpy.app.handlers.save_pre.append(link_visibility.save_pre)
     bpy.app.handlers.undo_post.append(link_visibility.undo_redo_post)
@@ -205,12 +206,12 @@ def unregister():
     # unconditionally even when never installed (confirmed: draw_handler_remove on
     # a null handle raises ValueError, which every uninstall() already catches).
     for dec in (
-        decorator.LaserDecorator,
-        decorator.BMeasureDecorator,
-        decorator.DIMDecorator,
-        decorator.XYZDecorator,
-        decorator.ZDecorator,
-        decorator.AllToolsTextDecorator,
+        measure_decorator.LaserDecorator,
+        measure_decorator.BMeasureDecorator,
+        measure_decorator.DIMDecorator,
+        measure_decorator.XYZDecorator,
+        measure_decorator.ZDecorator,
+        measure_decorator.AllToolsTextDecorator,
         decorator.MeasureDecorator,
         decorator.ProjectDecorator,
         decorator.ClippingPlaneDecorator,
@@ -222,7 +223,7 @@ def unregister():
     del bpy.types.Scene.MeasureToolSettings
     bpy.app.handlers.load_post.remove(decorator.check_outdated_links_on_load)
     bpy.app.handlers.load_post.remove(decorator.toggle_decorations_on_load)
-    bpy.app.handlers.load_post.remove(decorator.restore_measurement_widgets_on_load)
+    bpy.app.handlers.load_post.remove(measure_decorator.restore_measurement_widgets_on_load)
     bpy.app.handlers.load_post.remove(link_visibility.load_post)
     bpy.app.handlers.save_pre.remove(link_visibility.save_pre)
     bpy.app.handlers.undo_post.remove(link_visibility.undo_redo_post)

@@ -294,6 +294,15 @@ class Link(PropertyGroup):
         default=False,
         options=set(),
     )
+    # diana-bonsai-fork 2026-12-10 (Martin): one silhouette for the whole link, like our Trace Silhouette
+    # 2D representation does for one object.
+    silhouette_whole_link: BoolProperty(
+        name="Whole Link",
+        description="Silhouette: one outline for the whole link instead of one per element. Touching elements "
+        "(a pipe, its bends and insulation) merge into one shape with no lines between them. Fewest lines",
+        default=False,
+        options=set(),
+    )
     # diana-bonsai-fork 2026-12-10 (Martin): SB11 DXF layer names start with the responsible party.
     sb11_part: EnumProperty(
         name="SB11 Part",
@@ -339,6 +348,7 @@ class Link(PropertyGroup):
         include_in_drawings: bool
         drawing_color: int
         use_silhouette: bool
+        silhouette_whole_link: bool
         sb11_part: str
         empty_handle: Union[bpy.types.Object, None]
         ifc_definition_id: int
