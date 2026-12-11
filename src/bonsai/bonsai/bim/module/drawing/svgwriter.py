@@ -235,6 +235,21 @@ class SvgWriter:
             debug=False,  # Disable validation so that we can insert the IFC namespace
         )
         self.svg.attribs["xmlns:ifc"] = "http://www.ifcopenshell.org/ns"
+        # diana-bonsai-fork 2026-12-11: for a plan (camera looking straight down), the 2D affine map from the DXF's
+        # paper coordinates (SVG mm with y up) to model millimetres, so the DXF can be placed in model coordinates.
+        try:
+            m = self.camera.matrix_world
+            if abs(abs(m.col[2][2]) - 1.0) < 1e-6:
+                k = 1000.0 / self.svg_scale
+                r = ((m[0][0], m[0][1]), (m[1][0], m[1][1]))
+                ox, oy = -self.raw_width / 2, self.raw_height / 2
+                e = 1000.0 * (r[0][0] * ox + r[0][1] * oy + m[0][3])
+                f = 1000.0 * (r[1][0] * ox + r[1][1] * oy + m[1][3])
+                self.svg.attribs["data-world-affine"] = " ".join(
+                    f"{v:.9g}" for v in (k * r[0][0], k * r[1][0], k * r[0][1], k * r[1][1], e, f)
+                )
+        except (AttributeError, TypeError):
+            pass
         return self
 
     def save(self) -> None:
@@ -304,6 +319,10 @@ class SvgWriter:
             with open(path, "r") as stylesheet:
                 css.append(stylesheet.read())
         if css:
+            from bonsai.bim.module.drawing import drawing_font
+
+            # diana-bonsai-fork: the drawing font goes along inside the SVG
+            css.insert(0, drawing_font.font_face_css("\n".join(css)))
             self.svg.defs.add(self.svg.style("\n".join(css)))
 
     def add_markers(self):

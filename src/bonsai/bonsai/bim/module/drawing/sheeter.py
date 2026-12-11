@@ -364,7 +364,8 @@ class SheetBuilder:
                     for css_selector in selector_text.split(","):
                         css_selector = css_selector.strip()
                         if css_selector:  # Only process non-empty selectors
-                            css_selector = f"{css_selector}.{prefix}"
+                            if not css_selector.startswith("@"):  # diana-bonsai-fork: @font-face keeps its name
+                                css_selector = f"{css_selector}.{prefix}"
                             css_selectors.append(css_selector)
 
                     text += ", ".join(css_selectors) + " "
