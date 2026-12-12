@@ -27,6 +27,7 @@ from . import (
     link_jobs,
     link_visibility,
     measure_decorator,
+    nav_proxy,
     operator,
     prop,
     query_overlay,
@@ -164,6 +165,7 @@ def register():
     bpy.types.Scene.MeasureToolSettings = bpy.props.PointerProperty(type=prop.MeasureToolSettings)
     query_overlay.register()
     link_jobs.register()
+    nav_proxy.register()
     bpy.app.handlers.load_post.append(decorator.check_outdated_links_on_load)
     bpy.app.handlers.load_post.append(decorator.toggle_decorations_on_load)
     bpy.app.handlers.load_post.append(measure_decorator.restore_measurement_widgets_on_load)
@@ -219,6 +221,7 @@ def unregister():
         dec.uninstall()
     query_overlay.unregister()
     link_jobs.unregister()
+    nav_proxy.unregister()
     del bpy.types.Scene.BIMProjectProperties
     del bpy.types.Scene.MeasureToolSettings
     bpy.app.handlers.load_post.remove(decorator.check_outdated_links_on_load)

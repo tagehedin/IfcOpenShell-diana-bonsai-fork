@@ -709,6 +709,23 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         default=1.0,
     )
 
+    nav_simplify_links: BoolProperty(
+        name="Simplify Links While Navigating",
+        description=(
+            "While the view moves and frames are slower than the limit below, linked models show only their "
+            "walls, roofs and floors; the full model returns as soon as the view stops. Never used on fast "
+            "machines"
+        ),
+        default=True,
+    )
+    nav_simplify_threshold_ms: bpy.props.FloatProperty(
+        name="Slower Than",
+        description="Simplify when an orbit frame takes longer than this (66 ms is about 15 frames per second)",
+        default=66.0,
+        min=20.0,
+        max=1000.0,
+    )
+
     if TYPE_CHECKING:
         svg2pdf_command: str
         svg2dxf_command: str
@@ -752,6 +769,8 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         save_metadata_blend_file: bool
         metadata_blend_file_suffix: str
         decorator_font_scale: float
+        nav_simplify_links: bool
+        nav_simplify_threshold_ms: float
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
@@ -930,6 +949,11 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
                 row = layout.row()
                 row.operator("bim.manage_tab_visibility", icon="PREFERENCES")
         layout.prop(self, "decorator_font_scale")
+        row = layout.row(align=True)
+        row.prop(self, "nav_simplify_links")
+        sub = row.row(align=True)
+        sub.active = self.nav_simplify_links
+        sub.prop(self, "nav_simplify_threshold_ms", text="Slower Than (ms)")
 
 
 # Scene panel groups

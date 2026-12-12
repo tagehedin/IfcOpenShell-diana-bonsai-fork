@@ -47,6 +47,8 @@ class ClippingPlane(GizmoGroup):
     # so it doesn't need to infer anything, only notice its own state
     # changed.
     _GIZMO_DRAG_OPERATOR = "GIZMOGROUP_OT_gizmo_tweak"
+    # Live instances, so nav_proxy can see whether the mouse is over the arrow when a button is pressed.
+    instances: list = []
 
     @classmethod
     def poll(cls, context):
@@ -67,6 +69,7 @@ class ClippingPlane(GizmoGroup):
         self._was_dragging = False
 
         self.gizmo = self.gizmos.new("GIZMO_GT_arrow_3d")
+        ClippingPlane.instances.append(self)
 
         def move_get_x():
             return self.offset
