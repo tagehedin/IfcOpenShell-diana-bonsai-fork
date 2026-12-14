@@ -47,11 +47,16 @@ would drop them (1.5-2.7 s).
 Visibility, without rebuilding (Martin 2026-12-14: hiding must work for the full and the simplified model):
 every triangle knows its element, so hidden links, hidden storeys (a hidden collection inside a link), hidden
 elements (the link Mask modifier's ``hidden_indices``) and link isolation are mirrored by giving only the
-affected storey objects a new mesh made from the data in memory (a few ms). Links excluded in the Links list
-hide completely.
+affected storey objects a refilled mesh made from the data in memory. Links excluded in the Links list hide
+completely.
 
-Never saved: the objects are removed before every save and on load and made again from memory when next
-needed, so a file never contains them or a hidden link. The sidecar files stay.
+Saving: the storey objects are emptied before every save and refilled afterwards, so a file holds them only
+as a few KB of empty, hidden objects; they are reused when the file opens (Martin 2026-12-14: on B311 removing
+and remaking them cost ~4.3 s per save). A file never holds a link hidden by us: the view is switched back
+first. Undo steps and autosaves stored while simplified are recovered via the scene's HIDDEN_PROP.
+
+Big scenes: adding or removing any object makes Blender re-sort the whole scene (B311: 1.1-1.5 s each time on
+the Linux laptop), so objects are made once and then only refilled, hidden and shown.
 
 Output: every step prints a "[Simplify links HH:MM:SS]" line in the terminal (Martin 2026-12-14).
 """
@@ -76,10 +81,13 @@ from bonsai.bim.module.project import nav_sidecar
 TAG = "bbim_nav_proxy"
 TEMPLATE_TAG = "bbim_nav_template"
 COLLECTION_NAME = "BBIM Navigation Shell"
+KEY_PROP = "bbim_nav_key"  # on each storey object: "<link name>|<storey name>", to reuse it after open/undo
+HIDDEN_PROP = "bbim_nav_hidden"  # on the scene while simplified: the link views we hid (see _recover)
 RECENT_S = 0.35  # a switch requested by slow frames still happens if the view moved this recently
 MAX_GAP_S = 1.0  # two draws further apart than this are not consecutive navigation frames
 WATCH_S = 0.02  # how often to look for a pressed navigation button once the model is known to be slow
 LISTENER_S = 30.0  # the press listener ends and restarts this often, so Blender's autosave can run in between
+MEASURE_IDLE_S = 2.0  # after this long without navigation, time one full-model frame (once per set of loaded links)
 IDLE_CHECK_S = 1.0  # after this long without navigation, bring the simplified model in line with the links
 ENSURE_S = 2.0  # how often to look for links whose simplified model must be loaded or made
 # Mouse-held view navigation. Seeing one of these running means a button is pressed, before the view moves,
@@ -115,6 +123,9 @@ class _State:
     next_ensure = 0.0  # when to look for new, changed or unloaded links again
     excluded_key: Optional[tuple] = None  # link flags the cached excluded libraries were computed from
     excluded: frozenset = frozenset()
+    measured_key: Optional[tuple] = None  # loaded links when a full-model frame was last timed while idle
+    seen_key: Optional[tuple] = None  # loaded links last seen, and since when (measuring waits for Blender's
+    seen_since = 0.0  # own first draw of new links, which uploads everything to the GPU: 5.9 s for B311)
     muted = False  # True while Blender processes our own hiding/showing: those change notices are not changes
 
 
@@ -124,7 +135,7 @@ def _prefs():
 
 
 def _hold_s() -> float:
-    return getattr(tool.Blender.get_addon_preferences(), "nav_simplify_hold_s", 2.0)
+    return getattr(tool.Blender.get_addon_preferences(), "nav_simplify_hold_s", 1.0)
 
 
 def _log(message: str) -> None:
@@ -282,7 +293,18 @@ class _Shell:
 
 
 def _piece_mesh(shell: _Shell, storey: int, elems: np.ndarray) -> bpy.types.Mesh:
-    """A mesh with the triangles of the given shell elements (each element owns its vertices)."""
+    """A new mesh with the triangles of the given shell elements."""
+    me = shell.template_mesh().copy()  # has the link's materials already (see _Shell.template_mesh)
+    me.name = f"Navigation Shell {shell.name} {shell.data['storeys'][storey]}"
+    del me[TEMPLATE_TAG]  # a copy is an ordinary storey mesh, removed with its object
+    _fill_mesh(me, shell, elems)
+    return me
+
+
+def _fill_mesh(me: bpy.types.Mesh, shell: _Shell, elems: np.ndarray) -> None:
+    """Puts the triangles of the given shell elements into an empty mesh (each element owns its vertices).
+    Refilling an existing mesh instead of swapping in a new one matters on big projects: any new or removed
+    object or mesh makes Blender re-sort the whole scene (B311: 1.1-1.5 s), a refill costs ~0.25 s."""
     d = shell.data
     ts, vs = d["elem_tri_start"], d["elem_vert_start"]
     tri_n = ts[elems + 1] - ts[elems]
@@ -293,9 +315,6 @@ def _piece_mesh(shell: _Shell, storey: int, elems: np.ndarray) -> bpy.types.Mesh
     shift = np.repeat(new_vs - vs[elems], tri_n)  # old vertex index -> new, per triangle
     tris = (d["tris"][tri_idx] + shift[:, None]).astype(np.int32)
     points = d["positions"][vert_idx]
-    me = shell.template_mesh().copy()  # has the link's materials already (see _Shell.template_mesh)
-    me.name = f"Navigation Shell {shell.name} {d['storeys'][storey]}"
-    del me[TEMPLATE_TAG]  # a copy is an ordinary storey mesh, removed with its object
     me.vertices.add(len(points))
     me.attributes["position"].data.foreach_set("vector", points.ravel())
     me.loops.add(tris.size)
@@ -307,7 +326,6 @@ def _piece_mesh(shell: _Shell, storey: int, elems: np.ndarray) -> bpy.types.Mesh
     me.update(calc_edges=True)
     if len(me.materials) > 1:
         me.attributes.new("material_index", "INT", "FACE").data.foreach_set("value", d["tri_mat"][tri_idx])
-    return me
 
 
 def _collection(scene: bpy.types.Scene) -> bpy.types.Collection:
@@ -405,6 +423,7 @@ def _ensure_shells() -> None:
         if data is not None:
             shell = _Shell(path, lib, stat, data)
             _State.shells[path] = shell
+            _adopt(shell)
             _State.maybe_changed = True
             if len(data["guids"]):
                 shell.template_mesh()  # now, while idle, instead of at the first orbit
@@ -415,6 +434,49 @@ def _ensure_shells() -> None:
             )
         elif _State.job is None and _State.failed.get(path) != stat:
             _start_job(path, sidecar, stat)
+    _remove_orphans({os.path.basename(p).removesuffix(".cache.blend") for p in paths})
+
+
+def _adopt(shell: _Shell) -> None:
+    """Reuses storey objects that are already there (saved empty in the file, or brought back by undo) instead
+    of making new ones: on B311 every new or removed object costs Blender 1.1-1.5 s. Their meshes are
+    refilled at the next check, because what they contain is unknown."""
+    col = _shell_collection()
+    if col is None:
+        return
+    index = {str(name): i for i, name in enumerate(shell.data["storeys"].tolist())}
+    prefix = f"{shell.name}|"
+    for obj in col.objects:
+        key = obj.get(KEY_PROP)
+        if not (isinstance(key, str) and key.startswith(prefix)) or TAG not in obj:
+            continue
+        storey = index.get(key[len(prefix) :])
+        if storey is None or storey in shell.objects or obj.data is None or TAG not in obj.data:
+            continue
+        if obj.data.users == 1:
+            shell.objects[storey] = obj.name
+            shell.applied.pop(storey, None)
+
+
+def _remove_orphans(loaded_names: set) -> None:
+    """Removes storey objects of links that are no longer loaded (e.g. unloaded before the file was saved).
+    Objects of a loaded link whose simplified model is still being made are kept for it."""
+    col = _shell_collection()
+    if col is None:
+        return
+    used = {name for shell in _State.shells.values() for name in shell.objects.values()}
+    orphans = [
+        o
+        for o in col.objects
+        if TAG in o and o.name not in used and str(o.get(KEY_PROP, "|")).split("|", 1)[0] not in loaded_names
+    ]
+    for obj in orphans:
+        me = obj.data
+        bpy.data.objects.remove(obj)
+        if me is not None and TAG in me and not me.users:
+            bpy.data.meshes.remove(me)
+    if orphans:
+        _log(f"removed {len(orphans)} simplified storey object(s) of links that are not loaded")
 
 
 def _drop_shell(path: str, reason: str) -> None:
@@ -537,18 +599,22 @@ def _sync(context) -> None:
                     continue
             previous = shell.applied.get(storey)
             if shell.wanted[storey] and (previous is None or not np.array_equal(previous, m)):
-                me = _piece_mesh(shell, storey, elems[m])
                 if obj is None:
+                    me = _piece_mesh(shell, storey, elems[m])
                     obj = bpy.data.objects.new(me.name, me)
                     obj[TAG] = True
+                    obj[KEY_PROP] = f"{shell.name}|{shell.data['storeys'][storey]}"
                     obj.hide_select = True
                     (collection or _collection(context.scene)).objects.link(obj)
                     obj.hide_set(not _State.shell_on, view_layer=view_layer)
                     shell.objects[storey] = obj.name
-                else:
+                elif obj.data is not None and TAG in obj.data and obj.data.users == 1:
+                    obj.data.clear_geometry()  # materials stay; geometry and its attributes go
+                    _fill_mesh(obj.data, shell, elems[m])
+                else:  # not our own mesh any more (should not happen): replace it
                     old = obj.data
-                    obj.data = me
-                    if old and not old.users:
+                    obj.data = _piece_mesh(shell, storey, elems[m])
+                    if old and TAG in old and not old.users:
                         bpy.data.meshes.remove(old)
                 shell.applied[storey] = m.copy()
                 rebuilt += 1
@@ -604,6 +670,9 @@ def _switch_on(context, trigger: str = "") -> bool:
     for inst in to_hide:
         inst.hide_set(True, view_layer=view_layer)
         _State.hidden_by_us.append(inst.name)
+    # Blender may store an undo step (or an autosave) while simplified, e.g. when a clip plane arrow is
+    # released. Recording what we hid in that same state lets undo/recovery show the links again (_recover).
+    context.scene[HIDDEN_PROP] = list(_State.hidden_by_us)
     for obj in pieces:
         if view_layer.objects.get(obj.name):
             obj.hide_set(False, view_layer=view_layer)
@@ -634,6 +703,8 @@ def switch_off(context=None, reason: str = "", settle: bool = True) -> None:
     restored = len(_State.hidden_by_us)
     _State.hidden_by_us = []
     _State.shell_on = False
+    if HIDDEN_PROP in context.scene:
+        del context.scene[HIDDEN_PROP]
     if settle:
         _settle(context)
     _State.switched_off_at = time.perf_counter()
@@ -656,7 +727,7 @@ def _tick() -> Optional[float]:
             return None
         if _State.shell_on:
             # Stay simplified until the view has been still for the hold time (Martin 2026-12-14: "a cooldown
-            # [...] otherwise we have jumping back and forth hanging up the view"; 5 s first, then 3 s, then 2 s).
+            # [...] otherwise we have jumping back and forth hanging up the view"; 5 s first, then 3 s, 2 s, 1 s).
             if _navigating() or time.perf_counter() - _State.last_move <= _hold_s():
                 return 0.05
             switch_off(context)
@@ -839,14 +910,82 @@ def _watch() -> Optional[float]:
             if _State.slow and not _State.shell_on and _switch_on(context, what):
                 _ensure_timer(0.05)
             return WATCH_S
-        if _State.maybe_changed and not _State.shell_on and now - _State.last_move > IDLE_CHECK_S and _shell_objects():
+        if not _State.slow and not _State.shell_on and now - _State.last_move > MEASURE_IDLE_S:
+            _measure_at_idle(context)
+        if (
+            _State.maybe_changed
+            and not _State.shell_on
+            and now - _State.last_move > IDLE_CHECK_S
+            and (_State.slow or _shell_objects())
+            and _State.shells
+        ):
             # Ready before the next navigation: mirror what the links show now (no extraction, data in memory).
+            # A slow model gets its storey objects here, hidden, so the first orbit does not wait for them.
             _sync(context)
+            _settle(context)
         return WATCH_S if _State.slow else 0.25
     except Exception:
         _log_error("the watch timer")
         _State.shell_on and switch_off(reason="after an error", settle=False)
         return 0.25
+
+
+def _loaded_key() -> tuple:
+    try:
+        return tuple(sorted(link.filepath for link in tool.Project.get_project_props().links if link.is_loaded))
+    except Exception:
+        return ()
+
+
+def _biggest_view3d():
+    best = None
+    for win in bpy.context.window_manager.windows:
+        for area in win.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            for region in area.regions:
+                if region.type == "WINDOW" and (best is None or region.width * region.height > best[3]):
+                    best = (win, area, region, region.width * region.height)
+    return best
+
+
+def _measure_at_idle(context) -> None:
+    """Time one full-model frame while the user is idle, so a slow model is simplified from the very first
+    orbit (Martin 2026-12-14). Before, the first orbit after opening ran at full detail until two slow frames
+    had been seen. Runs once per set of loaded links; costs one extra redraw (~0.3-0.8 s for B311 on the Linux
+    laptop, a few ms on a fast PC)."""
+    key = _loaded_key()
+    if key == _State.measured_key:
+        return
+    now = time.perf_counter()
+    if key != _State.seen_key:
+        _State.seen_key, _State.seen_since = key, now
+        return
+    if now - _State.seen_since < MEASURE_IDLE_S:
+        return
+    _State.measured_key = key
+    if not key or not _link_instancers(context.view_layer):
+        return
+    found = _biggest_view3d()
+    if found is None:
+        return
+    win, area, region, _ = found
+    _, threshold = _prefs()
+    # Timed once: Blender's own first draw of the links (the expensive GPU upload) happened during the wait
+    # above. Should a fast PC still be taken for slow, three fast full-model frames end simplifying again.
+    t = time.perf_counter()
+    with context.temp_override(window=win, area=area, region=region):
+        bpy.ops.wm.redraw_timer(type="DRAW", iterations=1)
+    frame = time.perf_counter() - t
+    timed = f"{frame * 1000:.0f}"
+    if frame > threshold:
+        _State.slow = True
+        _log(
+            f"model is SLOW: full-model frame took {timed} ms while idle (threshold {threshold * 1000:.0f} ms); "
+            "links will be simplified from the first orbit"
+        )
+    else:
+        _log(f"model is fast enough: full-model frame took {timed} ms while idle; no simplifying")
 
 
 def _on_draw() -> None:
@@ -948,8 +1087,21 @@ class BIM_OT_toggle_link_nav_shell(bpy.types.Operator):
 
 @persistent
 def save_pre(*_) -> None:
+    """Files keep the storey objects, but empty: a few KB, and reused when the file opens. Removing them
+    before each save and making them again afterwards cost ~4.3 s per save on B311 (Linux laptop); emptying
+    and refilling costs ~0.4 s (Martin chose this 2026-12-14). Plain Bonsai shows them as an empty hidden
+    collection; this fork reuses or removes them when the file opens."""
     switch_off(reason="saving", settle=False)
-    remove_all(reason="before saving, files never contain them")
+    emptied = 0
+    for obj in _shell_objects():
+        if obj.data is not None and TAG in obj.data and obj.data.users == 1 and len(obj.data.vertices):
+            obj.data.clear_geometry()
+            emptied += 1
+    for shell in _State.shells.values():
+        shell.applied.clear()  # refilled at the next check, a second after the save
+    _State.maybe_changed = True
+    if emptied:
+        _log(f"emptied {emptied} simplified storey object(s) for saving; they are refilled after the save")
 
 
 @persistent
@@ -966,24 +1118,54 @@ def load_post(*_) -> None:
     _State.shells.clear()  # the old file's library data is gone; the sidecars are read again (fast)
     _State.failed.clear()
     _State.next_ensure = 0.0
-    remove_all(reason="file opened")
+    _State.measured_key = _State.seen_key = None
+    _recover(bpy.context)
+    # Templates belong to the shells just cleared. A real file open has none (they are never saved), so this
+    # only matters when load_post runs again in the same file.
+    for me in [m for m in bpy.data.meshes if TAG in m and TEMPLATE_TAG in m and m.library is None and not m.users]:
+        bpy.data.meshes.remove(me)
     if not bpy.app.background:  # the link cache workers are background Blenders too: keep their output short
         _log("file opened: simplified models are loaded from their sidecar files, or made in the background")
 
 
 @persistent
 def undo_redo_post(*_) -> None:
-    # Undo may bring back or drop simplified objects and instancer visibility; start clean. The data stays in
-    # memory, so this costs only making the storey objects again.
-    _State.shell_on = False
-    _State.hidden_by_us = []
-    remove_all(quiet=True)
+    # Undo brings back the objects and visibility of an earlier state, possibly one stored while simplified.
+    # The objects are reused (refilled at the next check); making them again would cost ~3 s on B311.
+    _recover(bpy.context)
+    for shell in _State.shells.values():
+        shell.objects.clear()
+        shell.applied.clear()
+        _adopt(shell)
 
 
 @persistent
 def depsgraph_update_post(*_) -> None:
     if not _State.muted:
         _State.maybe_changed = True  # cheap: the check against the links happens later, when idle
+
+
+def _recover(context) -> None:
+    """After undo or opening a file: shows link views that were hidden by a simplified view stored in that
+    state (undo step or autosave while simplified), and hides our storey objects. Our own state starts over."""
+    _State.shell_on = False
+    _State.hidden_by_us = []
+    _State.maybe_changed = True
+    scene, view_layer = context.scene, context.view_layer
+    if scene is None or view_layer is None:
+        return
+    names = list(scene.get(HIDDEN_PROP, []))
+    if names:
+        del scene[HIDDEN_PROP]
+        shown = 0
+        for name in names:
+            if (obj := view_layer.objects.get(str(name))) and obj.hide_get(view_layer=view_layer):
+                obj.hide_set(False, view_layer=view_layer)
+                shown += 1
+        _log(f"showed {shown} link view(s) again that a simplified view had hidden in the restored state")
+    for obj in _shell_objects():
+        if view_layer.objects.get(obj.name) and not obj.hide_get(view_layer=view_layer):
+            obj.hide_set(True, view_layer=view_layer)
 
 
 def _settle(context) -> None:

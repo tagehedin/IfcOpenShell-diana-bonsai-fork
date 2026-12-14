@@ -731,7 +731,7 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
             "Seconds the simplified links stay after the view last moved. Every movement starts the time again, "
             "so a series of small adjustments never switches back and forth"
         ),
-        default=2.0,
+        default=1.0,
         min=0.3,
         max=60.0,
     )
