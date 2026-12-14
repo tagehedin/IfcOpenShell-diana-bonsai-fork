@@ -53,6 +53,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import time
+import traceback
 from typing import Optional
 
 import bpy
@@ -106,6 +107,7 @@ class _State:
     triggers: frozenset = frozenset()  # (event type, shift, ctrl, alt, oskey) of mouse-held navigation
     listener_restart_at = 0.0
     switch_requested = False
+    switched_on_at = 0.0
     timer_running = False
     shell_guids: dict[str, tuple[float, frozenset]] = {}  # element database -> (mtime, GlobalIds kept)
     built_signature: Optional[tuple] = None
@@ -114,6 +116,20 @@ class _State:
 def _prefs():
     prefs = tool.Blender.get_addon_preferences()
     return getattr(prefs, "nav_simplify_links", True), getattr(prefs, "nav_simplify_threshold_ms", 66.0) / 1000.0
+
+
+def _log(message: str) -> None:
+    """Console output for every step of the simplified model (Martin 2026-12-14: "as much output in the
+    terminal as possible"). Only events are printed (builds, switches, slowness changes), never per frame."""
+    print(f"[Simplify links {time.strftime('%H:%M:%S')}] {message}", flush=True)
+
+
+def _log_error(where: str) -> None:
+    _log(f"ERROR in {where}, the full model is restored:\n{traceback.format_exc()}")
+
+
+def _short(name: str) -> str:
+    return name.rsplit("/", 1)[-1]
 
 
 # --- what is drawn -----------------------------------------------------------------------------------
@@ -196,6 +212,7 @@ def _shell_guids(db: str) -> frozenset:
     known = _State.shell_guids.get(db)
     if known and known[0] == mtime:
         return known[1]
+    t0 = time.perf_counter()
     try:
         con = sqlite3.connect(db)
         try:
@@ -204,26 +221,38 @@ def _shell_guids(db: str) -> frozenset:
             guids = frozenset(r[0] for r in rows)
         finally:
             con.close()
-    except sqlite3.Error:
+    except sqlite3.Error as e:
+        _log(f"  could not read element database {db}: {e}")
         guids = frozenset()
     _State.shell_guids[db] = (mtime, guids)
+    _log(
+        f"  read element database {os.path.basename(db)}: {len(guids)} walls/roofs/floors "
+        f"in {(time.perf_counter() - t0) * 1000:.0f} ms"
+    )
     return guids
 
 
 # --- the shell objects -------------------------------------------------------------------------------
 
 
-def _chunk_shell(chunk: bpy.types.Object, keep: frozenset, materials: dict):
+def _chunk_shell(chunk: bpy.types.Object, keep: frozenset, materials: dict, stats: Optional[dict] = None):
     """Triangles of the kept elements of one chunk, in the instance's coordinates, plus a material index per
     triangle into `materials` (which grows as new materials are met). None when the chunk has none."""
     guids = list(chunk["guids"])
     hidden = _hidden_elements(chunk)
     selected = [i for i, g in enumerate(guids) if g in keep and i not in hidden]
+    if stats is not None:
+        stats["elements"] += len(guids)
+        stats["kept"] += len(selected)
+        stats["hidden"] += sum(1 for i, g in enumerate(guids) if g in keep and i in hidden)
     if not selected:
         return None
     me = chunk.data
     nf, nl = len(me.polygons), len(me.loops)
+    if stats is not None:
+        stats["chunk_tris"] += nf
     if nl != 3 * nf:
+        _log(f"  chunk {chunk.name} skipped: not triangulated ({nf} faces, {nl} corners)")
         return None  # baked link chunks are triangulated; anything else is not a link chunk we know
     ends = np.minimum(np.asarray(chunk["guid_ids"], np.int64), nf)
     starts = np.concatenate(([0], ends[:-1]))
@@ -283,39 +312,83 @@ def _collection(scene: bpy.types.Scene) -> bpy.types.Collection:
     return col
 
 
-def _build(scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, instancers: list[bpy.types.Object]) -> None:
-    remove_all()
+def _build(
+    scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, instancers: list[bpy.types.Object], reason: str = ""
+) -> None:
+    t_start = time.perf_counter()
+    _log(f"BUILD started ({reason or 'no reason given'}): {len(instancers)} visible link(s)")
+    remove_all(quiet=True)
     col = _collection(scene)
     excluded = _excluded_libraries()
+    total_tris = total_verts = made = 0
     for inst in instancers:
+        t_link = time.perf_counter()
+        name = _short(inst.name)
         parts, materials = [], {}
+        stats = dict(
+            chunks=0, skipped_excluded=0, no_db=0, no_shell=0, bad=0, elements=0, kept=0, hidden=0, chunk_tris=0
+        )
         for chunk in _visible_chunks(inst.instance_collection):
+            stats["chunks"] += 1
             if chunk.library and chunk.library.as_pointer() in excluded:
+                stats["skipped_excluded"] += 1
                 continue  # excluded in the Links list: this link hides completely while navigating
             db = chunk.get("db")
-            keep = _shell_guids(db) if db else frozenset()
+            if not db:
+                stats["no_db"] += 1
+                continue
+            keep = _shell_guids(db)
             if not keep:
+                stats["no_shell"] += 1
                 continue
             try:
-                part = _chunk_shell(chunk, keep, materials)
-            except (KeyError, ValueError):
+                part = _chunk_shell(chunk, keep, materials, stats)
+            except (KeyError, ValueError) as e:
+                stats["bad"] += 1
+                _log(f"  chunk {chunk.name} skipped, unusable data: {e!r}")
                 continue  # a chunk without usable data
             if part is not None:
                 parts.append(part)
+        if stats["skipped_excluded"]:
+            _log(f"  {name}: EXCLUDED in the Links list, hides completely while moving ({stats['chunks']} chunks)")
+            continue
         if not parts:
+            why = "no element database" if stats["no_db"] == stats["chunks"] else "no walls, roofs or floors"
+            _log(f"  {name}: nothing kept ({why}; {stats['chunks']} chunks), hides completely while moving")
             continue  # nothing of this link stays visible while navigating (e.g. an MEP link)
-        obj = bpy.data.objects.new(f"Navigation Shell {inst.name}", _shell_mesh(inst.name, parts, materials))
+        t_mesh = time.perf_counter()
+        me = _shell_mesh(inst.name, parts, materials)
+        obj = bpy.data.objects.new(f"Navigation Shell {inst.name}", me)
         obj[TAG] = True
         obj.hide_select = True
         obj.matrix_world = inst.matrix_world @ Matrix.Translation(-inst.instance_collection.instance_offset)
         col.objects.link(obj)
         obj.hide_set(True, view_layer=view_layer)
+        made += 1
+        total_tris += len(me.polygons)
+        total_verts += len(me.vertices)
+        now = time.perf_counter()
+        share = 100.0 * len(me.polygons) / stats["chunk_tris"] if stats["chunk_tris"] else 0.0
+        _log(
+            f"  {name}: kept {stats['kept']} of {stats['elements']} elements"
+            + (f" ({stats['hidden']} walls/floors skipped because hidden)" if stats["hidden"] else "")
+            + f", {len(me.polygons):,} triangles ({share:.1f}% of those chunks), {len(me.vertices):,} vertices,"
+            f" {len(materials)} material(s), {len(parts)} of {stats['chunks']} chunks;"
+            f" copy {(t_mesh - t_link) * 1000:.0f} ms + mesh {(now - t_mesh) * 1000:.0f} ms"
+        )
     _State.built_signature = _signature(instancers)
+    _log(
+        f"BUILD done in {(time.perf_counter() - t_start) * 1000:.0f} ms: {made} simplified link(s), "
+        f"{total_tris:,} triangles, {total_verts:,} vertices"
+    )
 
 
-def remove_all() -> None:
+def remove_all(quiet: bool = False, reason: str = "") -> None:
     """Delete every shell object, mesh and the collection, so nothing is left in the file."""
-    for obj in [o for o in bpy.data.objects if TAG in o and o.library is None]:
+    objs = [o for o in bpy.data.objects if TAG in o and o.library is None]
+    if objs and not quiet:
+        _log(f"removed {len(objs)} simplified link(s){f' ({reason})' if reason else ''}")
+    for obj in objs:
         bpy.data.objects.remove(obj)
     for me in [m for m in bpy.data.meshes if TAG in m and m.library is None and not m.users]:
         bpy.data.meshes.remove(me)
@@ -331,13 +404,19 @@ def _shell_objects() -> list[bpy.types.Object]:
 # --- switching ---------------------------------------------------------------------------------------
 
 
-def _switch_on(context) -> bool:
+def _switch_on(context, trigger: str = "") -> bool:
+    t0 = time.perf_counter()
     view_layer = context.view_layer
     instancers = _link_instancers(view_layer)
     if not instancers:
+        _log(f"not simplified ({trigger}): no visible links")
         return False
-    if not _shell_objects() or (_State.maybe_changed and _State.built_signature != _signature(instancers)):
-        _build(context.scene, view_layer, instancers)
+    # built_signature is None until the first build and after a removal (save, load, undo), so a build that
+    # made nothing (only excluded or MEP links) is not repeated on every orbit.
+    if _State.built_signature is None:
+        _build(context.scene, view_layer, instancers, "first orbit since the file was opened, saved or undone")
+    elif _State.maybe_changed and _State.built_signature != _signature(instancers):
+        _build(context.scene, view_layer, instancers, "what the links show changed")
     _State.maybe_changed = False
     shell = _shell_objects()
     if not shell:
@@ -350,6 +429,7 @@ def _switch_on(context) -> bool:
             for inst in instancers
             for c in _visible_chunks(inst.instance_collection)
         ):
+            _log(f"not simplified ({trigger}): the visible links have no walls, roofs or floors and none is excluded")
             return False
     _State.hidden_by_us = []
     for inst in instancers:
@@ -358,13 +438,19 @@ def _switch_on(context) -> bool:
     for obj in shell:
         obj.hide_set(False, view_layer=view_layer)
     _State.shell_on = True
+    _State.switched_on_at = time.perf_counter()
+    _log(
+        f"SIMPLIFIED ({trigger}): {len(instancers)} link(s) hidden, {len(shell)} shown as walls/roofs/floors, "
+        f"switch took {(_State.switched_on_at - t0) * 1000:.0f} ms"
+    )
     return True
 
 
-def switch_off(context=None) -> None:
+def switch_off(context=None, reason: str = "") -> None:
     """Show the real links again. Safe to call any time."""
     if not _State.shell_on:
         return
+    t0 = time.perf_counter()
     context = context or bpy.context
     view_layer = context.view_layer
     for name in _State.hidden_by_us:
@@ -373,9 +459,15 @@ def switch_off(context=None) -> None:
     for obj in _shell_objects():
         if view_layer.objects.get(obj.name):
             obj.hide_set(True, view_layer=view_layer)
+    restored = len(_State.hidden_by_us)
     _State.hidden_by_us = []
     _State.shell_on = False
     _State.switched_off_at = time.perf_counter()
+    held = _State.switched_off_at - _State.switched_on_at if _State.switched_on_at else 0.0
+    _log(
+        f"FULL MODEL back ({reason or 'view stopped'}): {restored} link(s) shown after {held:.2f} s simplified, "
+        f"switch took {(_State.switched_off_at - t0) * 1000:.0f} ms"
+    )
 
 
 def _tick() -> Optional[float]:
@@ -384,7 +476,7 @@ def _tick() -> Optional[float]:
         enabled, _ = _prefs()
         context = bpy.context
         if not enabled or context.view_layer is None:
-            switch_off()
+            switch_off(reason="turned off in Preferences")
             _State.switch_requested = False
             _State.timer_running = False
             return None
@@ -394,13 +486,14 @@ def _tick() -> Optional[float]:
             switch_off(context)
         if _State.switch_requested:
             _State.switch_requested = False
-            if time.perf_counter() - _State.last_move < STOP_S and _switch_on(context):
+            if time.perf_counter() - _State.last_move < STOP_S and _switch_on(context, "slow frames while moving"):
                 return 0.05
         _State.timer_running = False
         return None
     except Exception:
         # A navigation aid must never get in the way: restore the real model and stop.
-        _State.shell_on and switch_off()
+        _log_error("the switching timer")
+        _State.shell_on and switch_off(reason="after an error")
         _State.timer_running = False
         raise
 
@@ -519,11 +612,13 @@ class BIM_OT_nav_simplify_listener(bpy.types.Operator):
             try:
                 if _prefs()[0] and _view3d_under_mouse(context, event):
                     _State.last_move = time.perf_counter()
-                    if _switch_on(context):
+                    clip = event.type == "LEFTMOUSE"
+                    if _switch_on(context, "clip plane arrow pressed" if clip else f"{event.type} pressed"):
                         context.evaluated_depsgraph_get()  # evaluated now, before Blender's navigation reads depth
                         _ensure_timer(0.05)
             except Exception:
-                _State.shell_on and switch_off(context)
+                _log_error("the navigation press listener")
+                _State.shell_on and switch_off(context, "after an error")
         return {"PASS_THROUGH"}
 
 
@@ -556,10 +651,12 @@ def _watch() -> Optional[float]:
         if _State.slow:
             if not _State.triggers:
                 _State.triggers = _read_triggers()
+                _log(f"navigation buttons read from the keymap: {sorted(_State.triggers)}")
             _ensure_listeners()
         if _navigating():
             _State.last_move = now
-            if _State.slow and not _State.shell_on and _switch_on(context):
+            what = "clip plane drag" if _clip_dragging() else "navigation running"
+            if _State.slow and not _State.shell_on and _switch_on(context, what):
                 _ensure_timer(0.05)
             return WATCH_S
         if (
@@ -572,11 +669,12 @@ def _watch() -> Optional[float]:
             # Ready before the next navigation: rebuild now if what the links show has changed.
             instancers = _link_instancers(context.view_layer)
             if instancers and _State.built_signature != _signature(instancers):
-                _build(context.scene, context.view_layer, instancers)
+                _build(context.scene, context.view_layer, instancers, "what the links show changed, rebuilt while idle")
             _State.maybe_changed = False
         return WATCH_S if _State.slow else 0.25
     except Exception:
-        _State.shell_on and switch_off()
+        _log_error("the watch timer")
+        _State.shell_on and switch_off(reason="after an error")
         return 0.25
 
 
@@ -597,8 +695,12 @@ def _on_draw() -> None:
         enabled, threshold = _prefs()
         if full_frame < threshold:
             _State.fast_run += 1
-            if _State.fast_run >= 3:
+            if _State.fast_run >= 3 and _State.slow:
                 _State.slow = False
+                _log(
+                    f"model is FAST again: first full frame after switching back took {full_frame * 1000:.0f} ms "
+                    f"(threshold {threshold * 1000:.0f} ms), 3 times in a row; no more simplifying until slow again"
+                )
         else:
             _State.fast_run = 0
     if previous_view is None or (view == previous_view and not _clip_dragging()):
@@ -613,12 +715,19 @@ def _on_draw() -> None:
     if gap < MAX_GAP_S:  # consecutive navigation frames: gap is the full-model frame time
         if gap > threshold:
             _State.slow_run, _State.fast_run = _State.slow_run + 1, 0
-            if _State.slow_run >= 2:
+            if _State.slow_run >= 2 and not _State.slow:
                 _State.slow = True
+                _log(
+                    f"model is SLOW: 2 navigation frames in a row over {threshold * 1000:.0f} ms "
+                    f"(last {gap * 1000:.0f} ms); links will be simplified while moving"
+                )
         else:
             _State.slow_run, _State.fast_run = 0, _State.fast_run + 1
-            if _State.fast_run >= 3:
+            if _State.fast_run >= 3 and _State.slow:
                 _State.slow = False  # the model is fast now (fewer links shown, simpler view)
+                _log(
+                    f"model is FAST again: 3 navigation frames under {threshold * 1000:.0f} ms (last {gap * 1000:.0f} ms)"
+                )
     if _State.slow:
         _State.switch_requested = True
         _ensure_timer()
@@ -660,14 +769,16 @@ class BIM_OT_toggle_link_nav_shell(bpy.types.Operator):
         value = not links[0].nav_show_shell
         for link in links:
             link.nav_show_shell = value
+        state = "keeps walls, roofs and floors" if value else "EXCLUDED, hides completely"
+        _log(f"Links list: {', '.join(l.filepath for l in links)} now {state} while moving; rebuilt before next orbit")
         mark_changed()
         return {"FINISHED"}
 
 
 @persistent
 def save_pre(*_) -> None:
-    switch_off()
-    remove_all()
+    switch_off(reason="saving")
+    remove_all(reason="before saving, files never contain them")
 
 
 @persistent
@@ -683,12 +794,15 @@ def load_post(*_) -> None:
     _State.switched_off_at = None
     _State.maybe_changed = True
     _State.triggers = frozenset()  # keymaps may differ; the listeners died with the old file
-    remove_all()
+    remove_all(reason="file opened")
+    _log("file opened: state reset; the simplified model is built at the first slow orbit")
 
 
 @persistent
 def undo_redo_post(*_) -> None:
     # Undo may bring back or drop shell objects and instancer visibility; start clean.
+    if _State.shell_on or _State.built_signature is not None:
+        _log("undo/redo: will rebuild at the next slow orbit")
     _State.shell_on = False
     _State.hidden_by_us = []
     _State.built_signature = None
