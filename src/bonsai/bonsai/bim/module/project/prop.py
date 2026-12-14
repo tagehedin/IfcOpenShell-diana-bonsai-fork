@@ -274,6 +274,13 @@ class Link(PropertyGroup):
         "excluded links are skipped entirely, including from the fill calculation itself, not just hidden",
         default=False,
     )
+    nav_show_shell: BoolProperty(
+        name="Walls, Roofs and Floors While Navigating",
+        description="When orbiting is slow and links are simplified (Preferences: Simplify Links While "
+        "Navigating), keep this link's walls, roofs and floors visible. Off: the whole link hides while the "
+        "view moves, and no simplified copy is made of it",
+        default=True,
+    )
     include_in_drawings: BoolProperty(name="Include in Drawings", default=True, options=set())
     # diana-bonsai-fork 2026-12-09 (Martin): one print colour for a whole link, e.g. MEP in grey.
     drawing_color: IntProperty(
@@ -345,6 +352,7 @@ class Link(PropertyGroup):
         is_wireframe: bool
         is_hidden: bool
         generate_cut_fills: bool
+        nav_show_shell: bool
         include_in_drawings: bool
         drawing_color: int
         use_silhouette: bool

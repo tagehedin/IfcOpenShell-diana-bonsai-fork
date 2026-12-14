@@ -158,9 +158,27 @@ def _hidden_elements(chunk: bpy.types.Object) -> set[int]:
     return set(chunk.get("hidden_indices") or [])
 
 
+def _excluded_libraries() -> frozenset:
+    """Libraries of links whose "walls, roofs and floors while navigating" icon is off in the Links list:
+    no copy is made of them, so they hide completely while the view moves (Martin 2026-12-14)."""
+    try:
+        props = tool.Project.get_project_props()
+        return frozenset(
+            col.library.as_pointer()
+            for link in props.links
+            if link.is_loaded
+            and not link.nav_show_shell
+            and (handle := tool.Project.get_link_empty_handle(link))
+            and (col := handle.instance_collection)
+            and col.library
+        )
+    except Exception:
+        return frozenset()  # no project or a link without handle: exclude nothing rather than fail a draw
+
+
 def _signature(instancers: list[bpy.types.Object]) -> tuple:
     """Changes whenever what the links show changes, so the copies are rebuilt to match."""
-    parts = []
+    parts = [_excluded_libraries()]
     for inst in instancers:
         chunks = tuple(
             (c.as_pointer(), tuple(sorted(_hidden_elements(c)))) for c in _visible_chunks(inst.instance_collection)
@@ -268,9 +286,12 @@ def _collection(scene: bpy.types.Scene) -> bpy.types.Collection:
 def _build(scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, instancers: list[bpy.types.Object]) -> None:
     remove_all()
     col = _collection(scene)
+    excluded = _excluded_libraries()
     for inst in instancers:
         parts, materials = [], {}
         for chunk in _visible_chunks(inst.instance_collection):
+            if chunk.library and chunk.library.as_pointer() in excluded:
+                continue  # excluded in the Links list: this link hides completely while navigating
             db = chunk.get("db")
             keep = _shell_guids(db) if db else frozenset()
             if not keep:
@@ -320,7 +341,16 @@ def _switch_on(context) -> bool:
     _State.maybe_changed = False
     shell = _shell_objects()
     if not shell:
-        return False  # no walls, roofs or floors in the visible links: hiding everything would help no one
+        # No walls, roofs or floors to show. Switch anyway when a visible link is excluded in the Links list:
+        # Martin chose that it always hides while navigating (2026-12-14), even if the view is then empty.
+        # Without such a link, hiding everything would help no one (e.g. only MEP links shown).
+        excluded = _excluded_libraries()
+        if not any(
+            c.library and c.library.as_pointer() in excluded
+            for inst in instancers
+            for c in _visible_chunks(inst.instance_collection)
+        ):
+            return False
     _State.hidden_by_us = []
     for inst in instancers:
         inst.hide_set(True, view_layer=view_layer)
@@ -597,6 +627,43 @@ def _on_draw() -> None:
 # --- file handling -----------------------------------------------------------------------------------
 
 
+def mark_changed() -> None:
+    """Called when a link's setting changes, so the simplified copies are rebuilt before the next orbit."""
+    _State.maybe_changed = True
+
+
+class BIM_OT_toggle_link_nav_shell(bpy.types.Operator):
+    bl_idname = "bim.toggle_link_nav_shell"
+    bl_label = "Walls, Roofs and Floors While Navigating"
+    bl_description = (
+        "Only matters when orbiting is slow and links are simplified while navigating.\n"
+        "On: this link keeps its walls, roofs and floors while the view moves.\n"
+        "Off: the whole link hides while the view moves, and no simplified copy is made of it.\n"
+        "With two or more links checked, changes all checked links"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    link_index: bpy.props.IntProperty(name="Link Index", default=-1)
+
+    def execute(self, context):
+        props = tool.Project.get_project_props()
+        if self.link_index < 0:  # bulk: every checked link follows the first one
+            links = [l for l in props.links if l.selected]
+        elif self.link_index < len(props.links):
+            links = [props.links[self.link_index]]
+        else:
+            self.report({"ERROR"}, "Invalid link index")
+            return {"CANCELLED"}
+        if not links:
+            self.report({"ERROR"}, "No links checked")
+            return {"CANCELLED"}
+        value = not links[0].nav_show_shell
+        for link in links:
+            link.nav_show_shell = value
+        mark_changed()
+        return {"FINISHED"}
+
+
 @persistent
 def save_pre(*_) -> None:
     switch_off()
@@ -635,6 +702,7 @@ def depsgraph_update_post(*_) -> None:
 
 def register() -> None:
     bpy.utils.register_class(BIM_OT_nav_simplify_listener)
+    bpy.utils.register_class(BIM_OT_toggle_link_nav_shell)
     bpy.app.handlers.save_pre.insert(0, save_pre)  # before other save handlers read link visibility
     bpy.app.handlers.load_post.append(load_post)
     bpy.app.handlers.undo_post.append(undo_redo_post)
@@ -670,7 +738,8 @@ def unregister() -> None:
         bpy.app.timers.unregister(_watch)
     if depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(depsgraph_update_post)
-    try:
-        bpy.utils.unregister_class(BIM_OT_nav_simplify_listener)
-    except RuntimeError:
-        pass
+    for cls in (BIM_OT_toggle_link_nav_shell, BIM_OT_nav_simplify_listener):
+        try:
+            bpy.utils.unregister_class(cls)
+        except RuntimeError:
+            pass

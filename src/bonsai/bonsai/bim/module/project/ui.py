@@ -756,6 +756,10 @@ class BIM_UL_links(UIList):
             icon = "CHECKBOX_HLT" if item.generate_cut_fills else "CHECKBOX_DEHLT"
             op = row.operator("bim.toggle_link_generate_cut_fills", text="", icon=icon, emboss=False)
             op.link_index = index
+            # Simplified while navigating: walls, roofs and floors kept, or the whole link hidden (nav_proxy.py).
+            icon = "MOD_DECIM" if item.nav_show_shell else "GHOST_DISABLED"
+            op = row.operator("bim.toggle_link_nav_shell", text="", icon=icon, emboss=False)
+            op.link_index = -1 if bulk and item.selected else index
             icon = "RESTRICT_SELECT_OFF" if item.is_selectable else "RESTRICT_SELECT_ON"
             if bulk and item.selected:
                 row.operator("bim.toggle_selected_links_selectability", text="", icon=icon, emboss=False)
