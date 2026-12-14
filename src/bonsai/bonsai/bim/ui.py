@@ -713,8 +713,8 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         name="Simplify Links While Navigating",
         description=(
             "While the view moves and frames are slower than the limit below, linked models show only their "
-            "walls, roofs and floors; the full model returns as soon as the view stops. Never used on fast "
-            "machines"
+            "walls, roofs and floors; the full model returns a few seconds after the view stops. Never used on "
+            "fast machines"
         ),
         default=True,
     )
@@ -724,6 +724,16 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         default=66.0,
         min=20.0,
         max=1000.0,
+    )
+    nav_simplify_hold_s: bpy.props.FloatProperty(
+        name="Stay Simplified",
+        description=(
+            "Seconds the simplified links stay after the view last moved. Every movement starts the time again, "
+            "so a series of small adjustments never switches back and forth"
+        ),
+        default=2.0,
+        min=0.3,
+        max=60.0,
     )
 
     if TYPE_CHECKING:
@@ -771,6 +781,7 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         decorator_font_scale: float
         nav_simplify_links: bool
         nav_simplify_threshold_ms: float
+        nav_simplify_hold_s: float
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
@@ -954,6 +965,7 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         sub = row.row(align=True)
         sub.active = self.nav_simplify_links
         sub.prop(self, "nav_simplify_threshold_ms", text="Slower Than (ms)")
+        sub.prop(self, "nav_simplify_hold_s", text="Stay (s)")
 
 
 # Scene panel groups

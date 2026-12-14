@@ -1827,6 +1827,15 @@ def run():
     t = time.time()
     bpy.ops.wm.save_as_mainfile(filepath=r"{str(tmp_blend_filepath)}")
     print(f"[Bonsai] Saved link cache in {{time.time() - t:.1f}}s", flush=True)
+    # diana-bonsai-fork: the link's simplified navigation model, made once per link version from the
+    # objects made here (nav_sidecar.py). Optional: without it, the user's Blender makes it in the background.
+    try:
+        from bonsai.bim.module.project import nav_sidecar
+        nav_sidecar.write_from_objects(
+            bpy.data.objects, nav_sidecar.sidecar_for_ifc(r"{str(filepath)}"), r"{str(tmp_blend_filepath)}"
+        )
+    except Exception as e:
+        print(f"[Bonsai] Simplified navigation model skipped: {{e}}", flush=True)
 
 try:
     run()

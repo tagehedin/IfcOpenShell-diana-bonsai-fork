@@ -32,28 +32,37 @@ Only when necessary: a 3D-view draw handler times consecutive frames while the v
 simplified model is used only after orbit frames were slower than the preference threshold, so fast
 machines never see it. A fast full-model frame clears that again.
 
-How it is drawn: one local mesh object per visible link instancer (the link handle, or a link isolation
-instancer), holding copies of the triangles of its IfcWall*, IfcCurtainWall, IfcRoof and IfcSlab*
-elements with the link's materials, in a "BBIM Navigation Shell" collection. Classes come from each link's
-element database (chunk["db"]). Ordinary objects mean Blender's own drawing handles lighting, clipping
-planes and X-ray on every platform. The switch uses view-layer visibility (hide_set), which keeps the full
-model's GPU buffers loaded, so switching is quick both ways; hide_viewport would drop them (1.5-2.7 s).
+How it is made: once per link version, in a background Blender, saved next to the link's cache as
+``<link>.ifc.cache.nav.npz`` (nav_sidecar.py; Martin 2026-12-14: "only once for a project"). New and reloaded
+links get it from the background Blender that builds their cache; older caches get it from a separate
+background Blender started here, one link at a time. A link whose sidecar isn't ready yet simply stays full
+while moving. Nothing is ever extracted in the user's Blender.
 
-Visibility: the copies follow what is visible in the links. A chunk hidden with hide_viewport, a hidden
-collection inside a link (storeys) and elements hidden with the link Mask modifier (``hidden_indices``)
-are left out. Instancers the user had already hidden are left alone. The copies are rebuilt whenever that
-changes (about 0.2 s for the test file).
+How it is drawn: the sidecar is read into memory and shown as one local mesh object per link storey, with
+the link's materials, in a "BBIM Navigation Shell" collection. Ordinary objects mean Blender's own drawing
+handles lighting, clipping planes and X-ray on every platform. The switch uses view-layer visibility
+(hide_set), which keeps the full model's GPU buffers loaded, so switching is quick both ways; hide_viewport
+would drop them (1.5-2.7 s).
 
-Never saved: the copies are removed before every save and on load, and the instancers are restored first,
-so a file never contains them or a hidden link.
+Visibility, without rebuilding (Martin 2026-12-14: hiding must work for the full and the simplified model):
+every triangle knows its element, so hidden links, hidden storeys (a hidden collection inside a link), hidden
+elements (the link Mask modifier's ``hidden_indices``) and link isolation are mirrored by giving only the
+affected storey objects a new mesh made from the data in memory (a few ms). Links excluded in the Links list
+hide completely.
+
+Never saved: the objects are removed before every save and on load and made again from memory when next
+needed, so a file never contains them or a hidden link. The sidecar files stay.
+
+Output: every step prints a "[Simplify links HH:MM:SS]" line in the terminal (Martin 2026-12-14).
 """
 
 from __future__ import annotations
 
 import os
-import sqlite3
+import subprocess
 import time
 import traceback
+from pathlib import Path
 from typing import Optional
 
 import bpy
@@ -62,32 +71,23 @@ from bpy.app.handlers import persistent
 from mathutils import Matrix
 
 import bonsai.tool as tool
+from bonsai.bim.module.project import nav_sidecar
 
 TAG = "bbim_nav_proxy"
+TEMPLATE_TAG = "bbim_nav_template"
 COLLECTION_NAME = "BBIM Navigation Shell"
-STOP_S = 0.35  # the real model returns this long after the view stopped moving
+RECENT_S = 0.35  # a switch requested by slow frames still happens if the view moved this recently
 MAX_GAP_S = 1.0  # two draws further apart than this are not consecutive navigation frames
 WATCH_S = 0.02  # how often to look for a pressed navigation button once the model is known to be slow
 LISTENER_S = 30.0  # the press listener ends and restarts this often, so Blender's autosave can run in between
-IDLE_CHECK_S = 1.0  # after this long without navigation, re-check (and if needed rebuild) the simplified model
+IDLE_CHECK_S = 1.0  # after this long without navigation, bring the simplified model in line with the links
+ENSURE_S = 2.0  # how often to look for links whose simplified model must be loaded or made
 # Mouse-held view navigation. Seeing one of these running means a button is pressed, before the view moves,
 # so the simplified model can be shown for the very first frame (Martin 2026-12-13: the hitch at the
 # start of every small adjustment was the annoying part). Walk/fly and wheel zoom use frame timing instead.
 CLIP_DRAG_OPERATOR = "GIZMOGROUP_OT_gizmo_tweak"  # a gizmo drag; counts only when the active object is a clip plane
 NAV_OPERATORS = frozenset(
     ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VIEW3D_OT_dolly", "VIEW3D_OT_view_roll")
-)
-# Kept while navigating (Martin 2026-12-12: "only walls, roofs and floors"). IfcSlab covers floors, roof
-# slabs and landings.
-SHELL_CLASSES = (
-    "IfcWall",
-    "IfcWallStandardCase",
-    "IfcWallElementedCase",
-    "IfcCurtainWall",
-    "IfcRoof",
-    "IfcSlab",
-    "IfcSlabStandardCase",
-    "IfcSlabElementedCase",
 )
 
 
@@ -109,13 +109,22 @@ class _State:
     switch_requested = False
     switched_on_at = 0.0
     timer_running = False
-    shell_guids: dict[str, tuple[float, frozenset]] = {}  # element database -> (mtime, GlobalIds kept)
-    built_signature: Optional[tuple] = None
+    shells: dict = {}  # link cache .blend path -> _Shell
+    job = None  # (Popen, cache path, cache stat, start time) of the background Blender making a sidecar
+    failed: dict = {}  # cache path -> cache stat a sidecar job failed for (not retried until the cache changes)
+    next_ensure = 0.0  # when to look for new, changed or unloaded links again
+    excluded_key: Optional[tuple] = None  # link flags the cached excluded libraries were computed from
+    excluded: frozenset = frozenset()
+    muted = False  # True while Blender processes our own hiding/showing: those change notices are not changes
 
 
 def _prefs():
     prefs = tool.Blender.get_addon_preferences()
     return getattr(prefs, "nav_simplify_links", True), getattr(prefs, "nav_simplify_threshold_ms", 66.0) / 1000.0
+
+
+def _hold_s() -> float:
+    return getattr(tool.Blender.get_addon_preferences(), "nav_simplify_hold_s", 2.0)
 
 
 def _log(message: str) -> None:
@@ -176,10 +185,15 @@ def _hidden_elements(chunk: bpy.types.Object) -> set[int]:
 
 def _excluded_libraries() -> frozenset:
     """Libraries of links whose "walls, roofs and floors while navigating" icon is off in the Links list:
-    no copy is made of them, so they hide completely while the view moves (Martin 2026-12-14)."""
+    they hide completely while the view moves (Martin 2026-12-14)."""
     try:
         props = tool.Project.get_project_props()
-        return frozenset(
+        # Looking up a link's handle is slow (~13 ms each on B311), so the result is kept until a link's
+        # loaded state or setting changes. Reading these flags is cheap.
+        key = tuple((link.filepath, link.is_loaded, link.nav_show_shell) for link in props.links)
+        if key == _State.excluded_key:
+            return _State.excluded
+        result = frozenset(
             col.library.as_pointer()
             for link in props.links
             if link.is_loaded
@@ -188,105 +202,102 @@ def _excluded_libraries() -> frozenset:
             and (col := handle.instance_collection)
             and col.library
         )
+        _State.excluded_key, _State.excluded = key, result
+        return result
     except Exception:
         return frozenset()  # no project or a link without handle: exclude nothing rather than fail a draw
 
 
-def _signature(instancers: list[bpy.types.Object]) -> tuple:
-    """Changes whenever what the links show changes, so the copies are rebuilt to match."""
-    parts = [_excluded_libraries()]
-    for inst in instancers:
-        chunks = tuple(
-            (c.as_pointer(), tuple(sorted(_hidden_elements(c)))) for c in _visible_chunks(inst.instance_collection)
-        )
-        parts.append((inst.name, inst.instance_collection.as_pointer(), tuple(map(tuple, inst.matrix_world)), chunks))
-    return tuple(parts)
+def _instancer_library(inst: bpy.types.Object) -> Optional[bpy.types.Library]:
+    """The link an instancer draws: its collection's library (link handle), or the library of the chunks in a
+    local link isolation collection."""
+    col = inst.instance_collection
+    if col.library:
+        return col.library
+    for obj in col.all_objects:
+        if obj.library and "guid_ids" in obj:
+            return obj.library
+    return None
 
 
-def _shell_guids(db: str) -> frozenset:
-    """GlobalIds of the walls, roofs and slabs in a link's element database (cached until the file changes)."""
-    try:
-        mtime = os.path.getmtime(db)
-    except OSError:
-        return frozenset()
-    known = _State.shell_guids.get(db)
-    if known and known[0] == mtime:
-        return known[1]
-    t0 = time.perf_counter()
-    try:
-        con = sqlite3.connect(db)
-        try:
-            marks = ",".join("?" * len(SHELL_CLASSES))
-            rows = con.execute(f"SELECT global_id FROM elements WHERE ifc_class IN ({marks})", SHELL_CLASSES)
-            guids = frozenset(r[0] for r in rows)
-        finally:
-            con.close()
-    except sqlite3.Error as e:
-        _log(f"  could not read element database {db}: {e}")
-        guids = frozenset()
-    _State.shell_guids[db] = (mtime, guids)
-    _log(
-        f"  read element database {os.path.basename(db)}: {len(guids)} walls/roofs/floors "
-        f"in {(time.perf_counter() - t0) * 1000:.0f} ms"
-    )
-    return guids
+# --- the simplified links, from their sidecars (nav_sidecar.py) ---------------------------------------
 
 
-# --- the shell objects -------------------------------------------------------------------------------
+class _Shell:
+    """One link's simplified model in memory: the sidecar arrays plus one object per storey."""
+
+    def __init__(self, path: str, lib: bpy.types.Library, stat: tuple, data: dict):
+        self.path = path  # the link's cache .blend
+        self.name = os.path.basename(path).removesuffix(".cache.blend")
+        self.lib_ptr = lib.as_pointer()
+        self.lib_filepath = lib.filepath
+        self.stat = stat
+        self.data = data
+        self.guid_index: Optional[dict[str, int]] = None
+        self.chunk_ids: dict[int, Optional[np.ndarray]] = {}  # chunk pointer -> shell element per chunk element
+        storey_of = data["elem_storey"]
+        self.storey_elems = [np.flatnonzero(storey_of == s) for s in range(len(data["storeys"]))]
+        self.objects: dict[int, str] = {}  # storey -> object name
+        self.applied: dict[int, np.ndarray] = {}  # storey -> element mask the object's mesh was made with
+        self.wanted: dict[int, bool] = {}  # storey -> shown while navigating
+        self.materials: Optional[list] = None
+        self.template: Optional[str] = None  # name of an empty mesh that already holds the link's materials
+
+    def template_mesh(self) -> bpy.types.Mesh:
+        """An empty mesh with the link's materials, copied for every storey object. Appending a material to a
+        mesh makes Blender check every object in the file (B311: 25,000 objects, 59 materials = about 100 ms
+        per storey); copying a mesh that already has them takes about 1 ms (measured 2026-12-14)."""
+        me = bpy.data.meshes.get(self.template) if self.template else None
+        if me is None or TAG not in me:
+            t0 = time.perf_counter()
+            me = bpy.data.meshes.new(f"Navigation Shell {self.name} materials")
+            me[TAG] = True
+            me[TEMPLATE_TAG] = True
+            for material in self.link_materials():
+                me.materials.append(material)
+            self.template = me.name
+            _log(
+                f"  prepared {len(me.materials)} materials of {self.name} in {(time.perf_counter() - t0) * 1000:.0f} ms"
+            )
+        return me
+
+    def triangles(self) -> int:
+        return len(self.data["tris"])
+
+    def ids_for_chunk(self, chunk: bpy.types.Object) -> Optional[np.ndarray]:
+        key = chunk.as_pointer()
+        if key not in self.chunk_ids:
+            if self.guid_index is None:
+                self.guid_index = {g: i for i, g in enumerate(self.data["guids"].tolist())}
+            ids = np.array([self.guid_index.get(g, -1) for g in chunk["guids"]], np.int64)
+            self.chunk_ids[key] = ids if (ids >= 0).any() else None
+        return self.chunk_ids[key]
+
+    def link_materials(self) -> list:
+        if self.materials is None:
+            self.materials = [
+                bpy.data.materials.get((n, self.lib_filepath)) if n else None for n in self.data["materials"].tolist()
+            ]
+        return self.materials
 
 
-def _chunk_shell(chunk: bpy.types.Object, keep: frozenset, materials: dict, stats: Optional[dict] = None):
-    """Triangles of the kept elements of one chunk, in the instance's coordinates, plus a material index per
-    triangle into `materials` (which grows as new materials are met). None when the chunk has none."""
-    guids = list(chunk["guids"])
-    hidden = _hidden_elements(chunk)
-    selected = [i for i, g in enumerate(guids) if g in keep and i not in hidden]
-    if stats is not None:
-        stats["elements"] += len(guids)
-        stats["kept"] += len(selected)
-        stats["hidden"] += sum(1 for i, g in enumerate(guids) if g in keep and i in hidden)
-    if not selected:
-        return None
-    me = chunk.data
-    nf, nl = len(me.polygons), len(me.loops)
-    if stats is not None:
-        stats["chunk_tris"] += nf
-    if nl != 3 * nf:
-        _log(f"  chunk {chunk.name} skipped: not triangulated ({nf} faces, {nl} corners)")
-        return None  # baked link chunks are triangulated; anything else is not a link chunk we know
-    ends = np.minimum(np.asarray(chunk["guid_ids"], np.int64), nf)
-    starts = np.concatenate(([0], ends[:-1]))
-    ranges = [np.arange(starts[i], ends[i]) for i in selected if i < len(ends) and ends[i] > starts[i]]
-    if not ranges:
-        return None
-    faces = np.concatenate(ranges)
-    co = np.empty(len(me.vertices) * 3, np.float32)
-    me.attributes["position"].data.foreach_get("vector", co)
-    corner_vert = np.empty(nl, np.int32)
-    me.attributes[".corner_vert"].data.foreach_get("value", corner_vert)
-    face_mat = np.zeros(nf, np.int32)
-    if "material_index" in me.attributes:
-        me.attributes["material_index"].data.foreach_get("value", face_mat)
-    slots = [materials.setdefault(s.material, len(materials)) for s in chunk.material_slots if s.material]
-    lut = np.array(slots or [materials.setdefault(None, len(materials))], np.int32)
-    tris = corner_vert.reshape(-1, 3)[faces]
-    used, local = np.unique(tris, return_inverse=True)
-    points = co.reshape(-1, 3)[used]
-    if not chunk.matrix_world.is_identity:
-        m = np.array(chunk.matrix_world, np.float32)
-        points = points @ m[:3, :3].T + m[:3, 3]
-    return points, local.reshape(-1, 3).astype(np.int32), lut[np.minimum(face_mat[faces], len(lut) - 1)]
-
-
-def _shell_mesh(name: str, parts: list, materials: dict) -> bpy.types.Mesh:
-    offsets = np.cumsum([0] + [len(p) for p, _, _ in parts])
-    points = np.concatenate([p for p, _, _ in parts])
-    tris = np.concatenate([t + offsets[i] for i, (_, t, _) in enumerate(parts)])
-    mats = np.concatenate([m for _, _, m in parts])
-    me = bpy.data.meshes.new(name)
-    me[TAG] = True
+def _piece_mesh(shell: _Shell, storey: int, elems: np.ndarray) -> bpy.types.Mesh:
+    """A mesh with the triangles of the given shell elements (each element owns its vertices)."""
+    d = shell.data
+    ts, vs = d["elem_tri_start"], d["elem_vert_start"]
+    tri_n = ts[elems + 1] - ts[elems]
+    vert_n = vs[elems + 1] - vs[elems]
+    tri_idx = np.concatenate([np.arange(ts[e], ts[e + 1]) for e in elems]) if len(elems) else np.zeros(0, np.int64)
+    vert_idx = np.concatenate([np.arange(vs[e], vs[e + 1]) for e in elems]) if len(elems) else np.zeros(0, np.int64)
+    new_vs = np.concatenate(([0], np.cumsum(vert_n)))[:-1]
+    shift = np.repeat(new_vs - vs[elems], tri_n)  # old vertex index -> new, per triangle
+    tris = (d["tris"][tri_idx] + shift[:, None]).astype(np.int32)
+    points = d["positions"][vert_idx]
+    me = shell.template_mesh().copy()  # has the link's materials already (see _Shell.template_mesh)
+    me.name = f"Navigation Shell {shell.name} {d['storeys'][storey]}"
+    del me[TEMPLATE_TAG]  # a copy is an ordinary storey mesh, removed with its object
     me.vertices.add(len(points))
-    me.attributes["position"].data.foreach_set("vector", points.astype(np.float32).ravel())
+    me.attributes["position"].data.foreach_set("vector", points.ravel())
     me.loops.add(tris.size)
     me.polygons.add(len(tris))
     me.polygons.foreach_set("loop_start", np.arange(0, tris.size, 3, dtype=np.int32))
@@ -294,10 +305,8 @@ def _shell_mesh(name: str, parts: list, materials: dict) -> bpy.types.Mesh:
     # Flat shading like the real links (Martin 2026-12-13: smooth shading made walls look rounded).
     me.attributes.new("sharp_face", "BOOLEAN", "FACE").data.foreach_set("value", np.ones(len(tris), bool))
     me.update(calc_edges=True)
-    for material in sorted(materials, key=materials.get):
-        me.materials.append(material)
-    if len(materials) > 1:
-        me.attributes.new("material_index", "INT", "FACE").data.foreach_set("value", mats)
+    if len(me.materials) > 1:
+        me.attributes.new("material_index", "INT", "FACE").data.foreach_set("value", d["tri_mat"][tri_idx])
     return me
 
 
@@ -312,93 +321,246 @@ def _collection(scene: bpy.types.Scene) -> bpy.types.Collection:
     return col
 
 
-def _build(
-    scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, instancers: list[bpy.types.Object], reason: str = ""
-) -> None:
-    t_start = time.perf_counter()
-    _log(f"BUILD started ({reason or 'no reason given'}): {len(instancers)} visible link(s)")
-    remove_all(quiet=True)
-    col = _collection(scene)
-    excluded = _excluded_libraries()
-    total_tris = total_verts = made = 0
-    for inst in instancers:
-        t_link = time.perf_counter()
-        name = _short(inst.name)
-        parts, materials = [], {}
-        stats = dict(
-            chunks=0, skipped_excluded=0, no_db=0, no_shell=0, bad=0, elements=0, kept=0, hidden=0, chunk_tris=0
-        )
-        for chunk in _visible_chunks(inst.instance_collection):
-            stats["chunks"] += 1
-            if chunk.library and chunk.library.as_pointer() in excluded:
-                stats["skipped_excluded"] += 1
-                continue  # excluded in the Links list: this link hides completely while navigating
-            db = chunk.get("db")
-            if not db:
-                stats["no_db"] += 1
-                continue
-            keep = _shell_guids(db)
-            if not keep:
-                stats["no_shell"] += 1
-                continue
-            try:
-                part = _chunk_shell(chunk, keep, materials, stats)
-            except (KeyError, ValueError) as e:
-                stats["bad"] += 1
-                _log(f"  chunk {chunk.name} skipped, unusable data: {e!r}")
-                continue  # a chunk without usable data
-            if part is not None:
-                parts.append(part)
-        if stats["skipped_excluded"]:
-            _log(f"  {name}: EXCLUDED in the Links list, hides completely while moving ({stats['chunks']} chunks)")
-            continue
-        if not parts:
-            why = "no element database" if stats["no_db"] == stats["chunks"] else "no walls, roofs or floors"
-            _log(f"  {name}: nothing kept ({why}; {stats['chunks']} chunks), hides completely while moving")
-            continue  # nothing of this link stays visible while navigating (e.g. an MEP link)
-        t_mesh = time.perf_counter()
-        me = _shell_mesh(inst.name, parts, materials)
-        obj = bpy.data.objects.new(f"Navigation Shell {inst.name}", me)
-        obj[TAG] = True
-        obj.hide_select = True
-        obj.matrix_world = inst.matrix_world @ Matrix.Translation(-inst.instance_collection.instance_offset)
-        col.objects.link(obj)
-        obj.hide_set(True, view_layer=view_layer)
-        made += 1
-        total_tris += len(me.polygons)
-        total_verts += len(me.vertices)
-        now = time.perf_counter()
-        share = 100.0 * len(me.polygons) / stats["chunk_tris"] if stats["chunk_tris"] else 0.0
-        _log(
-            f"  {name}: kept {stats['kept']} of {stats['elements']} elements"
-            + (f" ({stats['hidden']} walls/floors skipped because hidden)" if stats["hidden"] else "")
-            + f", {len(me.polygons):,} triangles ({share:.1f}% of those chunks), {len(me.vertices):,} vertices,"
-            f" {len(materials)} material(s), {len(parts)} of {stats['chunks']} chunks;"
-            f" copy {(t_mesh - t_link) * 1000:.0f} ms + mesh {(now - t_mesh) * 1000:.0f} ms"
-        )
-    _State.built_signature = _signature(instancers)
-    _log(
-        f"BUILD done in {(time.perf_counter() - t_start) * 1000:.0f} ms: {made} simplified link(s), "
-        f"{total_tris:,} triangles, {total_verts:,} vertices"
-    )
-
-
 def remove_all(quiet: bool = False, reason: str = "") -> None:
-    """Delete every shell object, mesh and the collection, so nothing is left in the file."""
+    """Delete every simplified object and mesh and the collection, so nothing is left in the file. The
+    sidecar data stays in memory; the objects are made again from it the next time they are needed."""
     objs = [o for o in bpy.data.objects if TAG in o and o.library is None]
     if objs and not quiet:
-        _log(f"removed {len(objs)} simplified link(s){f' ({reason})' if reason else ''}")
+        _log(f"removed {len(objs)} simplified storey object(s){f' ({reason})' if reason else ''}")
     for obj in objs:
         bpy.data.objects.remove(obj)
-    for me in [m for m in bpy.data.meshes if TAG in m and m.library is None and not m.users]:
+    # Material templates stay: they have no users, so Blender never writes them to the file, and keeping
+    # them spares the first orbit after a save about 100 ms per link.
+    for me in [m for m in bpy.data.meshes if TAG in m and TEMPLATE_TAG not in m and m.library is None and not m.users]:
         bpy.data.meshes.remove(me)
     for col in [c for c in bpy.data.collections if TAG in c and c.library is None]:
         bpy.data.collections.remove(col)
-    _State.built_signature = None
+    for shell in _State.shells.values():
+        shell.objects.clear()
+        shell.applied.clear()
+    _State.maybe_changed = True
+
+
+def _shell_collection() -> Optional[bpy.types.Collection]:
+    col = bpy.data.collections.get(COLLECTION_NAME)
+    return col if col is not None and col.library is None and TAG in col else None
 
 
 def _shell_objects() -> list[bpy.types.Object]:
-    return [o for o in bpy.data.objects if TAG in o and o.library is None]
+    """The simplified objects. They always live in our own collection; looking there instead of in
+    bpy.data.objects matters: B311 has 25,000 objects and a name lookup there costs ~0.4 ms each."""
+    col = _shell_collection()
+    return [o for o in col.objects if TAG in o] if col else []
+
+
+def _find(name: Optional[str], col: Optional[bpy.types.Collection]) -> Optional[bpy.types.Object]:
+    """A simplified object by name, looked up in our collection (~30 objects), never in the whole file.
+    Names, not object references, are kept: a reference to an object deleted meanwhile can crash Blender."""
+    if not name or col is None:
+        return None
+    obj = col.objects.get(name)
+    return obj if obj is not None and TAG in obj else None
+
+
+def _loaded_links() -> list[tuple[str, bpy.types.Library]]:
+    """(cache .blend path, library) of every loaded link."""
+    result = []
+    try:
+        links = tool.Project.get_project_props().links
+    except Exception:
+        return result
+    for link in links:
+        if not link.is_loaded:
+            continue
+        handle = tool.Project.get_link_empty_handle(link)
+        lib = handle.instance_collection.library if handle and handle.instance_collection else None
+        if lib:
+            result.append((os.path.normpath(bpy.path.abspath(lib.filepath)), lib))
+    return result
+
+
+def _ensure_shells() -> None:
+    """Loads each loaded link's simplified model from its sidecar, or starts a background Blender that makes
+    a missing or outdated sidecar (one at a time). Cheap when nothing changed: one stat per link."""
+    loaded = _loaded_links()
+    paths = {p for p, _ in loaded}
+    for path in [p for p in _State.shells if p not in paths]:
+        _drop_shell(path, "link unloaded")
+    for path, lib in loaded:
+        try:
+            stat = nav_sidecar.source_stat(path)
+        except OSError:
+            continue
+        shell = _State.shells.get(path)
+        if shell and shell.stat == stat:
+            if shell.lib_ptr != lib.as_pointer():  # same cache, library data reloaded (e.g. file reopened)
+                _drop_shell(path, "link data reloaded")
+            else:
+                continue
+        elif shell:
+            _drop_shell(path, "link cache changed (reloaded link)")
+        sidecar = nav_sidecar.sidecar_for_cache_blend(path)
+        t0 = time.perf_counter()
+        data = nav_sidecar.read(sidecar, path)
+        if data is not None:
+            shell = _Shell(path, lib, stat, data)
+            _State.shells[path] = shell
+            _State.maybe_changed = True
+            if len(data["guids"]):
+                shell.template_mesh()  # now, while idle, instead of at the first orbit
+            _log(
+                f"loaded simplified model of {shell.name}: {len(data['guids'])} walls/roofs/floors, "
+                f"{shell.triangles():,} triangles, {len(data['storeys'])} storeys, "
+                f"in {(time.perf_counter() - t0) * 1000:.0f} ms"
+            )
+        elif _State.job is None and _State.failed.get(path) != stat:
+            _start_job(path, sidecar, stat)
+
+
+def _drop_shell(path: str, reason: str) -> None:
+    shell = _State.shells.pop(path, None)
+    if shell is None:
+        return
+    col = _shell_collection()
+    for name in shell.objects.values():
+        if obj := _find(name, col):
+            me = obj.data
+            bpy.data.objects.remove(obj)
+            if me and not me.users:
+                bpy.data.meshes.remove(me)
+    if shell.template and (me := bpy.data.meshes.get(shell.template)) and TEMPLATE_TAG in me and not me.users:
+        bpy.data.meshes.remove(me)
+    _State.maybe_changed = True
+    _log(f"dropped simplified model of {shell.name} ({reason})")
+
+
+def _start_job(path: str, sidecar: Path, stat: tuple) -> None:
+    name = os.path.basename(path).removesuffix(".cache.blend")
+    db = path.removesuffix(".blend") + ".sqlite"
+    if os.path.exists(db):
+        try:
+            if not nav_sidecar.shell_guids(db):
+                # No walls, roofs or floors at all (MEP): write the empty model directly, no Blender needed.
+                nav_sidecar.write(sidecar, nav_sidecar.extract([]), stat)
+                _log(f"{name} has no walls, roofs or floors: it hides completely while moving")
+                return
+        except Exception as e:
+            _log(f"could not check {os.path.basename(db)}: {e}")
+    command = [
+        bpy.app.binary_path,
+        "-b",
+        "--factory-startup",
+        path,
+        "--python",
+        nav_sidecar.__file__,
+        "--",
+        str(sidecar),
+    ]
+    _log(f"making the simplified model of {name} in a background Blender (once per link version)...")
+    try:
+        _State.job = (subprocess.Popen(command), path, stat, time.perf_counter())
+    except OSError as e:
+        _log(f"could not start the background Blender for {name}: {e}")
+        _State.failed[path] = stat
+
+
+def _poll_job() -> None:
+    if _State.job is None:
+        return
+    proc, path, stat, started = _State.job
+    code = proc.poll()
+    if code is None:
+        return
+    _State.job = None
+    name = os.path.basename(path).removesuffix(".cache.blend")
+    took = time.perf_counter() - started
+    if code == 0:
+        _log(f"background Blender finished the simplified model of {name} in {took:.1f} s")
+        _State.next_ensure = 0.0  # load it now
+    else:
+        _log(f"background Blender FAILED for {name} (exit code {code}, {took:.1f} s); not retried until it changes")
+        _State.failed[path] = stat
+
+
+def _sync(context) -> None:
+    """Brings the simplified objects in line with what the links show: hidden links, storeys, elements and
+    link isolation. Only the storey objects whose set of shown elements changed get a new mesh, made from the
+    sidecar data in memory; nothing is extracted again. Excluded links are hidden."""
+    if not _State.shells:
+        _State.maybe_changed = False
+        return
+    t0 = time.perf_counter()
+    view_layer = context.view_layer
+    # Links without walls, roofs or floors (MEP) have nothing to mirror: their chunks are skipped, which on
+    # B311 was most of a 3 s first switch (tens of thousands of MEP chunks mapped for nothing).
+    by_lib = {s.lib_ptr: s for s in _State.shells.values() if len(s.data["guids"])}
+    masks = {s.path: np.zeros(len(s.data["guids"]), bool) for s in _State.shells.values()}
+    placement: dict[str, bpy.types.Object] = {}
+    t_map = time.perf_counter()
+    for inst in _link_instancers(view_layer):
+        lib = _instancer_library(inst)
+        if lib is None or lib.as_pointer() not in by_lib:
+            continue  # MEP link or a link whose simplified model isn't loaded: nothing to mirror
+        for chunk in _visible_chunks(inst.instance_collection):
+            shell = by_lib.get(chunk.library.as_pointer()) if chunk.library else None
+            if shell is None:
+                continue
+            placement.setdefault(shell.path, inst)
+            ids = shell.ids_for_chunk(chunk)
+            if ids is None:
+                continue
+            hidden = _hidden_elements(chunk)
+            if hidden:
+                ids = ids.copy()
+                ids[[h for h in hidden if h < len(ids)]] = -1
+            masks[shell.path][ids[ids >= 0]] = True
+    t_map = (time.perf_counter() - t_map) * 1000
+    excluded = _excluded_libraries()
+    collection = shell_col = _shell_collection()
+    rebuilt = shown = 0
+    for shell in _State.shells.values():
+        mask = masks[shell.path]
+        if shell.lib_ptr in excluded:
+            mask[:] = False
+        inst = placement.get(shell.path)
+        matrix = inst.matrix_world @ Matrix.Translation(-inst.instance_collection.instance_offset) if inst else None
+        for storey, elems in enumerate(shell.storey_elems):
+            m = mask[elems]
+            shell.wanted[storey] = bool(m.any())
+            shown += shell.wanted[storey]
+            obj = _find(shell.objects.get(storey), shell_col)
+            if obj is None:
+                obj = None  # made below, with its mesh, when this storey is shown
+                shell.objects.pop(storey, None)
+                shell.applied.pop(storey, None)
+                if not shell.wanted[storey]:
+                    continue
+            previous = shell.applied.get(storey)
+            if shell.wanted[storey] and (previous is None or not np.array_equal(previous, m)):
+                me = _piece_mesh(shell, storey, elems[m])
+                if obj is None:
+                    obj = bpy.data.objects.new(me.name, me)
+                    obj[TAG] = True
+                    obj.hide_select = True
+                    (collection or _collection(context.scene)).objects.link(obj)
+                    obj.hide_set(not _State.shell_on, view_layer=view_layer)
+                    shell.objects[storey] = obj.name
+                else:
+                    old = obj.data
+                    obj.data = me
+                    if old and not old.users:
+                        bpy.data.meshes.remove(old)
+                shell.applied[storey] = m.copy()
+                rebuilt += 1
+            if obj is not None and matrix is not None and obj.matrix_world != matrix:
+                obj.matrix_world = matrix
+    _State.maybe_changed = False
+    took = (time.perf_counter() - t0) * 1000
+    if rebuilt or took > 30:
+        _log(
+            f"brought in line with the links in {took:.0f} ms (reading link visibility {t_map:.0f} ms): "
+            f"{rebuilt} storey object(s) updated, {shown} shown"
+        )
 
 
 # --- switching ---------------------------------------------------------------------------------------
@@ -411,42 +573,52 @@ def _switch_on(context, trigger: str = "") -> bool:
     if not instancers:
         _log(f"not simplified ({trigger}): no visible links")
         return False
-    # built_signature is None until the first build and after a removal (save, load, undo), so a build that
-    # made nothing (only excluded or MEP links) is not repeated on every orbit.
-    if _State.built_signature is None:
-        _build(context.scene, view_layer, instancers, "first orbit since the file was opened, saved or undone")
-    elif _State.maybe_changed and _State.built_signature != _signature(instancers):
-        _build(context.scene, view_layer, instancers, "what the links show changed")
-    _State.maybe_changed = False
-    shell = _shell_objects()
-    if not shell:
-        # No walls, roofs or floors to show. Switch anyway when a visible link is excluded in the Links list:
-        # Martin chose that it always hides while navigating (2026-12-14), even if the view is then empty.
-        # Without such a link, hiding everything would help no one (e.g. only MEP links shown).
-        excluded = _excluded_libraries()
-        if not any(
-            c.library and c.library.as_pointer() in excluded
-            for inst in instancers
-            for c in _visible_chunks(inst.instance_collection)
-        ):
-            _log(f"not simplified ({trigger}): the visible links have no walls, roofs or floors and none is excluded")
-            return False
-    _State.hidden_by_us = []
+    if _State.maybe_changed or any(
+        wanted and storey not in shell.objects
+        for shell in _State.shells.values()
+        for storey, wanted in shell.wanted.items()
+    ):
+        _sync(context)
+    by_lib = {s.lib_ptr: s for s in _State.shells.values()}
+    excluded = _excluded_libraries()
+    to_hide, not_ready = [], []
     for inst in instancers:
+        lib = _instancer_library(inst)
+        if lib and (lib.as_pointer() in by_lib or lib.as_pointer() in excluded):
+            to_hide.append(inst)
+        else:
+            not_ready.append(_short(inst.name))
+    shell_col = _shell_collection()
+    pieces = [
+        obj
+        for shell in _State.shells.values()
+        for storey, name in shell.objects.items()
+        if shell.wanted.get(storey) and (obj := _find(name, shell_col))
+    ]
+    hides_excluded = any((lib := _instancer_library(i)) and lib.as_pointer() in excluded for i in to_hide)
+    if not to_hide or (not pieces and not hides_excluded):
+        why = "simplified models not ready yet" if not to_hide else "nothing to show and no link excluded"
+        _log(f"not simplified ({trigger}): {why}" + (f"; still being made: {not_ready}" if not_ready else ""))
+        return False
+    _State.hidden_by_us = []
+    for inst in to_hide:
         inst.hide_set(True, view_layer=view_layer)
         _State.hidden_by_us.append(inst.name)
-    for obj in shell:
-        obj.hide_set(False, view_layer=view_layer)
+    for obj in pieces:
+        if view_layer.objects.get(obj.name):
+            obj.hide_set(False, view_layer=view_layer)
     _State.shell_on = True
+    _settle(context)
     _State.switched_on_at = time.perf_counter()
     _log(
-        f"SIMPLIFIED ({trigger}): {len(instancers)} link(s) hidden, {len(shell)} shown as walls/roofs/floors, "
+        f"SIMPLIFIED ({trigger}): {len(to_hide)} link view(s) hidden, {len(pieces)} storey object(s) shown, "
         f"switch took {(_State.switched_on_at - t0) * 1000:.0f} ms"
+        + (f"; kept full because their simplified model is not ready: {not_ready}" if not_ready else "")
     )
     return True
 
 
-def switch_off(context=None, reason: str = "") -> None:
+def switch_off(context=None, reason: str = "", settle: bool = True) -> None:
     """Show the real links again. Safe to call any time."""
     if not _State.shell_on:
         return
@@ -454,7 +626,7 @@ def switch_off(context=None, reason: str = "") -> None:
     context = context or bpy.context
     view_layer = context.view_layer
     for name in _State.hidden_by_us:
-        if (obj := bpy.data.objects.get(name)) and view_layer.objects.get(name):
+        if obj := view_layer.objects.get(name):  # the view layer holds ~40 objects, the file ~25,000
             obj.hide_set(False, view_layer=view_layer)
     for obj in _shell_objects():
         if view_layer.objects.get(obj.name):
@@ -462,11 +634,13 @@ def switch_off(context=None, reason: str = "") -> None:
     restored = len(_State.hidden_by_us)
     _State.hidden_by_us = []
     _State.shell_on = False
+    if settle:
+        _settle(context)
     _State.switched_off_at = time.perf_counter()
     held = _State.switched_off_at - _State.switched_on_at if _State.switched_on_at else 0.0
     _log(
-        f"FULL MODEL back ({reason or 'view stopped'}): {restored} link(s) shown after {held:.2f} s simplified, "
-        f"switch took {(_State.switched_off_at - t0) * 1000:.0f} ms"
+        f"FULL MODEL back ({reason or 'view stopped'}): {restored} link view(s) shown after {held:.2f} s "
+        f"simplified, switch took {(_State.switched_off_at - t0) * 1000:.0f} ms"
     )
 
 
@@ -481,19 +655,21 @@ def _tick() -> Optional[float]:
             _State.timer_running = False
             return None
         if _State.shell_on:
-            if _navigating() or time.perf_counter() - _State.last_move <= STOP_S:
+            # Stay simplified until the view has been still for the hold time (Martin 2026-12-14: "a cooldown
+            # [...] otherwise we have jumping back and forth hanging up the view"; 5 s first, then 3 s, then 2 s).
+            if _navigating() or time.perf_counter() - _State.last_move <= _hold_s():
                 return 0.05
             switch_off(context)
         if _State.switch_requested:
             _State.switch_requested = False
-            if time.perf_counter() - _State.last_move < STOP_S and _switch_on(context, "slow frames while moving"):
+            if time.perf_counter() - _State.last_move < RECENT_S and _switch_on(context, "slow frames while moving"):
                 return 0.05
         _State.timer_running = False
         return None
     except Exception:
         # A navigation aid must never get in the way: restore the real model and stop.
         _log_error("the switching timer")
-        _State.shell_on and switch_off(reason="after an error")
+        _State.shell_on and switch_off(reason="after an error", settle=False)
         _State.timer_running = False
         raise
 
@@ -618,7 +794,7 @@ class BIM_OT_nav_simplify_listener(bpy.types.Operator):
                         _ensure_timer(0.05)
             except Exception:
                 _log_error("the navigation press listener")
-                _State.shell_on and switch_off(context, "after an error")
+                _State.shell_on and switch_off(context, "after an error", settle=False)
         return {"PASS_THROUGH"}
 
 
@@ -648,6 +824,10 @@ def _watch() -> Optional[float]:
         if not enabled or context.view_layer is None:
             return 0.25
         now = time.perf_counter()
+        _poll_job()
+        if now >= _State.next_ensure and not _State.shell_on and not _navigating():
+            _State.next_ensure = now + ENSURE_S
+            _ensure_shells()
         if _State.slow:
             if not _State.triggers:
                 _State.triggers = _read_triggers()
@@ -659,22 +839,13 @@ def _watch() -> Optional[float]:
             if _State.slow and not _State.shell_on and _switch_on(context, what):
                 _ensure_timer(0.05)
             return WATCH_S
-        if (
-            _State.slow
-            and _State.maybe_changed
-            and not _State.shell_on
-            and now - _State.last_move > IDLE_CHECK_S
-            and _shell_objects()
-        ):
-            # Ready before the next navigation: rebuild now if what the links show has changed.
-            instancers = _link_instancers(context.view_layer)
-            if instancers and _State.built_signature != _signature(instancers):
-                _build(context.scene, context.view_layer, instancers, "what the links show changed, rebuilt while idle")
-            _State.maybe_changed = False
+        if _State.maybe_changed and not _State.shell_on and now - _State.last_move > IDLE_CHECK_S and _shell_objects():
+            # Ready before the next navigation: mirror what the links show now (no extraction, data in memory).
+            _sync(context)
         return WATCH_S if _State.slow else 0.25
     except Exception:
         _log_error("the watch timer")
-        _State.shell_on and switch_off(reason="after an error")
+        _State.shell_on and switch_off(reason="after an error", settle=False)
         return 0.25
 
 
@@ -747,7 +918,7 @@ class BIM_OT_toggle_link_nav_shell(bpy.types.Operator):
     bl_description = (
         "Only matters when orbiting is slow and links are simplified while navigating.\n"
         "On: this link keeps its walls, roofs and floors while the view moves.\n"
-        "Off: the whole link hides while the view moves, and no simplified copy is made of it.\n"
+        "Off: the whole link hides while the view moves.\n"
         "With two or more links checked, changes all checked links"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -770,14 +941,14 @@ class BIM_OT_toggle_link_nav_shell(bpy.types.Operator):
         for link in links:
             link.nav_show_shell = value
         state = "keeps walls, roofs and floors" if value else "EXCLUDED, hides completely"
-        _log(f"Links list: {', '.join(l.filepath for l in links)} now {state} while moving; rebuilt before next orbit")
+        _log(f"Links list: {', '.join(l.filepath for l in links)} now {state} while moving (no rebuild)")
         mark_changed()
         return {"FINISHED"}
 
 
 @persistent
 def save_pre(*_) -> None:
-    switch_off(reason="saving")
+    switch_off(reason="saving", settle=False)
     remove_all(reason="before saving, files never contain them")
 
 
@@ -790,28 +961,43 @@ def load_post(*_) -> None:
     _State.switch_requested = False
     _State.last_view.clear()
     _State.last_draw.clear()
-    _State.shell_guids.clear()
     _State.switched_off_at = None
-    _State.maybe_changed = True
     _State.triggers = frozenset()  # keymaps may differ; the listeners died with the old file
+    _State.shells.clear()  # the old file's library data is gone; the sidecars are read again (fast)
+    _State.failed.clear()
+    _State.next_ensure = 0.0
     remove_all(reason="file opened")
-    _log("file opened: state reset; the simplified model is built at the first slow orbit")
+    if not bpy.app.background:  # the link cache workers are background Blenders too: keep their output short
+        _log("file opened: simplified models are loaded from their sidecar files, or made in the background")
 
 
 @persistent
 def undo_redo_post(*_) -> None:
-    # Undo may bring back or drop shell objects and instancer visibility; start clean.
-    if _State.shell_on or _State.built_signature is not None:
-        _log("undo/redo: will rebuild at the next slow orbit")
+    # Undo may bring back or drop simplified objects and instancer visibility; start clean. The data stays in
+    # memory, so this costs only making the storey objects again.
     _State.shell_on = False
     _State.hidden_by_us = []
-    _State.built_signature = None
-    _State.maybe_changed = True
+    remove_all(quiet=True)
 
 
 @persistent
 def depsgraph_update_post(*_) -> None:
-    _State.maybe_changed = True  # cheap: the 20 ms check against the links happens later, when idle
+    if not _State.muted:
+        _State.maybe_changed = True  # cheap: the check against the links happens later, when idle
+
+
+def _settle(context) -> None:
+    """Let Blender process our own hiding/showing right away, while its change notices are ignored.
+    Without this, every switch back was followed by a needless check of all links (~60-130 ms on B311).
+    The evaluation would happen at the next redraw anyway, so this moves the cost, it does not add it.
+    A change the user made before the switch is still pending in maybe_changed and is not lost."""
+    _State.muted = True
+    try:
+        context.evaluated_depsgraph_get()
+    except Exception:
+        pass  # no depsgraph in this context: the notices then simply arrive later and cause one extra check
+    finally:
+        _State.muted = False
 
 
 def register() -> None:
@@ -830,7 +1016,7 @@ def register() -> None:
 
 def unregister() -> None:
     try:
-        switch_off()
+        switch_off(settle=False)
         remove_all()
     except Exception:
         pass
