@@ -30,11 +30,14 @@ from . import (
     decorator,
     door,
     external,
+    fill_autoregen,
+    fill_inset,
     grid,
     handler,
     host_add_opening_gizmo,
     mep,
     mep_bend_preview,
+    offset_live,
     opening,
     product,
     profile,
@@ -103,6 +106,9 @@ classes = (
     wall.ExtendWallsToWall,
     wall.ExtendWallsToPolylinePoint,
     wall.ChangeWallOffset,
+    offset_live.ApplyWallOffsetAndRegen,
+    fill_autoregen.UpdateMovedFillings,
+    fill_inset.ApplyFillInset,
     wall.ChangeWallStorey,
     wall.GetElementStorey,
     wall.GetWallHeight,
@@ -388,6 +394,7 @@ def register():
     bpy.types.VIEW3D_MT_add.prepend(ui.add_menu)
     bpy.types.VIEW3D_MT_object_context_menu.append(walls_from_edges_menu)
     bpy.app.handlers.load_post.append(handler.load_post)
+    fill_autoregen.install()
 
     workspace.load_custom_icons()
 
@@ -398,6 +405,7 @@ def unregister():
     # before the rest of unregister so those handlers can't fire against
     # half-unloaded module state.
     opening.DecorationsHandler.uninstall()
+    fill_autoregen.uninstall()
 
     # Network path overlays attach SpaceView3D draw handlers on toggle;
     # uninstall here so addon disable / Blender shutdown doesn't leak them.

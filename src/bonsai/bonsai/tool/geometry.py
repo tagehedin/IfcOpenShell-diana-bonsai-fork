@@ -130,6 +130,11 @@ class Geometry(bonsai.core.tool.Geometry):
     _host_batch_depth: int = 0
     _host_recut_queue: dict[int, tuple[bpy.types.Object, ifcopenshell.entity_instance]] = {}
     _host_update_queue: dict[int, bpy.types.Object] = {}
+    # Meshes freed while a batch is open, removed in one `bpy.data.batch_remove` when the outermost
+    # batch closes (diana-bonsai-fork 2026-12-14). Each `bpy.data.meshes.remove` remaps users across
+    # the whole file: measured ~31 ms per call on a 200 MB model, 8 calls per Regen of a 13-opening
+    # wall (~250 of its ~310 ms). `batch_remove` does that remap once for all of them.
+    _deferred_data_deletes: list[bpy.types.ID] | None = None
 
     @classmethod
     @contextmanager
@@ -145,40 +150,62 @@ class Geometry(bonsai.core.tool.Geometry):
         Nests safely — only the outermost exit drains. The depth counter and queues
         are reset on exit even if the body raises."""
         cls._host_batch_depth += 1
+        if cls._host_batch_depth == 1:
+            cls._deferred_data_deletes = []
         try:
             yield
         finally:
             cls._host_batch_depth -= 1
             if cls._host_batch_depth == 0:
-                update_queue = cls._host_update_queue
-                recut_queue = cls._host_recut_queue
-                cls._host_update_queue = {}
-                cls._host_recut_queue = {}
-                for voided_obj in update_queue.values():
-                    try:
-                        if not voided_obj or not voided_obj.data:
-                            continue
-                    except ReferenceError:
-                        # Blender object was deleted while the batch was open
-                        # (e.g. user removed it via the outliner mid-op).
-                        continue
-                    if tool.Ifc.get_entity(voided_obj) is None:
-                        continue
-                    bpy.ops.bim.update_representation(obj=voided_obj.name)
-                for voided_obj, _ in recut_queue.values():
-                    try:
-                        if not voided_obj or not voided_obj.data:
-                            continue
-                    except ReferenceError:
-                        continue
-                    if tool.Ifc.get_entity(voided_obj) is None:
-                        continue
-                    current_rep = cls.get_active_representation(voided_obj)
-                    if current_rep is None:
-                        continue
-                    bonsai.core.geometry.switch_representation(
-                        tool.Ifc, cls, obj=voided_obj, representation=current_rep
-                    )
+                try:
+                    cls._drain_host_batch()
+                finally:
+                    cls._flush_deferred_data_deletes()
+
+    @classmethod
+    def _flush_deferred_data_deletes(cls) -> None:
+        pending, cls._deferred_data_deletes = cls._deferred_data_deletes, None
+        if not pending:
+            return
+        alive = []
+        for data in pending:
+            try:
+                if data.users == 0:  # something may have picked it up again; only remove orphans
+                    alive.append(data)
+            except ReferenceError:
+                continue
+        if alive:
+            bpy.data.batch_remove(alive)
+
+    @classmethod
+    def _drain_host_batch(cls) -> None:
+        update_queue = cls._host_update_queue
+        recut_queue = cls._host_recut_queue
+        cls._host_update_queue = {}
+        cls._host_recut_queue = {}
+        for voided_obj in update_queue.values():
+            try:
+                if not voided_obj or not voided_obj.data:
+                    continue
+            except ReferenceError:
+                # Blender object was deleted while the batch was open
+                # (e.g. user removed it via the outliner mid-op).
+                continue
+            if tool.Ifc.get_entity(voided_obj) is None:
+                continue
+            bpy.ops.bim.update_representation(obj=voided_obj.name)
+        for voided_obj, _ in recut_queue.values():
+            try:
+                if not voided_obj or not voided_obj.data:
+                    continue
+            except ReferenceError:
+                continue
+            if tool.Ifc.get_entity(voided_obj) is None:
+                continue
+            current_rep = cls.get_active_representation(voided_obj)
+            if current_rep is None:
+                continue
+            bonsai.core.geometry.switch_representation(tool.Ifc, cls, obj=voided_obj, representation=current_rep)
 
     @classmethod
     def recut_host(cls, voided_obj: bpy.types.Object, representation: ifcopenshell.entity_instance) -> None:
@@ -358,6 +385,12 @@ class Geometry(bonsai.core.tool.Geometry):
 
     @classmethod
     def delete_data(cls, data: bpy.types.Mesh) -> None:
+        if cls._deferred_data_deletes is not None and data.users == 0:
+            # Inside batch_host_recut: free the name now (the loader may look meshes up by name),
+            # remove the datablock with the rest of the batch.
+            data.name = "BBIM_pending_delete"
+            cls._deferred_data_deletes.append(data)
+            return
         # Try except is faster than isinstance
         try:
             bpy.data.meshes.remove(data)

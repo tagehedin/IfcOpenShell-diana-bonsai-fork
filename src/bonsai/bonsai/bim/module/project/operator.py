@@ -2800,6 +2800,20 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
                 return {"CANCELLED"}
 
         committed, failed_commits = tool.Parametric.commit_pending_edits()
+        # diana-bonsai-fork 2026-12-14: no window/door may be saved with its hole in the old place (e.g. redo, then
+        # save at once: the automatic Regen would come after the save). Before the window trim, which follows them.
+        try:
+            from bonsai.bim.module.model import fill_autoregen
+
+            fill_stats = fill_autoregen.sync_before_save()
+            if any(fill_stats.values()):
+                print(f"Moved fillings before save: {fill_stats}")
+            from bonsai.bim.module.model import fill_inset
+
+            if inset_count := fill_inset.sync_all_insets():
+                print(f"Inset written for {inset_count} window(s)/door(s)")
+        except Exception as error:
+            self.report({"WARNING"}, f"Moved windows/doors not updated: {error}")
         # diana-bonsai-fork 2026-12-11: window trim (smyg, fönsterbänk, foder, bleck) follows the windows and walls;
         # only windows whose inputs changed are rebuilt. Runs before the BIP pset so the new coverings get one.
         try:

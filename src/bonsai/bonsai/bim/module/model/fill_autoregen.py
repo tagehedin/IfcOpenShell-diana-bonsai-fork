@@ -1,0 +1,377 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2026 Martin Hedin
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Regenerate a filling's opening automatically when the user has finished moving or rotating it.
+
+A filling is anything placed in a host's void (IfcRelFillsElement: windows, doors, hatches, grilles).
+Upstream Bonsai only writes the filling's own placement after a move; the opening (the hole in the wall)
+stays behind until the user presses Regen (Shift+G). This module does that Regen for them.
+
+When is a move "finished"? G/R/S transforms are invisible to ``window.modal_operators`` and a
+"has it stopped moving" timer fires on ordinary pauses mid-drag (both learnt the hard way, see memory
+feedback_blender_modal_capture_debounce). The reliable edge is Blender's operator history: a transform
+is appended to ``window_manager.operators`` only when it is confirmed, never during the drag, and a
+cancelled transform restores the object. So: the depsgraph handler notes fillings whose transform
+changed, a light timer waits until the history gains a new entry, and then every noted filling that
+really differs from its IFC placement (``tool.Ifc.is_moved``) is regenerated with Bonsai's own
+``bim.recalculate_fill``, in one batch.
+
+Part 2 rules, applied by ``update_fillings`` before the Regen (Martin 2026-12-14):
+- rotation: a filling may keep its orientation or turn 180 deg about the vertical (a flip); any other rotation
+  (90 deg, tilt) is snapped back to the nearer of the two, since the hole would follow it and become a slot.
+- a 180 deg turn is redone about the filling's own centre (a flip in place), not about its corner origin.
+- leaving the host: not allowed (Revit rule, Martin 2026-12-14, replacing an earlier "detach"): a filling
+  moved completely out of its host is put back at its last position. Re-hosting into another wall is part 4.
+- save: ``sync_before_save`` (called from bim.save_project) updates every moved filling first.
+
+Known limits (part 1): a move made without any operator (typing in the N panel) is regenerated at the
+user's next action, and so is a redo (regenerating inside a redo would clear the rest of the redo
+stack). Undo: the Regen is its own undo step, so the first Ctrl+Z restores the old hole with the window
+still moved (Bonsai's ordinary "moved, not yet regenerated" state) and the second restores the window.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable
+
+import bpy
+import numpy as np
+from bpy.app.handlers import persistent
+from mathutils import Matrix, Vector
+
+import bonsai.tool as tool
+
+POLL_S = 0.1
+
+_pending: set[str] = set()
+_baseline: tuple[int, int] | None = None
+_running = False
+
+
+def _history_key() -> tuple[int, int]:
+    ops = bpy.context.window_manager.operators
+    return (len(ops), ops[-1].as_pointer()) if len(ops) else (0, 0)
+
+
+def _is_filling(obj: bpy.types.Object) -> bool:
+    element = tool.Ifc.get_entity(obj)
+    return bool(element and getattr(element, "FillsVoids", None))
+
+
+@persistent
+def on_depsgraph_update(scene, depsgraph) -> None:
+    global _baseline
+    if _running or not tool.Ifc.get():
+        return
+    found = False
+    for update in depsgraph.updates:
+        if not update.is_updated_transform or not isinstance(update.id, bpy.types.Object):
+            continue
+        obj = update.id.original
+        if obj.name in _pending:
+            continue
+        try:
+            if _is_filling(obj):
+                _pending.add(obj.name)
+                found = True
+        except ReferenceError:
+            continue
+    if found and not bpy.app.timers.is_registered(_poll):
+        _baseline = _history_key()
+        bpy.app.timers.register(_poll, first_interval=POLL_S)
+
+
+@persistent
+def on_load(*args) -> None:
+    reset()
+
+
+def reset() -> None:
+    global _baseline
+    _pending.clear()
+    _baseline = None
+    if bpy.app.timers.is_registered(_poll):
+        bpy.app.timers.unregister(_poll)
+
+
+def _poll():
+    if not _pending:
+        return None
+    if _history_key() == _baseline:
+        return POLL_S  # the move (or whatever changed it) hasn't been confirmed yet
+    _finalize()
+    return None
+
+
+def _finalize() -> None:
+    names = list(_pending)
+    _pending.clear()
+    if not tool.Ifc.get():
+        return
+    objs = moved_fillings(bpy.data.objects.get(n) for n in names)
+    if objs:
+        _run_update(objs)
+
+
+def moved_fillings(candidates: Iterable[bpy.types.Object | None]) -> list[bpy.types.Object]:
+    """Fillings among candidates whose Blender transform differs from their IFC placement."""
+    objs = []
+    for obj in candidates:
+        try:
+            if obj and _is_filling(obj) and tool.Ifc.is_moved(obj):
+                objs.append(obj)
+        except ReferenceError:
+            continue
+    return objs
+
+
+def all_moved_fillings() -> list[bpy.types.Object]:
+    ifc_file = tool.Ifc.get()
+    if not ifc_file:
+        return []
+    return moved_fillings(tool.Ifc.get_object(r.RelatedBuildingElement) for r in ifc_file.by_type("IfcRelFillsElement"))
+
+
+def _run_update(objs: list[bpy.types.Object]) -> None:
+    global _running
+    override = {}
+    window = bpy.context.window or next(iter(bpy.context.window_manager.windows), None)
+    if window:
+        override["window"] = window
+        override["screen"] = window.screen
+        area = next((a for a in window.screen.areas if a.type == "VIEW_3D"), None)
+        if area:
+            override["area"] = area
+            override["region"] = next((r for r in area.regions if r.type == "WINDOW"), None)
+    _running = True
+    try:
+        with bpy.context.temp_override(**override):
+            # undo=True: its own undo step. Without it, the IFC transaction of a timer-driven operator has
+            # no Blender undo step and Bonsai rolls it back together with whatever step comes next, which
+            # left Blender and IFC disagreeing after an undo (seen in a GUI test 2026-12-14).
+            # (not in background Blender: an undo push without a window segfaults, found 2026-12-14)
+            bpy.ops.bim.update_moved_fillings(
+                "EXEC_DEFAULT", not bpy.app.background, names="\n".join(o.name for o in objs)
+            )
+    except Exception as e:  # never let a handler-driven update break the user's session
+        print(f"Moved fillings: update failed: {e!r}")
+    finally:
+        _running = False
+
+
+def sync_before_save() -> dict[str, int]:
+    """Called from bim.save_project (inside its IFC transaction): no filling may be saved with a stale hole,
+    e.g. after redo-then-save, where the deferred Regen would otherwise come after the save."""
+    global _running
+    objs = all_moved_fillings()
+    if not objs:
+        return {}
+    _running = True
+    try:
+        return update_fillings(objs)
+    finally:
+        _running = False
+        _pending.clear()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The rules applied to a moved filling
+
+
+ROTATION_TOLERANCE = math.radians(0.5)
+# A filling whose box overlaps its host by less than this on any host axis counts as outside the host
+# (also the distance under which a flip counts as already turned about its centre).
+OUTSIDE_TOLERANCE = 0.001
+
+_RZ180 = np.diag([-1.0, -1.0, 1.0])
+
+
+def _rotation_angle(a: np.ndarray, b: np.ndarray) -> float:
+    return math.acos(max(-1.0, min(1.0, (np.trace(a.T @ b) - 1.0) / 2.0)))
+
+
+def _last_ifc_matrix(obj: bpy.types.Object) -> Matrix | None:
+    """World matrix (without scale) the object had when its placement was last written to IFC.
+    Bonsai records it as location/rotation checksums on every placement commit; tool.Ifc.is_moved reads them too."""
+    oprops = tool.Blender.get_object_bim_props(obj)
+    if not oprops.location_checksum or not oprops.rotation_checksum:
+        return None
+    loc = tool.Blender.np_frombuffer_legacy(eval(oprops.location_checksum), 3).astype(np.float64)
+    rot = tool.Blender.np_frombuffer_legacy(eval(oprops.rotation_checksum), 9).reshape(3, 3).astype(np.float64)
+    m = Matrix(rot.tolist()).to_4x4()
+    m.translation = Vector(loc.tolist())
+    return m
+
+
+def _with_scale(matrix: Matrix, obj: bpy.types.Object) -> Matrix:
+    return matrix @ Matrix.Diagonal(obj.matrix_world.to_scale()).to_4x4()
+
+
+def limit_rotation(obj: bpy.types.Object) -> str | None:
+    """Allow only the filling's previous orientation or a 180 deg turn about the vertical (a flip).
+
+    - A flip is redone as a turn about the filling's own centre, like Revit's "flip facing": Blender rotates
+      about the object origin, which for a window is a corner, so R Z 180 would swing it out of the wall.
+    - Any other rotation (90 deg, tilts) is snapped back to the previous orientation, keeping the position.
+
+    The reference is the filling's own last IFC placement, not its opening's axes: openings exported by other
+    tools often have axes that differ from the filling's by design. Returns "flipped", "snapped" or None."""
+    previous = _last_ifc_matrix(obj)
+    if previous is None:
+        return None
+    prev_rot = np.array(previous.to_3x3(), dtype=np.float64)
+    current = np.array(obj.matrix_world.to_3x3().normalized(), dtype=np.float64)
+    keep = _rotation_angle(prev_rot, current)
+    flip = _rotation_angle(_RZ180 @ prev_rot, current)
+    if keep <= ROTATION_TOLERANCE:
+        return None
+    if flip <= ROTATION_TOLERANCE:
+        centre = previous @ (sum((Vector(c) for c in obj.bound_box), Vector()) / 8)
+        turned = Matrix.Translation(centre) @ Matrix.Rotation(math.pi, 4, "Z") @ Matrix.Translation(-centre) @ previous
+        if (turned.translation - obj.matrix_world.translation).length <= OUTSIDE_TOLERANCE:
+            return None  # already turned about its centre
+        obj.matrix_world = _with_scale(turned, obj)
+        return "flipped"
+    loc = obj.matrix_world.translation.copy()
+    restored = previous.copy()
+    restored.translation = loc
+    obj.matrix_world = _with_scale(restored, obj)
+    return "snapped"
+
+
+def restore_last_position(obj: bpy.types.Object) -> bool:
+    previous = _last_ifc_matrix(obj)
+    if previous is None:
+        return False
+    obj.matrix_world = _with_scale(previous, obj)
+    return True
+
+
+def get_host_obj(element) -> bpy.types.Object | None:
+    for rel in element.FillsVoids or ():
+        for void in rel.RelatingOpeningElement.VoidsElements or ():
+            return tool.Ifc.get_object(void.RelatingBuildingElement)
+    return None
+
+
+def is_outside_host(obj: bpy.types.Object, host_obj: bpy.types.Object) -> bool:
+    """True if the filling's box no longer overlaps its host's box at all (both boxes in the host's own axes,
+    so a straight wall's box is tight). A filling partly past the end of the wall still counts as inside."""
+    to_host = host_obj.matrix_world.inverted()
+    pts = [to_host @ (obj.matrix_world @ Vector(c)) for c in obj.bound_box]
+    host = [Vector(c) for c in host_obj.bound_box]
+    for i in range(3):
+        overlap = min(max(p[i] for p in pts), max(h[i] for h in host)) - max(
+            min(p[i] for p in pts), min(h[i] for h in host)
+        )
+        if overlap < OUTSIDE_TOLERANCE:
+            return True
+    return False
+
+
+def _refresh_header(objs) -> None:
+    """Show the moved active element's new Offset and Inset in the tool header (Bonsai only re-reads on selection).
+
+    Both fields ignore a value equal to the element's real one, so this never triggers an apply."""
+    active = bpy.context.view_layer.objects.active
+    if active not in objs:
+        return
+    from bonsai.bim.module.model import fill_inset, offset_live
+
+    props = tool.Model.get_model_props()
+    if (inset := fill_inset.measure_inset(active)) is not None:
+        props.fill_inset = round(inset, 5) + 0.0
+    if (offset := offset_live.get_offset_from_storey(active)) is not None:
+        props.wall_offset_from_level = offset
+    for win in bpy.context.window_manager.windows:
+        for area in win.screen.areas:
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
+
+
+def update_fillings(objs: list[bpy.types.Object]) -> dict[str, int]:
+    """Apply the rules to moved fillings, then regenerate their openings. Must run inside an IFC operator."""
+    stats = {"flipped": 0, "rotation restored": 0, "kept in host": 0, "regenerated": 0}
+    regen = []
+    for obj in objs:
+        element = tool.Ifc.get_entity(obj)
+        if not element or not element.FillsVoids:
+            continue
+        result = limit_rotation(obj)
+        if result == "flipped":
+            stats["flipped"] += 1
+        elif result == "snapped":
+            stats["rotation restored"] += 1
+            print(f"Moved fillings: {obj.name}: only a 180 deg turn is allowed in a host; rotation restored")
+        host_obj = get_host_obj(element)
+        if host_obj:
+            bpy.context.view_layer.update()
+            if is_outside_host(obj, host_obj):
+                # Martin 2026-12-14 (Revit rule): a filling cannot leave its host; put it back where it was.
+                if restore_last_position(obj):
+                    stats["kept in host"] += 1
+                    print(f"Moved fillings: {obj.name} cannot leave {host_obj.name}; moved back")
+                    if not tool.Ifc.is_moved(obj):
+                        continue
+        regen.append(obj)
+    if regen:
+        with bpy.context.temp_override(selected_objects=regen, active_object=regen[0], object=regen[0]):
+            bpy.ops.bim.recalculate_fill()
+        stats["regenerated"] = len(regen)
+        from bonsai.bim.module.model import fill_inset  # imports this module
+
+        bpy.context.view_layer.update()
+        for obj in regen:
+            fill_inset.write_inset_pset(obj)
+        _refresh_header(regen)
+    return stats
+
+
+class UpdateMovedFillings(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.update_moved_fillings"
+    bl_label = "Update Moved Fillings"
+    bl_description = "Regenerate the openings of moved windows/doors; limit their rotation and keep them in their host"
+    bl_options = {"REGISTER", "UNDO"}
+
+    names: bpy.props.StringProperty(options={"SKIP_SAVE"})
+
+    def _execute(self, context):
+        objs = moved_fillings(bpy.data.objects.get(n) for n in self.names.split("\n") if n)
+        if not objs:
+            return {"CANCELLED"}
+        stats = update_fillings(objs)
+        parts = [f"{v} {k}" for k, v in stats.items() if v]
+        if parts:
+            self.report({"INFO"}, "Moved fillings: " + ", ".join(parts))
+        return {"FINISHED"}
+
+
+def install() -> None:
+    if on_depsgraph_update not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(on_depsgraph_update)
+    if on_load not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(on_load)
+
+
+def uninstall() -> None:
+    reset()
+    if on_depsgraph_update in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(on_depsgraph_update)
+    if on_load in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(on_load)

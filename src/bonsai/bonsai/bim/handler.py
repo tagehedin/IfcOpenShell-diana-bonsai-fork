@@ -27,7 +27,6 @@ from typing import Union
 import bpy
 import ifcopenshell.api.owner.settings
 import ifcopenshell.util.element
-import ifcopenshell.util.placement
 import ifcopenshell.util.representation
 import ifcopenshell.util.unit
 from bpy.app.handlers import persistent
@@ -244,6 +243,24 @@ def _read_headers_into_props(obj, element):
     """Populate ``BIMModelProperties`` header values from the active
     object's IFC extrusion. Enum-safe: writes only header floats, never
     user-intent enum slots, so it is safe to call on the post-commit hook."""
+    props = tool.Model.get_model_props()
+    # Pre-select the element's current storey and compute live offset — applies to all element types,
+    # so it runs before the extrusion early-returns (windows/doors have mapped bodies, no extrusion).
+    if container := ifcopenshell.util.element.get_container(element):
+        if container.is_a("IfcBuildingStorey"):
+            from bonsai.bim.module.model.offset_live import get_offset_from_storey
+
+            props.target_storey = str(container.id())
+            # World Z, same as the "get" arrow: Block members are parented, so location.z is local.
+            # Writing anything but the real offset here would look like a user edit to offset_live.
+            props.wall_offset_from_level = get_offset_from_storey(obj)
+    if getattr(element, "FillsVoids", None):
+        from bonsai.bim.module.model.fill_inset import measure_inset
+
+        if (inset := measure_inset(obj)) is not None:
+            # the real value (to 0.01 mm, hiding float noise; within fill_inset's tolerance, so not an edit)
+            props.fill_inset = round(inset, 5) + 0.0
+
     representation = ifcopenshell.util.representation.get_representation(element, "Model", "Body", "MODEL_VIEW")
     if not representation:
         return
@@ -280,14 +297,6 @@ def _read_headers_into_props(obj, element):
 
     elif AuthoringData.data["active_material_usage"] == "PROFILE":
         props.extrusion_depth = extrusion.Depth * si_conversion
-
-    # Pre-select the element's current storey and compute live offset — applies to all element types.
-    if container := ifcopenshell.util.element.get_container(element):
-        if container.is_a("IfcBuildingStorey"):
-            props.target_storey = str(container.id())
-            unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
-            storey_z = ifcopenshell.util.placement.get_storey_elevation(container) * unit_scale
-            props.wall_offset_from_level = obj.location.z - storey_z
 
 
 def active_material_index_callback(obj, data):

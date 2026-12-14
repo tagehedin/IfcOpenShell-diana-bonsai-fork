@@ -47,7 +47,46 @@ def get_cell_value(ifc, element, col) -> str:
     return ""
 
 
+_inset_edits: list = []  # (element, text) queued by set_cell_value, applied by _apply_inset_edits
+
+
+def _is_inset_column(col) -> bool:
+    from bonsai.bim.module.model import fill_inset
+
+    return col.source == "PSET" and (col.pset_name, col.prop_name) == (fill_inset.PSET, fill_inset.PROP)
+
+
+def _apply_inset_edits(operator) -> None:
+    """Inset is measured from the geometry: an edited Inset cell moves the window/door, it never just
+    rewrites the number (that would leave the stored value lying about the real position)."""
+    import ifcopenshell.util.unit
+
+    from bonsai.bim.module.model import fill_autoregen, fill_inset
+
+    edits = _inset_edits[:]
+    _inset_edits.clear()
+    unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+    moved, bad = [], []
+    for element, text in edits:
+        obj = tool.Ifc.get_object(element)
+        try:
+            value = float(text.replace(",", ".")) * unit_scale
+        except ValueError:
+            bad.append(text)
+            continue
+        if obj and obj not in moved and fill_inset.set_inset(obj, value):
+            moved.append(obj)
+    if moved:
+        bpy.context.view_layer.update()
+        fill_autoregen.update_fillings(moved)
+    if bad:
+        operator.report({"WARNING"}, f"Inset must be a number: {', '.join(sorted(set(bad)))}")
+
+
 def set_cell_value(ifc, element, col, value: str) -> None:
+    if _is_inset_column(col):
+        _inset_edits.append((element, value))
+        return
     try:
         if col.source == "ATTRIBUTE":
             ifcopenshell.api.attribute.edit_attributes(ifc, product=element, attributes={col.attribute_name: value})
@@ -277,14 +316,14 @@ class RemoveFilterRule(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class UpdateScheduleRow(bpy.types.Operator):
+class UpdateScheduleRow(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.update_schedule_row"
     bl_label = "Update Row"
     bl_description = "Write this row's values back to the IFC model"
     bl_options = {"REGISTER", "UNDO"}
     row_index: IntProperty()
 
-    def execute(self, context):
+    def _execute(self, context):
         props = get_schedule_props()
         ifc = tool.Ifc.get()
         if not ifc or not props.templates:
@@ -301,16 +340,17 @@ class UpdateScheduleRow(bpy.types.Operator):
             for col, cell in zip(template.columns, row.cells):
                 if col.source != "COUNT":
                     set_cell_value(ifc, element, col, cell.value)
+        _apply_inset_edits(self)
         return {"FINISHED"}
 
 
-class UpdateAllScheduleRows(bpy.types.Operator):
+class UpdateAllScheduleRows(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.update_all_schedule_rows"
     bl_label = "Update All"
     bl_description = "Write all visible rows back to the IFC model"
     bl_options = {"REGISTER", "UNDO"}
 
-    def execute(self, context):
+    def _execute(self, context):
         props = get_schedule_props()
         ifc = tool.Ifc.get()
         if not ifc or not props.templates:
@@ -325,6 +365,7 @@ class UpdateAllScheduleRows(bpy.types.Operator):
                 for col, cell in zip(template.columns, row.cells):
                     if col.source != "COUNT":
                         set_cell_value(ifc, element, col, cell.value)
+        _apply_inset_edits(self)
         return {"FINISHED"}
 
 

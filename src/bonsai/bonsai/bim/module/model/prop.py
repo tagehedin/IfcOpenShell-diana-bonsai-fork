@@ -296,6 +296,19 @@ def update_duct_segment(self: "BIMDuctSegmentProperties", context: bpy.types.Con
         _get_updater("mep", "regenerate_duct_segment_mesh_from_props")(obj)
 
 
+def _fill_inset():
+    from bonsai.bim.module.model import fill_inset
+
+    return fill_inset
+
+
+def _offset_live():
+    # Imported lazily: offset_live needs bonsai.tool, which isn't importable while props register.
+    from bonsai.bim.module.model import offset_live
+
+    return offset_live
+
+
 class BIMModelProperties(PropertyGroup):
     ifc_class: bpy.props.EnumProperty(items=get_ifc_class, name="Construction Class", update=update_ifc_class)
     relating_type_id: bpy.props.EnumProperty(
@@ -314,7 +327,21 @@ class BIMModelProperties(PropertyGroup):
     getter_enum = {"ifc_class": get_ifc_class, "relating_type": get_relating_type_id}
     extrusion_depth: bpy.props.FloatProperty(name="Extrusion Depth", min=0.001, default=42.0, subtype="DISTANCE")
     target_storey: bpy.props.EnumProperty(name="Storey", items=lambda self, ctx: _get_storey_items())
-    wall_offset_from_level: bpy.props.FloatProperty(name="Offset", default=0.0, subtype="DISTANCE")
+    wall_offset_from_level: bpy.props.FloatProperty(
+        name="Offset",
+        default=0.0,
+        subtype="DISTANCE",
+        description="Height above the storey. Enter a value to move the selected elements there and regenerate them",
+        update=lambda self, context: _offset_live().on_offset_update(self, context),
+    )
+    fill_inset: bpy.props.FloatProperty(
+        name="Inset",
+        default=0.0,
+        subtype="DISTANCE",
+        description="Depth of the window/door from the wall face it faces (0 = flush). "
+        "Enter a value to move the selected windows/doors there",
+        update=lambda self, context: _fill_inset().on_inset_update(self, context),
+    )
     wall_container: bpy.props.EnumProperty(
         name="Container",
         items=lambda self, ctx: _get_storey_items(),
