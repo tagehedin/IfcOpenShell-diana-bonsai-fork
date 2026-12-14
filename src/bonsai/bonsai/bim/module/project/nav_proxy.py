@@ -119,6 +119,7 @@ class _State:
     timer_running = False
     shells: dict = {}  # link cache .blend path -> _Shell
     job = None  # (Popen, cache path, cache stat, start time) of the background Blender making a sidecar
+    damaged: dict = {}  # cache path -> stat whose sidecar read but was inconsistent once
     failed: dict = {}  # cache path -> cache stat a sidecar job failed for (not retried until the cache changes)
     next_ensure = 0.0  # when to look for new, changed or unloaded links again
     excluded_key: Optional[tuple] = None  # link flags the cached excluded libraries were computed from
@@ -420,8 +421,20 @@ def _ensure_shells() -> None:
         sidecar = nav_sidecar.sidecar_for_cache_blend(path)
         t0 = time.perf_counter()
         data = nav_sidecar.read(sidecar, path)
+        shell = None
         if data is not None:
-            shell = _Shell(path, lib, stat, data)
+            try:
+                shell = _Shell(path, lib, stat, data)
+            except Exception as e:  # readable but inconsistent: made again, like a missing one
+                name = os.path.basename(path).removesuffix(".cache.blend")
+                if _State.damaged.get(path) == stat:  # damaged again after remaking: never loop background Blenders
+                    _State.failed[path] = stat
+                    _log(f"simplified model of {name} is still damaged after remaking it ({e!r}); not retried")
+                else:
+                    _State.damaged[path] = stat
+                    _log(f"simplified model of {name} is damaged ({type(e).__name__}); making it again")
+                data = None
+        if shell is not None:
             _State.shells[path] = shell
             _adopt(shell)
             _State.maybe_changed = True
@@ -446,12 +459,14 @@ def _adopt(shell: _Shell) -> None:
         return
     index = {str(name): i for i, name in enumerate(shell.data["storeys"].tolist())}
     prefix = f"{shell.name}|"
+    # Two links with the same file name (from different folders) must never share an object.
+    taken = {n for other in _State.shells.values() if other is not shell for n in other.objects.values()}
     for obj in col.objects:
         key = obj.get(KEY_PROP)
         if not (isinstance(key, str) and key.startswith(prefix)) or TAG not in obj:
             continue
         storey = index.get(key[len(prefix) :])
-        if storey is None or storey in shell.objects or obj.data is None or TAG not in obj.data:
+        if storey is None or storey in shell.objects or obj.name in taken or obj.data is None or TAG not in obj.data:
             continue
         if obj.data.users == 1:
             shell.objects[storey] = obj.name
@@ -1117,6 +1132,7 @@ def load_post(*_) -> None:
     _State.triggers = frozenset()  # keymaps may differ; the listeners died with the old file
     _State.shells.clear()  # the old file's library data is gone; the sidecars are read again (fast)
     _State.failed.clear()
+    _State.damaged.clear()
     _State.next_ensure = 0.0
     _State.measured_key = _State.seen_key = None
     _recover(bpy.context)

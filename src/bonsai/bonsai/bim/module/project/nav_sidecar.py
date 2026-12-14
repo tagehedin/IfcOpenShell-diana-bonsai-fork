@@ -239,7 +239,9 @@ def read(path: Path, cache_blend: str | os.PathLike) -> dict | None:
             if (int(f["source_size"]), int(f["source_mtime_ns"])) != source_stat(cache_blend):
                 return None
             return {k: f[k] for k in f.files}
-    except (OSError, KeyError, ValueError):
+    except Exception:
+        # Missing, cut off (crash, full disk, interrupted copy: BadZipFile, EOFError) or otherwise unreadable:
+        # treated as missing, so it is made again instead of blocking the link (found by stress test 2026-12-14).
         return None
 
 
