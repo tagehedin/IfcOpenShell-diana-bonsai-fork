@@ -42,13 +42,13 @@
       "python_versions": [
         "3.13"
       ],
-      "version": "0.9.1-diana-bonsai-fork-2612151549",
+      "version": "0.9.1-diana-bonsai-fork-2612151933",
       "platforms": [
         "linux-x64"
       ],
-      "archive_url": "https://github.com/tagehedin/IfcOpenShell-diana-bonsai-fork/releases/download/v0.9.1-alpha2612151549/bonsai_py313-0.9.1-alpha2612151549-linux-x64.zip",
-      "archive_size": 181259412,
-      "archive_hash": "sha256:8e2140afe482fde0d4345ccda062015ce49639cbe39b39fdf900d681c627038f"
+      "archive_url": "https://github.com/tagehedin/IfcOpenShell-diana-bonsai-fork/releases/download/v0.9.1-alpha2612151933/bonsai_py313-0.9.1-alpha2612151933-linux-x64.zip",
+      "archive_size": 181304188,
+      "archive_hash": "sha256:ba1dc038de5d5a51693eb019ae9fac96b37099360872e6e3830cdd4d2ea078f5"
     },
     {
       "schema_version": "1.0.0",
@@ -90,13 +90,13 @@
       "python_versions": [
         "3.13"
       ],
-      "version": "0.9.1-diana-bonsai-fork-2612151549",
+      "version": "0.9.1-diana-bonsai-fork-2612151933",
       "platforms": [
         "macos-arm64"
       ],
-      "archive_url": "https://github.com/tagehedin/IfcOpenShell-diana-bonsai-fork/releases/download/v0.9.1-alpha2612151549/bonsai_py313-0.9.1-alpha2612151549-macos-arm64.zip",
-      "archive_size": 148931219,
-      "archive_hash": "sha256:0d7bdaec3ad4d558da1b9ab5113a335ee111e7e6deece1bdc1e1fcf3cd4a28eb"
+      "archive_url": "https://github.com/tagehedin/IfcOpenShell-diana-bonsai-fork/releases/download/v0.9.1-alpha2612151933/bonsai_py313-0.9.1-alpha2612151933-macos-arm64.zip",
+      "archive_size": 148976001,
+      "archive_hash": "sha256:c0572ec31a2186e6ca0bd5140b964ddeb52b072d0b53c323ee23bb4d3d21ad13"
     },
     {
       "schema_version": "1.0.0",
@@ -138,13 +138,13 @@
       "python_versions": [
         "3.13"
       ],
-      "version": "0.9.1-diana-bonsai-fork-2612151549",
+      "version": "0.9.1-diana-bonsai-fork-2612151933",
       "platforms": [
         "windows-x64"
       ],
-      "archive_url": "https://github.com/tagehedin/IfcOpenShell-diana-bonsai-fork/releases/download/v0.9.1-alpha2612151549/bonsai_py313-0.9.1-alpha2612151549-windows-x64.zip",
-      "archive_size": 153129026,
-      "archive_hash": "sha256:6e49a7e8bb8b759a36ff98942736a82ed9938a774b81a3d1c04088c3d48e9158"
+      "archive_url": "https://github.com/tagehedin/IfcOpenShell-diana-bonsai-fork/releases/download/v0.9.1-alpha2612151933/bonsai_py313-0.9.1-alpha2612151933-windows-x64.zip",
+      "archive_size": 153173637,
+      "archive_hash": "sha256:ca616a23c799ec5c7ab240401b006bb60b0526c64de0653c172f2dfdac1f2c41"
     }
   ]
 }
