@@ -85,8 +85,7 @@ class BIM_PT_ifcclash(Panel):
         elif clash_set.mode == "clearance":
             row = layout.row()
             row.prop(clash_set, "clearance")
-            row = layout.row()
-            row.prop(clash_set, "check_all")
+            # fork: no Check All here - Blender Clash always measures the closest distance in clearance mode.
         else:
             assert_never(clash_set.mode)
 

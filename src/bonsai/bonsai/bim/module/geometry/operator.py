@@ -68,8 +68,10 @@ import bonsai.core.root
 import bonsai.core.spatial
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
+from bonsai.bim.module.geometry import paste_reuse  # fork: IFC Paste reuses existing types (DW-07)
 from bonsai.bim.module.model import preview_base
 from bonsai.bim.module.model.decorator import ProfileDecorator
+from bonsai.bim.module.spatial import container_delete  # fork: container delete rules
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -1080,6 +1082,9 @@ class OverrideDelete(bpy.types.Operator):
         if ifc_file is None:
             return bpy.ops.object.delete("INVOKE_DEFAULT", use_global=self.use_global, confirm=self.confirm)
         else:
+            # fork: a storey/site/building/space that holds elements opens the container dialog.
+            if (redirected := container_delete.try_redirect(self, context.selected_objects)) is not None:
+                return redirected
             self.is_batch = calc_delete_is_batch(ifc_file, context)
             if self.is_batch:
                 return context.window_manager.invoke_props_dialog(self)
@@ -1108,6 +1113,21 @@ class OverrideDelete(bpy.types.Operator):
         # Acessing it after might produce a crash in Blender <4.4 and `None` values in >=4.4.
         # See https://projects.blender.org/blender/blender/issues/138325
         objects_to_remove = context.selected_objects
+
+        # fork: objects from a linked .blend (a link's own elements, selectable in the Outliner) carry
+        # ids of the linked file; looked up in this file they would delete an unrelated element.
+        objects_to_remove = container_delete.local_objects(objects_to_remove)
+
+        # fork: a block copy's origin is dissolved instead of dropping its elements at the world origin (BLK-10).
+        from bonsai.bim.module.block import anchor_delete
+
+        objects_to_remove = anchor_delete.before_delete(self, objects_to_remove)
+
+        # fork: never delete a container on its own if that would leave its elements uncontained.
+        if blocked := container_delete.blocking_containers(objects_to_remove, skip_locked=True):
+            self.report({"ERROR"}, container_delete.refused_message(blocked))
+            blocked_objects = {tool.Ifc.get_object(c) for c in blocked}
+            objects_to_remove = [o for o in objects_to_remove if o not in blocked_objects]
 
         self.process_arrays(context)
 
@@ -1339,6 +1359,10 @@ class OverrideOutlinerDelete(bpy.types.Operator, tool.Ifc.Operator):
         assert context.window_manager
         ifc_file = tool.Ifc.get()
         if ifc_file:
+            # fork: a storey/site/building/space that holds elements opens the container dialog.
+            selected = self.get_selected_ids_data(context).objects
+            if (redirected := container_delete.try_redirect(self, selected)) is not None:
+                return redirected
             self.is_batch = calc_delete_is_batch(ifc_file, context)
             if self.is_batch:
                 return context.window_manager.invoke_props_dialog(self)
@@ -2452,14 +2476,34 @@ class OverrideCopyBuffer(bpy.types.Operator):
 
         clipboard = ifcopenshell.api.project.create_file(version=ifc.schema)
         ifcopenshell.api.run("root.create_entity", clipboard, ifc_class="IfcProject", name="BonsaiClipboard")
-        ifcopenshell.api.run("unit.assign_unit", clipboard)
+        # fork: the clipboard keeps the source file's units, so values are copied unchanged (DW-07).
+        paste_reuse.copy_units(ifc, clipboard)
 
         reuse_identities: dict = {}
         old_to_new: dict[int, ifcopenshell.entity_instance] = {}
+        # fork: an exact copy (no merging by name), types first so the elements find them by GUID. The name-merging
+        # mode dropped the colours of materials reached through a layer set, so a pasted wall lost them (DW-07).
+        for element_type in paste_reuse.types_of(all_elements):
+            try:
+                ifcopenshell.api.run(
+                    "project.append_asset",
+                    clipboard,
+                    library=ifc,
+                    element=element_type,
+                    reuse_identities=reuse_identities,
+                    assume_asset_uniqueness_by_name=False,
+                )
+            except Exception as e:
+                self.report({"WARNING"}, f"Could not copy type {element_type.Name}: {e}")
         for element in all_elements:
             try:
                 new_element = ifcopenshell.api.run(
-                    "project.append_asset", clipboard, library=ifc, element=element, reuse_identities=reuse_identities
+                    "project.append_asset",
+                    clipboard,
+                    library=ifc,
+                    element=element,
+                    reuse_identities=reuse_identities,
+                    assume_asset_uniqueness_by_name=False,
                 )
                 old_to_new[element.id()] = new_element
             except Exception as e:
@@ -2484,6 +2528,7 @@ class OverrideCopyBuffer(bpy.types.Operator):
         clipboard.by_type("IfcProject")[0].Description = json.dumps(container_map)
 
         clipboard.write(str(_CLIPBOARD_PATH))
+        paste_reuse.forget_owner_cache()  # fork: the clipboard's owner ids must not leak into this file
         self.report({"INFO"}, f"{len(roots)} element(s) copied to IFC clipboard.")
         return {"FINISHED"}
 
@@ -2576,10 +2621,19 @@ class OverridePasteBuffer(bpy.types.Operator, tool.Ifc.Operator):
             )
             return {"CANCELLED"}
 
+        paste_reuse.forget_owner_cache()  # fork: owner ids cached for another file must not be used here
+        # fork: values in the clipboard are in the source file's units; convert them when this file differs.
+        clipboard_ifc = paste_reuse.match_length_units(clipboard_ifc, ifc)
+
+        # fork: decide which clipboard types reuse an existing type, while the clipboard still carries the
+        # source GUIDs (audit DW-07). Equivalent types are reused, same-name types that differ get a new name.
+        type_plan = paste_reuse.plan_types(ifc, clipboard_ifc)
+
         # Reassign all GUIDs in the in-memory clipboard so each paste creates
         # fresh entities — avoids collisions with originals or previous pastes.
         for entity in clipboard_ifc.by_type("IfcRoot"):
             entity.GlobalId = ifcopenshell.guid.new()
+        type_plan.apply(clipboard_ifc)  # fork: reused types take the destination GUID, so append_asset reuses them
 
         all_clipboard_products = list(clipboard_ifc.by_type("IfcProduct"))
         if not any(not e.is_a("IfcSpatialStructureElement") for e in all_clipboard_products):
@@ -2606,18 +2660,30 @@ class OverridePasteBuffer(bpy.types.Operator, tool.Ifc.Operator):
         ifc_import_settings = import_ifc.IfcImportSettings.factory(context, tool.Ifc.get_path(), logger)
 
         pre_paste_context_ids = {c.id() for c in ifc.by_type("IfcGeometricRepresentationContext")}
+        pre_paste_resource_ids = paste_reuse.snapshot_resource_ids(ifc)  # fork: DW-07
         reuse_identities: dict = {}
-        type_conflicts: list[str] = []
         clipboard_to_target: dict[int, ifcopenshell.entity_instance] = {}
+
+        # fork: append the new types first, with the same exact-copy setting as the elements, so append_product
+        # finds them by GUID; otherwise its nested append merges materials and styles by name alone (DW-07).
+        for clip_type_id in type_plan.new:
+            try:
+                ifcopenshell.api.run(
+                    "project.append_asset",
+                    ifc,
+                    library=clipboard_ifc,
+                    element=clipboard_ifc.by_id(clip_type_id),
+                    reuse_identities=reuse_identities,
+                    assume_asset_uniqueness_by_name=False,
+                )
+            except Exception as e:
+                self.report({"WARNING"}, f"Could not paste type {clipboard_ifc.by_id(clip_type_id).Name}: {e}")
 
         total = len(all_clipboard_products)
         print(f"Paste: appending {total} elements to IFC ...")
         for i, element in enumerate(all_clipboard_products, 1):
             if i % 50 == 0 or i == total:
                 print(f"  {i} / {total} elements appended ...")
-            existing_type = self._find_type_conflict(ifc, clipboard_ifc, element)
-            if existing_type:
-                type_conflicts.append(existing_type)
             try:
                 new_element = ifcopenshell.api.run(
                     "project.append_asset",
@@ -2631,13 +2697,6 @@ class OverridePasteBuffer(bpy.types.Operator, tool.Ifc.Operator):
             except Exception as e:
                 self.report({"WARNING"}, f"Could not paste {element.is_a()}: {e}")
 
-        if type_conflicts:
-            # The paste appends its own copy of each type (audit DW-07, 2026-12-15): say so, don't claim reuse.
-            self.report(
-                {"INFO"},
-                f"Pasted as new copies of existing types (same names): {', '.join(sorted(set(type_conflicts)))}",
-            )
-
         # append_asset's reuse_identities can retroactively merge/remove an entity
         # created for an earlier element once a later element reveals it's a
         # duplicate. Drop any references that no longer resolve.
@@ -2649,7 +2708,17 @@ class OverridePasteBuffer(bpy.types.Operator, tool.Ifc.Operator):
 
         self._reconstruct_relationships(ifc, clipboard_ifc, clipboard_to_target)
         self._deduplicate_contexts(ifc, pre_paste_context_ids)
-        self._copy_missing_type_styles(ifc, clipboard_ifc, reuse_identities, clipboard_to_target)
+        self._copy_missing_type_styles(
+            ifc,
+            clipboard_ifc,
+            reuse_identities,
+            clipboard_to_target,
+            skip_type_ids={t.id() for t in type_plan.reused.values()},
+        )
+        # fork: pasted occurrences use their type's own maps and layer set; duplicate materials/styles are swapped
+        # for the existing equivalent ones (DW-07).
+        paste_reuse.reconcile_occurrences(ifc, clipboard_ifc, clipboard_to_target)
+        resource_result = paste_reuse.reuse_resources(ifc, pre_paste_resource_ids)
 
         # Read the container name map stored by the copy operator.
         import json
@@ -2740,7 +2809,8 @@ class OverridePasteBuffer(bpy.types.Operator, tool.Ifc.Operator):
         if pasted_objs:
             context.view_layer.objects.active = pasted_objs[0]
 
-        self.report({"INFO"}, f"{len(pasted_objs)} element(s) pasted.")
+        message, level = paste_reuse.report_message(len(pasted_objs), type_plan, resource_result)  # fork: DW-07
+        self.report({level}, message)
         return {"FINISHED"}
 
     def _blender_paste(self, context):
@@ -2761,6 +2831,7 @@ class OverridePasteBuffer(bpy.types.Operator, tool.Ifc.Operator):
         clipboard_ifc: ifcopenshell.file,
         reuse_identities: dict,
         clipboard_to_target: dict[int, ifcopenshell.entity_instance],
+        skip_type_ids: set[int] = frozenset(),
     ) -> None:
         """Ensure pasted type RepresentationMap geometry items carry IfcSurfaceStyles.
 
@@ -2784,6 +2855,8 @@ class OverridePasteBuffer(bpy.types.Operator, tool.Ifc.Operator):
                 continue
             for rel in dest_el.IsTypedBy:
                 pasted_dest_type_ids.add(rel.RelatingType.id())
+        # fork: a type the paste reused already existed; the paste must not restyle it (DW-07).
+        pasted_dest_type_ids -= skip_type_ids
 
         # Step 1: clipboard type RM already has styled items — re-link any that got lost.
         for clip_type in clipboard_ifc.by_type("IfcElementType"):
@@ -2959,15 +3032,6 @@ class OverridePasteBuffer(bpy.types.Operator, tool.Ifc.Operator):
         print("Paste: placing objects in collections ...")
         ifc_importer.place_objects_in_collections()
         print("Paste: done loading.")
-
-    def _find_type_conflict(self, target_ifc, clipboard_ifc, element) -> str | None:
-        element_type = ifcopenshell.util.element.get_type(element)
-        if not element_type or not hasattr(element_type, "Name") or not element_type.Name:
-            return None
-        for existing in target_ifc.by_type(element_type.is_a()):
-            if existing.Name == element_type.Name:
-                return element_type.Name
-        return None
 
 
 class OverrideEscape(bpy.types.Operator):

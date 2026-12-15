@@ -29,7 +29,6 @@ import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.representation
 
-import bonsai.core.geometry
 import bonsai.core.tool
 import bonsai.tool as tool
 
@@ -233,12 +232,11 @@ class Duplicate(bonsai.core.tool.Duplicate):
                             representation = tool.Ifc.get().by_id(
                                 tool.Geometry.get_mesh_props(mesh_data).ifc_definition_id
                             )
-                            bonsai.core.geometry.switch_representation(
-                                tool.Ifc,
-                                tool.Geometry,
-                                obj=voided_obj,
-                                representation=representation,
-                            )
+                            # fork: recut_host == switch_representation, except inside
+                            # tool.Geometry.batch_host_recut(), where a host with several
+                            # copied doors/windows is recut once instead of once per filling
+                            # (Blocks place 12 windows: 1.9 s -> see block/members.py).
+                            tool.Geometry.recut_host(voided_obj, representation)
 
     @classmethod
     def recreate_connections(

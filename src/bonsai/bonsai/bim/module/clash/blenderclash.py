@@ -82,6 +82,97 @@ def same_file(path1: str, path2: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Inside test for large meshes
+# ---------------------------------------------------------------------------
+
+
+def _ray_frame() -> np.ndarray:
+    """Rows u, v, d of a right-handed frame whose d is a slightly tilted "up": no edge of a model
+    drawn along the axes runs along it, so a ray practically never grazes an edge or a vertical face."""
+    d = np.array([0.1131, 0.0717, 1.0])
+    d /= np.linalg.norm(d)
+    u = np.cross((0.0, 1.0, 0.0), d)
+    u /= np.linalg.norm(u)
+    return np.array([u, np.cross(d, u), d])
+
+
+class _RayGrid:
+    """fork: signed ray crossings of an element's triangles, for the inside test of large meshes.
+
+    The sum of +1 for each face a ray from the point leaves through and -1 for each it enters is the
+    winding number of a closed mesh (1 inside, 0 outside), and like the generalised winding number it
+    stays right for elements made of several solids that share or overlap faces (the two copies of a
+    shared face cancel). Summing the solid angle of every triangle costs (points x triangles); this
+    looks only at the triangles in the point's cell of a grid laid over the triangles as seen along
+    the ray, so a 100 000-triangle slab costs about as much as a box."""
+
+    FRAME = _ray_frame()
+
+    __slots__ = ("q", "o", "lo", "size", "nx", "ny", "start", "tri")
+
+    def __init__(self, tris: np.ndarray) -> None:
+        q = tris @ self.FRAME.T  # (T, 3, 3): u, v along the grid, w along the ray
+        a, b, c = q[:, 0], q[:, 1], q[:, 2]
+        o = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+        keep = np.flatnonzero(o != 0.0)  # triangles seen edge-on are never crossed
+        self.q, self.o = q[keep], o[keep]
+        n = len(keep)
+        if not n:
+            self.nx = self.ny = 0
+            return
+        uv_lo, uv_hi = self.q[:, :, :2].min(axis=1), self.q[:, :, :2].max(axis=1)
+        self.lo = uv_lo.min(axis=0)
+        extent = float((uv_hi.max(axis=0) - self.lo).max())
+        side = int(min(max(np.sqrt(n), 1), 512))
+        while True:
+            self.size = max(extent / side, 1e-9)
+            i0 = np.floor((uv_lo - self.lo) / self.size).astype(np.int64)
+            i1 = np.floor((uv_hi - self.lo) / self.size).astype(np.int64)
+            span = (i1 - i0 + 1).prod(axis=1)
+            # Large triangles cover many cells: coarser cells keep the index small
+            if side == 1 or span.sum() <= 8 * n + 100_000:
+                break
+            side //= 2
+        self.nx, self.ny = int(i1[:, 0].max()) + 1, int(i1[:, 1].max()) + 1
+        tri = np.repeat(np.arange(n), span)
+        k = np.arange(len(tri)) - np.repeat(np.cumsum(span) - span, span)
+        width = np.repeat(i1[:, 1] - i0[:, 1] + 1, span)
+        cell = (np.repeat(i0[:, 0], span) + k // width) * self.ny + np.repeat(i0[:, 1], span) + k % width
+        order = np.argsort(cell, kind="stable")
+        self.tri = tri[order]
+        self.start = np.concatenate(([0], np.cumsum(np.bincount(cell, minlength=self.nx * self.ny))))
+
+    def crossings(self, points: np.ndarray) -> np.ndarray:
+        """Signed ray crossings around each point: about +-1 inside a closed solid, 0 outside."""
+        m = len(points)
+        out = np.zeros(m)
+        if not self.nx or not m:
+            return out
+        p = points @ self.FRAME.T
+        ij = np.floor((p[:, :2] - self.lo) / self.size).astype(np.int64)
+        ok = (ij[:, 0] >= 0) & (ij[:, 0] < self.nx) & (ij[:, 1] >= 0) & (ij[:, 1] < self.ny)
+        cell = np.where(ok, ij[:, 0] * self.ny + ij[:, 1], 0)
+        first = np.where(ok, self.start[cell], 0)
+        count = np.where(ok, self.start[cell + 1] - first, 0)
+        pid = np.repeat(np.arange(m), count)
+        tid = self.tri[np.repeat(first, count) + np.arange(len(pid)) - np.repeat(np.cumsum(count) - count, count)]
+        a, b, c = self.q[tid, 0], self.q[tid, 1], self.q[tid, 2]
+        pt = p[pid]
+
+        def edge(s, e):
+            return (e[:, 0] - s[:, 0]) * (pt[:, 1] - s[:, 1]) - (e[:, 1] - s[:, 1]) * (pt[:, 0] - s[:, 0])
+
+        e_ab, e_bc, e_ca = edge(a, b), edge(b, c), edge(c, a)
+        o = self.o[tid]
+        sign = np.sign(o)
+        hit = (e_ab * sign > 0) & (e_bc * sign > 0) & (e_ca * sign > 0)
+        # Where the ray meets the triangle's plane: barycentric weights e_bc/o (a), e_ca/o (b), e_ab/o (c)
+        w = (e_bc * a[:, 2] + e_ca * b[:, 2] + e_ab * c[:, 2]) / o
+        hit &= w > pt[:, 2]
+        return np.bincount(pid[hit], weights=sign[hit], minlength=m)
+
+
+# ---------------------------------------------------------------------------
 # Per-element geometry wrapper
 # ---------------------------------------------------------------------------
 
@@ -103,6 +194,8 @@ class _ElementGeom:
         "_loop_verts",  # (P, 3) int32 triangle indices into _ws_verts (relative to element)
         "_bvh",
         "_edges",  # (E, 2) unique vertex index pairs, built on first clearance check
+        "_tris64",  # (T, 3, 3) float64 world-space triangles, built on first inside test
+        "_rays",  # _RayGrid for inside tests on large meshes, built on first use
     )
 
     def __init__(
@@ -130,6 +223,18 @@ class _ElementGeom:
         self._loop_verts = loop_verts  # may be None if not pre-computed
         self._bvh: Optional[BVHTree] = None
         self._edges: Optional[np.ndarray] = None
+        self._tris64: Optional[np.ndarray] = None
+        self._rays: Optional[_RayGrid] = None
+
+    def tris64(self) -> np.ndarray:
+        if self._tris64 is None:
+            self._tris64 = self._ws_verts[self._loop_verts].astype(np.float64)
+        return self._tris64
+
+    def rays(self) -> _RayGrid:
+        if self._rays is None:
+            self._rays = _RayGrid(self.tris64())
+        return self._rays
 
     # ------------------------------------------------------------------
     # Numpy-backed bbox (fast path, used when ws_verts pre-computed)
@@ -491,6 +596,17 @@ class BlenderClasher:
         self._log(f"BlenderClash: '{name}' ({mode})")
 
         base_clearance = float(clash_set.get("clearance", 0.0)) if mode == "clearance" else 0.0
+        # The set's mode settings, as upstream ifcclash reads them: Intersection's tolerance (overlaps
+        # no thicker than this aren't clashes) and Check All (measure the deepest overlap instead of
+        # stopping at the first one past the tolerance), Collision's Allow Touching (elements that
+        # only touch count too).
+        tolerance = max(float(clash_set.get("tolerance", 0.002) or 0.0), self._TOUCH)
+        check_all = bool(clash_set.get("check_all", False))
+        allow_touching = bool(clash_set.get("allow_touching", False))
+        if mode == "intersection":
+            self._log(f"  Tolerance {tolerance * 1000:g} mm{', deepest overlap measured' if check_all else ''}")
+        elif mode == "collision":
+            self._log("  Touching elements count" if allow_touching else "  Touching elements don't count")
         # Per-group rules: {"g": {"mode": "include"|"exclude", "classes": [...], "clearance": 0.05}}
         rules: dict = clash_set.get("group_rules", {}) or {}
         # Per-pair rules, overriding the above for one pair: {"ad": {"mode": "hard"|"clearance", "clearance": 0.3}}
@@ -594,6 +710,16 @@ class BlenderClasher:
             elif pair_rule.get("mode") == "clearance":
                 pair_clearance = float(pair_rule.get("clearance") or 0.0)
                 pair_mode = "clearance"
+            # How deep an overlap must be to be a hard clash. Shallower overlaps (touching faces) are
+            # no clash, or a 0 mm clearance clash in a clearance pair.
+            if pair_mode == "intersection":
+                hard_limit = tolerance
+            elif mode == "collision" and allow_touching:
+                hard_limit = 0.0
+            elif pair_mode == "clearance" and mode == "intersection":
+                hard_limit = tolerance
+            else:
+                hard_limit = self._TOUCH
             elems1, elems2 = all_groups[g1], all_groups[g2]
             candidates = self._bbox_filter(elems1, elems2, pair_clearance, same)
             label = pair_name.upper().replace("_SELF", g1.upper())
@@ -608,7 +734,9 @@ class BlenderClasher:
                 ):
                     duplicates += 1
                     continue
-                clash = self._check_pair(a, b, pair_mode, pair_clearance)
+                clash = self._check_pair(
+                    a, b, pair_mode, pair_clearance, hard_limit, check_all, report_depth=mode == "intersection"
+                )
                 if clash:
                     clash["pair"] = pair_name
                     if clash["type"] == "clearance":
@@ -694,25 +822,226 @@ class BlenderClasher:
     # Pair-level clash checks
     # ------------------------------------------------------------------
 
+    # Overlaps up to this deep (m) are touching faces, not a collision: the meshes are single precision
+    # and faces modelled flush meet within a few hundredths of a millimetre.
+    _TOUCH = 1e-4
+
     def _check_pair(
         self,
         a: _ElementGeom,
         b: _ElementGeom,
         mode: str,
         clearance: float,
+        hard_limit: float = 0.0,
+        check_all: bool = False,
+        report_depth: bool = False,
     ) -> Optional[dict]:
-        if mode in ("intersection", "collision", "clearance"):
-            overlaps = a.get_bvh().overlap(b.get_bvh())
-            if overlaps:
+        """The clash between two elements, or None.
+
+        `hard_limit`: how deep the elements must overlap for a hard clash (0: any contact, touching
+        included). A shallower overlap is no clash - or, in clearance mode, a clearance clash at 0 mm.
+        `report_depth` (Intersection): a hard clash is reported as upstream ifcclash does, as
+        "protrusion" (part of one element inside the other) or "pierce" (one passes through the
+        other) with the overlap's depth as its distance; otherwise as "collision" at 0 mm.
+        `check_all`: measure the deepest overlap rather than stopping at the first one past the limit."""
+        if mode not in ("intersection", "collision", "clearance"):
+            return None
+        overlaps = a.get_bvh().overlap(b.get_bvh())
+        if overlaps:
+            if hard_limit <= 0.0 or a._ws_verts is None or b._ws_verts is None:
+                # Any contact counts (or no arrays to measure the depth from)
                 p1, p2 = self._contact_point(a, b, overlaps)
                 return self._result(a, b, "collision", p1, p2, 0.0)
-            # No surfaces cross, but one element may lie wholly inside the other (a pipe cast in a
-            # slab, a fitting inside a recess): a hard clash at the inner element.
-            if (inner := self._contained(a, b)) is not None:
-                return self._result(a, b, "collision", inner, inner, 0.0)
+            depth = self._penetration(a, b, overlaps, hard_limit, check_all and report_depth)
+            if depth is not None:
+                if report_depth:
+                    return self._result(a, b, depth[3], depth[1], depth[2], depth[0])
+                # Points inside the overlap, not the average of the crossing faces' centres.
+                return self._result(a, b, "collision", depth[1], depth[2], 0.0)
             if mode == "clearance":
-                return self._check_clearance(a, b, clearance)
+                # Touching (or overlapping less than the tolerance): closer than any clearance.
+                p1, p2 = self._contact_point(a, b, overlaps)
+                return self._result(a, b, "clearance", p1, p2, 0.0)
+            return None
+        # No surfaces cross, but one element may lie wholly inside the other (a pipe cast in a
+        # slab, a fitting inside a recess): a hard clash at the inner element.
+        if (pair := self._contained_pair(a, b)) is not None:
+            inner, outer = pair
+            centre = (inner.bbox_min + inner.bbox_max) / 2
+            if not report_depth:
+                return self._result(a, b, "collision", centre, centre, 0.0)
+            # How deep inside: the inner vertex farthest from the outer element's surface.
+            find_nearest = outer.get_bvh().find_nearest
+            verts = inner._ws_verts
+            step = max(1, len(verts) // 256)
+            depth, point, surface = 0.0, centre, centre
+            for co in verts[::step].tolist():
+                loc, _n, _i, dist = find_nearest(co)
+                if loc is not None and dist > depth:
+                    depth, point, surface = dist, Vector(co), loc.copy()
+            if depth <= hard_limit:
+                # Just under the other's surface, no deeper than the tolerance
+                return self._result(a, b, "clearance", centre, centre, 0.0) if mode == "clearance" else None
+            p1, p2 = (point, surface) if inner is a else (surface, point)
+            return self._result(a, b, "protrusion", p1, p2, depth)
+        if mode == "clearance":
+            return self._check_clearance(a, b, clearance)
         return None
+
+    # ------------------------------------------------------------------
+    # Overlap depth (Intersection tolerance, touching vs. colliding)
+    # ------------------------------------------------------------------
+
+    _DEPTH_BATCH = 64  # candidate points tested together
+
+    def _penetration(
+        self,
+        a: _ElementGeom,
+        b: _ElementGeom,
+        overlaps: list[tuple[int, int]],
+        limit: float,
+        check_all: bool,
+    ) -> Optional[tuple[float, Vector, Vector, str]]:
+        """(depth, point on/in A, point on/in B, "protrusion" | "pierce") of the overlap between two
+        elements whose surfaces cross, when it is deeper than `limit`; None for a shallower overlap or
+        surfaces that only touch.
+
+        The depth is how far one element reaches into the other, as upstream ifcclash means it: 1 mm
+        for a duct pushed 1 mm into a wall (however long the overlap runs), 50 mm for a pipe ending
+        50 mm into a wall, the wall's thickness for a duct passing through it. It is measured at
+        candidate points on each element's surface that lie inside the other: its vertices, and the
+        middle of each stretch of its edges between where they cross the other's surface. A
+        candidate's depth is its distance to the other's surface - doubled when the overlap continues
+        as far on the other side of the point (a duct edge halfway through a wall), and never more
+        than the length of its stretch of edge (a duct through a thin sheet). An estimate from sample
+        points: for slanted, grazing contacts it can be some 20 % under the exact value. Only triangles
+        the BVH found crossing are looked at.
+
+        Without `check_all` this stops at the first candidate past `limit` (the depth is then at least
+        that, not necessarily the deepest). A candidate can be no deeper than twice its distance to the
+        surface, so candidates are tried deepest-possible first and the search stops when none left
+        can beat the depth found."""
+        ov = np.asarray(overlaps, dtype=np.int64).reshape(-1, 2)
+        sides = []
+        for inner, outer, ti, to in ((a, b, ov[:, 0], ov[:, 1]), (b, a, ov[:, 1], ov[:, 0])):
+            pts, cap, pierce = self._depth_candidates(inner, outer, ti, to)
+            if not len(pts):
+                continue
+            find_nearest = outer.get_bvh().find_nearest
+            near = [find_nearest(co) for co in pts.tolist()]
+            dist = np.array([n[3] if n[0] is not None else 0.0 for n in near], dtype=np.float64)
+            # The most a candidate can be: twice its distance to the surface, at most its stretch of edge.
+            bound = np.minimum(cap, 2.0 * dist)
+            keep = np.flatnonzero(bound > limit)
+            if not len(keep):
+                continue
+            keep = keep[np.argsort(-bound[keep], kind="stable")]
+            locs = np.array([tuple(near[i][0]) for i in keep], dtype=np.float64)
+            sides.append([inner, outer, pts[keep], cap[keep], pierce[keep], dist[keep], bound[keep], locs, 0])
+
+        best: Optional[tuple[float, Vector, Vector, str]] = None
+        while True:
+            # The side whose next candidate could be deepest
+            open_sides = [s for s in sides if s[8] < len(s[2])]
+            if not open_sides:
+                break
+            side = max(open_sides, key=lambda s: s[6][s[8]])
+            inner, outer, pts, cap, pierce, dist, bound, locs, i0 = side
+            if best is not None and bound[i0] <= best[0]:
+                break
+            i1 = min(i0 + (self._DEPTH_BATCH if i0 else 16), len(pts))
+            side[8] = i1
+            p, d, loc = pts[i0:i1], dist[i0:i1], locs[i0:i1]
+            inside = self._inside_values(outer, p) > 0.5
+            if not inside.any():
+                continue
+            # The point as far past p on the other side, away from the surface found: still in both
+            # elements (inner's own edges count: a duct edge through a wall) means the overlap is about
+            # twice as thick there. Not inner's flat faces: a wall face inside a duct that runs along
+            # the wall would otherwise measure the duct's height instead of how deep it is in the wall.
+            mirror = p + 0.9 * (p - loc)
+            twice = (self._inside_values(outer, mirror) > 0.5) & self._inside_or_on_edge(inner, mirror)
+            depth = np.where(inside, np.minimum(cap[i0:i1], np.where(twice, 2.0 * d, d)), 0.0)
+            j = int(np.argmax(depth))
+            if depth[j] > limit and (best is None or depth[j] > best[0]):
+                point, surface = Vector(p[j].tolist()), Vector(loc[j].tolist())
+                p1, p2 = (point, surface) if inner is a else (surface, point)
+                # Pierce: the stretch enters and leaves the other element and the overlap goes on as far
+                # on both sides of it (a pipe through a slab). A stretch that only runs across a shallow
+                # overlap (a slab face under a duct dipping 5 mm into it) is a protrusion.
+                kind = "pierce" if pierce[i0 + j] and twice[j] else "protrusion"
+                best = (float(depth[j]), p1, p2, kind)
+                if not check_all:
+                    break
+        return best
+
+    @staticmethod
+    def _depth_candidates(
+        inner: _ElementGeom, outer: _ElementGeom, ti: np.ndarray, to: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Candidate points on `inner` for the overlap depth, from the triangle pairs (`ti` of inner,
+        `to` of outer) whose surfaces cross: (points (N, 3), the most each can be deep (its stretch of
+        edge; inf for a vertex), whether it is a stretch that passes right through `outer`)."""
+        verts = inner._ws_verts.astype(np.float64)
+        tris = inner._loop_verts[ti]
+        # Each crossing triangle's edges, as (lower, higher) vertex index, against the outer triangle
+        v0 = tris.ravel()
+        v1 = tris[:, [1, 2, 0]].ravel()
+        lo, hi = np.minimum(v0, v1), np.maximum(v0, v1)
+        other = np.repeat(outer.tris64()[to], 3, axis=0)
+        # Where each edge crosses the outer triangle (Moller-Trumbore), as a fraction along the edge
+        start = verts[lo]
+        vec = verts[hi] - start
+        t0 = other[:, 0]
+        e1, e2 = other[:, 1] - t0, other[:, 2] - t0
+        pvec = np.cross(vec, e2)
+        det = np.einsum("ij,ij->i", e1, pvec)
+        scale = np.linalg.norm(vec, axis=1) * np.linalg.norm(e1, axis=1) * np.linalg.norm(e2, axis=1)
+        ok = np.abs(det) > 1e-9 * np.maximum(scale, 1e-30)
+        inv = np.divide(1.0, det, out=np.zeros_like(det), where=ok)
+        tvec = start - t0
+        u = np.einsum("ij,ij->i", tvec, pvec) * inv
+        qvec = np.cross(tvec, e1)
+        v = np.einsum("ij,ij->i", vec, qvec) * inv
+        t = np.einsum("ij,ij->i", e2, qvec) * inv
+        eps = 1e-9
+        hit = ok & (u >= -eps) & (v >= -eps) & (u + v <= 1 + eps) & (t > 1e-9) & (t < 1 - 1e-9)
+
+        n = len(verts)
+        keys, first = np.unique(lo * n + hi, return_index=True)
+        e_lo, e_hi = lo[first], hi[first]
+        e_len = np.linalg.norm(verts[e_hi] - verts[e_lo], axis=1)
+        # Each edge's crossings with its ends (0 and 1) added, sorted along it; crossings closer than
+        # 1e-7 apart (an edge through a shared edge of two outer triangles) are one.
+        n_e = len(keys)
+        edge = np.concatenate((np.arange(n_e), np.searchsorted(keys, lo[hit] * n + hi[hit]), np.arange(n_e)))
+        param = np.concatenate((np.zeros(n_e), t[hit], np.ones(n_e)))
+        is_end = np.concatenate((np.ones(n_e, bool), np.zeros(int(hit.sum()), bool), np.ones(n_e, bool)))
+        order = np.lexsort((param, edge))
+        edge, param, is_end = edge[order], param[order], is_end[order]
+        same = edge[1:] == edge[:-1]
+        dup = np.concatenate(([False], same & (np.diff(param) <= 1e-7) & ~is_end[1:]))
+        edge, param, is_end = edge[~dup], param[~dup], is_end[~dup]
+        # The stretches between consecutive crossings/ends of the same edge
+        seg = np.flatnonzero(edge[1:] == edge[:-1])
+        e = edge[seg]
+        t_a, t_b = param[seg], param[seg + 1]
+        mids = (t_a + t_b) / 2
+        start_e = verts[e_lo[e]]
+        pts = [start_e + mids[:, np.newaxis] * (verts[e_hi[e]] - start_e)]
+        cap = [(t_b - t_a) * e_len[e]]
+        pierce = [~is_end[seg] & ~is_end[seg + 1]]  # both ends are crossings: passes right through
+        # Vertices: as deep as their distance to the surface, no stretch to cap them
+        vids = np.unique(tris)
+        pts.append(verts[vids])
+        cap.append(np.full(len(vids), np.inf))
+        pierce.append(np.zeros(len(vids), dtype=bool))
+        pts_a = np.concatenate(pts)
+        # Only points inside outer's box can be inside it
+        lo_box = np.array(outer.bbox_min, dtype=np.float64) - 1e-6
+        hi_box = np.array(outer.bbox_max, dtype=np.float64) + 1e-6
+        in_box = np.all((pts_a >= lo_box) & (pts_a <= hi_box), axis=1)
+        return pts_a[in_box], np.concatenate(cap)[in_box], np.concatenate(pierce)[in_box]
 
     @staticmethod
     def _result(a: _ElementGeom, b: _ElementGeom, kind: str, p1, p2, distance: float) -> dict:
@@ -746,23 +1075,74 @@ class BlenderClasher:
         return sum_a / n, sum_b / n
 
     @staticmethod
-    def _winding_number(outer: _ElementGeom, point: Vector) -> float:
-        """Generalised winding number of the outer element's triangles around a point (solid angle
-        sum / 4 pi): about +-1 inside a closed solid, 0 outside. Unlike counting ray hits it stays
-        right when the element is several solids that share a face (layered slab or roof, pipe +
-        insulation, flanges): the two copies of a shared face point opposite ways and cancel,
-        where a ray counts them as one hit and flips inside/outside."""
-        tri = outer._ws_verts[outer._loop_verts].astype(np.float64) - np.array(point, dtype=np.float64)
-        a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
-        la, lb, lc = (np.linalg.norm(v, axis=1) for v in (a, b, c))
-        det = np.einsum("ij,ij->i", a, np.cross(b, c))
-        div = (
-            la * lb * lc
-            + np.einsum("ij,ij->i", a, b) * lc
-            + np.einsum("ij,ij->i", b, c) * la
-            + np.einsum("ij,ij->i", c, a) * lb
-        )
-        return float(np.arctan2(det, div).sum() / (2 * np.pi))
+    def _winding_numbers(outer: _ElementGeom, points: np.ndarray) -> np.ndarray:
+        """Generalised winding number of the outer element's triangles around each point (solid angle
+        sum / 4 pi): about +-1 inside a closed solid, 0 outside, 1/2 on a face, 1/4 on a box's edge.
+        Unlike counting ray hits it stays right when the element is several solids that share a face
+        (layered slab or roof, pipe + insulation, flanges): the two copies of a shared face point
+        opposite ways and cancel, where a ray counts them as one hit and flips inside/outside."""
+        points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        tris = outer.tris64()
+        out = np.zeros(len(points))
+        if not len(tris):
+            return out
+        chunk = max(1, 200_000 // len(tris))
+        for i in range(0, len(points), chunk):
+            rel = tris[np.newaxis] - points[i : i + chunk, np.newaxis, np.newaxis, :]  # (m, T, 3, 3)
+            a, b, c = rel[:, :, 0], rel[:, :, 1], rel[:, :, 2]
+            la, lb, lc = (np.linalg.norm(v, axis=2) for v in (a, b, c))
+            det = np.einsum("mtk,mtk->mt", a, np.cross(b, c))
+            div = (
+                la * lb * lc
+                + np.einsum("mtk,mtk->mt", a, b) * lc
+                + np.einsum("mtk,mtk->mt", b, c) * la
+                + np.einsum("mtk,mtk->mt", c, a) * lb
+            )
+            out[i : i + chunk] = np.arctan2(det, div).sum(axis=1) / (2 * np.pi)
+        return out
+
+    # Up to this many (points x triangles) the exact winding number is cheap; above it the ray grid is used.
+    _EXACT_WINDING_MAX = 50_000
+
+    @classmethod
+    def _inside_values(cls, outer: _ElementGeom, points: np.ndarray) -> np.ndarray:
+        """How much each point is inside the outer element, like the size of its winding number: 1
+        inside, 0 outside, between (0.5, 0.25 at an edge) on the surface. Small meshes get the exact
+        generalised winding number. On large ones (a slab of 100 000 triangles) that costs seconds per
+        clash, so they get signed ray crossings (1 or 0) and 0.5 for points on the surface."""
+        points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        if len(points) * len(outer._loop_verts) <= cls._EXACT_WINDING_MAX:
+            return np.abs(cls._winding_numbers(outer, points))
+        values = np.minimum(np.abs(outer.rays().crossings(points)), 1.0)
+        # On the surface (within the single precision the meshes are stored in) the ray can go either way
+        find_nearest = outer.get_bvh().find_nearest
+        for i, co in enumerate(points.tolist()):
+            loc, _n, _i, dist = find_nearest(co)
+            if loc is not None and dist <= cls._on_surface(co):
+                values[i] = 0.5
+        return values
+
+    @classmethod
+    def _inside_or_on_edge(cls, geom: _ElementGeom, points: np.ndarray) -> np.ndarray:
+        """Whether each point is inside the element or on one of its edges (where two of its faces
+        meet at an angle - not a diagonal across a flat face), within single precision."""
+        result = cls._inside_values(geom, points) > 0.5
+        find_range = geom.get_bvh().find_nearest_range
+        for i, co in enumerate(points.tolist()):
+            near = find_range(co, cls._on_surface(co))
+            if near:  # On the surface: only its edges count, whichever side rounding put the point on
+                n0 = near[0][1]
+                result[i] = any(n0.dot(n[1]) < 0.99999 for n in near[1:])
+        return result
+
+    @staticmethod
+    def _on_surface(co) -> float:
+        """How close (m) a point must be to a surface to be on it: the meshes are single precision."""
+        return 2e-7 * max(1.0, abs(co[0]), abs(co[1]), abs(co[2])) + 1e-8
+
+    @classmethod
+    def _winding_number(cls, outer: _ElementGeom, point: Vector) -> float:
+        return float(cls._winding_numbers(outer, np.array(point, dtype=np.float64))[0])
 
     # Rooms, zones, storeys and openings are volumes, not physical parts: an element inside a room
     # is where it should be, not clashing with it (upstream ifcclash leaves them out altogether).
@@ -780,8 +1160,8 @@ class BlenderClasher:
         "IfcSurfaceFeature",
     }
 
-    def _contained(self, a: _ElementGeom, b: _ElementGeom) -> Optional[Vector]:
-        """Centre of whichever element lies wholly inside the other, or None. Only called when no
+    def _contained_pair(self, a: _ElementGeom, b: _ElementGeom) -> Optional[tuple[_ElementGeom, _ElementGeom]]:
+        """(inner, outer) when one element lies wholly inside the other, or None. Only called when no
         triangles overlap, so in theory one vertex inside means the whole surface is inside. Three
         vertices must be, though: a vertex resting on the other's surface (a touch) can fool the test."""
         if a.ifc_class in self._NOT_SOLID or b.ifc_class in self._NOT_SOLID:
@@ -794,12 +1174,16 @@ class BlenderClasher:
             if any(inner.bbox_min[i] < outer.bbox_min[i] or inner.bbox_max[i] > outer.bbox_max[i] for i in range(3)):
                 continue
             verts = inner._ws_verts
-            if all(
-                abs(self._winding_number(outer, Vector(verts[i].tolist()))) > 0.5
-                for i in {0, len(verts) // 2, len(verts) - 1}
-            ):
-                return (inner.bbox_min + inner.bbox_max) / 2
+            sample = verts[sorted({0, len(verts) // 2, len(verts) - 1})]
+            if np.all(self._inside_values(outer, sample) > 0.5):
+                return inner, outer
         return None
+
+    def _contained(self, a: _ElementGeom, b: _ElementGeom) -> Optional[Vector]:
+        """Centre of whichever element lies wholly inside the other, or None."""
+        if (pair := self._contained_pair(a, b)) is None:
+            return None
+        return (pair[0].bbox_min + pair[0].bbox_max) / 2
 
     _COARSE_MIN = 0.2  # m between first-pass samples along an edge
     _REFINE = 16  # closest first-pass samples refined per direction

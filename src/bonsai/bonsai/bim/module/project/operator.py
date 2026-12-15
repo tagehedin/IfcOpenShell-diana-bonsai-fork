@@ -1517,6 +1517,13 @@ class LoadProjectElements(bpy.types.Operator):
         tool.Project.set_default_context()
         tool.Project.set_default_modeling_dimensions()
         tool.Root.reload_grid_decorator()
+        # fork: Blocks are stored in the IFC as groups; rebuild their anchors and tags.
+        try:
+            from bonsai.bim.module.block import ifc_store as block_ifc_store
+
+            block_ifc_store.on_project_loaded()
+        except Exception as error:
+            self.report({"WARNING"}, f"Blocks could not be restored from the IFC: {error}")
         bonsai.bim.handler.refresh_ui_data()
         for screen in bpy.data.screens:
             for area in screen.areas:
@@ -2848,6 +2855,13 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
                 return {"CANCELLED"}
 
         committed, failed_commits = tool.Parametric.commit_pending_edits()
+        # fork: Blocks are stored in the IFC; write instance origins moved since the last block operation.
+        try:
+            from bonsai.bim.module.block import ifc_store as block_ifc_store
+
+            block_ifc_store.sync_before_save()
+        except Exception as error:
+            self.report({"WARNING"}, f"Block data not updated before save: {error}")
         # diana-bonsai-fork 2026-12-14: no window/door may be saved with its hole in the old place (e.g. redo, then
         # save at once: the automatic Regen would come after the save). Before the window trim, which follows them.
         try:

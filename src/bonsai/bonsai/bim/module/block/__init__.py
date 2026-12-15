@@ -18,7 +18,7 @@
 
 import bpy
 
-from . import operator, prop, ui
+from . import ifc_store, operator, prop, ui
 
 classes = (
     operator.CreateBlock,
@@ -39,7 +39,12 @@ classes = (
 
 def register():
     bpy.types.Scene.BIMBlockProperties = bpy.props.PointerProperty(type=prop.BIMBlockProperties)
+    # Blocks are stored in the IFC: restore them when a .blend with an IFC project is opened.
+    # (Opening an .ifc is handled at the end of bim.load_project_elements.)
+    bpy.app.handlers.load_post.append(ifc_store.load_post)
 
 
 def unregister():
+    if ifc_store.load_post in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(ifc_store.load_post)
     del bpy.types.Scene.BIMBlockProperties

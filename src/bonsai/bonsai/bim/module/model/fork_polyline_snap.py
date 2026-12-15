@@ -118,7 +118,7 @@ class ForkPolylineSnap:
     def _run_plane_snap(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
         detected_snaps = tool.Snap.detect_snapping_points(context, event, [], self.tool_state)
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
-        tool.Polyline.calculate_distance_and_angle(context, self.input_ui, self.tool_state)
+        self._update_distance_and_angle(context)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
 
@@ -314,15 +314,7 @@ class ForkPolylineSnap:
         detected_snaps.append(object_snap)
 
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
-        should_round = self._requested_should_round
-        if self.snapping_points[0]["type"] not in {"Plane", "Axis"}:
-            should_round = False
-        if not self.has_polyline_points():
-            should_round = False
-        tool.Polyline.calculate_distance_and_angle(context, self.input_ui, self.tool_state, should_round=should_round)
-        if should_round:
-            tool.Polyline.calculate_x_y_and_z(context, self.input_ui, self.tool_state)
-            self._sync_rounded_snap_point()
+        self._update_distance_and_angle(context)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
 
@@ -346,6 +338,61 @@ class ForkPolylineSnap:
             return
 
         self._run_scene_ray_snap(context, event)
+
+    # Fills the D/A/X/Y input fields from the snapped mouse point - the same steps as upstream's
+    # handle_mouse_move. Mouse-drawn wall, slab and profile lengths (tools that pass should_round=True)
+    # are rounded to the zoom-dependent increment and the angle to Blender's angle snap, but only when
+    # the point is a free plane or axis point after the first click: a snap to real geometry (vertex,
+    # edge, midpoint, intersection, perpendicular, face, polyline or measurement points, axis mixes) is
+    # never moved, and typed values never get here (handle_mouse_move skips snapping while typing).
+    # Shared by the plane, scene-ray and GPU snap paths (audit SNAP-4: the plane path used to skip it).
+    def _update_distance_and_angle(self, context: bpy.types.Context) -> None:
+        snap_type = self.snapping_points[0]["type"]
+        should_round = (
+            getattr(self, "_requested_should_round", False)
+            and snap_type in {"Plane", "Axis"}
+            and self.has_polyline_points()
+        )
+        if should_round and snap_type == "Axis":
+            # Review of SNAP-4: upstream also rounds the angle here, but that angle is measured from the
+            # previous segment, so after a segment at e.g. 37 degrees a point locked to world X was turned
+            # to a 5-degree step and left the axis (77 mm off over 2.2 m). On an axis only the length is
+            # rounded and the direction is kept exactly.
+            tool.Polyline.calculate_distance_and_angle(context, self.input_ui, self.tool_state)
+            self._round_length_along_snap_direction(context)
+            return
+        tool.Polyline.calculate_distance_and_angle(context, self.input_ui, self.tool_state, should_round=should_round)
+        if should_round:
+            tool.Polyline.calculate_x_y_and_z(context, self.input_ui, self.tool_state)
+            self._sync_rounded_snap_point()
+
+    # Rounds only the distance from the last polyline point to the snapped point (never the absolute
+    # coordinate, so projects far from the origin round the wall length, not the position), keeping the
+    # direction. Expects calculate_distance_and_angle to have filled X/Y/Z with the unrounded point.
+    def _round_length_along_snap_direction(self, context: bpy.types.Context) -> None:
+        points = tool.Model.get_polyline_props().insertion_polyline[0].polyline_points
+        if not points:
+            return
+        last = Vector((points[-1].x, points[-1].y, points[-1].z))
+        z = self.input_ui.get_number_value("Z")
+        if z is None or z == "":  # no Z field: the same height calculate_distance_and_angle measured with
+            if not self.tool_state.use_default_container:
+                z = tool.Model.get_polyline_props().snap_mouse_point[0].z
+            else:
+                z = tool.Root.get_default_container_elevation() if tool.Ifc.get() else 0.0
+        delta = Vector((self.input_ui.get_number_value("X"), self.input_ui.get_number_value("Y"), z)) - last
+        length = delta.length
+        step = tool.Snap.get_increment_snap_value(context)
+        if length == 0 or not step:
+            return
+        distance = step * round(length / step)
+        point = last + delta * (distance / length)
+        self.input_ui.set_value("X", point.x)
+        self.input_ui.set_value("Y", point.y)
+        if self.input_ui.get_number_value("Z") is not None:
+            self.input_ui.set_value("Z", point.z)
+        self.input_ui.set_value("D", distance)
+        self._sync_rounded_snap_point()
 
     # Upstream ee81220aa: keep the clicked point equal to the rounded X/Y/Z shown in the input UI.
     def _sync_rounded_snap_point(self) -> None:
@@ -380,15 +427,7 @@ class ForkPolylineSnap:
 
         detected_snaps = tool.Snap.detect_snapping_points(context, event, self.objs_2d_bbox, self.tool_state)
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
-        should_round = self._requested_should_round
-        if self.snapping_points[0]["type"] not in {"Plane", "Axis"}:
-            should_round = False
-        if not self.has_polyline_points():
-            should_round = False
-        tool.Polyline.calculate_distance_and_angle(context, self.input_ui, self.tool_state, should_round=should_round)
-        if should_round:
-            tool.Polyline.calculate_x_y_and_z(context, self.input_ui, self.tool_state)
-            self._sync_rounded_snap_point()
+        self._update_distance_and_angle(context)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
 

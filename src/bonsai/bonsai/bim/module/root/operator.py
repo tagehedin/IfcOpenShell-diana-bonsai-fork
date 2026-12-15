@@ -451,6 +451,16 @@ class UnlinkObject(bpy.types.Operator, tool.Ifc.Operator):
         else:
             objects = context.selected_objects
 
+        # fork: never delete a storey/site/building/space that still holds elements (they would be
+        # left without a spatial container). Deleting containers goes through bim.delete_container.
+        if self.should_delete:
+            from bonsai.bim.module.spatial import container_delete
+
+            if blocked := container_delete.blocking_containers(objects):
+                self.report({"ERROR"}, container_delete.refused_message(blocked))
+                blocked_objects = {tool.Ifc.get_object(c) for c in blocked}
+                objects = [o for o in objects if o not in blocked_objects]
+
         for obj in objects:
             was_active_object = obj == context.active_object
 

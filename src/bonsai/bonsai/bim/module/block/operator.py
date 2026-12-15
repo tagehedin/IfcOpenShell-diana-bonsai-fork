@@ -25,148 +25,14 @@ import ifcopenshell.util.element
 from mathutils import Vector
 
 import bonsai.core.geometry
-import bonsai.core.root
 import bonsai.core.spatial
 import bonsai.tool as tool
+from bonsai.bim.module.block import ifc_store
+from bonsai.bim.module.block import members as block_members
+from bonsai.bim.module.block import mirror as block_mirror
 
 if TYPE_CHECKING:
     from bonsai.bim.module.block.prop import BIMBlockProperties
-
-
-def _mirror_ifc_body(
-    element: "ifcopenshell.entity_instance",
-    geom_axis_idx: int,
-    ifc_file: "ifcopenshell.file",
-) -> None:
-    """Mirror the body representation geometry of an IFC element.
-
-    geom_axis_idx is the LOCAL geometry axis to flip (0=X, 1=Y).
-    For a block Mirror-X operation this is 1 (local Y); for Mirror-Y it is 0 (local X).
-    """
-    if not getattr(element, "Representation", None):
-        return
-    for rep in element.Representation.Representations:
-        if rep.RepresentationIdentifier not in ("Body", "Body-FallBack"):
-            continue
-        for item in rep.Items:
-            _mirror_ifc_item(item, geom_axis_idx, ifc_file)
-
-
-def _make_private(
-    ifc_file: "ifcopenshell.file",
-    owner: "ifcopenshell.entity_instance",
-    attribute: str,
-) -> None:
-    """Give owner its own copy of owner.<attribute> if that entity is also used elsewhere.
-
-    Mirror edits geometry in place. Placed instances share named profiles (steel sections,
-    library profiles) with the definition, because Root.copy_representation deliberately does
-    not copy them; points and placements can be shared too. Editing a shared entity would
-    mirror the definition, every other instance and any type or profile set using it.
-    """
-    value = getattr(owner, attribute, None)
-    if value is None or not isinstance(value, ifcopenshell.entity_instance):
-        return
-    if ifc_file.get_total_inverses(value) > 1:
-        setattr(
-            owner,
-            attribute,
-            ifcopenshell.util.element.copy_deep(ifc_file, value, exclude=["IfcGeometricRepresentationContext"]),
-        )
-
-
-def _mirror_ifc_item(
-    item: "ifcopenshell.entity_instance",
-    geom_axis_idx: int,
-    ifc_file: "ifcopenshell.file",
-) -> None:
-    if item.is_a("IfcExtrudedAreaSolid"):
-        _make_private(ifc_file, item, "SweptArea")
-        _make_private(ifc_file, item, "Position")
-        if item.Position:
-            _make_private(ifc_file, item.Position, "Location")
-        _mirror_ifc_profile(item.SweptArea, geom_axis_idx)
-        if item.Position and item.Position.Location:
-            coords = list(item.Position.Location.Coordinates)
-            coords[geom_axis_idx] *= -1
-            item.Position.Location.Coordinates = tuple(coords)
-    elif item.is_a("IfcPolygonalFaceSet"):
-        _make_private(ifc_file, item, "Coordinates")
-        coords = [list(p) for p in item.Coordinates.CoordList]
-        for p in coords:
-            p[geom_axis_idx] *= -1
-        item.Coordinates.CoordList = [tuple(p) for p in coords]
-        for face in item.Faces:
-            face.CoordIndex = tuple(reversed(face.CoordIndex))
-    elif item.is_a("IfcTriangulatedFaceSet"):
-        _make_private(ifc_file, item, "Coordinates")
-        coords = [list(p) for p in item.Coordinates.CoordList]
-        for p in coords:
-            p[geom_axis_idx] *= -1
-        item.Coordinates.CoordList = [tuple(p) for p in coords]
-        item.CoordIndex = [tuple(reversed(t)) for t in item.CoordIndex]
-    elif item.is_a("IfcBooleanResult") or item.is_a("IfcBooleanClippingResult"):
-        _mirror_ifc_item(item.FirstOperand, geom_axis_idx, ifc_file)
-        _mirror_ifc_item(item.SecondOperand, geom_axis_idx, ifc_file)
-    elif item.is_a("IfcMappedItem"):
-        # The MappedRepresentation may be shared across multiple elements.
-        # Create a private copy before modifying so we don't corrupt other users.
-        rep_map = item.MappingSource
-        users = [e for e in ifc_file.get_inverse(rep_map) if e.is_a("IfcMappedItem")]
-        if len(users) > 1:
-            from ifcopenshell.util.element import copy_deep
-
-            rep_map = copy_deep(ifc_file, rep_map, exclude=["IfcGeometricRepresentationContext"])
-            item.MappingSource = rep_map
-        for sub in rep_map.MappedRepresentation.Items:
-            _mirror_ifc_item(sub, geom_axis_idx, ifc_file)
-    elif item.is_a("IfcHalfSpaceSolid"):
-        if item.BaseSurface and item.BaseSurface.is_a("IfcPlane"):
-            _make_private(ifc_file, item, "BaseSurface")
-            _make_private(ifc_file, item.BaseSurface, "Position")
-            if item.BaseSurface.Position:
-                _make_private(ifc_file, item.BaseSurface.Position, "Location")
-            pos = item.BaseSurface.Position
-            if pos and pos.Location:
-                coords = list(pos.Location.Coordinates)
-                coords[geom_axis_idx] *= -1
-                pos.Location.Coordinates = tuple(coords)
-
-
-def _mirror_ifc_profile(profile: "ifcopenshell.entity_instance", axis_idx: int) -> None:
-    if profile.is_a("IfcArbitraryClosedProfileDef"):
-        _mirror_ifc_curve_2d(profile.OuterCurve, axis_idx)
-        for inner in getattr(profile, "InnerCurves", None) or []:
-            _mirror_ifc_curve_2d(inner, axis_idx)
-    elif profile.is_a("IfcRectangleProfileDef"):
-        if profile.Position and profile.Position.Location:
-            coords = list(profile.Position.Location.Coordinates)
-            coords[axis_idx] *= -1
-            profile.Position.Location.Coordinates = tuple(coords)
-    elif profile.is_a("IfcCompositeProfileDef"):
-        for sub in profile.Profiles:
-            _mirror_ifc_profile(sub, axis_idx)
-    elif profile.is_a("IfcArbitraryProfileDefWithVoids"):
-        _mirror_ifc_curve_2d(profile.OuterCurve, axis_idx)
-        for inner in profile.InnerCurves or []:
-            _mirror_ifc_curve_2d(inner, axis_idx)
-
-
-def _mirror_ifc_curve_2d(curve: "ifcopenshell.entity_instance", axis_idx: int) -> None:
-    if curve.is_a("IfcIndexedPolyCurve"):
-        pts = [list(p) for p in curve.Points.CoordList]
-        for p in pts:
-            p[axis_idx] *= -1
-        curve.Points.CoordList = [tuple(p) for p in pts]
-    elif curve.is_a("IfcPolyline"):
-        for pt in curve.Points:
-            coords = list(pt.Coordinates)
-            coords[axis_idx] *= -1
-            pt.Coordinates = tuple(coords)
-    elif curve.is_a("IfcCompositeCurve"):
-        for seg in curve.Segments:
-            if hasattr(seg, "ParentCurve"):
-                _mirror_ifc_curve_2d(seg.ParentCurve, axis_idx)
 
 
 def _get_block_props(context: bpy.types.Context) -> "BIMBlockProperties":
@@ -176,7 +42,7 @@ def _get_block_props(context: bpy.types.Context) -> "BIMBlockProperties":
 def _get_definition_objects(block_name: str) -> list[bpy.types.Object]:
     return [
         obj
-        for obj in bpy.data.objects
+        for obj in ifc_store.local_objects()
         if obj.get("bim_block") == block_name and obj.get("bim_block_role") == "definition"
     ]
 
@@ -215,7 +81,12 @@ def _sync_element_properties(
     for rel in getattr(def_element, "IsDefinedBy", None) or []:
         if rel.is_a("IfcRelDefinesByProperties"):
             pdef = rel.RelatingPropertyDefinition
-            if pdef.is_a("IfcPropertySet") and pdef.Name not in type_pset_names:
+            # fork: block bookkeeping psets (BBIM_Block*) belong to one element, never synced.
+            if (
+                pdef.is_a("IfcPropertySet")
+                and pdef.Name not in type_pset_names
+                and pdef.Name not in ifc_store.BLOCK_PSETS
+            ):
                 def_psets[pdef.Name] = pdef
 
     inst_psets: dict[str, ifcopenshell.entity_instance] = {}
@@ -299,7 +170,7 @@ def _sync_element_properties(
 
 
 def _get_definition_anchor(block_name: str) -> bpy.types.Object | None:
-    for obj in bpy.data.objects:
+    for obj in ifc_store.local_objects():
         if obj.get("bim_block") == block_name and obj.get("bim_block_role") == "definition_anchor":
             return obj
     return None
@@ -328,6 +199,9 @@ BLOCK_TAGS = (
     "bim_block_key",
     "bim_block_offset",
     "bim_block_member_key",
+    "bim_block_group",
+    "bim_block_mirrored_x",
+    "bim_block_mirrored_y",
 )
 
 
@@ -346,11 +220,17 @@ def _unparent_keep_world(obj: bpy.types.Object) -> None:
 def _definition_key(obj: bpy.types.Object) -> str:
     """Stable key that ties a definition object to its copies in every instance.
 
-    Instances used to be matched to definition objects by Blender object name, which Bonsai
-    changes whenever the IFC Name is edited, so a rename silently broke Sync. The key is now
-    stored on the definition object. Blocks made before this change get their current name as
-    key, which is exactly the bim_block_key their placed members already carry.
+    The key is the GlobalId of the definition element (stored in the IFC on each member, pset
+    BBIM_BlockMember.DefinitionElement), so it survives renames and reopening the IFC without
+    the .blend. Blocks made earlier used the Blender name (frozen at creation) as key;
+    _normalise_definition_keys() converts them. Objects without an IFC element keep the old key.
     """
+    element = tool.Ifc.get_entity(obj)
+    if element is not None and getattr(element, "GlobalId", None):
+        key = element.GlobalId
+        if obj.get("bim_block_member_key") != key:
+            obj["bim_block_member_key"] = key
+        return key
     key = obj.get("bim_block_member_key")
     if not key:
         key = obj.name
@@ -358,17 +238,48 @@ def _definition_key(obj: bpy.types.Object) -> str:
     return key
 
 
+def _normalise_definition_keys() -> None:
+    """Turn old name-based block keys into definition element GlobalIds (see _definition_key).
+
+    Members carrying a definition object's old key get its GlobalId, so Sync keeps matching.
+    """
+    remap: dict[tuple, str] = {}
+    objects = sorted(ifc_store.local_objects(), key=lambda o: o.name)
+    for obj in objects:
+        if obj.get("bim_block_role") != "definition":
+            continue
+        # Blocks from before the audit stored no key: their members carry the object name.
+        old = obj.get("bim_block_member_key") or obj.name
+        new = _definition_key(obj)
+        if old and old != new:
+            remap.setdefault((obj.get("bim_block"), old), new)
+    if not remap:
+        return
+    for obj in objects:
+        if obj.get("bim_block_role") == "member":
+            new = remap.get((obj.get("bim_block"), obj.get("bim_block_key")))
+            if new:
+                obj["bim_block_key"] = new
+
+
 def _dissolve_instance(instance_id: str) -> int:
-    """Turn one block instance back into independent objects. Returns the number of members."""
+    """Turn one block instance back into independent objects. Returns the number of members.
+
+    Its IFC group and the members' BBIM_BlockMember psets are removed too (the elements stay).
+    """
+    ifc_store.remove_instance_group(instance_id)
     anchor_obj = None
     members = []
-    for obj in list(bpy.data.objects):
+    for obj in ifc_store.local_objects():
         if obj.get("bim_block_id") == instance_id:
             if obj.get("bim_block_role") == "instance":
                 anchor_obj = obj
             else:
                 members.append(obj)
     for obj in members:
+        # A copy moved or turned with G/R since the last save has only Blender positions; once
+        # the members are ordinary elements nothing would write them, so write them now.
+        tool.Geometry.commit_placement_if_moved(obj)
         # Unparent members (keep world position), unlock, and remove tags
         _unparent_keep_world(obj)
         _lock_obj(obj, False)
@@ -394,7 +305,7 @@ def _repair_block_identities(operator: bpy.types.Operator | None = None) -> list
     from collections import defaultdict
 
     messages: list[str] = []
-    objects = sorted(bpy.data.objects, key=lambda o: o.name)
+    objects = sorted(ifc_store.local_objects(), key=lambda o: o.name)
 
     # 1. Instance anchors sharing an id: every anchor after the first gets a new id, and so do
     #    its own children (a duplicated anchor + members becomes a proper new instance).
@@ -446,6 +357,13 @@ def _repair_block_identities(operator: bpy.types.Operator | None = None) -> list
             obj["bim_block_member_key"] = str(uuid.uuid4())
         else:
             seen.add(sig)
+
+    # 5. Keys are definition element GlobalIds (a copied definition object has its own GlobalId,
+    #    so this also settles step 4 for IFC elements).
+    _normalise_definition_keys()
+    if operator is None:
+        for message in messages:
+            print(f"Blocks: {message}")
     if operator is not None:
         for message in messages:
             operator.report({"WARNING"}, message)
@@ -477,7 +395,9 @@ def _remove_product_shapes(ifc_file: "ifcopenshell.file", shapes: list) -> None:
     """
     if not shapes:
         return
-    meshes_in_use = {m.BIMMeshProperties.ifc_definition_id for m in bpy.data.meshes if m.users}
+    # Only meshes of this file: a linked model's meshes carry ids of another IFC, which
+    # collide with ours and used to keep replaced shapes alive (orphans, invalid IFC).
+    meshes_in_use = {m.BIMMeshProperties.ifc_definition_id for m in bpy.data.meshes if m.users and m.library is None}
     for shape in shapes:
         _remove_product_shape(ifc_file, shape, meshes_in_use)
 
@@ -519,7 +439,186 @@ def _storey_for_placement(
     return min(storeys, key=lambda s: abs(tool.Misc.get_storey_elevation_in_si(s) - target))
 
 
-class CreateBlock(bpy.types.Operator):
+def _objects_by_key(anchor: bpy.types.Object) -> dict[str, bpy.types.Object]:
+    """key -> object for the block objects under anchor (definition or instance).
+
+    Definition objects carry their stable key (bim_block_member_key, see _definition_key).
+    Instance members use bim_block_key (= the matching definition object's key); a member
+    without a key (a door/window added to this copy only) is not included.
+    """
+    result = {}
+    is_definition = anchor.get("bim_block_role") == "definition_anchor"
+    for o in ifc_store.local_objects():
+        if o.parent != anchor:
+            continue
+        if is_definition:
+            if o.get("bim_block_role") == "definition":
+                result[_definition_key(o)] = o
+        elif o.get("bim_block_role") == "member":
+            key = o.get("bim_block_key")
+            if key:
+                result[key] = o
+    return result
+
+
+def _source_key(obj: bpy.types.Object) -> str | None:
+    if obj.get("bim_block_role") == "definition":
+        return _definition_key(obj)
+    return obj.get("bim_block_key")
+
+
+def _tag_into(obj: bpy.types.Object, anchor: bpy.types.Object, key: str | None = None) -> None:
+    """Make obj a block object of anchor (definition or instance), keeping its world position."""
+    from mathutils import Matrix
+
+    world = obj.matrix_world.copy()
+    _strip_block_tags(obj)
+    obj["bim_block"] = anchor.get("bim_block")
+    if anchor.get("bim_block_role") == "definition_anchor":
+        obj["bim_block_role"] = "definition"
+    else:
+        obj["bim_block_role"] = "member"
+        obj["bim_block_id"] = anchor.get("bim_block_id")
+        if key:
+            obj["bim_block_key"] = key
+    obj.parent = anchor
+    obj.matrix_parent_inverse = Matrix.Identity(4)
+    obj.matrix_world = world
+    obj["bim_block_offset"] = list((anchor.matrix_world.inverted() @ world).translation)
+    if obj.get("bim_block_role") == "definition":
+        _definition_key(obj)
+
+
+def _adopt_hosted_fillings(
+    objs: list[bpy.types.Object], anchor: bpy.types.Object, lock: bool
+) -> list[bpy.types.Object]:
+    """Take doors/windows sitting in the block objects objs into anchor's block.
+
+    A door or window belongs to its wall: copying the wall without it would leave a hole with
+    nothing in it in every copy. Only fillings that are in no block yet are taken.
+    """
+    adopted = block_members.untagged_hosted_fillings(objs)
+    for obj in adopted:
+        _tag_into(obj, anchor)
+        _lock_obj(obj, lock)
+    return adopted
+
+
+def _copy_members_into(
+    context: bpy.types.Context,
+    src_objs: list[bpy.types.Object],
+    src_anchor: bpy.types.Object,
+    tgt_anchor: bpy.types.Object,
+) -> tuple[dict[bpy.types.Object, bpy.types.Object], list[bpy.types.Object]]:
+    """Copy block objects of src_anchor into tgt_anchor's block copy, at the same local position.
+
+    Uses Bonsai's Shift+D machinery (block.block_members.duplicate), so the copied walls get their
+    openings filled by the copied doors/windows and copied walls stay joined. A copied door or
+    window whose wall is not copied with it, but already exists in the target (Sync after a
+    window was added), gets an opening in that wall. Returns ({source: copy}, sources not copied).
+    """
+    from mathutils import Matrix
+
+    src_keys = {o: _source_key(o) for o in src_objs}
+    host_keys: dict[bpy.types.Object, str | None] = {}
+    for o in src_objs:
+        element = tool.Ifc.get_entity(o)
+        host = block_members.get_host(element) if element else None
+        host_obj = tool.Ifc.get_object(host) if host else None
+        if host_obj is not None and host_obj not in src_keys:
+            host_keys[o] = _source_key(host_obj)
+
+    copies, skipped = block_members.duplicate(src_objs)
+    context.view_layer.update()
+    src_inv = src_anchor.matrix_world.inverted()
+    delta_z = tgt_anchor.matrix_world.translation.z - src_anchor.matrix_world.translation.z
+    lock = tgt_anchor.get("bim_block_role") == "instance"
+    new_by_storey: dict = {}
+    for src_obj, new_obj in copies.items():
+        local = src_inv @ src_obj.matrix_world
+        # Blender material slots: keep the source's (Shared materials, not copies).
+        if new_obj.data is not None and new_obj.data is not src_obj.data:
+            materials = getattr(new_obj.data, "materials", None)
+            if materials is not None and len(materials) == len(src_obj.material_slots):
+                for i, slot in enumerate(src_obj.material_slots):
+                    materials[i] = slot.material
+        _strip_block_tags(new_obj)
+        if "bim_block_member_key" in new_obj:
+            del new_obj["bim_block_member_key"]
+        new_obj["bim_block"] = tgt_anchor.get("bim_block")
+        if lock:
+            new_obj["bim_block_role"] = "member"
+            new_obj["bim_block_id"] = tgt_anchor.get("bim_block_id")
+            if src_keys.get(src_obj):
+                new_obj["bim_block_key"] = src_keys[src_obj]
+        else:
+            new_obj["bim_block_role"] = "definition"
+        new_obj.parent = tgt_anchor
+        new_obj.matrix_parent_inverse = Matrix.Identity(4)
+        new_obj.matrix_basis = local
+        new_obj["bim_block_offset"] = list(local.translation)
+        if not lock:
+            _definition_key(new_obj)
+        _lock_obj(new_obj, lock)
+        # Each copy lives on the storey it is placed on (as a Revit group on its level).
+        element = tool.Ifc.get_entity(src_obj)
+        if element:
+            storey = _storey_for_placement(element, delta_z)
+            if storey and storey != ifcopenshell.util.element.get_container(element):
+                new_by_storey.setdefault(storey, []).append(new_obj)
+
+    for storey, objs in new_by_storey.items():
+        bonsai.core.spatial.assign_container(tool.Ifc, tool.Collector, tool.Spatial, container=storey, objs=objs)
+
+    # Write the final IFC placements now, not only at the next save: clash, drawings,
+    # schedules and BCF read the IFC and would otherwise see the copies on the source.
+    context.view_layer.update()
+    block_members.write_placements(copies.values())
+
+    # Doors/windows copied without their wall: fill the target copy of that wall.
+    if host_keys:
+        target_by_key = _objects_by_key(tgt_anchor)
+        hosts = []
+        with tool.Geometry.batch_host_recut():  # each wall is recut once, at the end
+            for src_obj, host_key in host_keys.items():
+                new_obj = copies.get(src_obj)
+                tgt_host_obj = target_by_key.get(host_key) if host_key else None
+                if new_obj is None or tgt_host_obj is None:
+                    continue
+                hosts.append(
+                    block_members.fill_existing_host(
+                        tool.Ifc.get_entity(src_obj), tool.Ifc.get_entity(new_obj), tool.Ifc.get_entity(tgt_host_obj)
+                    )
+                )
+            block_members.recut(hosts)
+    return copies, skipped
+
+
+def _protected_keys(anchor: bpy.types.Object) -> set[str]:
+    """Keys of anchor's block elements that still exist in its IFC group.
+
+    Sync deletes an element from the other copies only when it was really deleted in the
+    source, i.e. its IFC element is gone. An element that is merely not loaded (filtered load),
+    or whose Blender object lost its parent (Alt+P), still exists and is protected; before
+    (review 2026-12-15) the second case made Sync delete it, and its GlobalId, from every copy.
+    """
+    ifc = tool.Ifc.get()
+    keys: set[str] = set()
+    if anchor.get("bim_block_role") == "definition_anchor":
+        group = ifc_store._block_group(ifc, anchor.get("bim_block_group"), ifc_store.DEFINITION_TYPE)
+    else:
+        group = ifc_store._block_group(ifc, anchor.get("bim_block_id"), ifc_store.INSTANCE_TYPE)
+    if group is None:
+        return keys
+    for element in ifcopenshell.util.element.get_grouped_by(group, is_recursive=False):
+        if anchor.get("bim_block_role") == "definition_anchor":
+            keys.add(element.GlobalId)
+        elif key := ifc_store._pset_values(element, ifc_store.MEMBER_PSET).get("DefinitionElement"):
+            keys.add(key)
+    return keys
+
+
+class CreateBlock(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.create_block"
     bl_label = "Create Block"
     bl_options = {"REGISTER", "UNDO"}
@@ -534,7 +633,7 @@ class CreateBlock(bpy.types.Operator):
     def draw(self, context):
         self.layout.prop(self, "block_name", text="Block Name")
 
-    def execute(self, context):
+    def _execute(self, context):
         _repair_block_identities(self)
         props = _get_block_props(context)
 
@@ -546,6 +645,8 @@ class CreateBlock(bpy.types.Operator):
         ifc_objects = []
         skipped = []
         for obj in context.selected_objects:
+            if obj.library:
+                continue  # an element of a linked model, not of this IFC
             element = tool.Ifc.get_entity(obj)
             if not element:
                 continue
@@ -565,6 +666,30 @@ class CreateBlock(bpy.types.Operator):
         if not ifc_objects:
             self.report({"ERROR"}, "Select at least one IFC element (not already in a block) to create a block.")
             return {"CANCELLED"}
+
+        # Doors and windows go with their wall: a wall copied without them would get a hole with
+        # nothing in it (or, without its opening, no hole at all) in every placed copy.
+        fillings = block_members.untagged_hosted_fillings(ifc_objects)
+        if fillings:
+            ifc_objects.extend(fillings)
+            self.report(
+                {"INFO"},
+                f"Also added {len(fillings)} door(s)/window(s) that sit in the selected walls: "
+                + ", ".join(o.name for o in fillings[:5])
+                + (" ..." if len(fillings) > 5 else ""),
+            )
+        selected_elements = {tool.Ifc.get_entity(o) for o in ifc_objects}
+        orphans = [
+            o.name
+            for o in ifc_objects
+            if (host := block_members.get_host(tool.Ifc.get_entity(o))) is not None and host not in selected_elements
+        ]
+        if orphans:
+            self.report(
+                {"WARNING"},
+                f"{len(orphans)} door(s)/window(s) are in the block without their wall, so placed copies of them "
+                "will not cut a hole: " + ", ".join(orphans[:5]) + (" ..." if len(orphans) > 5 else ""),
+            )
 
         if any(b.name == self.block_name for b in props.block_definitions):
             self.report({"ERROR"}, f"A block named '{self.block_name}' already exists.")
@@ -609,6 +734,7 @@ class CreateBlock(bpy.types.Operator):
         entry = props.block_definitions.add()
         entry.name = self.block_name
         props.active_block_index = len(props.block_definitions) - 1
+        ifc_store.write_blocks()
 
         self.report({"INFO"}, f"Block '{self.block_name}' created from {len(ifc_objects)} objects.")
         return {"FINISHED"}
@@ -634,6 +760,13 @@ class PlaceBlock(bpy.types.Operator, tool.Ifc.Operator):
 
         cursor_pos = context.scene.cursor.location.copy()
         instance_id = str(uuid.uuid4())
+        def_anchor = _get_definition_anchor(active.name)
+        if def_anchor is None:
+            self.report({"ERROR"}, f"The block '{active.name}' has no origin (definition anchor). It cannot be placed.")
+            return
+        # Doors/windows added to a definition wall since the block was made go with it.
+        adopted = _adopt_hosted_fillings(def_objects, def_anchor, lock=False)
+        def_objects = def_objects + adopted
 
         # Create instance anchor empty at cursor
         anchor = bpy.data.objects.new(f"Block: {active.name}", None)
@@ -647,87 +780,30 @@ class PlaceBlock(bpy.types.Operator, tool.Ifc.Operator):
         # Force depsgraph so anchor.matrix_world reflects its location before we invert it
         context.view_layer.update()
 
-        from mathutils import Matrix
+        # Bonsai's own duplicate (as Shift+D): walls keep their openings, filled by the copied
+        # doors/windows, and joined walls stay joined (fork, BLK-09).
+        copies, skipped = _copy_members_into(context, def_objects, def_anchor, anchor)
+        if skipped:
+            self.report(
+                {"WARNING"},
+                f"{len(skipped)} element(s) of the block could not be copied (locked or a drawing): "
+                + ", ".join(o.name for o in skipped[:5]),
+            )
+        if adopted:
+            self.report({"INFO"}, f"Added {len(adopted)} door(s)/window(s) to the block definition.")
 
-        def_anchor = _get_definition_anchor(active.name)
-        delta_z = cursor_pos.z - def_anchor.matrix_world.translation.z if def_anchor else None
-        new_by_storey: dict = {}
-        placed: list[bpy.types.Object] = []
-
-        for def_obj in def_objects:
-            offset = Vector(def_obj.get("bim_block_offset", [0.0, 0.0, 0.0]))
-            key = _definition_key(def_obj)
-
-            new_obj = def_obj.copy()
-            # Give the copy its own mesh BEFORE copy_class. copy_class swaps the new mesh in for
-            # every user of the old one (change_object_data with is_global=True); with a shared
-            # mesh that also moved the definition object onto the instance's new IFC
-            # representation, so editing the definition later changed the instance instead.
-            private_mesh = None
-            if def_obj.data is not None:
-                private_mesh = def_obj.data.copy()
-                new_obj.data = private_mesh
-            # Temporary world position so copy_class can set IFC placement correctly
-            new_obj.location = cursor_pos + offset
-
-            context.collection.objects.link(new_obj)
-
-            element = tool.Ifc.get_entity(def_obj)
-            if element:
-                bonsai.core.root.copy_class(tool.Ifc, tool.Collector, tool.Geometry, tool.Root, obj=new_obj)
-                if private_mesh is not None and new_obj.data is not private_mesh and private_mesh.users == 0:
-                    # copy_class gave the object a mesh of its own (or the type's mesh)
-                    bpy.data.meshes.remove(private_mesh)
-
-            # Restore Blender materials — duplicate_object_data may have reset slots.
-            # Share material objects (don't copy them). Type-mapped elements share the type's
-            # mesh with the definition, which already has the right materials.
-            if new_obj.data is not None and new_obj.data is not def_obj.data:
-                new_obj.data.materials.clear()
-                for slot in def_obj.material_slots:
-                    new_obj.data.materials.append(slot.material)
-
-            # Identity mpi: world = anchor.matrix_world @ Translation(local_offset)
-            # Handles rotated anchors correctly — offset stays in anchor-local space
-            if "bim_block_member_key" in new_obj:
-                del new_obj["bim_block_member_key"]
-            new_obj["bim_block"] = active.name
-            new_obj["bim_block_role"] = "member"
-            new_obj["bim_block_id"] = instance_id
-            new_obj["bim_block_key"] = key
-            new_obj.parent = anchor
-            new_obj.matrix_parent_inverse = Matrix.Identity(4)
-            new_obj.location = offset  # local = offset; world = anchor.mw @ offset
-            _lock_obj(new_obj, True)
-            placed.append(new_obj)
-
-            # Each instance lives on the storey it is placed on (as a Revit group on its level).
-            if element and delta_z is not None:
-                storey = _storey_for_placement(element, delta_z)
-                if storey and storey != ifcopenshell.util.element.get_container(element):
-                    new_by_storey.setdefault(storey, []).append(new_obj)
-
-        for storey, objs in new_by_storey.items():
-            bonsai.core.spatial.assign_container(tool.Ifc, tool.Collector, tool.Spatial, container=storey, objs=objs)
-
-        # Write the final IFC placements now, not only at the next save: clash, drawings,
-        # schedules and BCF read the IFC and would otherwise see the copies on the definition.
-        context.view_layer.update()
-        for new_obj in placed:
-            if tool.Ifc.get_entity(new_obj):
-                bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=new_obj)
-
-        self.report({"INFO"}, f"Placed block '{active.name}' with {len(def_objects)} elements.")
+        ifc_store.write_blocks(update_view_layer=False)
+        self.report({"INFO"}, f"Placed block '{active.name}' with {len(copies)} elements.")
 
 
-class DissolveBlock(bpy.types.Operator):
+class DissolveBlock(bpy.types.Operator, tool.Ifc.Operator):
     """Remove block membership from the selected instance, leaving independent IFC elements"""
 
     bl_idname = "bim.dissolve_block"
     bl_label = "Dissolve Block Instance"
     bl_options = {"REGISTER", "UNDO"}
 
-    def execute(self, context):
+    def _execute(self, context):
         active_obj = context.active_object
         if not active_obj:
             self.report({"ERROR"}, "No active object.")
@@ -741,11 +817,12 @@ class DissolveBlock(bpy.types.Operator):
             return {"CANCELLED"}
 
         count = _dissolve_instance(instance_id)
+        ifc_store.write_blocks()
         self.report({"INFO"}, f"Dissolved block instance — {count} objects are now independent.")
         return {"FINISHED"}
 
 
-class RemoveBlock(bpy.types.Operator):
+class RemoveBlock(bpy.types.Operator, tool.Ifc.Operator):
     """Delete the block definition. Instance elements in the scene become independent IFC objects."""
 
     bl_idname = "bim.remove_block"
@@ -755,7 +832,7 @@ class RemoveBlock(bpy.types.Operator):
     def invoke(self, context, event):
         return context.window_manager.invoke_confirm(self, event)
 
-    def execute(self, context):
+    def _execute(self, context):
         props = _get_block_props(context)
         active = props.active_block
         if not active:
@@ -768,7 +845,7 @@ class RemoveBlock(bpy.types.Operator):
         # Dissolve every instance: members become independent, unlocked IFC objects.
         instance_ids = {
             obj.get("bim_block_id")
-            for obj in bpy.data.objects
+            for obj in ifc_store.local_objects()
             if obj.get("bim_block") == block_name and obj.get("bim_block_role") in ("instance", "member")
         }
         for instance_id in instance_ids:
@@ -776,13 +853,14 @@ class RemoveBlock(bpy.types.Operator):
                 _dissolve_instance(instance_id)
 
         # Unparent and untag definition objects (they stay as IFC elements)
-        for obj in list(bpy.data.objects):
+        for obj in ifc_store.local_objects():
             if obj.get("bim_block") == block_name and obj.get("bim_block_role") == "definition":
                 _unparent_keep_world(obj)
                 _strip_block_tags(obj)
 
-        # Remove the definition anchor empty
+        # Remove the block's IFC groups (also instances not loaded in Blender), then the anchor.
         anchor = _get_definition_anchor(block_name)
+        ifc_store.remove_definition_groups(block_name, anchor)
         if anchor:
             bpy.data.objects.remove(anchor, do_unlink=True)
 
@@ -790,13 +868,15 @@ class RemoveBlock(bpy.types.Operator):
         idx = props.active_block_index
         props.block_definitions.remove(idx)
         props.active_block_index = max(0, idx - 1)
+        ifc_store.write_blocks()
 
         self.report({"INFO"}, f"Block '{block_name}' removed. Instance elements remain as independent IFC objects.")
         return {"FINISHED"}
 
 
 class MirrorBlockInstance(bpy.types.Operator, tool.Ifc.Operator):
-    """Mirror selected block instance(s) — flips both element positions and IFC geometry"""
+    """Mirror the selected block copies. Walls get their layers on the mirrored side; doors,
+    windows and typed elements are turned (they keep their type), never scaled by -1"""
 
     bl_idname = "bim.mirror_block_instance"
     bl_label = "Mirror Block Instance"
@@ -811,14 +891,8 @@ class MirrorBlockInstance(bpy.types.Operator, tool.Ifc.Operator):
         axis: str
 
     def _execute(self, context):
-        import math
-
-        import bmesh
-        from mathutils import Matrix, Vector
-
         _repair_block_identities(self)
-        axis_idx = 0 if self.axis == "X" else 1
-        ifc = tool.Ifc.get()
+        props = _get_block_props(context)
 
         # Collect instance anchors from selected objects
         anchors: list[bpy.types.Object] = []
@@ -829,79 +903,41 @@ class MirrorBlockInstance(bpy.types.Operator, tool.Ifc.Operator):
             elif role == "member" and obj.parent and obj.parent not in anchors:
                 anchors.append(obj.parent)
 
+        editing = [
+            a for a in anchors if props.editing_instance_id and a.get("bim_block_id") == props.editing_instance_id
+        ]
+        if editing:
+            anchors = [a for a in anchors if a not in editing]
+            self.report({"WARNING"}, "The block copy you are editing was not mirrored. Finish editing it first.")
         if not anchors:
-            self.report({"ERROR"}, "Select at least one block instance anchor or member.")
-            return
+            self.report({"ERROR"}, "Select a placed block copy (its origin or one of its elements) to mirror it.")
+            return {"CANCELLED"}
 
-        mirrored = 0
+        totals = {"wall": 0, "turn": 0, "flip": 0, "openings_kept": 0}
         for anchor in anchors:
-            # Build Householder reflection matrix in world space.
-            # Mirror X → normal = anchor local X (col[0]), plane through anchor position.
-            # Mirror Y → normal = anchor local Y (col[1]), plane through anchor position.
-            # M = I − 2·(n⊗n)
-            n = Vector(anchor.matrix_world.col[axis_idx][:3]).normalized()
-            mirror_3x3 = Matrix.Identity(3)
-            for i in range(3):
-                for j in range(3):
-                    mirror_3x3[i][j] -= 2.0 * n[i] * n[j]
-
-            anchor_pos = anchor.matrix_world.col[3].xyz
-            context.view_layer.update()
-            anchor_inv = anchor.matrix_world.inverted()
-            anchor_world_rot_z = math.atan2(anchor.matrix_world.col[0].y, anchor.matrix_world.col[0].x)
-
-            for member in bpy.data.objects:
-                if member.parent != anchor or member.get("bim_block_role") != "member":
-                    continue
-
-                # 1. Reflect world position through the anchor (not world origin).
-                world_pos = member.matrix_world.col[3].xyz
-                new_world_pos = mirror_3x3 @ (world_pos - anchor_pos) + anchor_pos
-
-                # 2. Reflect facing direction (direction vector — no translation offset).
-                world_x = Vector(member.matrix_world.col[0][:3])
-                new_world_x = mirror_3x3 @ world_x
-                new_world_rot_z = math.atan2(new_world_x.y, new_world_x.x)
-
-                # 3. Convert to anchor-local (Identity mpi parenting).
-                new_local_4d = anchor_inv @ new_world_pos.to_4d()
-                new_local_pos = Vector(new_local_4d[:3])
-                new_local_rot_z = new_world_rot_z - anchor_world_rot_z
-
-                member.location = new_local_pos
-                member.rotation_euler.z = new_local_rot_z
-                member["bim_block_offset"] = list(new_local_pos)
-
-                element = tool.Ifc.get_entity(member)
-
-                # 4. Flip IFC body geometry Y coordinates and Blender mesh Y vertices.
-                #    The rotation reflection alone leaves the local Y axis pointing the
-                #    wrong way (interior/exterior swapped for walls, facing wrong way for
-                #    furniture). Negating Y in object-local space corrects this for all
-                #    element types.
-                if element:
-                    _mirror_ifc_body(element, 1, ifc)
-                if member.data and hasattr(member.data, "vertices"):
-                    if member.data.users > 1:
-                        member.data = member.data.copy()
-                    bm = bmesh.new()
-                    bm.from_mesh(member.data)
-                    for v in bm.verts:
-                        v.co.y *= -1
-                    bmesh.ops.reverse_faces(bm, faces=bm.faces)
-                    bm.to_mesh(member.data)
-                    bm.free()
-                    member.data.update()
-
-                # 5. Update IFC ObjectPlacement.
-                if element:
-                    context.view_layer.update()
-                    bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=member)
-
-                mirrored += 1
+            counts = block_mirror.mirror_members(anchor, self.axis)
+            for key, value in counts.items():
+                totals[key] += value
+            # Mirror state of the instance, stored in the IFC (two mirrors on one axis cancel).
+            block_mirror.toggle_flag(anchor, self.axis)
 
         context.view_layer.update()
-        self.report({"INFO"}, f"Mirrored {mirrored} elements in {self.axis} across {len(anchors)} instance(s).")
+        ifc_store.write_blocks(update_view_layer=False)
+        count = totals["wall"] + totals["turn"] + totals["flip"]
+        self.report({"INFO"}, f"Mirrored {count} elements in {self.axis} across {len(anchors)} block copy(ies).")
+        if totals["turn"]:
+            self.report(
+                {"INFO"},
+                f"{totals['turn']} door(s), window(s) or typed element(s) were turned, not mirrored, so they keep "
+                "their type. Doors open to the mirrored side; their hinge side comes from their type.",
+            )
+        if totals["openings_kept"]:
+            self.report(
+                {"WARNING"},
+                f"{totals['openings_kept']} opening(s) have a shape that cannot be mirrored. They were moved with "
+                "their wall but keep their shape. Check them.",
+            )
+        return {"FINISHED"}
 
 
 class SelectBlockDefinition(bpy.types.Operator):
@@ -933,15 +969,21 @@ class SelectBlockDefinition(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class EnterBlockEdit(bpy.types.Operator):
+class EnterBlockEdit(bpy.types.Operator, tool.Ifc.Operator):
     """Enter block edit mode: unparent members so all Bonsai tools work correctly on them"""
 
     bl_idname = "bim.enter_block_edit"
     bl_label = "Edit Block Instance"
     bl_options = {"REGISTER", "UNDO"}
 
-    def execute(self, context):
+    @classmethod
+    def poll(cls, context):
+        if _get_block_props(context).is_editing:
+            cls.poll_message_set("Finish editing the current block instance first.")
+            return False
+        return True
 
+    def _execute(self, context):
         _repair_block_identities(self)
         props = _get_block_props(context)
         if props.is_editing:
@@ -971,7 +1013,9 @@ class EnterBlockEdit(bpy.types.Operator):
 
         # Unparent all members (keep world positions) and unlock transforms
         members = [
-            o for o in bpy.data.objects if o.get("bim_block_id") == instance_id and o.get("bim_block_role") == "member"
+            o
+            for o in ifc_store.local_objects()
+            if o.get("bim_block_id") == instance_id and o.get("bim_block_role") == "member"
         ]
         for m in members:
             world = m.matrix_world.copy()
@@ -987,11 +1031,12 @@ class EnterBlockEdit(bpy.types.Operator):
             context.view_layer.objects.active = members[0]
 
         props.editing_instance_id = instance_id
+        ifc_store.write_blocks()
         self.report({"INFO"}, f"Editing {len(members)} elements. Use Bonsai tools freely, then click Finish.")
         return {"FINISHED"}
 
 
-class ExitBlockEdit(bpy.types.Operator):
+class ExitBlockEdit(bpy.types.Operator, tool.Ifc.Operator):
     """Finish block edit: re-parent members, update offsets, optionally sync to other instances"""
 
     bl_idname = "bim.exit_block_edit"
@@ -1008,7 +1053,7 @@ class ExitBlockEdit(bpy.types.Operator):
     def draw(self, context):
         self.layout.prop(self, "sync_others", text="Propagate changes to all other instances")
 
-    def execute(self, context):
+    def _execute(self, context):
         from mathutils import Matrix
 
         _repair_block_identities(self)
@@ -1022,7 +1067,7 @@ class ExitBlockEdit(bpy.types.Operator):
         anchor = next(
             (
                 o
-                for o in bpy.data.objects
+                for o in ifc_store.local_objects()
                 if o.get("bim_block_id") == instance_id and o.get("bim_block_role") == "instance"
             ),
             None,
@@ -1037,8 +1082,19 @@ class ExitBlockEdit(bpy.types.Operator):
 
         # Re-parent members and update stored offsets
         members = [
-            o for o in bpy.data.objects if o.get("bim_block_id") == instance_id and o.get("bim_block_role") == "member"
+            o
+            for o in ifc_store.local_objects()
+            if o.get("bim_block_id") == instance_id and o.get("bim_block_role") == "member"
         ]
+        # Doors/windows added to a member wall during the edit become members of this copy
+        # (no key yet: Sync gives them one when it copies them to the definition).
+        adopted = block_members.untagged_hosted_fillings(members)
+        for m in adopted:
+            _strip_block_tags(m)
+            m["bim_block"] = anchor.get("bim_block")
+            m["bim_block_role"] = "member"
+            m["bim_block_id"] = instance_id
+        members = members + adopted
         for m in members:
             world = m.matrix_world.copy()
             m.parent = anchor
@@ -1050,8 +1106,13 @@ class ExitBlockEdit(bpy.types.Operator):
             _lock_obj(m, True)
 
         props.editing_instance_id = ""
+        ifc_store.write_blocks()
 
-        self.report({"INFO"}, f"Finished editing {len(members)} elements.")
+        self.report(
+            {"INFO"},
+            f"Finished editing {len(members)} elements"
+            + (f", including {len(adopted)} new door(s)/window(s)." if adopted else "."),
+        )
 
         # Sync to other instances if requested
         if self.sync_others:
@@ -1088,7 +1149,9 @@ class SyncBlock(bpy.types.Operator, tool.Ifc.Operator):
             block_name = active_block.name
         def_anchor = _get_definition_anchor(block_name)
         all_inst_anchors = [
-            o for o in bpy.data.objects if o.get("bim_block") == block_name and o.get("bim_block_role") == "instance"
+            o
+            for o in ifc_store.local_objects()
+            if o.get("bim_block") == block_name and o.get("bim_block_role") == "instance"
         ]
 
         if not def_anchor:
@@ -1104,25 +1167,44 @@ class SyncBlock(bpy.types.Operator, tool.Ifc.Operator):
             elif role == "member" and active_obj.parent:
                 source_anchor = active_obj.parent
 
-        # Build a key→object map for any anchor.
-        # Definition objects carry their stable key (bim_block_member_key, see _definition_key).
-        # Instance members use bim_block_key (= the matching definition object's key).
-        def objects_by_key(anchor):
-            result = {}
-            for o in bpy.data.objects:
-                if o.parent != anchor:
-                    continue
-                if anchor.get("bim_block_role") == "definition_anchor":
-                    if o.get("bim_block_role") == "definition":
-                        result[_definition_key(o)] = o
-                else:
-                    key = o.get("bim_block_key")
-                    if key:
-                        result[key] = o
-            return result
+        # Doors/windows added to a wall of the source since the last sync go with it (fork, BLK-09).
+        source_is_definition = source_anchor is def_anchor
+        source_children = [
+            o
+            for o in ifc_store.local_objects()
+            if o.parent == source_anchor and o.get("bim_block_role") in ("definition", "member")
+        ]
+        adopted = _adopt_hosted_fillings(source_children, source_anchor, lock=not source_is_definition)
+        objects_by_key = _objects_by_key
+        # Members of an instance without a key were added to that copy only (a door/window added
+        # during Edit Block): they are new to the definition and to every other copy.
+        keyless = [
+            o
+            for o in ifc_store.local_objects()
+            if o.parent == source_anchor and o.get("bim_block_role") == "member" and not o.get("bim_block_key")
+        ]
+        protected_keys = _protected_keys(source_anchor)
+
+        # fork (BLK-08): every mirrored copy taking part is synced in its unmirrored state and
+        # mirrored again at the end. So Sync from the definition keeps mirrored copies mirrored,
+        # and Sync from a mirrored copy sends the unmirrored design to the others. A copy being
+        # edited is left alone (its elements are not parented to it).
+        mirrored_anchors = [
+            a
+            for a in [def_anchor] + all_inst_anchors
+            if a.get("bim_block_role") == "instance"
+            and block_mirror.mirror_axes(a)
+            and not (props.editing_instance_id and a.get("bim_block_id") == props.editing_instance_id)
+        ]
+        for anchor in mirrored_anchors:
+            # A target's walls get the source's body below and are regenerated by remirror().
+            block_mirror.unmirror(anchor, regenerate_walls=anchor is source_anchor)
 
         context.view_layer.update()
         source_objs = objects_by_key(source_anchor)
+        # A source copy moved or turned with G/R has its new place written to the IFC now too.
+        for src_obj in source_objs.values():
+            tool.Geometry.commit_placement_if_moved(src_obj)
 
         # Compute local transforms from source anchor's space.
         # Local offset = position in anchor's LOCAL coordinate system.
@@ -1162,6 +1244,7 @@ class SyncBlock(bpy.types.Operator, tool.Ifc.Operator):
 
         synced = 0
         old_shapes: list = []
+        hosts_to_recut: list = []
         for tgt_obj, element, src_element, src_obj in placement_queue:
             _lock_obj(tgt_obj, True)
             if element:
@@ -1180,6 +1263,8 @@ class SyncBlock(bpy.types.Operator, tool.Ifc.Operator):
 
                     # Properties, material, classification, documents
                     _sync_element_properties(tool.Ifc.get(), src_element, element)
+                    # Which side of its reference line a wall's layers are on (fork, BLK-08).
+                    block_mirror.copy_layer_side(tool.Ifc.get(), src_element, element)
 
                     # Geometry
                     if (
@@ -1205,7 +1290,9 @@ class SyncBlock(bpy.types.Operator, tool.Ifc.Operator):
                             tool.Root.link_object_data(type_obj if type_obj and type_obj.data else src_obj, tgt_obj)
                             if old_mesh and old_mesh.users == 0:
                                 bpy.data.meshes.remove(old_mesh)
-                    elif src_element.Representation:
+                    elif src_element.Representation and not block_members.same_shape(src_element, element):
+                        # (An equal shape is kept: re-copying it only made new entities and a
+                        # recut of every copied wall with openings, review 2026-12-15.)
                         old_mesh = tgt_obj.data
                         ifc_file = tool.Ifc.get()
                         old_shape = element.Representation
@@ -1238,14 +1325,92 @@ class SyncBlock(bpy.types.Operator, tool.Ifc.Operator):
                             # the old shape, or every sync leaves an orphan
                             # IfcProductDefinitionShape (invalid IFC) and the file keeps growing.
                             old_shapes.append(old_shape)
+                            if getattr(element, "HasOpenings", None):
+                                # The copied mesh shows the source's holes: rebuild it from
+                                # this element's own openings.
+                                hosts_to_recut.append(element)
 
             synced += 1
 
         _remove_product_shapes(tool.Ifc.get(), old_shapes)
 
+        # Openings of doors/windows that moved (or changed shape) in the source follow them in
+        # every copy, then the walls are rebuilt to show their holes.
+        for tgt_obj, element, src_element, src_obj in placement_queue:
+            if element and src_element and block_members.get_opening(src_element):
+                hosts_to_recut.append(block_members.match_opening(src_element, element))
+        block_members.recut(hosts_to_recut)
+
+        # Elements deleted from the source are deleted from every copy. Elements of the source
+        # that are only not loaded (filtered load) are not "deleted".
+        # A copy in Edit Block mode has its members unparented: it would look empty and get every
+        # element again. It is left alone until the edit is finished.
+        structure_targets = [
+            a
+            for a in target_anchors
+            if not (props.editing_instance_id and a.get("bim_block_id") == props.editing_instance_id)
+        ]
+        removed = 0
+        for tgt_anchor in structure_targets:
+            extra = [
+                o
+                for key, o in objects_by_key(tgt_anchor).items()
+                if key not in source_objs and key not in protected_keys
+            ]
+            # Doors/windows first, so a deleted wall does not leave them to be deleted unhosted.
+            extra.sort(key=lambda o: 0 if getattr(tool.Ifc.get_entity(o), "FillsVoids", None) else 1)
+            for obj in extra:
+                if tool.Ifc.get_entity(obj) is not None:
+                    tool.Geometry.delete_ifc_object(obj)
+                else:
+                    bpy.data.objects.remove(obj, do_unlink=True)
+                removed += 1
+
+        # Elements new in the source are copied into every copy (Bonsai's duplicate, with openings).
+        added = 0
+        skipped_names: set[str] = set()
+        if keyless:
+            copies, skipped = _copy_members_into(context, keyless, source_anchor, def_anchor)
+            skipped_names.update(o.name for o in skipped)
+            for src_obj, new_obj in copies.items():
+                key = _definition_key(new_obj)
+                src_obj["bim_block_key"] = key
+                source_objs[key] = src_obj
+            added += len(copies)
+        for tgt_anchor in structure_targets:
+            # A target element that is only not loaded (filtered load) exists: do not copy it again.
+            existing = set(objects_by_key(tgt_anchor)) | _protected_keys(tgt_anchor)
+            missing = [o for key, o in source_objs.items() if key not in existing]
+            if not missing:
+                continue
+            copies, skipped = _copy_members_into(context, missing, source_anchor, tgt_anchor)
+            skipped_names.update(o.name for o in skipped)
+            added += len(copies)
+
+        for anchor in mirrored_anchors:
+            block_mirror.remirror(anchor)
+
         context.view_layer.update()
+        ifc_store.write_blocks(update_view_layer=False)
         source_label = "definition" if source_anchor is def_anchor else "instance"
-        self.report(
-            {"INFO"},
-            f"Synced {synced} elements from {source_label} to {len(target_anchors)} other anchor(s).",
-        )
+        message = f"Synced {synced} elements from {source_label} to {len(target_anchors)} other anchor(s)."
+        if adopted:
+            message += f" {len(adopted)} door(s)/window(s) in the block's walls were added to the block."
+        if added:
+            message += f" Added {added} new element(s) to the other copies."
+        if removed:
+            message += (
+                f" Deleted {removed} element(s) from the other copies, because they were deleted in the {source_label}."
+            )
+        self.report({"INFO"}, message)
+        if len(structure_targets) < len(target_anchors):
+            self.report(
+                {"WARNING"},
+                "The block copy you are editing got no new or deleted elements. Finish editing it, then sync again.",
+            )
+        if skipped_names:
+            self.report(
+                {"WARNING"},
+                f"{len(skipped_names)} element(s) could not be copied (locked or a drawing): "
+                + ", ".join(sorted(skipped_names)[:5]),
+            )

@@ -45,7 +45,9 @@ class PolylineOperator(ForkPolylineSnap):
         self.action_count = 0
         self.visible_objs = []
         self.objs_2d_bbox = []
-        self._requested_should_round = True
+        # Only tools that ask for it (wall, slab, profile: handle_mouse_move(should_round=True)) round;
+        # the measurement tools call _do_snap directly and must keep exact plane points.
+        self._requested_should_round = False
         self._snap_timer = None
         self._is_navigating = False
         self._last_navigating_vm = None

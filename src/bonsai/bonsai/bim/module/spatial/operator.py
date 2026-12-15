@@ -33,6 +33,7 @@ import bonsai.core.aggregate
 import bonsai.core.geometry
 import bonsai.core.spatial as core
 import bonsai.tool as tool
+from bonsai.bim.module.spatial import container_delete  # fork: container delete rules
 
 # Cache of {resolved link filepath: (file mtime, {storey name: elevation in meters})}.
 # Storey elevations rarely change and opening a linked IFC file to read them can take
@@ -683,59 +684,182 @@ class ExpandContainer(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _collect_container_descendants(container: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:
-    """All aggregated/decomposed descendants of a container, shallowest first."""
-    result = []
-    queue = [container]
-    while queue:
-        current = queue.pop(0)
-        children = ifcopenshell.util.element.get_parts(current)
-        for child in children:
-            result.append(child)
-            queue.append(child)
-    return result
+def _target_storey_items(self, context):
+    # fork: storeys the contents of a deleted container can move to (lowest first).
+    # Blender needs the item strings to stay referenced while the dialog is open.
+    global _target_storey_items_cache
+    items = []
+    try:
+        container = tool.Ifc.get().by_id(self.container)
+        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        targets = container_delete.get_target_storeys(container)
+        buildings = {s.id(): container_delete._building_of(s) for s in targets}
+        # With storeys of more than one building on offer, say which building each one is in.
+        several_buildings = len({b.id() if b else 0 for b in buildings.values()}) > 1
+        for storey in targets:
+            elevation = container_delete._elevation(storey) * unit_scale
+            label = f"{storey.Name or 'Unnamed'}  ({elevation:+.2f} m)"
+            if several_buildings and (building := buildings[storey.id()]):
+                label += f"  in {building.Name or 'unnamed building'}"
+            items.append((str(storey.id()), label, ""))
+    except Exception:
+        items = []
+    _target_storey_items_cache = items
+    return items
+
+
+_target_storey_items_cache = []
 
 
 class DeleteContainer(bpy.types.Operator, tool.Ifc.Operator):
+    # fork: asks what happens to the contained elements (move to another storey, or delete them
+    # too) instead of leaving them without a spatial container. Logic in container_delete.py.
     bl_idname = "bim.delete_container"
     bl_label = "Delete Container"
-    bl_description = "Delete this container and everything inside it (storeys, spaces, etc)."
+    bl_description = (
+        "Delete this container and the spaces or storeys below it.\n"
+        "You are asked whether the elements inside move to another storey or are deleted too"
+    )
     bl_options = {"REGISTER", "UNDO"}
     container: bpy.props.IntProperty()
+    elements_action: bpy.props.EnumProperty(
+        name="Elements Inside",
+        items=(
+            ("MOVE", "Move Them to Another Storey", "Keep the elements and put them in the chosen storey"),
+            ("DELETE", "Delete Them Too", "Delete the elements like a normal IFC Delete"),
+        ),
+        default="MOVE",
+    )
+    target_storey: bpy.props.EnumProperty(name="Move To", items=_target_storey_items)
 
     @classmethod
     def poll(cls, context):
-        props = tool.Spatial.get_spatial_props()
-        active_container = props.active_container
-        if not active_container:
-            cls.poll_message_set("No active container.")
-            return False
-        if active_container.ifc_class == "IfcProject":
-            cls.poll_message_set("Cannot delete IfcProject.")
+        if not tool.Ifc.get():
+            cls.poll_message_set("No IFC project loaded.")
             return False
         return True
 
+    def _get_container(self) -> Optional[ifcopenshell.entity_instance]:
+        try:
+            container = tool.Ifc.get().by_id(self.container)
+        except RuntimeError:
+            return None
+        if container.is_a("IfcProject") or not container_delete.is_container(container):
+            return None
+        return container
+
     def invoke(self, context, event):
-        container = tool.Ifc.get().by_id(self.container)
-        descendants = _collect_container_descendants(container)
-        if descendants:
-            names = ", ".join(d.Name or d.is_a() for d in descendants[:10])
-            if len(descendants) > 10:
-                names += f", and {len(descendants) - 10} more"
-            message = f"This will also delete {len(descendants)} item(s) inside it: {names}."
+        container = self._get_container()
+        if container is None:
+            self.report({"ERROR"}, "Nothing deleted: choose a site, building, storey or space (not the project).")
+            return {"CANCELLED"}
+        tree = container_delete.get_container_tree(container)
+        contents = container_delete.get_contents(tree)
+        if contents:
+            self.elements_action = "MOVE"
+            targets = container_delete.get_target_storeys(container)
+            if default := container_delete.get_default_target(container, targets):
+                self.target_storey = str(default.id())
+            return context.window_manager.invoke_props_dialog(
+                self, width=460, title=f"Delete {container_delete.container_label(container)}", confirm_text="Delete"
+            )
+        if len(tree) > 1:
+            names = ", ".join(d.Name or d.is_a() for d in tree[1:11])
+            if len(tree) > 11:
+                names += f", and {len(tree) - 11} more"
+            message = f"This will also delete {len(tree) - 1} item(s) inside it: {names}."
             return context.window_manager.invoke_confirm(self, event, message=message, title="Delete Container")
         return self.execute(context)
 
+    def draw(self, context):
+        layout = self.layout
+        container = self._get_container()
+        if container is None:
+            return
+        tree = container_delete.get_container_tree(container)
+        contents = container_delete.get_contents(tree)
+        col = layout.column(align=True)
+        col.label(text=f"It holds {len(contents)} element(s):", icon="INFO")
+        col.label(text=container_delete.describe_counts(contents))
+        if len(tree) > 1:
+            col.label(
+                text=f"Also deleted: {container_delete.describe_counts(tree[1:])} below it "
+                "(their elements are handled the same way)."
+            )
+        layout.separator()
+        layout.label(text="What should happen to the elements?")
+        layout.prop(self, "elements_action", expand=True)
+        if self.elements_action == "MOVE":
+            if container_delete.get_target_storeys(container):
+                layout.prop(self, "target_storey")
+                layout.label(text="They keep their position in the model.")
+            else:
+                layout.label(text="There is no other storey to move them to.", icon="ERROR")
+                layout.label(text="Create a storey first, or choose Delete Them Too.")
+        else:
+            layout.label(text="They are deleted together with their openings.", icon="ERROR")
+            layout.label(text="Ctrl+Z brings everything back.")
+
     def _execute(self, context):
-        ifc = tool.Ifc.get()
-        container = ifc.by_id(self.container)
-        # Delete deepest descendants first — deleting a container should delete what's
-        # inside it, not "rescue"-relink surviving children up to the grandparent (which
-        # leaves them as orphans with no aggregation, since only the Blender-side collection
-        # gets relinked, not the underlying IfcRelAggregates relationship).
-        for descendant in reversed(_collect_container_descendants(container)):
-            core.delete_container(tool.Ifc, tool.Spatial, tool.Geometry, container=descendant)
-        core.delete_container(tool.Ifc, tool.Spatial, tool.Geometry, container=container)
+        container = self._get_container()
+        if container is None:
+            self.report({"ERROR"}, "Nothing deleted: choose a site, building, storey or space (not the project).")
+            return {"CANCELLED"}
+        label = container_delete.container_label(container)
+        tree = container_delete.get_container_tree(container)
+        contents = container_delete.get_contents(tree)
+        start = time.time()
+
+        if contents and self.elements_action == "MOVE":
+            targets = container_delete.get_target_storeys(container)
+            target = None
+            # An unset enum reads as its first item (the lowest storey), so only trust it when set.
+            if self.properties.is_property_set("target_storey"):
+                target = next((s for s in targets if str(s.id()) == self.target_storey), None)
+            if target is None:
+                target = container_delete.get_default_target(container, targets)
+            if target is None:
+                self.report(
+                    {"ERROR"},
+                    f"Nothing deleted: there is no other storey to move the {len(contents)} element(s) of {label} "
+                    "to. Create a storey first, or choose Delete Them Too.",
+                )
+                return {"CANCELLED"}
+            moved = container_delete.move_contents(contents, target)
+            default_container = tool.Root.get_default_container()
+            if default_container and default_container.id() in {c.id() for c in tree}:
+                tool.Spatial.set_default_container(target)
+            done = f"{moved} element(s) moved to {container_delete.container_label(target)}"
+        elif contents:
+            locked = container_delete.find_locked(container_delete.get_removal_set(contents))
+            if locked:
+                self.report(
+                    {"ERROR"},
+                    f"Nothing deleted: {len(locked)} element(s) in {label} are locked "
+                    f"({container_delete.describe_counts(locked)}). Unlock them in the Spatial or Grids panel, "
+                    "or choose Move Them to Another Storey.",
+                )
+                return {"CANCELLED"}
+            container_delete.delete_contents(contents)
+            done = f"{len(contents)} element(s) deleted"
+        else:
+            done = ""
+
+        # Never leave anything uncontained: if some element could not be moved or deleted
+        # (for example an array child the IFC Delete refused), keep the containers.
+        if leftovers := container_delete.get_contents(tree):
+            self.report(
+                {"ERROR"},
+                f"{label} was kept because {len(leftovers)} element(s) could not be moved or deleted "
+                f"({container_delete.describe_counts(leftovers)}). Undo with Ctrl+Z if needed.",
+            )
+            return {"FINISHED"}
+
+        container_delete.delete_tree(tree)
+        elapsed = time.time() - start
+        if elapsed > 2:
+            print(f"Delete container {label}: {elapsed:.1f} s ({done or 'empty'})")
+        self.report({"INFO"}, f"Deleted {label}" + (f"; {done}." if done else "."))
 
 
 class ToggleContainerElement(bpy.types.Operator):

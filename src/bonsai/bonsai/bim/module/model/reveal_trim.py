@@ -374,9 +374,31 @@ def existing(window: ifcopenshell.entity_instance) -> dict[str, ifcopenshell.ent
     for rel in getattr(window, "HasCoverings", None) or ():
         for covering in rel.RelatedCoverings:
             link = ifcopenshell.util.element.get_pset(covering, LINK_PSET)
-            if link and link.get("Kind") in KINDS:
+            if link and link.get("Kind") in KINDS and link.get("Host") in (None, window.GlobalId):
                 out[link["Kind"]] = covering
     return out
+
+
+def _release_foreign(file: ifcopenshell.file, window: ifcopenshell.entity_instance) -> None:
+    """Take this window out of covering relations to another window's trim.
+
+    Bonsai's copy (Shift+D, Paste, Blocks) copies the window's IfcRelCoversBldgElements, so the copy
+    pointed at the original's trim: one set of trim shared by every copy, rebuilt at each save at
+    the last window's place, and no trim of its own (review 2026-12-15). The copy gets its own.
+    """
+    for rel in list(getattr(window, "HasCoverings", None) or ()):
+        keep = []
+        for covering in rel.RelatedCoverings:
+            link = ifcopenshell.util.element.get_pset(covering, LINK_PSET)
+            if link and link.get("Kind") in KINDS and link.get("Host") not in (None, window.GlobalId):
+                continue
+            keep.append(covering)
+        if len(keep) == len(rel.RelatedCoverings):
+            continue
+        if keep:
+            rel.RelatedCoverings = keep
+        else:
+            file.remove(rel)
 
 
 def _cover_relation(file: ifcopenshell.file, window: ifcopenshell.entity_instance, covering) -> None:
@@ -399,6 +421,7 @@ def build(window: ifcopenshell.entity_instance) -> dict[str, Any]:
     "removed": [...] (elements), "skipped": bool}. Blender objects are handled by the caller."""
     file = window.file
     result = {"created": [], "updated": [], "removed": [], "skipped": False}
+    _release_foreign(file, window)
     have = existing(window)
     data = compute(window)
     wanted = shapes(data, _dims(file)) if data else {}
@@ -500,6 +523,11 @@ def sync_blender(windows: list[ifcopenshell.entity_instance] | None = None) -> d
         else:
             ifcopenshell.api.root.remove_product(file, product=covering)
         stats["removed"] += 1
+    # A deleted window leaves its IfcRelCoversBldgElements without RelatingBuildingElement, and
+    # removing its trim empties it: both are invalid IFC (review 2026-12-15).
+    for rel in file.by_type("IfcRelCoversBldgElements"):
+        if rel.RelatingBuildingElement is None or not rel.RelatedCoverings:
+            file.remove(rel)
     if to_load:
         settings_ = import_ifc.IfcImportSettings.factory()
         importer = import_ifc.IfcImporter(settings_)

@@ -485,22 +485,51 @@ class ClashPairRule(PropertyGroup):
 class ClashSet(PropertyGroup):
     mode: EnumProperty(
         items=[
+            # fork: descriptions say what Blender Clash does in each mode.
             (
                 "intersection",
                 "Intersection",
-                "Detect objects that protrude or pierce another object",
+                "Elements that reach into or through another deeper than the tolerance. "
+                "Each clash shows how deep (protrusion: partly inside, pierce: passes through)",
                 "PIVOT_MEDIAN",
                 1,
             ),
-            ("collision", "Collision", "Detect touching objects with any surface collision", "PIVOT_INDIVIDUAL", 2),
-            ("clearance", "Clearance", "Detect objects within a proximity threshold", "PIVOT_ACTIVE", 3),
+            (
+                "collision",
+                "Collision",
+                "Elements that overlap at all. Elements that only touch count too with Allow Touching",
+                "PIVOT_INDIVIDUAL",
+                2,
+            ),
+            (
+                "clearance",
+                "Clearance",
+                "Elements closer to each other than the clearance distance, and elements that overlap",
+                "PIVOT_ACTIVE",
+                3,
+            ),
         ],
         name="Mode",
     )
-    tolerance: FloatProperty(name="Tolerance", default=0.002, subtype="DISTANCE")
+    tolerance: FloatProperty(
+        name="Tolerance",
+        description="Overlaps no deeper than this are not clashes, e.g. a pipe resting 1 mm into a slab",
+        default=0.002,
+        min=0.0,
+        subtype="DISTANCE",
+    )
     clearance: FloatProperty(name="Clearance", default=0.01, subtype="DISTANCE")
-    allow_touching: BoolProperty(name="Allow Touching", default=False)
-    check_all: BoolProperty(name="Check All", default=False)
+    allow_touching: BoolProperty(
+        name="Allow Touching",
+        description="Also report elements that only touch (face against face) without overlapping",
+        default=False,
+    )
+    check_all: BoolProperty(
+        name="Check All",
+        description="Measure how deep each clash really is (a little slower). Off: a clash's depth is the first "
+        "overlap found past the tolerance, so it can be less than the deepest",
+        default=False,
+    )
     a: CollectionProperty(name="Group A", type=ClashSource)
     b: CollectionProperty(name="Group B", type=ClashSource)
     c: CollectionProperty(name="Group C", type=ClashSource)
