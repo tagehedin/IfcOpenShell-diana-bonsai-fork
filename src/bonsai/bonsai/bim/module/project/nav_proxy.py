@@ -109,6 +109,7 @@ class _State:
     last_view: dict[int, tuple] = {}  # region pointer -> view matrix of its previous draw
     last_draw: dict[int, float] = {}  # region pointer -> time of its previous draw
     last_move = 0.0
+    last_change = 0.0  # last scene change by the user (depsgraph update); a G/R/S move sends one per step
     switched_off_at: Optional[float] = None  # to time the first full-model frame after switching back
     maybe_changed = True  # something changed since the simplified model was last checked against the links
     watching = False
@@ -925,12 +926,22 @@ def _watch() -> Optional[float]:
             if _State.slow and not _State.shell_on and _switch_on(context, what):
                 _ensure_timer(0.05)
             return WATCH_S
-        if not _State.slow and not _State.shell_on and now - _State.last_move > MEASURE_IDLE_S:
+        # Idle means no navigation AND no scene changes: a G/R/S move changes the scene on every step, and
+        # checking the links after each step (30-100 ms on B311) made a clip plane G-move hesitate
+        # (Martin 2026-12-15). Now the check waits until the move has been over for IDLE_CHECK_S.
+        quiet = now - _State.last_change
+        if (
+            not _State.slow
+            and not _State.shell_on
+            and now - _State.last_move > MEASURE_IDLE_S
+            and quiet > MEASURE_IDLE_S
+        ):
             _measure_at_idle(context)
         if (
             _State.maybe_changed
             and not _State.shell_on
             and now - _State.last_move > IDLE_CHECK_S
+            and quiet > IDLE_CHECK_S
             and (_State.slow or _shell_objects())
             and _State.shells
         ):
@@ -1159,6 +1170,7 @@ def undo_redo_post(*_) -> None:
 def depsgraph_update_post(*_) -> None:
     if not _State.muted:
         _State.maybe_changed = True  # cheap: the check against the links happens later, when idle
+        _State.last_change = time.perf_counter()
 
 
 def _recover(context) -> None:
