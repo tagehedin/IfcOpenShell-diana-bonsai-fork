@@ -19,7 +19,18 @@
 # This file was generated with the assistance of an AI coding tool.
 import bpy
 
-from . import bcfstore, operator, prop, refresh_snapshots, report, topic_columns, ui, undo, viewpoint_camera
+from . import (
+    bcfstore,
+    operator,
+    prop,
+    refresh_snapshots,
+    report,
+    topic_columns,
+    ui,
+    undo,
+    viewpoint_camera,
+    viewpoint_lines,
+)
 
 addon_keymaps = []
 
@@ -117,3 +128,4 @@ def unregister():
     bpy.app.handlers.save_post.remove(bcfstore.save_post)
     bpy.app.handlers.load_post.remove(viewpoint_camera.load_post)
     viewpoint_camera.unregister()
+    viewpoint_lines.clear()

@@ -201,6 +201,8 @@ class BIM_PT_camera(Panel):
         row = self.layout.row()
         row.prop(props, "depth", text="Depth")
         row = self.layout.row()
+        # Bonsai fork: only the OpenCASCADE linework reads this; CAD2 has its own fixed minimum.
+        row.active = props.linework_mode == "OPENCASCADE"
         row.prop(props, "min_line_length", text="Min Line (mm)")
         row = self.layout.row()
 
@@ -452,6 +454,18 @@ class BIM_PT_layer_properties(Panel):
         row.operator("bim.load_layer_styles_from_ifc", icon="LOOP_BACK", text="", emboss=True)
         row.operator("bim.save_layer_styles_to_json", icon="EXPORT", text="")
         row.operator("bim.load_layer_styles_from_json", icon="IMPORT", text="")
+
+        # Bonsai fork: opening the file reloads the layer styles saved in the IFC (drawing/handler.py), so say when
+        # the list differs from that copy - otherwise the changes are lost on reopen without a word.
+        if (ifc := tool.Ifc.get()) and props.layer_styles:
+            from bonsai.bim.module.drawing.operator import layer_styles_data, stored_layer_styles
+
+            stored = stored_layer_styles(ifc)
+            if stored is not None and stored != layer_styles_data(props):
+                box = layout.box()
+                box.label(text="Changes not saved to IFC.", icon="ERROR")
+                box.label(text="Reopening the file restores the IFC copy.")
+                box.operator("bim.save_layer_styles_to_ifc", icon="FILE_TICK")
 
         layout.template_list("BIM_UL_layer_styles", "", props, "layer_styles", props, "active_layer_style_index")
 

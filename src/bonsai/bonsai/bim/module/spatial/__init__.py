@@ -80,6 +80,12 @@ def _on_depsgraph_update(scene, depsgraph):
 
 def _seed_storey_hidden_state_deferred():
     operator.seed_storey_hidden_state()
+    # diana-bonsai-fork: link storeys' hidden flags are not saved with the file - re-apply the host
+    # storeys that were saved hidden (cached elevations only, never a raw IFC parse).
+    try:
+        operator.sync_hidden_storeys_to_links()
+    except Exception as e:
+        print(f"[Bonsai] Re-applying hidden storeys to links failed: {e!r}")
     # NOTE: the (slow) link-elevation warm-up is intentionally NOT chained here anymore —
     # it used to run automatically at load, but that's an unwanted multi-second delay for
     # users who don't need the N-panel storey-visibility linking every session. It's now

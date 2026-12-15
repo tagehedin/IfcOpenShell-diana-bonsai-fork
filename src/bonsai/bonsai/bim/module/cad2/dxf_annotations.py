@@ -210,9 +210,9 @@ class AnnotationWriter:
         self.ids = {el.get("id"): el for el in root.iter() if el.get("id")}
         self.heights, self.markers = parse_css(root)
         self.count = 0
-        # diana-bonsai-fork 2026-12-11: dimension segments (paper mm, DXF y up) and their layer; written as real
-        # DIMENSION entities by add_dimensions() once the DXF is scaled to model millimetres.
-        self.dims: list[tuple[tuple[float, float], tuple[float, float], str]] = []
+        # diana-bonsai-fork 2026-12-11: dimension segments (paper mm, DXF y up), their layer and the figure the SVG
+        # shows; written as real DIMENSION entities by add_dimensions() once the DXF is scaled to model millimetres.
+        self.dims: list[tuple[tuple[float, float], tuple[float, float], str, str]] = []
 
     # Each element knows its annotation type from its own class, or from the nearest group above it.
     @staticmethod
@@ -239,7 +239,16 @@ class AnnotationWriter:
         for i, child in enumerate(children):
             if i in skip:
                 continue
-            nxt = children[i + 1] if i + 1 < len(children) else None
+            # The figure is the first text after the line that is not a white halo copy (class fill-bg puts the
+            # halo copies first); the halos themselves are skipped by _walk.
+            j = i + 1
+            while (
+                j < len(children)
+                and children[j].tag == f"{SVG}text"
+                and children[j].get("filter") == "url(#fill-background)"
+            ):
+                j += 1
+            nxt = children[j] if j < len(children) else None
             if (
                 not in_marker
                 and child.tag == f"{SVG}line"
@@ -255,8 +264,10 @@ class AnnotationWriter:
                 ]
                 a, b = _apply(cm, pts)
                 if math.dist(a, b) > 1e-6:
-                    self.dims.append((a, b, self.layer_for("DIMENSION", self._guid(child, guid))))
-                    skip.add(i + 1)
+                    spans = nxt.findall(f"{SVG}tspan") or [nxt]
+                    figure = " ".join(t for t in ("".join(sp.itertext()).strip() for sp in spans) if t)
+                    self.dims.append((a, b, self.layer_for("DIMENSION", self._guid(child, guid)), figure))
+                    skip.add(j)
                     continue
             self._walk(child, m, kind, guid, in_marker)
 
@@ -484,6 +495,25 @@ def add_annotations_to_dxf(doc, msp, root, drawing_group, ensure_layer: Callable
 DIMSTYLE = "A-SIDAN"
 
 
+_NUMBER_RUN = re.compile(r"\d+(?:[.,]\d+)?")
+
+
+def dimension_text(figure: str, measured: float) -> str:
+    """The DIMENSION text for the figure the SVG shows. "<>" is the DXF's own (editable) measurement: used for a
+    plain number, and inside a prefix/suffix ("ca 975 MIN" -> "ca <> MIN") when that number is the measurement.
+    Anything else (a description shown instead of the measurement, "EQ") is written as it is, so the DXF says
+    what the PDF says."""
+    if not figure or re.fullmatch(r"[\d.,\s]+", figure):
+        return "<>"
+    runs = list(_NUMBER_RUN.finditer(figure))
+    if len(runs) == 1:
+        value = float(runs[0].group().replace(",", "."))
+        tolerance = max(1.0, 0.1 * measured)  # the SVG figure is rounded to the drawing's precision
+        if any(abs(value * factor - measured) <= tolerance for factor in (1, 10, 1000)):  # mm, cm, m
+            return figure[: runs[0].start()] + "<>" + figure[runs[0].end() :]
+    return figure
+
+
 def add_dimensions(doc, msp, scale: float, to_model=None) -> int:
     """diana-bonsai-fork 2026-12-11: the drawing's dimension segments as DIMENSION entities in model millimetres,
     as Martin's Revit DXF has them (editable in CAD), with an office dimension style: oblique 1 mm ticks, text at
@@ -511,7 +541,7 @@ def add_dimensions(doc, msp, scale: float, to_model=None) -> int:
         }.items():
             style.dxf.set(key, value)
     n = 0
-    for a, b, layer in dims:
+    for a, b, layer, figure in dims:
         if to_model is not None:
             p1 = tuple(to_model.transform((a[0], a[1], 0.0)))[:2]
             p2 = tuple(to_model.transform((b[0], b[1], 0.0)))[:2]
@@ -519,7 +549,14 @@ def add_dimensions(doc, msp, scale: float, to_model=None) -> int:
             p1 = (a[0] * scale, a[1] * scale)
             p2 = (b[0] * scale, b[1] * scale)
         try:
-            dim = msp.add_aligned_dim(p1=p1, p2=p2, distance=0.0, dimstyle=DIMSTYLE, dxfattribs={"layer": layer})
+            dim = msp.add_aligned_dim(
+                p1=p1,
+                p2=p2,
+                distance=0.0,
+                text=dimension_text(figure, math.dist(p1, p2)),
+                dimstyle=DIMSTYLE,
+                dxfattribs={"layer": layer},
+            )
             dim.render()
             n += 1
         except Exception as error:  # one bad dimension must not stop the export

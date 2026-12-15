@@ -119,7 +119,7 @@ def _entry(link: Link, handle: bpy.types.Object) -> dict:
             return entry
         except ReferenceError:
             pass
-    chunks = [o for o in tool.Project.Link.iter_link_chunk_objects(col) if "guids" in o]
+    chunks, plan_3d = _model_chunks(col)
     lookup = {}
     for obj in chunks:
         for i, guid in enumerate(obj["guids"]):
@@ -128,11 +128,39 @@ def _entry(link: Link, handle: bpy.types.Object) -> dict:
         "ptr": col.as_pointer(),
         "chunks": chunks,
         "lookup": lookup,
+        "plan_3d": plan_3d,
         "db": next((o["db"] for o in chunks if "db" in o), None),
         "ifc_filepath": next((o["ifc_filepath"] for o in chunks if "ifc_filepath" in o), None),
     }
     _cache[link.filepath] = entry
     return entry
+
+
+def _model_chunks(col: bpy.types.Collection) -> tuple[list[bpy.types.Object], dict[bpy.types.Object, str]]:
+    """The link's 3D chunk objects -> (chunks, {chunk: storey name} for chunks in a "(3D for 2D)"
+    collection). Chunks in a "<storey> (2D)" collection are plan symbols, hidden except while a plan
+    drawing is active (tool.Project.activate_links_2d): they are left out, so the lookup points to the
+    element's 3D body and visibility changes never show plan linework in the model view."""
+    chunks: list[bpy.types.Object] = []
+    plan_3d: dict[bpy.types.Object, str] = {}
+    seen: set[bpy.types.Object] = set()
+
+    def walk(c: bpy.types.Collection, storey: Optional[str]) -> None:
+        if c.name.endswith(" (2D)"):
+            return
+        sub_3d = c.name.endswith(" (3D for 2D)")
+        for obj in c.objects:
+            if obj in seen or "guids" not in obj:
+                continue
+            seen.add(obj)
+            chunks.append(obj)
+            if sub_3d and storey:
+                plan_3d[obj] = storey
+        for child in c.children:
+            walk(child, c.name)
+
+    walk(col, None)
+    return chunks, plan_3d
 
 
 def find_chunk(link: Link, guid: str) -> Optional[bpy.types.Object]:
@@ -192,14 +220,30 @@ def _element_verts(obj: bpy.types.Object, indices: Iterable[int]) -> list[int]:
 # --- applying a Spec ---------------------------------------------------------------------------
 
 
-def _set_chunk(chunk: bpy.types.Object, want: set[int], stats: dict) -> None:
-    """Make exactly the `want` element indices of a chunk hidden, writing only what differs."""
+def _set_chunk(chunk: bpy.types.Object, want: set[int], stats: dict, swapped_out: bool = False) -> None:
+    """Make exactly the `want` element indices of a chunk hidden, writing only what differs.
+    `swapped_out`: the chunk is hidden by the plan-drawing 2D swap - keep it hidden and only
+    update its mask, so the right elements show when the swap is reversed."""
     n = len(chunk["guids"])
     has_mask = MASK_NAME in chunk.modifiers
     current = set(chunk.get("hidden_indices") or [])
     shared_mesh = chunk.data.users > 1  # vertex weights live on the mesh - can't mask a shared one
 
-    if want and len(want) == n and not (has_mask and not shared_mesh):
+    if swapped_out:
+        if not chunk.hide_viewport:
+            chunk.hide_viewport = True
+            stats["writes"] += 1
+        if not want:
+            if current:
+                _clear_weights(chunk)
+                stats["writes"] += 1
+            return
+        if shared_mesh:
+            stats["unmaskable"] += 1
+            return
+        if has_mask and current == want:
+            return
+    elif want and len(want) == n and not (has_mask and not shared_mesh):
         # Whole chunk: hide_viewport (no modifier needed).
         if current:
             _clear_weights(chunk)
@@ -208,7 +252,7 @@ def _set_chunk(chunk: bpy.types.Object, want: set[int], stats: dict) -> None:
             stats["writes"] += 1
         return
 
-    if chunk.hide_viewport:
+    if chunk.hide_viewport and not swapped_out:
         chunk.hide_viewport = False
         stats["writes"] += 1
     if not want:
@@ -345,12 +389,16 @@ def _apply(context, spec: Spec, *, previous: Spec, library_only: bool = False) -
             iso_chunks[link.filepath] = list(kept)
     stats["not_found"] = remaining
 
-    for entry in entries.values():
+    for link, handle in links:
+        entry = entries[link.filepath]
+        # Storeys whose "(3D for 2D)" chunks a plan drawing has swapped for their 2D symbols.
+        swapped = set(handle.get("bim_2d_swapped_storeys") or ()) if entry["plan_3d"] else set()
         for chunk in entry["chunks"]:
             want = desired.get(chunk)
-            if want is None and not chunk.hide_viewport and "hidden_indices" not in chunk:
-                continue  # fast path - already fully visible
-            _set_chunk(chunk, want or set(), stats)
+            swapped_out = bool(swapped) and entry["plan_3d"].get(chunk) in swapped
+            if want is None and "hidden_indices" not in chunk and chunk.hide_viewport == swapped_out:
+                continue  # fast path - already as visible as it should be
+            _set_chunk(chunk, want or set(), stats, swapped_out)
 
     if not library_only:
         was_isolated = _isolated_filepaths(previous)
@@ -420,9 +468,21 @@ def hide_elements(context, guids: Iterable[str], label: str = "Hide") -> dict:
 
 
 def isolate(context, link: Link, guids: Iterable[str], label: str = "Hide All Except") -> dict:
-    """Show only `guids` within one linked model (other links keep their state)."""
+    """Show only `guids` within one linked model. Other links keep their hidden elements, but an
+    isolation in another link is replaced by this one (that link shows whole again)."""
     spec: Spec = {"hidden": _current["hidden"], "only": frozenset(guids), "only_scope": frozenset({link.filepath})}
     return _commit(context, spec, label)
+
+
+def reapply(context) -> None:
+    """Re-apply the current state after something else changed chunk visibility (the plan-drawing
+    2D swap shows and hides whole "(3D for 2D)" chunks, which would undo whole-chunk hides)."""
+    if _current == EMPTY:
+        return
+    try:
+        _apply(context, _current, previous=_current)
+    except Exception as e:
+        print(f"[Links] Re-applying linked-model visibility failed: {e!r}")
 
 
 def unhide_all(context, label: str = "Unhide All") -> dict:

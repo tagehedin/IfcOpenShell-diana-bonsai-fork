@@ -27,17 +27,61 @@ tool.Snap.detect_snapping_points is only asked for planes, axes, polylines and m
 empty object list).
 """
 
+import functools
 import math
+import traceback
 
 import bpy
 import bpy_extras.view3d_utils
+import numpy as np
 from mathutils import Vector
 
+import bonsai
 import bonsai.tool as tool
 from bonsai.bim.module.model.decorator import PolylineDecorator
 
 
+def _guard_modal(modal_step):
+    """diana-bonsai-fork audit 2026-12-15: wraps a polyline tool's _modal (the step that
+    IfcStore.execute_ifc_operator runs). If a step raises, the tool cleans up after itself (timer,
+    decorators, status text) and ends as CANCELLED instead of crashing. Upstream's except branch leaves
+    the IFC transaction open and modal_in_progress set when any step but the first raises, so every
+    later IFC operator in the session would record no IFC undo history. Returning CANCELLED lets
+    execute_ifc_operator close the transaction and push an undo step the normal way."""
+
+    @functools.wraps(modal_step)
+    def guarded(self, context, event):
+        try:
+            return modal_step(self, context, event)
+        except Exception:
+            bonsai.last_error = traceback.format_exc()
+            traceback.print_exc()
+            try:
+                self.cleanup(context)
+            except Exception:
+                traceback.print_exc()
+            self.report({"ERROR"}, "The tool stopped after an internal error (details in the console).")
+            return {"CANCELLED"}
+
+    guarded._fork_guarded = True
+    return guarded
+
+
 class ForkPolylineSnap:
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        modal_step = cls.__dict__.get("_modal")
+        if modal_step is not None and not getattr(modal_step, "_fork_guarded", False):
+            cls._modal = _guard_modal(modal_step)
+
+    def cancel(self, context: bpy.types.Context) -> None:
+        # Blender calls cancel() when it ends a running modal itself (file load, window closed). Without
+        # it the 0.1 s snap timer, the snap/preview decorators and the status text stayed behind.
+        try:
+            self.cleanup(context)
+        except Exception:
+            traceback.print_exc()
+
     def _set_snap_indicator(self, state: str) -> None:
         colors = {
             "idle": (0.35, 0.35, 0.35),
@@ -94,7 +138,12 @@ class ForkPolylineSnap:
             self._run_plane_snap(context, event)
             return
 
+        # diana-bonsai-fork audit 2026-12-15: the scene ray also hits text and filled/extruded curves
+        # (DXF underlays, labels); their evaluated data has no polygons. Snap to the hit point on them.
         eval_mesh = obj.evaluated_get(depsgraph).data
+        if not isinstance(eval_mesh, bpy.types.Mesh) or not (0 <= face_index < len(eval_mesh.polygons)):
+            self._finish_object_snap(context, event, obj, location, "Face", 9, face_index, face_normal.normalized())
+            return
         face = eval_mesh.polygons[face_index]
         world_verts = [matrix @ eval_mesh.vertices[vi].co for vi in face.vertices]
         face_vert_indices = list(face.vertices)
@@ -104,6 +153,9 @@ class ForkPolylineSnap:
         rv3d = context.region_data
         cursor_2d = Vector((event.mouse_region_x, event.mouse_region_y))
         n = len(world_verts)
+        # Snap Target toggles (snap menu): skip a phase that is switched off, so the next one can still
+        # snap on this face instead of the whole object snap being filtered away afterwards.
+        targets = tool.Snap.get_snap_props()
 
         # Three-phase priority: vertices beat midpoints beat edge-sliding.
         # Larger threshold on vertices makes them "stickier" — intentional.
@@ -113,24 +165,25 @@ class ForkPolylineSnap:
         best_edge_verts = None
         v_threshold = 30
         best_v_dist = v_threshold
-        for v in world_verts:
+        for v in world_verts if targets.vertex else ():
             v2d = bpy_extras.view3d_utils.location_3d_to_region_2d(region, rv3d, v)
             if v2d and (d := (v2d - cursor_2d).length) < best_v_dist:
                 best_v_dist, best_3d, best_type, best_dist = d, v.copy(), "Vertex", d
 
-        # Phase 2 — midpoints: only if no vertex found.
-        if best_3d is None:
+        # Phase 2 — midpoints: only if no vertex found. Labelled "Edge Center" (Snap Target toggle,
+        # midpoint marker); select_snapping_points still weights them like vertices.
+        if best_3d is None and targets.edge_center:
             best_m_dist = 20
             for i in range(n):
                 v1, v2 = world_verts[i], world_verts[(i + 1) % n]
                 mid = v1.lerp(v2, 0.5)
                 m2d = bpy_extras.view3d_utils.location_3d_to_region_2d(region, rv3d, mid)
                 if m2d and (d := (m2d - cursor_2d).length) < best_m_dist:
-                    best_m_dist, best_3d, best_type, best_dist = d, mid, "Vertex", d
+                    best_m_dist, best_3d, best_type, best_dist = d, mid, "Edge Center", d
                     best_edge_verts = (v1.copy(), v2.copy())
 
         # Phases 2.5 and 2.6 both need last_pt — extract once.
-        if best_3d is None:
+        if best_3d is None and targets.perpendicular:
             polyline_props = tool.Model.get_polyline_props()
             try:
                 last_pt_prop = polyline_props.insertion_polyline[0].polyline_points[-1]
@@ -165,6 +218,7 @@ class ForkPolylineSnap:
                 if design_xy_len > 1e-6:
                     design_xy_norm = design_xy / design_xy_len
                     best_perp_dist = 35
+                    seam_lookup = None
                     for i in range(n):
                         v1, v2 = world_verts[i], world_verts[(i + 1) % n]
                         edge_xy = Vector((v2.x - v1.x, v2.y - v1.y))
@@ -178,18 +232,13 @@ class ForkPolylineSnap:
                         # real geometry edges. Only check adjacency after the angular gate
                         # so this scan runs rarely.
                         vi, vj = face_vert_indices[i], face_vert_indices[(i + 1) % n]
-                        vi_set = {vi, vj}
-                        is_seam = False
-                        for poly_i, poly in enumerate(eval_mesh.polygons):
-                            if poly_i == face_index:
+                        if seam_lookup is None:
+                            seam_lookup = _CornerLookup(eval_mesh)
+                        poly_i = seam_lookup.first_other_face_with_edge(vi, vj, face_index)
+                        if poly_i is not None:
+                            adj_normal = (matrix.to_3x3() @ eval_mesh.polygons[poly_i].normal).normalized()
+                            if face_normal_world.dot(adj_normal) > 0.99:
                                 continue
-                            if vi_set.issubset(set(poly.vertices)):
-                                adj_normal = (matrix.to_3x3() @ poly.normal).normalized()
-                                if face_normal_world.dot(adj_normal) > 0.99:
-                                    is_seam = True
-                                break
-                        if is_seam:
-                            continue
                         v1_2d = Vector((v1.x, v1.y))
                         last_pt_2d = Vector((last_pt.x, last_pt.y))
                         t_perp = (last_pt_2d - v1_2d).dot(edge_xy) / (edge_xy_len * edge_xy_len)
@@ -205,7 +254,7 @@ class ForkPolylineSnap:
                             best_edge_verts = (v1.copy(), v2.copy())
 
         # Phase 3 — edge sliding: only if no vertex or midpoint found.
-        if best_3d is None:
+        if best_3d is None and targets.edge:
             best_e_dist = 15
             for i in range(n):
                 v1, v2 = world_verts[i], world_verts[(i + 1) % n]
@@ -222,18 +271,44 @@ class ForkPolylineSnap:
                     best_e_dist, best_3d, best_type, best_dist = d, v1.lerp(v2, t), "Edge", d
                     best_edge_verts = (v1.copy(), v2.copy())
 
+        self._finish_object_snap(
+            context,
+            event,
+            obj,
+            best_3d if best_3d is not None else location,
+            best_type,
+            best_dist,
+            face_index,
+            face_normal_world,
+            best_edge_verts,
+        )
+
+    def _finish_object_snap(
+        self,
+        context: bpy.types.Context,
+        event: bpy.types.Event,
+        obj: bpy.types.Object,
+        point: Vector,
+        snap_type: str,
+        distance: float,
+        face_index: int,
+        normal: Vector,
+        edge_verts: tuple[Vector, Vector] | None = None,
+    ) -> None:
         object_snap = {
-            "type": best_type,
-            "point": best_3d if best_3d is not None else location,
+            "type": snap_type,
+            "point": point,
             "object": obj,
             "group": "Object",
             "face_index": face_index,
-            "distance": best_dist,
+            "distance": distance,
             "is_closest_to_camera": True,
-            "normal": face_normal_world,
+            "normal": normal,
         }
-        if best_edge_verts is not None:
-            object_snap["edge_verts"] = best_edge_verts
+        if snap_type == "Edge Center":
+            object_snap["weight_as"] = "Vertex"
+        if edge_verts is not None:
+            object_snap["edge_verts"] = edge_verts
 
         detected_snaps = tool.Snap.detect_snapping_points(context, event, [], self.tool_state)
         detected_snaps.append(object_snap)
@@ -316,3 +391,37 @@ class ForkPolylineSnap:
             self._sync_rounded_snap_point()
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
+
+
+class _CornerLookup:
+    """Which faces use a given edge, without a Python loop over every polygon: the mesh's face corners
+    read once as arrays. Linked models are big merged meshes (10k-75k faces), and the perpendicular seam
+    check runs on every Ctrl mouse move (audit 2026-12-15: 8 ms on a 15k-face chunk, 500 ms on 160k).
+    The arrays of the last mesh are kept (same evaluated mesh, same counts), so moving the mouse over
+    one face reads them once."""
+
+    _last: tuple = (None, None)  # (key, (corner_verts, loop_starts))
+
+    def __init__(self, mesh: bpy.types.Mesh):
+        key = (mesh.as_pointer(), len(mesh.vertices), len(mesh.polygons), len(mesh.loops))
+        cached_key, arrays = _CornerLookup._last
+        if cached_key != key:
+            corner_verts = np.empty(len(mesh.loops), dtype=np.int32)
+            if attribute := mesh.attributes.get(".corner_vert"):
+                attribute.data.foreach_get("value", corner_verts)  # ~200x faster than mesh.loops
+            else:
+                mesh.loops.foreach_get("vertex_index", corner_verts)
+            loop_starts = np.empty(len(mesh.polygons), dtype=np.int32)
+            mesh.polygons.foreach_get("loop_start", loop_starts)
+            arrays = (corner_verts, loop_starts)
+            _CornerLookup._last = (key, arrays)
+        self.corner_verts, self.loop_starts = arrays
+
+    def _faces_with_vertex(self, vertex: int) -> set[int]:
+        corners = np.flatnonzero(self.corner_verts == vertex)
+        return set(np.searchsorted(self.loop_starts, corners, side="right") - 1)
+
+    def first_other_face_with_edge(self, v1: int, v2: int, exclude: int) -> int | None:
+        """Lowest-index face other than `exclude` that has both vertices (as the old full scan found)."""
+        shared = (self._faces_with_vertex(v1) & self._faces_with_vertex(v2)) - {exclude}
+        return int(min(shared)) if shared else None

@@ -68,8 +68,13 @@ def toggle_decorations_on_load(*args):
         ClippingPlaneDecorator.install(bpy.context)
         # Modal doesn't survive file load — reset flag and restart it
         RefreshClippingPlanes.is_running = False
+        # diana-bonsai-fork audit 2026-12-15: skip if something started it before this timer ran
+        # (e.g. a reload's finish_loading_project), so there is never a second refresh modal.
         bpy.app.timers.register(
-            lambda: bpy.ops.bim.refresh_clipping_planes("INVOKE_DEFAULT") and None,
+            lambda: (
+                (None if RefreshClippingPlanes.is_running else bpy.ops.bim.refresh_clipping_planes("INVOKE_DEFAULT"))
+                and None
+            ),
             first_interval=0,
         )
     else:

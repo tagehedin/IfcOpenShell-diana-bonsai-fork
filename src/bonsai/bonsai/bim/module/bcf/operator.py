@@ -1234,7 +1234,14 @@ class ActivateBcfViewpoint(bpy.types.Operator):
         if gp:
             bpy.data.grease_pencils.remove(gp)
         if viewpoint.visualization_info.lines:
-            self.draw_lines(viewpoint, context)
+            try:
+                self.draw_lines(viewpoint, context)
+            except AttributeError as e:
+                # Blender 5.x has no scene.grease_pencil (legacy annotations): skip the lines rather
+                # than abort with the viewpoint half applied. (Fork; BCF Project 2 draws them.)
+                if gp := bpy.data.grease_pencils.get("BCF"):
+                    bpy.data.grease_pencils.remove(gp)
+                self.report({"WARNING"}, f"Viewpoint lines can't be drawn in this Blender version: {e}")
 
         self.delete_clipping_planes(context)
         if viewpoint.visualization_info.clipping_planes:
@@ -1432,7 +1439,9 @@ class ActivateBcfViewpoint(bpy.types.Operator):
             return
         global_id_colours = {}
         for acoloring in viewpoint.visualization_info.components.coloring.color:
-            for acomponent in acoloring.component:
+            # Fork: BCF v3 nests the list one level deeper (.components.component), v2 has .component.
+            acomponents = getattr(acoloring, "components", None)
+            for acomponent in acomponents.component if acomponents is not None else acoloring.component:
                 global_id_colours.setdefault(acomponent.ifc_guid, acoloring.color)
         for global_id, color in global_id_colours.items():
             obj = tool.Ifc.get_object_by_identifier(global_id)

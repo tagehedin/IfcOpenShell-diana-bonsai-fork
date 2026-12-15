@@ -29,6 +29,9 @@ import bonsai.tool as tool
 
 class Bcf2Store:
     bcfxml: Union[bcf.bcfxml.BcfXml, None] = None
+    # The file the BCF in memory belongs to ("" = none, or a new project not saved yet). Ctrl+Z can
+    # revert the panel's bcf_file (it is stored in the .blend) but never the BCF in memory.
+    filepath: str = ""
     # BCF edits only reach disk via Save Current Project / Save Project As - track what hasn't.
     dirty: bool = False
     # >0 while loading a project/topics: loading sets panel fields whose update callbacks run
@@ -47,6 +50,7 @@ class Bcf2Store:
                     from bonsai.bim.module.bcf2.viewpoint_capture import bcf3_xml_handler
 
                     cls.bcfxml = bcf.bcfxml.load(bcf_filepath, bcf3_xml_handler())
+                    cls.filepath = props.bcf_file
                 except:
                     # there will be a plenty of "Permission denied" errors
                     # as many poll() methods will try to access the bcfxml simultaneously
@@ -62,11 +66,30 @@ class Bcf2Store:
             from bonsai.bim.module.bcf2.undo import Bcf2UndoStore
 
             Bcf2UndoStore.reset()
+        props = tool.Bcf2.get_bcf_props()
+        if bcfxml is None and filepath:
+            # Load here rather than through get_bcfxml, whose bare except hides why a file can't be
+            # read - and would then retry the bad file silently on every panel redraw.
+            from bonsai.bim.module.bcf2.viewpoint_capture import bcf3_xml_handler
+
+            path = filepath if os.path.isabs(filepath) else os.path.abspath(bpy.path.abspath(filepath))
+            try:
+                bcfxml = bcf.bcfxml.load(path, bcf3_xml_handler())
+                if bcfxml is None:
+                    raise ValueError("empty result")
+                bcfxml.version  # reads bcf.version: fails here for non-BCF zips
+            except Exception as e:
+                cls.set(None, "")
+                raise ValueError(f"Not a readable BCF 2.1/3.0 file: {os.path.basename(path)} ({e})") from e
         cls.bcfxml = bcfxml
+        cls.filepath = filepath
         # Loading from / saving to a file: in sync with it. A brand-new project only exists in memory.
         cls.dirty = bool(bcfxml is not None and not filepath)
-        props = tool.Bcf2.get_bcf_props()
         props.bcf_file = filepath
+        if bcfxml is None:
+            # Unloaded: the topic rows (and the comments panel drawn from them) must go too, or their
+            # buttons act on a BCF that is no longer there.
+            props.topics.clear()
 
         # Set bcf_version prop on load.
         if filepath or bcfxml:
@@ -105,16 +128,74 @@ def remember_own_file(path: str) -> None:
         tool.Bcf2.get_bcf_props().own_bcf_files.add().name = path
 
 
+def _read_all_parts(bcfxml) -> None:
+    """Read every part the bcf library loads lazily into memory. The library copies parts it never
+    read straight from the zip handle it opened at load; once the file is rewritten, that handle's
+    offsets are stale and the copy fails (or copies garbage). With everything in memory, saving
+    never needs the old handle again. Saving itself already parses every markup and viewpoint, so
+    this only adds the small project-level parts and attachments. A part that can't be read here
+    is left lazy - the save itself then reports the error (into a temp file, see save_bcf)."""
+    for attr in ("version", "project_info", "extension_schema", "extensions", "documents"):
+        try:
+            getattr(bcfxml, attr, None)
+        except Exception:
+            pass
+    for topic in bcfxml.topics.values():
+        for attr in ("markup", "viewpoints", "bim_snippet", "reference_files", "document_references"):
+            try:
+                getattr(topic, attr, None)
+            except Exception:
+                pass
+
+
 def save_bcf(bcfxml, path: str) -> None:
     """Save, writing every rewritten file with the BCF's own XML handler. Viewpoints read from the
     file get the bcf library's default handler, which drops the xsi:noNamespaceSchemaLocation root
-    attribute the received BCF has; files never read are copied unchanged anyway."""
+    attribute the received BCF has; files never read are copied unchanged anyway.
+
+    Safe against data loss: the library writes the target file even when serialising fails halfway
+    (leaving a near-empty zip), so we save into '<path>.saving' and only move it over the real file
+    once it is complete. A failed save leaves the previous file untouched and raises."""
+    import zipfile
+
     handler = getattr(bcfxml, "_xml_handler", None)
+    _read_all_parts(bcfxml)
     if handler is not None:
         for topic in bcfxml.topics.values():
             for viewpoint in (getattr(topic, "_viewpoints", None) or {}).values():
                 viewpoint._xml_handler = handler
-    bcfxml.save(path)
+    path = os.fspath(path)
+    tmp_path = path + ".saving"
+    old_filename = getattr(bcfxml, "_filename", None)
+    try:
+        bcfxml.save(tmp_path)
+    except BaseException:
+        bcfxml._filename = old_filename
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+    # Windows can't replace a file that is still open, and the old handle is stale after this
+    # anyway: close it first. Everything was read into memory above, so nothing needs it.
+    old_zip = getattr(bcfxml, "_zip_file", None)
+    if old_zip is not None:
+        old_zip.close()
+    try:
+        os.replace(tmp_path, path)
+    except OSError:
+        # Target locked (e.g. open in another program on Windows): keep the old file, reopen it.
+        bcfxml._filename = old_filename
+        if old_filename and os.path.exists(old_filename):
+            bcfxml._zip_file = zipfile.ZipFile(old_filename)
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+    bcfxml._filename = path
+    bcfxml._zip_file = zipfile.ZipFile(path)
 
 
 def save_own_copy() -> tuple[str, str]:
@@ -159,11 +240,17 @@ def load_post(*args) -> None:
     (stored in the .blend) match the BCF file on disk. BCF edits only reach the .bcf file via
     Save Current Project - anything not saved before Blender closed is gone from the file, but its
     list entry survived in the .blend, which broke the panel with KeyErrors on every redraw."""
+    from bonsai.bim.module.bcf2 import operator, viewpoint_lines
     from bonsai.bim.module.bcf2.undo import Bcf2UndoStore
 
     Bcf2Store.bcfxml = None
     Bcf2Store.dirty = False
     Bcf2UndoStore.reset()
+    # The open viewpoint's state belongs to the previous .blend: its saved view (render size, lens,
+    # camera) must not be applied to this file by a later Close, and its lines must go.
+    operator._saved_view = None
+    viewpoint_lines.clear()
+    Bcf2Store.filepath = tool.Bcf2.get_bcf_props().bcf_file if hasattr(bpy.context.scene, "BCFProperties2") else ""
     if hasattr(bpy.context.scene, "BCFProperties2") and tool.Bcf2.get_bcf_props().bcf_file:
         bpy.app.timers.register(_resync_topics, first_interval=0.1)
 
@@ -193,4 +280,39 @@ def _resync_topics():
         f"[BCF2] Topic list reloaded from {os.path.basename(bcf_file)}"
         + (f"; not in the saved BCF file (unsaved last session): {', '.join(lost)}" if lost else "")
     )
+    return None
+
+
+def resync_after_undo() -> None:
+    """undo_post/redo_post safety net. Ctrl+Z restores the panel (topic rows, bcf_file - stored in
+    the .blend) but not the BCF in memory; BCF edits replay their own undo steps (undo.py), but Load,
+    New and Unload can't be undone that way. The BCF in memory is what Ctrl+S saves, so the panel
+    must show it: put the file name back and rebuild the rows when they no longer match."""
+    if not hasattr(bpy.context.scene, "BCFProperties2"):
+        return
+    props = tool.Bcf2.get_bcf_props()
+    bcfxml = Bcf2Store.bcfxml
+    if bcfxml is None:
+        if not Bcf2Store.filepath and (props.bcf_file or props.topics):
+            # Undo across Unload: nothing is loaded any more, so the restored rows refer to nothing.
+            props.bcf_file = ""
+            props.topics.clear()
+        return
+    changed = props.bcf_file != Bcf2Store.filepath
+    if changed:
+        props.bcf_file = Bcf2Store.filepath
+    if changed or {t.name for t in props.topics} != set(bcfxml.topics):
+        print("[BCF2] Undo/redo: topic list rebuilt from the BCF in memory (loading a BCF can't be undone)")
+        bpy.app.timers.register(_reload_rows, first_interval=0.0)
+
+
+def _reload_rows():
+    if Bcf2Store.bcfxml is None or not hasattr(bpy.context.scene, "BCFProperties2"):
+        return None
+    props = tool.Bcf2.get_bcf_props()
+    active = props.active_topic.name if props.active_topic else None
+    bpy.ops.bcf2.load_bcf_topics()
+    index = next((i for i, t in enumerate(props.topics) if t.name == active), None)
+    if index is not None and props.active_topic_index != index:
+        props.active_topic_index = index
     return None

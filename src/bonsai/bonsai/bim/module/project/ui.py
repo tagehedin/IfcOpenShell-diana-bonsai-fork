@@ -516,9 +516,7 @@ def _link_root_collection(link_filepath: str) -> bpy.types.Collection | None:
             if c.name == name and c.library and c.library.filepath == lib_path:
                 return c
         _link_root_cache.pop(link_filepath, None)
-    library_filepath = tool.Blender.ensure_blender_path_is_abs(
-        Path(link_filepath).with_suffix(".ifc.cache.blend")
-    ).resolve()
+    library_filepath = tool.Project.get_link_cache_blend_path(link_filepath)
     root_col = next(
         (
             c

@@ -231,7 +231,7 @@ class ClashDecorator(tool.Blender.ViewportDecorator):
             return None
 
         mesh = obj.data
-        matrix_world = obj.matrix_world
+        matrix_world = fast_geometry.world_matrix(obj)
 
         if guid and tool.Project.Link.is_linked_element(obj):
             # `obj` is a chunk of a linked model's mesh containing many
@@ -470,3 +470,12 @@ def free_gpu_resources_on_exit(*args):
     even if the user quits without clicking "Close Clash View" first."""
     if ClashDecorator.is_installed:
         ClashDecorator.uninstall()
+
+
+@persistent
+def uninstall_on_load(*args):
+    """Close the clash view when another file is opened: its highlights and volumes are the old
+    file's world-space geometry and would otherwise be drawn over the new file."""
+    if ClashDecorator.is_installed:
+        ClashDecorator.uninstall()
+    ClashDecorator._geom_cache.clear()

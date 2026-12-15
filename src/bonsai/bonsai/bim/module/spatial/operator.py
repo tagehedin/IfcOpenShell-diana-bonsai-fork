@@ -20,7 +20,7 @@ import json
 import math
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 import bpy
 import ifcopenshell
@@ -40,7 +40,9 @@ import bonsai.tool as tool
 _link_storey_elevations_cache: dict[str, tuple[float, dict[str, float]]] = {}
 
 
-def _get_link_storey_elevations(link_filepath: Path) -> dict[str, float]:
+def _get_link_storey_elevations(link_filepath: Path, allow_parse: bool = True) -> Optional[dict[str, float]]:
+    """Storey elevations (metres) of a linked IFC. With allow_parse=False, only from the in-memory
+    cache or the sidecar: returns None instead of opening the raw IFC."""
     key = str(link_filepath)
     mtime = link_filepath.stat().st_mtime
     cached = _link_storey_elevations_cache.get(key)
@@ -64,6 +66,8 @@ def _get_link_storey_elevations(link_filepath: Path) -> dict[str, float]:
     except (OSError, ValueError, KeyError):
         pass
 
+    if not allow_parse:
+        return None
     print(f"[Bonsai] Building storey elevation cache for linked file: {link_filepath.name}...")
     t0 = time.perf_counter()
     elevations = write_link_storey_sidecar(link_filepath, ifcopenshell.open(str(link_filepath)))
@@ -504,7 +508,7 @@ class ImportStoreysFromLink(bpy.types.Operator, tool.Ifc.Operator):
                 return {"CANCELLED"}
 
         _, link_name, filepath = match
-        abs_filepath = tool.Blender.ensure_blender_path_is_abs(Path(filepath))
+        abs_filepath = tool.Project.get_link_ifc_path(filepath)
         try:
             linked_ifc = ifcopenshell.open(str(abs_filepath))
         except Exception as e:
@@ -528,6 +532,8 @@ class ImportStoreysFromLink(bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
 
         unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc)
+        # The link's elevations are in the LINK's length unit (e.g. a metre link into a mm host).
+        link_unit_scale = ifcopenshell.util.unit.calculate_unit_scale(linked_ifc)
 
         # Dedup by name AND elevation (within 0.1m, same tolerance used elsewhere for storey
         # Z-matching) — a name collision alone isn't enough to skip, since different links can
@@ -553,8 +559,7 @@ class ImportStoreysFromLink(bpy.types.Operator, tool.Ifc.Operator):
             key=lambda s: ifcopenshell.util.placement.get_storey_elevation(s),
         ):
             name = link_storey.Name or f"Level {created + 1}"
-            elevation_si = ifcopenshell.util.placement.get_storey_elevation(link_storey)
-            elevation_blender = elevation_si * unit_scale
+            elevation_blender = ifcopenshell.util.placement.get_storey_elevation(link_storey) * link_unit_scale
 
             is_duplicate = any(
                 existing_name == name and abs(existing_z - elevation_blender) <= 0.1
@@ -609,6 +614,14 @@ class CollapseAllStoreys(bpy.types.Operator):
     bl_label = "Collapse All Storeys"
     bl_description = "Collapse all IfcBuildingStorey items in the spatial tree"
     bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        # diana-bonsai-fork: execute re-imports the spatial tree from the IFC, so it needs one open.
+        if not tool.Ifc.get():
+            cls.poll_message_set("No IFC project open.")
+            return False
+        return True
 
     def execute(self, context):
         import json
@@ -966,7 +979,7 @@ def warm_link_storey_elevation_cache() -> None:
     for link in tool.Project.get_project_props().links:
         if not link.is_loaded:
             continue
-        link_filepath = tool.Blender.ensure_blender_path_is_abs(Path(link.filepath))
+        link_filepath = tool.Project.get_link_ifc_path(link.filepath)
         try:
             _get_link_storey_elevations(link_filepath)
         except Exception:
@@ -1052,6 +1065,34 @@ def sync_linked_storeys(scene, depsgraph):
     if not changed:
         return
 
+    _sync_storey_bands(ifc, storeys, changed, loaded_links)
+
+
+def sync_hidden_storeys_to_links(links: Optional[list] = None) -> None:
+    """Hide, in loaded links, the storeys that belong to host storeys that are hidden right now
+    (diana-bonsai-fork). sync_linked_storeys only reacts to a change, and the link storeys' hidden
+    flags live on library data that is not saved and is replaced by a reload - so this runs after a
+    link is loaded or reloaded and after a file is opened. Only uses storey elevations that are
+    already cached (memory or sidecar): it never opens a raw linked IFC."""
+    ifc = tool.Ifc.get()
+    if not ifc:
+        return
+    if links is None:
+        links = [link for link in tool.Project.get_project_props().links if link.is_loaded]
+    if not links:
+        return
+    storeys = ifc.by_type("IfcBuildingStorey")
+    hidden: dict[int, bool] = {}
+    for storey in storeys:
+        storey_obj = tool.Ifc.get_object(storey)
+        collection = tool.Blender.get_object_bim_props(storey_obj).collection if storey_obj else None
+        if collection and collection.hide_viewport:
+            hidden[storey.id()] = True
+    if hidden:
+        _sync_storey_bands(ifc, storeys, hidden, links, allow_parse=False)
+
+
+def _sync_storey_bands(ifc, storeys, changed: dict[int, bool], loaded_links: list, allow_parse: bool = True) -> None:
     main_unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc)
     elevations = {s.id(): ifcopenshell.util.placement.get_storey_elevation(s) for s in storeys}
     sorted_storeys = sorted(storeys, key=lambda s: elevations[s.id()])
@@ -1069,7 +1110,7 @@ def sync_linked_storeys(scene, depsgraph):
 
         for link in loaded_links:
             # Use same path resolution as the Links UI panel
-            link_filepath = tool.Blender.ensure_blender_path_is_abs(Path(link.filepath))
+            link_filepath = tool.Project.get_link_ifc_path(link.filepath)
             library_filepath = link_filepath.with_suffix(".ifc.cache.blend").resolve()
 
             # Find the root IfcProject collection for this link (confirms it's actually loaded)
@@ -1087,8 +1128,10 @@ def sync_linked_storeys(scene, depsgraph):
                 continue
 
             try:
-                storey_elevations = _get_link_storey_elevations(link_filepath)
+                storey_elevations = _get_link_storey_elevations(link_filepath, allow_parse)
             except Exception:
+                continue
+            if storey_elevations is None:
                 continue
 
             link_empty = tool.Project.get_link_empty_handle(link)

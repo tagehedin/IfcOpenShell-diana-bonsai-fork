@@ -28,7 +28,8 @@ plus the GlobalId -> triangle range table of linked chunk objects) and cached;
 an element is then a numpy slice.
 
 Same semantics as resolve_highlight_geometry: same objects, same visibility rules,
-same world matrix. Call clear() when what's shown changes.
+same world matrix (world_matrix: with the link empty's placement). Call clear() when what's
+shown changes.
 """
 
 from typing import Optional
@@ -37,6 +38,21 @@ import bpy
 import numpy as np
 
 Geometry = tuple[np.ndarray, np.ndarray]  # positions (n, 3) float32, triangles (m, 3) int32
+
+
+def world_matrix(obj: bpy.types.Object):
+    """Where an object is really shown. A linked model's chunk objects sit in an instance collection
+    under the link's empty, so the empty's placement (model origin, project north, a moved link)
+    comes on top of their own matrix_world - the same transform BlenderClash uses."""
+    matrix = obj.matrix_world
+    if obj.library:
+        import bonsai.tool as tool
+        from bonsai.bim.module.clash.blenderclash import link_instance_matrix
+
+        if (link := tool.Project.get_link_by_object(obj)) is not None:
+            if (handle := tool.Project.get_link_empty_handle(link)) is not None and handle.instance_collection:
+                matrix = link_instance_matrix(handle) @ matrix
+    return matrix
 
 
 def _read(mesh, attribute: str, field: str, fallback, fallback_field: str, out: np.ndarray) -> None:
@@ -59,7 +75,7 @@ class _MeshArrays:
         co = np.empty(n * 3, dtype=np.float32)
         _read(mesh, "position", "vector", mesh.vertices, "co", co)
         co = co.reshape(-1, 3)
-        m = np.array(obj.matrix_world, dtype=np.float32)
+        m = np.array(world_matrix(obj), dtype=np.float32)
         with np.errstate(invalid="ignore", over="ignore"):  # broken source geometry (inf vertices)
             self.positions = co @ m[:3, :3].T + m[:3, 3]
         self.guids: Optional[dict[str, int]] = None

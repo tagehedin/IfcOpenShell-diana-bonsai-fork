@@ -91,6 +91,19 @@ def get_placement(
     return mat4
 
 
+# Fork compatibility: upstream replaced these with get_placement(), but the stock
+# 0.9.0 wheels we still ship (bcf_client, ifcdiff, ifcfm) call the old names, e.g.
+# IFC Tester > Export BCF. Keep them as thin aliases so those wheels keep working.
+def get_local_placement(placement: Optional[ifcopenshell.entity_instance] = None) -> MatrixType:
+    """Deprecated alias of :func:`get_placement` (kept for older packages)."""
+    return get_placement(placement)
+
+
+def get_axis2placement(placement: ifcopenshell.entity_instance) -> MatrixType:
+    """Deprecated alias of :func:`get_placement` (kept for older packages)."""
+    return get_placement(placement)
+
+
 def _operator_placement(inst: ifcopenshell.entity_instance, should_return_si: bool) -> MatrixType:
     origin = np.zeros(3)
     origin[: len(inst.LocalOrigin.Coordinates)] = inst.LocalOrigin.Coordinates

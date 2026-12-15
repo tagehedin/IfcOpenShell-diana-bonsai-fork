@@ -1,4 +1,3 @@
-import ifcopenshell.ifcopenshell_wrapper
 from bpy.props import (
     BoolProperty,
     CollectionProperty,
@@ -10,38 +9,32 @@ from bpy.types import PropertyGroup
 
 import bonsai.tool as tool
 
-# Caches for attribute enum items. Updated by the UI just before drawing each
-# dropdown, so they always reflect the current template's IFC class.
+# Item lists for the column field pickers (bim.pick_schedule_column_field). They are filled when the
+# user clicks a picker, never in the panel's draw(): scanning a large class on every redraw froze the
+# Properties editor for seconds on MEP models. Enum item callbacks must return a list that stays
+# referenced, hence module-level lists.
 _attr_items_cache: list[tuple[str, str, str]] = [("Name", "Name", "")]
 _type_attr_items_cache: list[tuple[str, str, str]] = [("Name", "Name", "")]
 _pset_items_cache: list[tuple[str, str, str]] = [("", "None", "")]
 _prop_items_cache: list[tuple[str, str, str]] = [("", "None", "")]
 
 
-def _get_attr_items(self, context) -> list[tuple[str, str, str]]:
-    return _attr_items_cache
-
-
-def _get_type_attr_items(self, context) -> list[tuple[str, str, str]]:
-    return _type_attr_items_cache
-
-
-def _get_pset_items(self, context) -> list[tuple[str, str, str]]:
-    return _pset_items_cache
-
-
-def _get_prop_items(self, context) -> list[tuple[str, str, str]]:
-    return _prop_items_cache
-
-
 def _schema_attrs(ifc_class: str) -> list[tuple[str, str, str]]:
+    """Attributes a schedule can show and edit: plain values only. Entity references (ObjectPlacement,
+    Representation, OwnerHistory ...) and lists can't be typed into a text cell, so they are left out."""
+    import ifcopenshell.util.attribute
+
     ifc = tool.Ifc.get()
     if not ifc:
         return [("Name", "Name", "")]
     try:
         schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(ifc.schema)
         decl = schema.declaration_by_name(ifc_class)
-        attrs = [a.name() for a in decl.all_attributes()]
+        attrs = []
+        for a in decl.all_attributes():
+            primitive = ifcopenshell.util.attribute.get_primitive_type(a)
+            if primitive in ("string", "float", "integer", "boolean", "enum"):
+                attrs.append(a.name())
         return [(a, a, "") for a in attrs] or [("Name", "Name", "")]
     except Exception:
         return [("Name", "Name", "")]
@@ -52,36 +45,55 @@ def update_attr_cache(ifc_class: str) -> None:
     _attr_items_cache = _schema_attrs(ifc_class)
 
 
-def update_pset_cache(ifc_class: str) -> None:
-    global _pset_items_cache
+def _pset_definitions(ifc_class: str) -> list:
+    """Every property set and quantity set used by elements of the class, own or from their type.
+    Walks the relationships directly instead of calling get_psets per element, which reads every
+    property value and took seconds on large MEP classes."""
     ifc = tool.Ifc.get()
     if not ifc:
-        _pset_items_cache = [("", "None", "")]
-        return
-    pset_names: set[str] = set()
+        return []
+    found = {}
+    types = {}
     try:
-        for element in ifc.by_type(ifc_class):
-            pset_names.update(k for k in ifcopenshell.util.element.get_psets(element) if k != "id")
+        elements = ifc.by_type(ifc_class)
     except Exception:
-        pass
-    _pset_items_cache = [(n, n, "") for n in sorted(pset_names)] or [("", "None", "")]
+        return []
+    for element in elements:
+        for rel in getattr(element, "IsDefinedBy", None) or ():
+            if rel.is_a("IfcRelDefinesByProperties"):
+                definition = rel.RelatingPropertyDefinition
+                for d in definition if isinstance(definition, tuple) else (definition,):
+                    found[d.id()] = d
+            elif rel.is_a("IfcRelDefinesByType") and rel.RelatingType:  # IFC2X3
+                types[rel.RelatingType.id()] = rel.RelatingType
+        for rel in getattr(element, "IsTypedBy", None) or ():  # IFC4+
+            if rel.RelatingType:
+                types[rel.RelatingType.id()] = rel.RelatingType
+    for element_type in types.values():
+        for d in getattr(element_type, "HasPropertySets", None) or ():
+            found[d.id()] = d
+    return list(found.values())
+
+
+def update_pset_cache(ifc_class: str) -> None:
+    global _pset_items_cache
+    names = {d.Name for d in _pset_definitions(ifc_class) if getattr(d, "Name", None)}
+    _pset_items_cache = [(n, n, "") for n in sorted(names)] or [("", "None", "")]
 
 
 def update_prop_cache(ifc_class: str, pset_name: str) -> None:
     global _prop_items_cache
-    ifc = tool.Ifc.get()
-    if not ifc or not pset_name:
+    if not pset_name:
         _prop_items_cache = [("", "None", "")]
         return
-    prop_names: set[str] = set()
-    try:
-        for element in ifc.by_type(ifc_class):
-            psets = ifcopenshell.util.element.get_psets(element)
-            if pset_name in psets:
-                prop_names.update(k for k in psets[pset_name] if k != "id")
-    except Exception:
-        pass
-    _prop_items_cache = [(n, n, "") for n in sorted(prop_names)] or [("", "None", "")]
+    names: set[str] = set()
+    for d in _pset_definitions(ifc_class):
+        if getattr(d, "Name", None) != pset_name:
+            continue
+        for p in (getattr(d, "HasProperties", None) or ()) + (getattr(d, "Quantities", None) or ()):
+            if getattr(p, "Name", None):
+                names.add(p.Name)
+    _prop_items_cache = [(n, n, "") for n in sorted(names)] or [("", "None", "")]
 
 
 def update_type_attr_cache(ifc_class: str) -> None:
@@ -93,6 +105,15 @@ def update_type_attr_cache(ifc_class: str) -> None:
         # Fallback: use instance class attributes
         items = _schema_attrs(ifc_class)
     _type_attr_items_cache = items
+
+
+def get_field_items(field: str) -> list[tuple[str, str, str]]:
+    return {
+        "ATTRIBUTE": _attr_items_cache,
+        "TYPE_ATTRIBUTE": _type_attr_items_cache,
+        "PSET": _pset_items_cache,
+        "PROP": _prop_items_cache,
+    }.get(field, _attr_items_cache)
 
 
 class BIMScheduleColumn(PropertyGroup):
@@ -107,41 +128,12 @@ class BIMScheduleColumn(PropertyGroup):
         ],
         default="ATTRIBUTE",
     )
-    # attribute_name stores the value; the two enums are dropdowns for each source type.
+    # The field names are plain strings, chosen with bim.pick_schedule_column_field. (Earlier versions had
+    # dynamic EnumProperty dropdowns here, synced inside draw(); Blender forbids that write, so the
+    # dropdowns showed whatever item sat at their stored index, e.g. GlobalId for a Name column.)
     attribute_name: StringProperty(name="Attribute", default="Name")
-    attribute_name_enum: EnumProperty(
-        name="Attribute",
-        items=_get_attr_items,
-        update=lambda self, ctx: setattr(self, "attribute_name", self.attribute_name_enum),
-    )
-    type_attribute_name_enum: EnumProperty(
-        name="Type Attribute",
-        items=_get_type_attr_items,
-        update=lambda self, ctx: setattr(self, "attribute_name", self.type_attribute_name_enum),
-    )
     pset_name: StringProperty(name="PSet", default="")
     prop_name: StringProperty(name="Property", default="")
-    pset_name_enum: EnumProperty(
-        name="PSet",
-        items=_get_pset_items,
-        update=lambda self, ctx: (
-            (
-                setattr(self, "pset_name", self.pset_name_enum),
-                update_prop_cache(
-                    ctx.scene.BIMScheduleProperties.templates[
-                        ctx.scene.BIMScheduleProperties.active_template_index
-                    ].ifc_class,
-                    self.pset_name_enum,
-                ),
-            )
-            and None
-        ),
-    )
-    prop_name_enum: EnumProperty(
-        name="Property",
-        items=_get_prop_items,
-        update=lambda self, ctx: setattr(self, "prop_name", self.prop_name_enum),
-    )
 
 
 FILTER_OPERATORS = [
@@ -195,6 +187,14 @@ class BIMScheduleFilterRule(PropertyGroup):
 
 class BIMScheduleCell(PropertyGroup):
     value: StringProperty(name="", default="")
+    # Grouped row whose elements have different values here: shown as operator.MIXED_TEXT. Left as it
+    # is, nothing is written; a typed value is set on every element of the group.
+    is_mixed: BoolProperty(default=False)
+    # A value that can't be edited as text (a list value, an entity reference): drawn as a label.
+    is_readonly: BoolProperty(default=False)
+    # The value shown when the rows were loaded: Update writes back only cells the user changed, so a mixed
+    # (blank) group cell or a stale snapshot never overwrites the model (audit DW-02/DW-03, 2026-12-15).
+    original: StringProperty(default="")
 
 
 class BIMScheduleRow(PropertyGroup):
@@ -202,6 +202,7 @@ class BIMScheduleRow(PropertyGroup):
     all_ifc_ids: StringProperty(default="")  # comma-separated, used for grouped rows
     count: IntProperty(default=1)
     cells: CollectionProperty(type=BIMScheduleCell)
+    has_originals: BoolProperty(default=False)  # False: rows loaded by an older version, Refresh first
 
 
 class BIMScheduleTemplate(PropertyGroup):
@@ -236,3 +237,6 @@ class BIMScheduleProperties(PropertyGroup):
     rows_per_page: IntProperty(name="Rows per page", default=20, min=5, max=200)
     cols_per_page: IntProperty(name="Elements per page (vertical)", default=5, min=1, max=20)
     is_loaded: BoolProperty(default=False)
+    # Template + column definition the rows were loaded with (see operator.template_signature). If the
+    # columns change after Refresh, the rows no longer line up with them and must not be written back.
+    loaded_signature: StringProperty(default="")

@@ -490,12 +490,18 @@ class Geometry(bonsai.core.tool.Geometry):
         dispatch overhead in bulk operations (e.g. deleting many elements).
         """
         opening_obj = tool.Ifc.get_object(opening)
-        element = opening.VoidsElements[0].RelatingBuildingElement
-        obj = tool.Ifc.get_object(element)
 
         if opening_obj:
             opening_obj.name = "/".join(opening_obj.name.split("/")[1:])
             tool.Ifc.unlink(element=opening)
+
+        if not opening.VoidsElements:
+            # Orphan opening (voids nothing, e.g. from an imported file): no host to recut.
+            ifcopenshell.api.feature.remove_feature(tool.Ifc.get(), feature=opening)
+            return
+
+        element = opening.VoidsElements[0].RelatingBuildingElement
+        obj = tool.Ifc.get_object(element)
 
         ifcopenshell.api.feature.remove_feature(tool.Ifc.get(), feature=opening)
 

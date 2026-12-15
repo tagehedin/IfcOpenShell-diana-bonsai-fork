@@ -37,6 +37,20 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 
+# Module-level (not class attributes): fork_overrides installs only the listed methods onto tool.Raycast.
+_LINK_OFFSET_CACHE: dict = {}  # .ifc.cache.json path -> (mtime, has_offset, rotation 3x3)
+_VERTEX_MEAN_CACHE: dict = {}  # (mesh name, guid) -> local vertex mean
+
+# diana-bonsai-fork audit 2026-12-15: the viewport draws a Project clipping plane's cut 0.01 m further toward
+# the hidden side than the plane object itself (RefreshClippingPlanes.refresh_clipping_planes:
+# `center += normal * -0.01`; clipping_plane_fill._CLIP_PLANE_OFFSET matches it). The clip-aware raycast must
+# use the same boundary, or a surface lying on the plane (CreateClippingPlane places the plane exactly on the
+# clicked surface) is shown but can never be hit, and snapping lands on hidden geometry behind it.
+_PROJECT_CLIP_GPU_OFFSET = 0.01
+# Ray / visibility tolerance (0.1 mm): the scene ray starts this far BEFORE the entry into the visible region,
+# and a hit this far outside the boundary still counts as visible, so faces exactly on a boundary are hit.
+_CLIP_RAY_EPS = 1e-4
+
 
 class ForkRaycast:
     @classmethod
@@ -50,7 +64,7 @@ class ForkRaycast:
         """
         planes: list[tuple[float, float, float, float]] = []
         for point, normal in tool.Project.get_clipping_planes_normals():
-            d = -normal.dot(point)
+            d = -normal.dot(point) + _PROJECT_CLIP_GPU_OFFSET  # same boundary as the viewport cut
             planes.append((normal.x, normal.y, normal.z, d))
         box_planes = tool.ClipBox.get_active_planes()
         if box_planes:
@@ -123,7 +137,10 @@ class ForkRaycast:
         if t_enter is None:
             return False, Vector(), Vector(), -1, None, mathutils.Matrix.Identity(4)
 
-        cast_origin = origin if t_enter <= 0 else origin + direction * t_enter + direction.normalized() * 1e-4
+        # Start just BEFORE the entry point (not after it), so a face lying exactly on the boundary is hit.
+        dir_n = direction.normalized()
+        start = t_enter * direction.length - _CLIP_RAY_EPS
+        cast_origin = origin if start <= 0 else origin + dir_n * start
         hit, location, normal, face_index, obj, matrix = scene.ray_cast(depsgraph, cast_origin, direction)
         if hit and not cls.point_is_visible_in_clipping_plane(location):
             return False, Vector(), Vector(), -1, None, mathutils.Matrix.Identity(4)
@@ -136,6 +153,7 @@ class ForkRaycast:
         location: Vector,
         normal: Vector,
         face_index: int,
+        matrix: "mathutils.Matrix | None" = None,
     ) -> tuple[Vector, float, Vector] | None:
         """Circular-profile center/radius/world-axis for a raycast hit, hosted or linked.
 
@@ -156,6 +174,9 @@ class ForkRaycast:
         profile's curved side. A flat end-cap hit has a normal along the axis, not
         radial, so this would return a meaningless center — handling that properly needs
         the actual extrusion axis intersected with the hit point, not just radius+normal.
+
+        ``matrix`` is the hit's world matrix from ``scene.ray_cast``; for a linked element the cached
+        axis and centerline point (raw IFC coordinates of the link) are moved into this scene with it.
         """
         centroid = None
         if tool.Project.Link.is_linked_element(obj):
@@ -166,6 +187,11 @@ class ForkRaycast:
             if info is None:
                 return None
             radius, axis, centroid = info
+            if axis is None or axis.length < 1e-9:
+                return None
+            axis, centroid = cls._link_profile_to_scene(obj, guid, matrix, axis, centroid)
+            if axis is None:
+                return None
         else:
             element = tool.Ifc.get_entity(obj)
             if element is None:
@@ -200,6 +226,7 @@ class ForkRaycast:
         location: Vector,
         normal: Vector,
         face_index: int,
+        matrix: "mathutils.Matrix | None" = None,
     ) -> tuple[Vector, float, float, Vector, Vector] | None:
         """Center/width/height/axis/ortho for a rectangular-duct raycast hit.
 
@@ -230,10 +257,109 @@ class ForkRaycast:
         width, height, axis, ortho, centroid = info
         if axis.length < 1e-9 or ortho.length < 1e-9:
             return None
-        axis = axis.normalized()
-        ortho = ortho.normalized()
+        axis, centroid, ortho = cls._link_profile_to_scene(obj, guid, matrix, axis, centroid, ortho)
+        if axis is None or centroid is None:
+            return None
         center = centroid + (location - centroid).dot(axis) * axis
         return center, width, height, axis, ortho
+
+    # diana-bonsai-fork audit 2026-12-15: the circular/rectangular_profiles rows (ExtractPropertiesToSQLite)
+    # are in the link's raw IFC world coordinates (metres). The link's geometry in Blender is not: the link
+    # cache may apply a false origin (blender offset + rotation, see the .ifc.cache.json), and the link empty
+    # places the whole link (project north, link transformation, a moved link). These helpers bring the
+    # stored axis and centerline point into the scene, so the snapped centre lands on the pipe/duct.
+    @classmethod
+    def _link_blender_offset(cls, obj):
+        """(has_offset, rotation 3x3) of the link cache's false origin, read from its .ifc.cache.json.
+        No sidecar (old or synthetic cache): no offset, like the cache build without one."""
+        import json
+        import os
+
+        import ifcopenshell.util.geolocation
+        import numpy as np
+
+        path = tool.Project.Link.get_link_cache_sidecar(obj, ".cache.json")
+        if path is None:
+            return False, mathutils.Matrix.Identity(3)
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            return False, mathutils.Matrix.Identity(3)
+        cached = _LINK_OFFSET_CACHE.get(path)
+        if cached and cached[0] == mtime:
+            return cached[1], cached[2]
+        try:
+            with open(path, "r") as f:
+                data = json.load(f)
+            has_offset = bool(data.get("has_blender_offset"))
+            m = ifcopenshell.util.geolocation.global2local(
+                np.eye(4),
+                0.0,
+                0.0,
+                0.0,
+                float(data.get("blender_x_axis_abscissa") or 1.0),
+                float(data.get("blender_x_axis_ordinate") or 0.0),
+            )
+            rot = mathutils.Matrix([list(row[:3]) for row in m[:3]])
+        except (OSError, ValueError, TypeError):
+            has_offset, rot = False, mathutils.Matrix.Identity(3)
+        _LINK_OFFSET_CACHE[path] = (mtime, has_offset, rot)
+        return has_offset, rot
+
+    @classmethod
+    def _element_vertex_mean(cls, obj, guid: str) -> Vector | None:
+        """Mean of the element's mesh vertices in the object's local space (cached per mesh + guid)."""
+        obj = getattr(obj, "original", obj)
+        mesh = obj.data
+        if mesh is None:
+            return None
+        key = (mesh.name_full, len(mesh.vertices), guid)
+        if key in _VERTEX_MEAN_CACHE:
+            return _VERTEX_MEAN_CACHE[key]
+        try:
+            faces = mesh.polygons[tool.Project.Link.get_linked_element_geom_slice(obj, guid)]
+        except (AssertionError, ValueError, KeyError, IndexError):
+            return None
+        indices = {i for face in faces for i in face.vertices}
+        if not indices:
+            return None
+        mean = sum((mesh.vertices[i].co for i in indices), Vector()) / len(indices)
+        if len(_VERTEX_MEAN_CACHE) > 2000:
+            _VERTEX_MEAN_CACHE.clear()
+        _VERTEX_MEAN_CACHE[key] = mean
+        return mean
+
+    @classmethod
+    def _link_profile_to_scene(cls, obj, guid, matrix, axis, centroid, ortho=None):
+        """Axis (+ centerline point, + ortho) of a linked element's cached profile, from the link's raw IFC
+        coordinates into scene space. Returns ``(axis, centroid)`` or ``(axis, centroid, ortho)``;
+        axis is None if it can't be transformed. ``matrix`` is the hit's world matrix (from ray_cast);
+        without it the link is assumed to sit at the identity, as before."""
+        obj_orig = getattr(obj, "original", obj)
+        hit_matrix = matrix if matrix is not None else obj_orig.matrix_world
+        # Link-cache space -> scene: the hit matrix without the object's own matrix inside the library.
+        link_to_scene = hit_matrix @ obj_orig.matrix_world.inverted_safe()
+        has_offset, offset_rot = cls._link_blender_offset(obj_orig)
+        rot = link_to_scene.to_3x3() @ offset_rot
+        new_axis = rot @ Vector(axis)
+        new_ortho = rot @ Vector(ortho) if ortho is not None else None
+        if new_axis.length < 1e-9 or (new_ortho is not None and new_ortho.length < 1e-9):
+            return (None, None) if ortho is None else (None, None, None)
+        new_axis.normalize()
+        if new_ortho is not None:
+            new_ortho.normalize()
+        new_centroid = None
+        if centroid is not None:
+            if has_offset:
+                # The false origin's translation is in the link's own project units, which the cache
+                # doesn't record; the element's own vertices are already offset, so use their mean.
+                mean = cls._element_vertex_mean(obj_orig, guid)
+                new_centroid = hit_matrix @ mean if mean is not None else None
+            else:
+                new_centroid = link_to_scene @ Vector(centroid)
+        if ortho is None:
+            return new_axis, new_centroid
+        return new_axis, new_centroid, new_ortho
 
     @classmethod
     def _get_circular_profile_radius_from_representation(cls, element) -> float | None:
@@ -275,14 +401,15 @@ class ForkRaycast:
 class ForkRaycastOverrides:
     # Also hide points cut away by the active Clip Box, not only by clipping planes.
     @classmethod
+    # diana-bonsai-fork audit 2026-12-15: a signed distance with the viewport's 0.01 m band (+ a 0.1 mm
+    # tolerance), not the sign of a normalized dot: points on the plane, or in the band the viewport still
+    # shows, are visible, like on screen.
     def point_is_visible_in_clipping_plane(cls, vertex):
-        for normal in tool.Project.get_clipping_planes_normals():
-            t = (vertex - normal[0]).normalized()
-            result = normal[1].dot(t)
-            if result < 0:
+        for point, normal in tool.Project.get_clipping_planes_normals():
+            if normal.dot(vertex - point) < -(_PROJECT_CLIP_GPU_OFFSET + _CLIP_RAY_EPS):
                 return False
         clip_box_planes = tool.ClipBox.get_active_planes()
-        if clip_box_planes and not tool.Cad.point_is_inside_clip_planes(clip_box_planes, vertex):
+        if clip_box_planes and not tool.Cad.point_is_inside_clip_planes(clip_box_planes, vertex, eps=_CLIP_RAY_EPS):
             return False
         return True
 
@@ -295,6 +422,9 @@ ADDITIONS = {
         "visible_ray_cast",
         "get_pipe_center_radius",
         "get_duct_center_dims",
+        "_link_blender_offset",
+        "_element_vertex_mean",
+        "_link_profile_to_scene",
         "_get_circular_profile_radius_from_representation",
     ]
 }

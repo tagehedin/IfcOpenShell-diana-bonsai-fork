@@ -42,8 +42,13 @@ class AddPsetTemplateFile(bpy.types.Operator):
         self.layout.prop(self, "new_template_filename", text="Filename")
 
     def execute(self, context):
+        name = self.new_template_filename.strip()
+        if not name:
+            # An empty name would write "<data>/pset.ifc" next to the pset folder, not in it.
+            self.report({"ERROR"}, "Enter a filename for the new pset template file.")
+            return {"CANCELLED"}
         template = ifcopenshell.file()
-        filepath = (tool.Blender.get_data_dir_path("pset") / self.new_template_filename).with_suffix(".ifc").__str__()
+        filepath = (tool.Blender.get_data_dir_path("pset") / name).with_suffix(".ifc").__str__()
 
         pset_template = ifcopenshell.api.pset_template.add_pset_template(template)
         ifcopenshell.api.pset_template.add_prop_template(template, pset_template=pset_template)

@@ -531,6 +531,9 @@ class ClashSet(PropertyGroup):
         description="Click to unload clash results for the clash set.",
         update=clashes_loaded_update,
     )
+    # The loaded results include the links' placement (BlenderClash since 2026-12): see
+    # tool.Clash.import_active_clashes. False for older results and for files saved before.
+    results_link_placement: BoolProperty(default=False)
 
     if TYPE_CHECKING:
         mode: Literal["intersection", "collision", "clearance"]
@@ -552,6 +555,7 @@ class ClashSet(PropertyGroup):
         l: bpy.types.bpy_prop_collection_idprop[ClashSource]
         clashes: bpy.types.bpy_prop_collection_idprop[Clash]
         clashes_loaded: bool
+        results_link_placement: bool
         smart_clash_groups: bpy.types.bpy_prop_collection_idprop[SmartClashGroup]
         active_smart_group_index: int
         skipped_pairs: str

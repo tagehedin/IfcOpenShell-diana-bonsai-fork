@@ -20,11 +20,11 @@ from typing import TYPE_CHECKING, Union
 
 import bpy
 import ifcopenshell.api.attribute
+import ifcopenshell.api.geometry
 import ifcopenshell.api.material
 import ifcopenshell.api.type
 import ifcopenshell.util.element
 import ifcopenshell.util.representation
-import ifcopenshell.util.type
 
 import bonsai.bim.helper
 import bonsai.core.geometry
@@ -159,11 +159,13 @@ class UnassignType(bpy.types.Operator, tool.Ifc.Operator):
             active_representation = tool.Geometry.get_active_representation(obj)
             active_context = active_representation.ContextOfItems
             representations = []
+            replaced_representations = []
             for representation in element.Representation.Representations:
                 resolved_representation = ifcopenshell.util.representation.resolve_representation(representation)
                 if representation == resolved_representation:
                     representations.append(representation)
                 else:
+                    replaced_representations.append(representation)
                     # We must unmap representations, carrying over their styles.
                     copied_entities: dict[int, ifcopenshell.entity_instance] = {}
                     copied_representation = ifcopenshell.util.element.copy_deep(
@@ -186,6 +188,16 @@ class UnassignType(bpy.types.Operator, tool.Ifc.Operator):
                     obj=obj,
                     representation=new_active_representation,
                 )
+
+            # Remove the old mapped representations that were replaced by copies.
+            # Left behind, they are orphans, and deleting the type afterwards empties
+            # them into invalid IfcShapeRepresentation($,$,$,$). remove_deep2 keeps the
+            # type's RepresentationMap, since the type and other occurrences still use it.
+            # Presentation layer assignments (every Revit export has them) don't count as
+            # use: remove_representation unassigns the layer itself.
+            for representation in replaced_representations:
+                if not [i for i in file.get_inverse(representation) if not i.is_a("IfcPresentationLayerAssignment")]:
+                    ifcopenshell.api.geometry.remove_representation(file, representation=representation)
 
         # Bake the inherited material down onto the occurrence now that its type
         # link (and, in the delete-type case, the type itself) is gone. Usages are
@@ -270,12 +282,12 @@ class PickTypeByObject(bpy.types.Operator):
             self.report({"WARNING"}, f"'{obj.name}' has no IfcElementType assigned")
             return {"CANCELLED"}
 
-        applicable_classes = ifcopenshell.util.type.get_applicable_entities(element_type.is_a(), tool.Ifc.get().schema)
-
         assigned = 0
         for target_obj in tool.Blender.get_selected_objects():
             target_element = tool.Ifc.get_entity(target_obj)
-            if not target_element or target_element.is_a() not in applicable_classes:
+            # get_applicable_entities returns ApplicableOccurrence tuples (not class names)
+            # since the 2026-12 upstream merge, so ask is_applicable directly.
+            if not target_element or not tool.Type.is_relating_type_compatible(target_element, element_type):
                 continue
             bpy.ops.bim.assign_type(relating_type=element_type.id(), related_object=target_obj.name)
             assigned += 1
@@ -309,9 +321,6 @@ class PaintType(bpy.types.Operator):
             self.report({"WARNING"}, "Active object has no IfcElementType to paint")
             return {"CANCELLED"}
         self.relating_type_id = element_type.id()
-        self.applicable_classes = ifcopenshell.util.type.get_applicable_entities(
-            element_type.is_a(), tool.Ifc.get().schema
-        )
         context.window.cursor_modal_set("PAINT_BRUSH")
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
@@ -331,7 +340,8 @@ class PaintType(bpy.types.Operator):
             return
 
         element = tool.Ifc.get_entity(obj)
-        if not element or element.is_a() not in self.applicable_classes:
+        element_type = tool.Ifc.get().by_id(self.relating_type_id)
+        if not element or not tool.Type.is_relating_type_compatible(element, element_type):
             self.report({"WARNING"}, f"Skipped '{obj.name}': not a valid target for this type")
             return
 

@@ -4,6 +4,7 @@
 # stamp needs more: project data, data of the drawing on the sheet, and values the model already knows. This
 # module collects them, in increasing priority:
 #   1. derived from the model: Skala, Vaningsplan, Plushojd, Byggnadsverk, Format, Filnamn
+#      (storey: EPset_Drawing.AssociatedLevel, else the nearest storey below a plan's camera)
 #   2. pset "Stämpel" on IfcProject (Projektnamn, Omrade, Projektnummer, Adress, Fastighet, Foretag, ...)
 #   3. pset "Stämpel" on the drawing (IfcAnnotation DRAWING): Status, Handling, Datum, System, Specifikation, ...
 #   4. the sheet's own attributes (Identification, Name, Revision, ...), as upstream
@@ -16,6 +17,7 @@ from fractions import Fraction
 
 import ifcopenshell
 import ifcopenshell.util.element
+import ifcopenshell.util.placement
 import ifcopenshell.util.unit
 
 import bonsai.tool as tool
@@ -62,6 +64,12 @@ def _derived(sheet, drawing) -> dict:
             storey = tool.Ifc.get().by_guid(level)
         except RuntimeError:
             storey = None
+        if storey is not None and not storey.is_a("IfcBuildingStorey"):
+            storey = None
+    if storey is None:
+        # No (or a dangling) AssociatedLevel: drawings made before the fork stored it. Same fallback as the
+        # Active Drawing panel (ui._get_associated_storey_name): the nearest storey at or below a plan's camera.
+        storey = _storey_below_plan_camera(drawing)
     if storey:
         unit = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
         if storey.Elevation is not None:
@@ -72,6 +80,25 @@ def _derived(sheet, drawing) -> dict:
         if building and building.Name:
             data["Byggnadsverk"] = building.Name.upper()
     return data
+
+
+def _storey_below_plan_camera(drawing: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance | None:
+    if tool.Drawing.get_drawing_target_view(drawing) not in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW"):
+        return None
+    if not drawing.ObjectPlacement:
+        return None
+    camera_z = ifcopenshell.util.placement.get_placement(drawing.ObjectPlacement)[2][3]
+    best, best_z = None, None
+    for storey in tool.Ifc.get().by_type("IfcBuildingStorey"):
+        if storey.ObjectPlacement:
+            z = ifcopenshell.util.placement.get_placement(storey.ObjectPlacement)[2][3]
+        elif storey.Elevation is not None:
+            z = storey.Elevation
+        else:
+            continue
+        if z <= camera_z + 1e-6 and (best_z is None or z > best_z):
+            best, best_z = storey, z
+    return best
 
 
 def collect(sheet: ifcopenshell.entity_instance) -> dict:

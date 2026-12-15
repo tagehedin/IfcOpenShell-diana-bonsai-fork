@@ -87,7 +87,40 @@ def sidecar_for_cache_blend(cache_blend: str | os.PathLike) -> Path:
 
 
 def sidecar_for_ifc(ifc_path: str | os.PathLike) -> Path:
-    return Path(str(ifc_path) + ".cache.nav.npz") if str(ifc_path).endswith(".ifc") else Path(str(ifc_path) + SUFFIX)
+    # Built from the cache .blend name exactly as Bonsai names it (with_suffix), so the cache worker and
+    # nav_proxy agree for any case of the extension: A.IFC -> A.ifc.cache.blend -> A.ifc.cache.nav.npz.
+    return sidecar_for_cache_blend(Path(ifc_path).with_suffix(".ifc.cache.blend"))
+
+
+def check(data: dict) -> None:
+    """Raises ValueError when the arrays are not a consistent simplified model (see the module docstring).
+    A file that opens but is damaged or foreign would otherwise fail later, while drawing, or give Blender a
+    mesh with vertex indices out of range."""
+    missing = [k for k in ("guids", "elem_storey", "storeys", "elem_tri_start", "elem_vert_start", "positions",
+                           "tris", "tri_mat", "materials") if k not in data]  # fmt: skip
+    if missing:
+        raise ValueError(f"missing arrays {missing}")
+    e, s, m = len(data["guids"]), len(data["storeys"]), len(data["materials"])
+    ts, vs = data["elem_tri_start"], data["elem_vert_start"]
+    tris, positions, tri_mat, storey = data["tris"], data["positions"], data["tri_mat"], data["elem_storey"]
+    if positions.ndim != 2 or positions.shape[1] != 3 or tris.ndim != 2 or tris.shape[1] != 3:
+        raise ValueError("positions and tris must have 3 columns")
+    if len(storey) != e or len(ts) != e + 1 or len(vs) != e + 1 or len(tri_mat) != len(tris):
+        raise ValueError("array lengths do not match the number of elements or triangles")
+    if ts[0] != 0 or vs[0] != 0 or ts[-1] != len(tris) or vs[-1] != len(positions):
+        raise ValueError("element ranges do not cover the triangles and vertices")
+    if (np.diff(ts) < 0).any() or (np.diff(vs) < 0).any():
+        raise ValueError("element ranges are not in order")
+    if e and (storey.min() < 0 or storey.max() >= s):
+        raise ValueError("storey index out of range")
+    if len(tri_mat) and (tri_mat.min() < 0 or tri_mat.max() >= max(m, 1)):
+        raise ValueError("material index out of range")
+    if len(tris):
+        # Every triangle must use only its own element's vertices.
+        owner = np.repeat(np.arange(e), np.diff(ts))
+        lo, hi = vs[owner][:, None], vs[owner + 1][:, None]
+        if ((tris < lo) | (tris >= hi)).any():
+            raise ValueError("triangle vertex index outside its element's vertices")
 
 
 def source_stat(cache_blend: str | os.PathLike) -> tuple[int, int]:

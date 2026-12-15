@@ -223,16 +223,40 @@ def _with_scale(matrix: Matrix, obj: bpy.types.Object) -> Matrix:
     return matrix @ Matrix.Diagonal(obj.matrix_world.to_scale()).to_4x4()
 
 
-def limit_rotation(obj: bpy.types.Object) -> str | None:
-    """Allow only the filling's previous orientation or a 180 deg turn about the vertical (a flip).
+def _without_scale(matrix: Matrix) -> Matrix:
+    loc, rot, _ = matrix.decompose()
+    return Matrix.LocRotScale(loc, rot, None)
+
+
+def _reference_matrix(obj: bpy.types.Object, host_obj: bpy.types.Object | None = None) -> Matrix | None:
+    """Where the filling would be now if it had only followed its host since the last IFC commit.
+
+    The filling's last IFC placement, carried along by whatever move its host has made since its own last commit
+    (a wall rotated together with its windows, or a Block instance rotated with its anchor). Without a moved host
+    this is simply the filling's last IFC placement."""
+    previous = _last_ifc_matrix(obj)
+    if previous is None:
+        return None
+    if host_obj is None or not tool.Ifc.is_moved(host_obj):
+        return previous
+    host_previous = _last_ifc_matrix(host_obj)
+    if host_previous is None:
+        return previous
+    return _without_scale(host_obj.matrix_world) @ host_previous.inverted() @ previous
+
+
+def limit_rotation(obj: bpy.types.Object, host_obj: bpy.types.Object | None = None) -> str | None:
+    """Allow only the filling's previous orientation in its host or a 180 deg turn about the vertical (a flip).
 
     - A flip is redone as a turn about the filling's own centre, like Revit's "flip facing": Blender rotates
       about the object origin, which for a window is a corner, so R Z 180 would swing it out of the wall.
     - Any other rotation (90 deg, tilts) is snapped back to the previous orientation, keeping the position.
 
     The reference is the filling's own last IFC placement, not its opening's axes: openings exported by other
-    tools often have axes that differ from the filling's by design. Returns "flipped", "snapped" or None."""
-    previous = _last_ifc_matrix(obj)
+    tools often have axes that differ from the filling's by design. If the host has moved too (rotated together
+    with the filling, or as part of a Block), the reference follows the host, so a filling that turned with its
+    wall counts as unchanged (audit DW-01, 2026-12-15). Returns "flipped", "snapped" or None."""
+    previous = _reference_matrix(obj, host_obj)
     if previous is None:
         return None
     prev_rot = np.array(previous.to_3x3(), dtype=np.float64)
@@ -255,8 +279,9 @@ def limit_rotation(obj: bpy.types.Object) -> str | None:
     return "snapped"
 
 
-def restore_last_position(obj: bpy.types.Object) -> bool:
-    previous = _last_ifc_matrix(obj)
+def restore_last_position(obj: bpy.types.Object, host_obj: bpy.types.Object | None = None) -> bool:
+    """Put the filling back where it was in its host (following the host if the host has moved too)."""
+    previous = _reference_matrix(obj, host_obj)
     if previous is None:
         return False
     obj.matrix_world = _with_scale(previous, obj)
@@ -313,18 +338,18 @@ def update_fillings(objs: list[bpy.types.Object]) -> dict[str, int]:
         element = tool.Ifc.get_entity(obj)
         if not element or not element.FillsVoids:
             continue
-        result = limit_rotation(obj)
+        host_obj = get_host_obj(element)
+        result = limit_rotation(obj, host_obj)
         if result == "flipped":
             stats["flipped"] += 1
         elif result == "snapped":
             stats["rotation restored"] += 1
             print(f"Moved fillings: {obj.name}: only a 180 deg turn is allowed in a host; rotation restored")
-        host_obj = get_host_obj(element)
         if host_obj:
             bpy.context.view_layer.update()
             if is_outside_host(obj, host_obj):
                 # Martin 2026-12-14 (Revit rule): a filling cannot leave its host; put it back where it was.
-                if restore_last_position(obj):
+                if restore_last_position(obj, host_obj):
                     stats["kept in host"] += 1
                     print(f"Moved fillings: {obj.name} cannot leave {host_obj.name}; moved back")
                     if not tool.Ifc.is_moved(obj):

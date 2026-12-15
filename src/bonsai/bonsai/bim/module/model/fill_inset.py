@@ -33,6 +33,7 @@ selected filling) or moving the filling with G perpendicular to the wall.
 from __future__ import annotations
 
 import json
+import math
 
 import bpy
 import ifcopenshell.api.pset
@@ -47,6 +48,7 @@ PSET = "Placement"
 PROP = "Inset"
 DEBOUNCE_S = 0.25
 TOLERANCE = 1e-5  # m: a header value this close to the measured inset is not an edit
+MIN_FACING_COS = math.cos(math.radians(30))  # the filling must face a host face within 30 degrees
 
 _applying = False
 
@@ -64,10 +66,19 @@ def measure_inset(obj: bpy.types.Object) -> float | None:
     if not host_obj:
         return None
     facing = facing_direction(obj)
-    host_normal = (host_obj.matrix_world.to_3x3() @ Vector((0.0, 1.0, 0.0))).normalized()
-    host_ys = [c[1] for c in host_obj.bound_box]
-    face_y = max(host_ys) if facing.dot(host_normal) > 0 else min(host_ys)
-    face = host_obj.matrix_world @ Vector((0.0, face_y, 0.0))
+    # The host's thickness axis is the local axis most parallel to the way the filling faces: Y for Bonsai's
+    # walls, Z for slabs and roofs (roof windows, hatches; audit DW-10, 2026-12-15).
+    host_rot = host_obj.matrix_world.to_3x3()
+    dots = [
+        facing.dot((host_rot @ axis).normalized()) for axis in (Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1)))
+    ]
+    i = max(range(3), key=lambda k: abs(dots[k]))
+    if abs(dots[i]) < MIN_FACING_COS:
+        return None  # the filling faces no host face: any number would be misleading
+    coords = [c[i] for c in host_obj.bound_box]
+    face_local = Vector((0.0, 0.0, 0.0))
+    face_local[i] = max(coords) if dots[i] > 0 else min(coords)
+    face = host_obj.matrix_world @ face_local
     if (frame_y := frame_front_local_y(element)) is not None:
         front = (obj.matrix_world @ Vector((0.0, frame_y, 0.0))).dot(facing)
     else:
@@ -111,12 +122,14 @@ def write_inset_pset(obj: bpy.types.Object) -> bool:
     ifc_file = tool.Ifc.get()
     # 0.01 mm resolution: measuring through placements leaves float noise (99.999993) that schedules would show
     unit_value = round(round(value, 5) / ifcopenshell.util.unit.calculate_unit_scale(ifc_file), 6) + 0.0  # no -0.0
-    pset = ifcopenshell.util.element.get_pset(element, PSET)
+    # The element's own pset only: a "Placement" pset on the type must never receive an occurrence's Inset
+    # (Inset is an instance value; audit DW-13, 2026-12-15).
+    pset = ifcopenshell.util.element.get_pset(element, PSET, should_inherit=False)
     if pset and pset.get(PROP) is not None and abs(pset[PROP] - unit_value) < 1e-6 and _is_length(ifc_file, pset):
         return False
     if pset and pset.get(PROP) is not None:  # replace, so an old value of another type (IfcReal) cannot stay
         ifcopenshell.api.pset.edit_pset(ifc_file, pset=ifc_file.by_id(pset["id"]), properties={PROP: None})
-        pset = ifcopenshell.util.element.get_pset(element, PSET)
+        pset = ifcopenshell.util.element.get_pset(element, PSET, should_inherit=False)
     if pset:
         pset_entity = ifc_file.by_id(pset["id"])
     else:
@@ -219,6 +232,29 @@ class ApplyFillInset(bpy.types.Operator, tool.Ifc.Operator):
         if not moved:
             return {"CANCELLED"}
         context.view_layer.update()
-        fill_autoregen.update_fillings(moved)
-        self.report({"INFO"}, f"Inset: {len(moved)} element(s) moved")
+        stats = fill_autoregen.update_fillings(moved)
+        # update_fillings puts back any filling the new Inset would take out of its host (audit DW-14, 2026-12-15)
+        kept = stats.get("kept in host", 0)
+        if kept:
+            self.report(
+                {"WARNING"},
+                f"Inset {value * 1000:g} mm would take {kept} element(s) out of the wall; not applied to them",
+            )
+            self._show_real_inset(context)
+        if done := len(moved) - kept:
+            self.report({"INFO"}, f"Inset: {done} element(s) moved")
         return {"FINISHED"}
+
+    def _show_real_inset(self, context) -> None:
+        """Put the active element's real Inset back in the header field, so it doesn't keep showing the refused value."""
+        global _applying
+        obj = context.active_object
+        inset = measure_inset(obj) if obj else None
+        if inset is None:
+            return
+        was_applying = _applying
+        _applying = True
+        try:
+            tool.Model.get_model_props().fill_inset = round(inset, 5) + 0.0
+        finally:
+            _applying = was_applying

@@ -2543,7 +2543,7 @@ class OverrideCopyBuffer(bpy.types.Operator):
                 )
 
 
-class OverridePasteBuffer(bpy.types.Operator):
+class OverridePasteBuffer(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.override_paste_buffer"
     bl_label = "IFC Paste in Place"
     bl_description = (
@@ -2553,7 +2553,9 @@ class OverridePasteBuffer(bpy.types.Operator):
 
     at_cursor: bpy.props.BoolProperty(name="At Cursor", default=False)
 
-    def execute(self, context):
+    # An IFC operator, so Ctrl+Z after a paste also removes the pasted IFC entities; as a plain operator only
+    # the Blender side was undone and the entities stayed in the IFC (audit DW-08, 2026-12-15).
+    def _execute(self, context):
         ifc = tool.Ifc.get()
         if not ifc:
             return self._blender_paste(context)
@@ -2630,7 +2632,11 @@ class OverridePasteBuffer(bpy.types.Operator):
                 self.report({"WARNING"}, f"Could not paste {element.is_a()}: {e}")
 
         if type_conflicts:
-            self.report({"INFO"}, f"Reused existing types: {', '.join(set(type_conflicts))}")
+            # The paste appends its own copy of each type (audit DW-07, 2026-12-15): say so, don't claim reuse.
+            self.report(
+                {"INFO"},
+                f"Pasted as new copies of existing types (same names): {', '.join(sorted(set(type_conflicts)))}",
+            )
 
         # append_asset's reuse_identities can retroactively merge/remove an entity
         # created for an earlier element once a later element reveals it's a

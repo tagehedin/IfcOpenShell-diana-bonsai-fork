@@ -120,6 +120,24 @@ def restore_measurement_widgets_on_load(*args):
         AllToolsTextDecorator.install(bpy.context)
 
 
+@persistent
+def restore_measurement_widgets_on_undo(*args):
+    """undo_post / redo_post: Ctrl+Z rolls back the stored copy in BIMProjectProperties but not the
+    drawn copy in the decorators' class lists, so rebuild the drawn copy from the stored one (audit
+    2026-12-15: a measurement could stay on screen but be gone after reopening, or ALL OFF + Ctrl+Z
+    brought widgets back in the file but not on screen)."""
+    restore_measurement_widgets_on_load()
+
+
+def _push_undo(message: str) -> None:
+    """One undo step per placed measurement, so Ctrl+Z removes the last one, and undoing an
+    unrelated later action no longer drops measurements placed since the previous undo step."""
+    try:
+        bpy.ops.ed.undo_push(message=message)
+    except RuntimeError:
+        pass
+
+
 class LaserDecorator(tool.Blender.ViewportDecorator):
     """``widgets`` holds committed readings (persist after the tool exits —
     see LaserTool); ``origin``/``axes`` is the live hover preview, cleared on
@@ -162,6 +180,7 @@ class LaserDecorator(tool.Blender.ViewportDecorator):
         if cls.origin is not None and cls.axes:
             cls.widgets.append((cls.origin, cls.axes))
             cls._sync_to_props()
+            _push_undo("Laser")
 
     @classmethod
     def delete_last(cls):
@@ -334,6 +353,7 @@ class BMeasureDecorator(tool.Blender.ViewportDecorator):
             }
         )
         cls._sync_to_props()
+        _push_undo("Measure XYZ")
 
     @staticmethod
     def _outer_reach(direction: Vector, pipe, duct) -> float | None:
@@ -703,6 +723,7 @@ class DIMDecorator(tool.Blender.ViewportDecorator):
         if len(cls.points) >= 2:
             cls.widgets.append({"points": list(cls.points)})
             cls._sync_to_props()
+            _push_undo("Aligned Dimension")
         cls.anchor = None
         cls.direction = None
         cls.points = []
@@ -871,6 +892,65 @@ def _deconflict(placed: list, pad: float = LABEL_PAD) -> None:
                 moved = True
         if not moved:
             break
+    else:
+        _stack_remaining(placed, pad)
+
+
+def _overlaps(a: dict, b: dict, pad: float) -> bool:
+    return (
+        a["x"] < b["x"] + b["w"] + pad
+        and a["x"] + a["w"] + pad > b["x"]
+        and a["y"] < b["y"] + b["h"] + pad
+        and a["y"] + a["h"] + pad > b["y"]
+    )
+
+
+def _label_cells(a: dict, pad: float):
+    x0, x1 = int(a["x"] // LABEL_GRID), int((a["x"] + a["w"] + pad) // LABEL_GRID)
+    y0, y1 = int(a["y"] // LABEL_GRID), int((a["y"] + a["h"] + pad) // LABEL_GRID)
+    for cx in range(x0, x1 + 1):
+        for cy in range(y0, y1 + 1):
+            yield cx, cy
+
+
+def _stack_remaining(placed: list, pad: float) -> None:
+    """Fallback when the nudge passes run out (8+ labels on one spot, e.g. Elevation points of several
+    storeys seen from above): stack the labels that still overlap, lowest first, each one just above
+    the one it hits. Only runs when the passes did not settle everything."""
+    cells: dict = {}
+    for i, a in enumerate(placed):
+        for cell in _label_cells(a, pad):
+            cells.setdefault(cell, []).append(i)
+    stuck = set()
+    for members in cells.values():
+        for k, i in enumerate(members):
+            for j in members[k + 1 :]:
+                if _overlaps(placed[i], placed[j], pad):
+                    stuck.update((i, j))
+    if not stuck:
+        return
+    # The others stay where they are; the stuck ones are placed lowest first, each moved up past
+    # whatever it still hits (a label the passes already settled, or a stuck one placed before it).
+    settled: dict = {}
+    for i, a in enumerate(placed):
+        if i not in stuck:
+            for cell in _label_cells(a, pad):
+                settled.setdefault(cell, []).append(a)
+    for i in sorted(stuck, key=lambda i: (placed[i]["y"], i)):
+        a = placed[i]
+        hit = True
+        while hit:
+            hit = False
+            for cell in list(_label_cells(a, pad)):
+                for b in settled.get(cell, ()):
+                    if _overlaps(a, b, pad):
+                        a["y"] = b["y"] + b["h"] + pad + 1
+                        hit = True
+                        break
+                if hit:
+                    break
+        for cell in _label_cells(a, pad):
+            settled.setdefault(cell, []).append(a)
 
 
 def _deconflict_and_draw(font_id, region, rv3d, labels) -> None:
@@ -952,8 +1032,15 @@ def _draw_label_backgrounds(
 
 def _true_coords(point: Vector) -> Vector:
     """False-origin-corrected true X/Y/Z (project coordinates) in metres for a
-    Blender scene-space point. Shared by XYZDecorator and ZDecorator."""
-    unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+    Blender scene-space point. Shared by XYZDecorator and ZDecorator.
+
+    With no IFC project loaded (a links-only coordination file, plain meshes) there is no project
+    unit or false origin to undo, so the Blender coordinates are shown as they are (audit 2026-12-15:
+    this used to raise and blank every measurement label)."""
+    ifc_file = tool.Ifc.get()
+    if ifc_file is None:
+        return Vector(point)
+    unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
     project_units = [c / unit_scale for c in point]
     enh = tool.Georeference.xyz2enh(project_units, should_return_in_map_units=False)
     return Vector([c * unit_scale for c in enh])
@@ -984,6 +1071,7 @@ class XYZDecorator(tool.Blender.ViewportDecorator):
     cursor = None
 
     _COLOR_POINT = (0.3, 0.9, 0.5)
+    _UNDO_MESSAGE = "XYZ Point"
     _COLOR_CURSOR = (1.0, 1.0, 1.0)
 
     @classmethod
@@ -1000,6 +1088,7 @@ class XYZDecorator(tool.Blender.ViewportDecorator):
         widgets."""
         cls.points.append((point, cls.label_text(point)))
         cls._sync_to_props()
+        _push_undo(cls._UNDO_MESSAGE)
 
     @classmethod
     def delete_last(cls):
@@ -1073,6 +1162,7 @@ class ZDecorator(tool.Blender.ViewportDecorator):
     points: list = []  # [(Vector, str), ...]
     cursor = None
 
+    _UNDO_MESSAGE = "Elevation Point"
     _COLOR_POINT = (0.25, 0.50, 1.0)  # same blue used for Z elsewhere (BMeasureDecorator._COLOR_Z, Laser's normal ray)
     _COLOR_CURSOR = (1.0, 1.0, 1.0)
 
@@ -1086,6 +1176,7 @@ class ZDecorator(tool.Blender.ViewportDecorator):
         """See XYZDecorator.commit_point."""
         cls.points.append((point, cls.label_text(point)))
         cls._sync_to_props()
+        _push_undo(cls._UNDO_MESSAGE)
 
     @classmethod
     def delete_last(cls):
@@ -1112,6 +1203,8 @@ class ZDecorator(tool.Blender.ViewportDecorator):
 
     @staticmethod
     def _fmt_z(z: float) -> str:
+        # Round first, so a level that comes back as -0.0000001 reads +0,000m, not -0,000m.
+        z = round(z, 3)
         sign = "+" if z >= 0 else "-"
         return f"{sign}{abs(z):.3f}m".replace(".", ",")
 
@@ -1167,11 +1260,14 @@ class AllToolsTextDecorator(tool.Blender.ViewportDecorator):
         rv3d = region.data
 
         labels = []
-        labels.extend(LaserDecorator.gather_labels(context))
-        labels.extend(BMeasureDecorator.gather_labels(context))
-        labels.extend(DIMDecorator.gather_labels(context))
-        labels.extend(XYZDecorator.gather_labels(context))
-        labels.extend(ZDecorator.gather_labels(context))
+        for decorator in (LaserDecorator, BMeasureDecorator, DIMDecorator, XYZDecorator, ZDecorator):
+            # One tool's failing label must not blank the shared text pass of all five tools.
+            try:
+                labels.extend(decorator.gather_labels(context))
+            except Exception as e:
+                if not getattr(decorator, "_label_error_reported", False):
+                    decorator._label_error_reported = True
+                    print(f"Bonsai measure: {decorator.__name__} labels skipped: {e!r}")
         if not labels:
             return
 

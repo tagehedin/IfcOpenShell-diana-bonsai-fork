@@ -1292,8 +1292,11 @@ class LoadProject(bpy.types.Operator, IFCFileSelector, ImportHelper):
                     # during the reload, leaving the viewport clipping with no
                     # object to reference. refresh_clipping_planes disables clip
                     # planes automatically when the planes list becomes empty.
+                    # diana-bonsai-fork audit 2026-12-15: only if not already running - each reload
+                    # used to add one more refresh modal, all of them working on every event.
                     try:
-                        bpy.ops.bim.refresh_clipping_planes("INVOKE_DEFAULT")
+                        if not RefreshClippingPlanes.is_running:
+                            bpy.ops.bim.refresh_clipping_planes("INVOKE_DEFAULT")
                     except Exception:
                         pass
         except:
@@ -1745,9 +1748,17 @@ class UnloadLink(bpy.types.Operator, tool.Ifc.Operator):
         link = props.links[self.link_index]
         if obj := tool.Project.get_link_empty_handle(link):
             collection = obj.instance_collection
-            library = collection.library
+            library = collection.library if collection else None
             tool.Ifc.unlink(obj=obj)
             bpy.data.objects.remove(obj)
+            # diana-bonsai-fork: the same IFC linked twice shares one library - keep it while
+            # another link's handle still shows a collection from it.
+            if library and any(
+                o.instance_collection and o.instance_collection.library == library
+                for o in bpy.data.objects
+                if o.library is None and o.instance_type == "COLLECTION"
+            ):
+                library = None
             if library:
                 # Remove ALL data blocks from this library so nothing lingers in the outliner.
                 # One batch_remove instead of a remove() per block: each single remove
@@ -1861,6 +1872,48 @@ except Exception as e:
     ]
 
 
+def _reapply_link_state_after_load(link: "Link", empty: bpy.types.Object, collection: bpy.types.Collection) -> None:
+    """diana-bonsai-fork: a (re)load makes a new handle and library, which start visible, solid,
+    selectable, white and with every storey shown. Give back what the user set: the Links panel's
+    Hidden / Wireframe / Not selectable, the Override Link Colors colour, and the link storeys of
+    host storeys that are hidden (sync_linked_storeys only reacts to changes)."""
+    try:
+        if link.is_wireframe or not link.is_selectable:
+            display_type = "WIRE" if link.is_wireframe else "TEXTURED"
+            for c in [collection, *collection.children_recursive]:
+                if not link.is_selectable:
+                    c.hide_select = True
+                if link.is_wireframe:
+                    for obj in c.objects:
+                        if "IfcOpeningElement" not in obj.name:
+                            obj.display_type = display_type
+            if link.is_wireframe:
+                empty.display_type = display_type
+            if not link.is_selectable:
+                empty.hide_select = True
+        if link.is_hidden and bpy.context.view_layer.objects.get(empty.name):
+            empty.hide_set(True)
+    except Exception as e:
+        print(f"[Bonsai] Re-applying the link's Links-panel state failed: {e!r}")
+    try:
+        clash_props = tool.Clash.get_clash_props()
+        if clash_props.use_link_color_override:
+            from bonsai.bim.module.clash.prop import _sync_link_color_overrides
+
+            _sync_link_color_overrides(clash_props)
+            item = next((o for o in clash_props.link_color_overrides if o.name == link.name), None)
+            if item and item.enabled:
+                empty.color = (item.color[0], item.color[1], item.color[2], 1.0)
+    except Exception as e:
+        print(f"[Bonsai] Re-applying the link colour override failed: {e!r}")
+    try:
+        from bonsai.bim.module.spatial.operator import sync_hidden_storeys_to_links
+
+        sync_hidden_storeys_to_links([link])
+    except Exception as e:
+        print(f"[Bonsai] Re-applying hidden storeys to the link failed: {e!r}")
+
+
 class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.load_link"
     bl_label = "Load Link"
@@ -1928,6 +1981,7 @@ class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
             if tool.Ifc.get():  # For non-IFC projects, locking has no meaning
                 tool.Geometry.lock_object(empty)
             tool.Blender.select_and_activate_single_object(bpy.context, empty)
+            _reapply_link_state_after_load(self.link, empty, collection)
             break
         else:
             print(f"WARNING: No IfcProject collection found in {filepath}")
@@ -2356,9 +2410,7 @@ class ToggleLinkSelectability(bpy.types.Operator):
             self.report({"ERROR"}, "Invalid link index")
             return {"CANCELLED"}
         link = props.links[self.link_index]
-        self.library_filepath = tool.Blender.ensure_blender_path_is_abs(
-            Path(link.filepath).with_suffix(".ifc.cache.blend")
-        )
+        self.library_filepath = tool.Project.get_link_cache_blend_path(link.filepath)
         link.is_selectable = (is_selectable := not link.is_selectable)
         for collection in self.get_linked_collections():
             collection.hide_select = not is_selectable
@@ -2372,7 +2424,7 @@ class ToggleLinkSelectability(bpy.types.Operator):
             for c in bpy.data.collections
             if "IfcProject" in c.name
             and c.library
-            and Path(bpy.path.abspath(c.library.filepath)) == self.library_filepath
+            and Path(bpy.path.abspath(c.library.filepath)).resolve() == self.library_filepath
         ]
 
 
@@ -2398,9 +2450,7 @@ class ToggleLinkVisibility(bpy.types.Operator):
             self.report({"ERROR"}, "Invalid link index")
             return {"CANCELLED"}
         link = props.links[self.link_index]
-        self.library_filepath = tool.Blender.ensure_blender_path_is_abs(
-            Path(link.filepath).with_suffix(".ifc.cache.blend")
-        )
+        self.library_filepath = tool.Project.get_link_cache_blend_path(link.filepath)
         if self.mode == "WIREFRAME":
             self.toggle_wireframe(link)
         elif self.mode == "VISIBLE":
@@ -2435,7 +2485,7 @@ class ToggleLinkVisibility(bpy.types.Operator):
             for c in bpy.data.collections
             if "IfcProject" in c.name
             and c.library
-            and Path(bpy.path.abspath(c.library.filepath)) == self.library_filepath
+            and Path(bpy.path.abspath(c.library.filepath)).resolve() == self.library_filepath
         ]
 
 
@@ -2500,9 +2550,7 @@ class ToggleLinkStoreyVisibility(bpy.types.Operator):
             self.report({"ERROR"}, "Invalid link index")
             return {"CANCELLED"}
         link = props.links[self.link_index]
-        library_filepath = tool.Blender.ensure_blender_path_is_abs(
-            Path(link.filepath).with_suffix(".ifc.cache.blend")
-        ).resolve()
+        library_filepath = tool.Project.get_link_cache_blend_path(link.filepath)
         storey_col = next(
             (
                 c
@@ -3610,7 +3658,7 @@ class QueryLinkedElement(bpy.types.Operator):
 
         guid = tool.Project.Link.get_guid_by_face_index(obj, face_index)
         assert guid is not None
-        tool.Project.Link.select_linked_element(context, obj, guid)
+        tool.Project.Link.select_linked_element(context, obj, guid, instance_matrix)
 
         self.report({"INFO"}, f"Loaded data for {guid}")
         ProjectDecorator.install(bpy.context)
@@ -3993,6 +4041,9 @@ class RefreshClippingPlanes(bpy.types.Operator):
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
+    def cancel(self, context):
+        RefreshClippingPlanes.is_running = False
+
     @staticmethod
     def _snapshot_matrix(obj: bpy.types.Object) -> tuple[float, ...]:
         # Plain floats, not tuple(obj.matrix_world) - mathutils Vectors stay
@@ -4023,6 +4074,16 @@ class RefreshClippingPlanes(bpy.types.Operator):
         return any(abs(a - b) > 1e-5 for a, b in zip(current, last))
 
     def modal(self, context, event):
+        # diana-bonsai-fork audit 2026-12-15: an exception would end this modal while is_running stays True,
+        # and nothing restarts it (CreateClippingPlane/BCF2/reload check the flag), so planes stopped
+        # updating the cut for the rest of the session. One bad tick is logged and skipped instead.
+        try:
+            return self._modal(context, event)
+        except Exception:
+            traceback.print_exc()
+            return {"PASS_THROUGH"}
+
+    def _modal(self, context, event):
         is_gizmo_dragging = self._is_gizmo_dragging(context)
 
         should_refresh = False
@@ -4049,7 +4110,9 @@ class RefreshClippingPlanes(bpy.types.Operator):
         total_planes = len(props.clipping_planes)
         if should_refresh or total_planes != self.total_planes:
             self.camera = camera
-            self.refresh_clipping_planes(context)
+            if self.refresh_clipping_planes(context) != {"FINISHED"}:
+                # No 3D view in this screen (e.g. a maximised Outliner): try again on a later tick.
+                return {"PASS_THROUGH"}
             # The GPU clip planes above stay live during a drag (cheap, and
             # that's the point of dragging - seeing the cut move). The fill
             # rebuild is the expensive part (bisect + per-chunk sqlite
@@ -4099,9 +4162,14 @@ class RefreshClippingPlanes(bpy.types.Operator):
 
         import bmesh
 
-        area = next(a for a in bpy.context.screen.areas if a.type == "VIEW_3D")
-        region = next(r for r in area.regions if r.type == "WINDOW")
-        data = region.data
+        # diana-bonsai-fork audit 2026-12-15: no 3D view in the current screen (maximised Outliner etc.)
+        # used to raise StopIteration here and kill the refresh modal.
+        screen = bpy.context.screen
+        area = next((a for a in screen.areas if a.type == "VIEW_3D"), None) if screen else None
+        region = next((r for r in area.regions if r.type == "WINDOW"), None) if area else None
+        data = region.data if region else None
+        if data is None:
+            return {"CANCELLED"}
 
         props = tool.Project.get_project_props()
         # See 6452 and 6478.
@@ -4145,6 +4213,9 @@ class RefreshClippingPlanes(bpy.types.Operator):
                     world_matrix = obj.matrix_world
 
                     bm.faces.ensure_lookup_table()
+                    if not bm.faces:  # plane mesh with its face deleted in Edit Mode: no cut from it
+                        bm.free()
+                        continue
                     face = bm.faces[0]
                     center = world_matrix @ face.calc_center_median()
                     normal = world_matrix.to_3x3() @ face.normal * -1
@@ -4165,8 +4236,11 @@ class RefreshClippingPlanes(bpy.types.Operator):
                 #     clip_plane = (normal.x, normal.y, normal.z, distance)
                 #     clip_planes.append(clip_plane)
 
-                clip_planes = cycle(clip_planes)
-                data.clip_planes = [tuple(next(clip_planes)) for i in range(0, 6)]
+                if clip_planes:
+                    clip_planes = cycle(clip_planes)
+                    data.clip_planes = [tuple(next(clip_planes)) for i in range(0, 6)]
+                else:
+                    data.use_clip_planes = False
         data.update()
         region.tag_redraw()
         # diana-bonsai-fork 2026-12-09: only 3D views show the cut. Upstream redrew EVERY area here, and this
@@ -4189,6 +4263,36 @@ def _get_clipping_plane_collection(context: bpy.types.Context) -> bpy.types.Coll
     if not context.scene.collection.children.get(collection.name):
         context.scene.collection.children.link(collection)
     return collection
+
+
+# diana-bonsai-fork audit 2026-12-15: shared by Load Clipping Planes and the clash Saved View restore, which
+# cannot call bim.create_clipping_plane (it is an interactive modal now: called from code it does nothing).
+def add_clipping_plane_object(
+    context: bpy.types.Context, matrix_world=None, name: str = "ClippingPlane"
+) -> bpy.types.Object:
+    """Make a clipping plane object like CreateClippingPlane does and register it in props.clipping_planes.
+    Call start_clipping_plane_display() once afterwards so the cut follows the planes."""
+    vertices = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)]
+    mesh = bpy.data.meshes.new(name="ClippingPlane")
+    mesh.from_pydata(vertices, [], [(0, 1, 2, 3)])
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    obj.show_in_front = True
+    obj.display_type = "WIRE"
+    _get_clipping_plane_collection(context).objects.link(obj)
+    if matrix_world is not None:
+        obj.matrix_world = matrix_world
+    tool.Project.get_project_props().clipping_planes.add().obj = obj
+    return obj
+
+
+def start_clipping_plane_display(context: bpy.types.Context) -> None:
+    """Install the plane decorator and start the refresh modal (once) that keeps the viewport cut in sync."""
+    if not tool.Project.get_project_props().clipping_planes:
+        return
+    ClippingPlaneDecorator.install(context)
+    if not RefreshClippingPlanes.is_running:
+        bpy.ops.bim.refresh_clipping_planes("INVOKE_DEFAULT")
 
 
 class CreateClippingPlane(bpy.types.Operator):
@@ -4355,17 +4459,33 @@ class BIM_OT_load_clipping_planes(bpy.types.Operator):
             cls.poll_message_set("Please Save The IFC File")
 
     def execute(self, context):
+        # diana-bonsai-fork audit 2026-12-15: read the file BEFORE removing the current planes, and make the
+        # planes directly - bim.create_clipping_plane is an interactive modal now and does nothing when
+        # called from code, so this used to delete the planes and then fail with an IndexError.
+        from mathutils import Euler
+
+        try:
+            with open(Path(IfcStore.path).with_name(CLIPPING_PLANES_FILE_NAME), "r") as file:
+                clipping_planes_dict = json.load(file)
+            planes = [
+                (str(name), Vector(values["location"][:3]), Euler(values["rotation"][:3]))
+                for name, values in clipping_planes_dict.items()
+            ]
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+            self.report({"ERROR"}, f"Could not read {CLIPPING_PLANES_FILE_NAME}: {e}")
+            return {"CANCELLED"}
         props = tool.Project.get_project_props()
-        bpy.data.batch_remove(props.clipping_planes_objs)
+        if len(planes) > 6:
+            self.report({"WARNING"}, f"{len(planes)} planes in the file, only the first six are used.")
+            planes = planes[:6]
+        bpy.data.batch_remove([o for o in props.clipping_planes_objs if o])
         props.clipping_planes.clear()
-        with open(Path(IfcStore.path).with_name(CLIPPING_PLANES_FILE_NAME), "r") as file:
-            clipping_planes_dict = json.load(file)
-        for name, values in clipping_planes_dict.items():
-            bpy.ops.bim.create_clipping_plane()
-            obj = props.clipping_planes_objs[-1]
-            obj.name = name
-            obj.location = values["location"]
-            obj.rotation_euler = values["rotation"]
+        for name, location, rotation in planes:
+            obj = add_clipping_plane_object(context, name=name)
+            obj.location = location
+            obj.rotation_euler = rotation
+        context.view_layer.update()
+        start_clipping_plane_display(context)
         return {"FINISHED"}
 
 
@@ -4551,7 +4671,9 @@ class BMeasureTool(bpy.types.Operator, PolylineOperator):
         except Exception:
             return
         depsgraph = context.evaluated_depsgraph_get()
-        hit, location, normal, face_index, obj, _ = tool.Raycast.visible_ray_cast(context, depsgraph, origin, direction)
+        hit, location, normal, face_index, obj, hit_matrix = tool.Raycast.visible_ray_cast(
+            context, depsgraph, origin, direction
+        )
         if not hit:
             return
         point = Vector(location)
@@ -4563,13 +4685,13 @@ class BMeasureTool(bpy.types.Operator, PolylineOperator):
             "distance": 9,
             "normal": Vector(normal),
         }
-        pipe = tool.Raycast.get_pipe_center_radius(obj, point, Vector(normal), face_index)
+        pipe = tool.Raycast.get_pipe_center_radius(obj, point, Vector(normal), face_index, hit_matrix)
         if pipe:
             snap_point["point"], snap_point["pipe_radius"], snap_point["pipe_axis"] = pipe
             # Pipe + insulation sizes from the element's properties (diana-bonsai-fork, mep_sizes.py).
             snap_point["mep_text"], snap_point["mep_offset"] = mep_sizes.round_info(obj, face_index, pipe[1])
         else:
-            duct = tool.Raycast.get_duct_center_dims(obj, point, Vector(normal), face_index)
+            duct = tool.Raycast.get_duct_center_dims(obj, point, Vector(normal), face_index, hit_matrix)
             if duct:
                 (
                     snap_point["point"],

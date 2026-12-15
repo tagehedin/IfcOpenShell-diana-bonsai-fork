@@ -459,5 +459,6 @@ def cancel_on_load(*args) -> None:
     VolumeJob.cancel()
 
 
+@bpy.app.handlers.persistent  # else Blender drops it at the first file load and quitting leaves workers running
 def cancel_on_exit(*args) -> None:
     VolumeJob.cancel()

@@ -349,9 +349,15 @@ class QueryInfoOverlay:
         obj, guid = props.queried_obj, props.queried_guid
         if obj is None or not guid:
             return None
-        db = obj.get("db", "")
+        # diana-bonsai-fork: the current cache path (obj["db"] goes stale when the project folder
+        # moves), and its mtime in the key so a reloaded link shows its new properties.
+        db = tool.Project.Link.get_link_cache_sidecar(obj, ".cache.sqlite") or obj.get("db", "")
+        try:
+            mtime = os.path.getmtime(db)
+        except OSError:
+            mtime = None
         fields = _shown_fields(scene)
-        key = (db, guid, fields)
+        key = (db, mtime, guid, fields)
         if key not in cls.cache:
             if len(cls.cache) > 200:
                 cls.cache.clear()

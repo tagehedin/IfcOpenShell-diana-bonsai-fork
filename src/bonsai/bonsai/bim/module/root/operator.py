@@ -38,7 +38,6 @@ from mathutils import Vector
 import bonsai.bim.module.root.prop as root_prop
 import bonsai.core.geometry
 import bonsai.core.root as core
-import bonsai.core.type as core_type
 import bonsai.tool as tool
 from bonsai.bim.helper import get_enum_items, prop_with_search
 from bonsai.bim.ifc import IfcStore
@@ -787,7 +786,7 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
                         ProfileName=profile_name,
                         ProfileType="AREA",
                         Radius=(default_diameter / 2) / unit_scale,
-                        WallThickness=default_thickness,
+                        WallThickness=default_thickness / unit_scale,
                     )
                 elif representation_template == "FLOW_SEGMENT_U_SHAPE":
                     default_depth = 0.4
@@ -887,21 +886,13 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
         tool.Blender.set_active_object(obj)
 
         if props.ifc_product == "IfcElementType" and props.also_add_instance:
-            occurrence_classes = ifcopenshell.util.type.get_applicable_entities(props.ifc_class, ifc_file.schema)
-            if occurrence_classes:
-                instance_obj = bpy.data.objects.new(occurrence_classes[0][3:], None)
-                instance_obj.matrix_world = obj.matrix_world.copy()
-                instance_element = core.assign_class(
-                    tool.Ifc,
-                    tool.Collector,
-                    tool.Root,
-                    obj=instance_obj,
-                    ifc_class=occurrence_classes[0],
-                    should_add_representation=False,
-                )
-                core_type.assign_type(tool.Ifc, tool.Model, tool.Type, element=instance_element, type=element)
-                bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=instance_obj)
-                tool.Blender.set_active_object(instance_obj)
+            # Use Bonsai's own Add Type Occurrence path: it builds the right
+            # geometry for every kind of type (layered walls/slabs, profiles,
+            # mapped doors/furniture), assigns the container and selects it.
+            # The type was placed at the 3D cursor, so the instance lands there too.
+            if ifcopenshell.util.type.get_applicable_entities(props.ifc_class, ifc_file.schema):
+                obj.select_set(False)
+                bpy.ops.bim.add_occurrence(relating_type_id=element.id())
 
     def draw(self, context):
         props = tool.Root.get_root_props()

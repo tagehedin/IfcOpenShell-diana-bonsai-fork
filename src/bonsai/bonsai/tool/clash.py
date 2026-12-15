@@ -19,6 +19,9 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import tempfile
 import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Union
@@ -27,7 +30,7 @@ import bpy
 import numpy as np
 from ifcclash import ifcclash
 from ifcclash.ifcclash import ClashSource
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 import bonsai.core.tool
 import bonsai.tool as tool
@@ -47,10 +50,41 @@ class Clash(bonsai.core.tool.Clash):
     @classmethod
     def get_clash_json_path(cls, clash_set_name: str) -> Path:
         """Where ExecuteBlenderClash writes (and LoadExecutedClash reads) a clash
-        set's results: ``<ifc-or-blend-file-dir>/clashes/<clash_set_name>.json``."""
-        ifc_path = tool.Blender.get_bim_props().ifc_file
-        base = Path(ifc_path).parent if ifc_path else Path(bpy.path.abspath("//"))
-        return base / "clashes" / f"{clash_set_name}.json"
+        set's results: ``<ifc-or-blend-file-dir>/clashes/<clash_set_name>.json``.
+
+        Characters that can't be in a file name (on Windows too) become "_": a "/" made a subfolder
+        and ":" or "?" fail on Windows. Results saved before under the raw name are still found.
+        An unsaved file without an IFC has no folder of its own: Blender's temp folder, never the
+        folder Blender happened to be started from (Execute asks for the file to be saved first)."""
+        if base := cls.get_results_folder():
+            base = Path(base)
+        else:
+            base = Path(bpy.app.tempdir or tempfile.gettempdir())
+        safe = re.sub(r"[^\w .()+,=@&#-]", "_", clash_set_name).strip(" .") or "clash set"
+        path = base / "clashes" / f"{safe}.json"
+        if safe != clash_set_name and not path.exists():
+            legacy = base / "clashes" / f"{clash_set_name}.json"
+            try:
+                if legacy.is_file():
+                    return legacy
+            except (OSError, ValueError):
+                pass
+        return path
+
+    @classmethod
+    def get_smart_groups_json_path(cls, clash_set_name: str) -> Path:
+        path = cls.get_clash_json_path(clash_set_name)
+        return path.with_name(f"{path.stem}_smartgroups.json")
+
+    @classmethod
+    def get_results_folder(cls) -> str:
+        """The folder whose clashes/ subfolder holds the results: the IFC's, else the saved .blend's,
+        else "" (unsaved file without an IFC)."""
+        if ifc_path := tool.Blender.get_bim_props().ifc_file:
+            return str(Path(ifc_path).parent)
+        if bpy.data.filepath:
+            return os.path.dirname(bpy.data.filepath)
+        return ""
 
     ClashSourceGroup = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
     CLASH_SOURCE_GROUP_LITERALS = ("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l")
@@ -129,12 +163,19 @@ class Clash(bonsai.core.tool.Clash):
             if "clearance" in saved:
                 rule.clearance = saved["clearance"]
         rules = data.get("group_rules", {}) or {}
+
+        def key(path: str) -> str:
+            return os.path.normcase(os.path.normpath(bpy.path.abspath(path))) if path else ""
+
         for g in cls.CLASH_SOURCE_GROUP_LITERALS:
             sources = clash_set.get_clash_sources_group(g)
+            # The saved file is absolute (export_clash_sets); keep the user's own "//relative" spelling
+            # of the same file, so the set still works after the project folder is moved.
+            spelling = {key(s.name): s.name for s in sources if s.name}
             sources.clear()
             for clash_source in data.get(g) or []:
                 new_source = sources.add()
-                new_source.name = clash_source["file"]
+                new_source.name = spelling.get(key(clash_source["file"]), clash_source["file"])
                 if "selector" in clash_source:
                     tool.Search.import_filter_query(clash_source["selector"], new_source.filter_groups)
                     new_source.mode = clash_source["mode"]
@@ -213,8 +254,13 @@ class Clash(bonsai.core.tool.Clash):
         # can carry its cached intersection over instead of forcing a recompute -
         # safe because matching p1/p2/distance is strong evidence the underlying
         # geometry (and thus the intersection volume) hasn't moved either.
+        result = tool.Clash.get_clash_set(clash_set.name)
+        assert result is not None
+        # Results (and the volumes cached from them) made before BlenderClash used the links'
+        # placement are in another frame when a link is moved: never carry those volumes over.
+        link_placement = bool(result.get("link_placement"))
         old_cache: dict[tuple[str, str], tuple] = {}
-        if reuse_cache:
+        if reuse_cache and ((link_placement and clash_set.results_link_placement) or not cls.has_moved_link()):
             for old_clash in clash_set.clashes:
                 if old_clash.has_cached_intersection:
                     key = (old_clash.a_global_id, old_clash.b_global_id)
@@ -226,8 +272,7 @@ class Clash(bonsai.core.tool.Clash):
                     )
 
         clash_set.clashes.clear()
-        result = tool.Clash.get_clash_set(clash_set.name)
-        assert result is not None
+        clash_set.results_link_placement = link_placement
 
         # Restore the group files and rules from the saved JSON - export_clash_sets() writes them into
         # the same dict as the results (see issue_load_executed_clash_missing_groups).
@@ -259,6 +304,30 @@ class Clash(bonsai.core.tool.Clash):
             ):
                 tool.Clash.write_cached_intersection(blender_clash, old[3])
         clash_set.clashes_loaded = True
+
+    @classmethod
+    def has_moved_link(cls) -> bool:
+        """Is any link shown away from its own coordinates (its empty moved, rotated or offset)?
+        Then results that don't include the links' placement show in the wrong place."""
+        from bonsai.bim.module.clash.blenderclash import link_instance_matrix
+
+        identity = Matrix.Identity(4)
+        for link in tool.Project.get_project_props().links:
+            handle = tool.Project.get_link_empty_handle(link)
+            if handle is None or not handle.instance_collection:
+                continue
+            matrix = link_instance_matrix(handle)
+            if any(abs(matrix[i][j] - identity[i][j]) > 1e-6 for i in range(4) for j in range(4)):
+                return True
+        return False
+
+    @classmethod
+    def stale_link_placement_message(cls, clash_set) -> str:
+        """A warning when the set's loaded results don't follow moved links, else ''."""
+        if clash_set and clash_set.clashes_loaded and len(clash_set.clashes):
+            if not clash_set.results_link_placement and cls.has_moved_link():
+                return "These results don't include the links' placement: run Execute Blender Clash again"
+        return ""
 
     @classmethod
     def clear_active_clash_set_results(cls) -> None:

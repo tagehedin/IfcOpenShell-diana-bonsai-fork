@@ -177,7 +177,17 @@ class ApplyWallOffsetAndRegen(bpy.types.Operator, tool.Ifc.Operator):
                 elif kind == "profile":
                     bpy.ops.bim.recalculate_profile()
                 elif kind == "fill":
-                    bpy.ops.bim.recalculate_fill()
+                    # Through the fill rules, not bpy.ops.bim.recalculate_fill: a window/door may not leave its
+                    # host (Martin 2026-12-14), and the Regen commits the placement, so nothing would catch it
+                    # later (audit DW-05, 2026-12-15).
+                    from bonsai.bim.module.model import fill_autoregen
+
+                    kept = fill_autoregen.update_fillings(group).get("kept in host", 0)
+                    if kept:
+                        self.report(
+                            {"WARNING"},
+                            f"Offset would take {kept} window(s)/door(s) out of their wall; they were not moved",
+                        )
             if kind == "slab":
                 for obj in group:
                     wall_objs = tool.Model.get_connected_wall_objs(tool.Ifc.get_entity(obj))

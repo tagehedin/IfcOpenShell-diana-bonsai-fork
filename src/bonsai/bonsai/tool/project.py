@@ -137,15 +137,31 @@ class Project(bonsai.core.tool.Project):
         return Matrix(np.linalg.inv(local_matrix) @ global_matrix)
 
     @classmethod
+    def get_link_ifc_path(cls, link_filepath: str) -> Path:
+        """Absolute path of a linked IFC (diana-bonsai-fork). Link filepaths are stored relative to
+        the host IFC (tool.Ifc.get_uri), as LoadLink resolves them - not relative to the .blend.
+        Without an open IFC, relative paths fall back to the .blend folder (like _is_link_outdated)."""
+        path = Path(tool.Ifc.resolve_uri(link_filepath))
+        if not path.is_absolute():
+            path = tool.Blender.ensure_blender_path_is_abs(path)
+        return path
+
+    @classmethod
+    def get_link_cache_blend_path(cls, link_filepath: str) -> Path:
+        """Resolved path of a link's .ifc.cache.blend, to compare with
+        ``Path(bpy.path.abspath(library.filepath)).resolve()``."""
+        return cls.get_link_ifc_path(link_filepath).with_suffix(".ifc.cache.blend").resolve()
+
+    @classmethod
     def get_link_root_collection(cls, link: Link) -> bpy.types.Collection | None:
-        library_filepath = tool.Blender.ensure_blender_path_is_abs(Path(link.filepath).with_suffix(".ifc.cache.blend"))
+        library_filepath = cls.get_link_cache_blend_path(link.filepath)
         return next(
             (
                 c
                 for c in bpy.data.collections
                 if "IfcProject" in c.name
                 and c.library
-                and Path(bpy.path.abspath(c.library.filepath)) == library_filepath
+                and Path(bpy.path.abspath(c.library.filepath)).resolve() == library_filepath
             ),
             None,
         )
@@ -182,6 +198,7 @@ class Project(bonsai.core.tool.Project):
                     empty["bim_2d_swapped_storeys"] = swapped_storeys
                 elif "bim_2d_swapped_storeys" in empty:
                     del empty["bim_2d_swapped_storeys"]
+        cls._reapply_link_element_visibility()
 
     @classmethod
     def deactivate_links_2d(cls) -> None:
@@ -210,6 +227,15 @@ class Project(bonsai.core.tool.Project):
                         for obj in col_2d.objects:
                             obj.hide_viewport = True
             del empty["bim_2d_swapped_storeys"]
+        cls._reapply_link_element_visibility()
+
+    @classmethod
+    def _reapply_link_element_visibility(cls) -> None:
+        # diana-bonsai-fork: the swap shows/hides whole chunks; keep elements hidden with the
+        # Explore Tool / BCF hidden (and their masks) through it.
+        from bonsai.bim.module.project import link_visibility
+
+        link_visibility.reapply(bpy.context)
 
     @classmethod
     def append_all_types_from_template(cls, template: str) -> None:
@@ -697,6 +723,11 @@ class Project(bonsai.core.tool.Project):
                 continue  # A profile decorator or something else is used here.
 
             assert isinstance(plane.data, bpy.types.Mesh)
+            # diana-bonsai-fork: like refresh_clipping_planes, a plane whose face was deleted cuts
+            # nothing in the viewport, so it must not hide geometry from snapping/raycasts either
+            # (and fewer than 3 vertices would raise IndexError here).
+            if not plane.data.polygons or len(plane.data.vertices) < 3:
+                continue
             v1 = plane.matrix_world @ plane.data.vertices[0].co
             v2 = plane.matrix_world @ plane.data.vertices[1].co
             v3 = plane.matrix_world @ plane.data.vertices[2].co
@@ -879,6 +910,47 @@ class Project(bonsai.core.tool.Project):
                     return guid
 
         @classmethod
+        def get_link_cache_sidecar(cls, obj: bpy.types.Object, suffix: str) -> str | None:
+            """diana-bonsai-fork: current path of a linked chunk's cache sidecar (``suffix`` e.g.
+            ``".cache.sqlite"`` or ``".cache.json"``), or None if it can't be found.
+
+            ``obj["db"]`` is the absolute path written when the cache was built, so it goes stale when
+            the project folder moves (another machine, renamed folder, /home/diana/BIM -> /var/home/BIM).
+            The path of the loaded .ifc.cache.blend library is current, so it is tried first."""
+            obj = getattr(obj, "original", obj)
+            candidates = []
+            lib = obj.library
+            if lib is not None:
+                lib_path = os.path.normpath(bpy.path.abspath(lib.filepath))
+                if lib_path.endswith(".cache.blend"):
+                    candidates.append(lib_path[: -len(".cache.blend")] + suffix)
+            db = obj.get("db")
+            if isinstance(db, str) and db.endswith(".cache.sqlite"):
+                candidates.append(db[: -len(".cache.sqlite")] + suffix)
+            return next((c for c in candidates if os.path.isfile(c)), None)
+
+        @classmethod
+        def open_link_cache_db(cls, obj: bpy.types.Object):
+            """diana-bonsai-fork: read-only connection to a linked chunk's .ifc.cache.sqlite, or None.
+            Read-only, so a stale path never creates an empty database file."""
+            import sqlite3
+
+            path = cls.get_link_cache_sidecar(obj, ".cache.sqlite")
+            if path is None:
+                return None
+            try:
+                return sqlite3.connect(Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True)
+            except sqlite3.Error:
+                pass
+            # A Windows UNC path (\\server\share\...) becomes file://server/share/..., which SQLite
+            # refuses ("invalid uri authority"). The file was just found, so a plain connect can't create
+            # an empty database here; it only loses the read-only flag (the code only runs SELECTs).
+            try:
+                return sqlite3.connect(path)
+            except sqlite3.Error:
+                return None
+
+        @classmethod
         def get_circular_profile_info(
             cls, obj: bpy.types.Object, guid: str
         ) -> tuple[float, Vector, Vector | None] | None:
@@ -900,7 +972,9 @@ class Project(bonsai.core.tool.Project):
             """
             import sqlite3
 
-            db = sqlite3.connect(obj["db"])
+            db = cls.open_link_cache_db(obj)
+            if db is None:
+                return None
             c = db.cursor()
             try:
                 c.execute(
@@ -911,7 +985,7 @@ class Project(bonsai.core.tool.Project):
                     (guid,),
                 )
                 row = c.fetchone()
-            except sqlite3.OperationalError:
+            except sqlite3.Error:
                 row = None
             finally:
                 db.close()
@@ -938,7 +1012,9 @@ class Project(bonsai.core.tool.Project):
             """
             import sqlite3
 
-            db = sqlite3.connect(obj["db"])
+            db = cls.open_link_cache_db(obj)
+            if db is None:
+                return None
             c = db.cursor()
             try:
                 c.execute(
@@ -950,7 +1026,7 @@ class Project(bonsai.core.tool.Project):
                     (guid,),
                 )
                 row = c.fetchone()
-            except sqlite3.OperationalError:
+            except sqlite3.Error:
                 row = None
             finally:
                 db.close()
@@ -1165,37 +1241,14 @@ class Project(bonsai.core.tool.Project):
             return guid_vertices_set
 
         @classmethod
-        def select_linked_element(
-            cls,
-            context: bpy.types.Context,
-            obj: bpy.types.Object,
-            guid: str,
-            instance_matrix: Matrix | None = None,
-        ) -> None:
-            import sqlite3
-
-            from ifcpatch.recipes.ExtractPropertiesToSQLite import (
-                ElementRow,
-                PropertyRow,
-                RelationshipRow,
-            )
+        def _read_linked_element_data(cls, db, row) -> None:
+            """diana-bonsai-fork: fills LinksData.linked_data from one element row of a link cache."""
+            from ifcpatch.recipes.ExtractPropertiesToSQLite import ElementRow, PropertyRow, RelationshipRow
 
             from bonsai.bim.module.project.data import LinksData
-            from bonsai.bim.module.project.decorator import ProjectDecorator
 
-            # Not sure if there's a difference between `instance_matrix` coming from `ray_cast`
-            # and usual `matrix_world`, maybe we can just get it from object always.
-            if instance_matrix is None:
-                instance_matrix = obj.matrix_world
-
-            cls.deselect_queried_linked_element()
-            cls.set_queried_linked_element(obj, guid, instance_matrix)
-            cls.select_linked_element_geom(obj, guid)
-            db = sqlite3.connect(obj["db"])
             c = db.cursor()
-
-            c.execute(f"SELECT * FROM elements WHERE global_id = '{guid}' LIMIT 1")
-            element = ElementRow(*c.fetchone())
+            element = ElementRow(*row)
 
             attributes: dict[str, Any] = {}
             for i, attr in enumerate(["GlobalId", "IFC Class", "Predefined Type", "Name", "Description"]):
@@ -1230,7 +1283,42 @@ class Project(bonsai.core.tool.Project):
                 "properties": [(k, properties[k]) for k in sorted(properties.keys())],
                 "type_properties": [(k, type_properties[k]) for k in sorted(type_properties.keys())],
             }
-            db.close()
+
+        @classmethod
+        def select_linked_element(
+            cls,
+            context: bpy.types.Context,
+            obj: bpy.types.Object,
+            guid: str,
+            instance_matrix: Matrix | None = None,
+        ) -> None:
+            import sqlite3
+
+            from bonsai.bim.module.project.data import LinksData
+            from bonsai.bim.module.project.decorator import ProjectDecorator
+
+            # Not sure if there's a difference between `instance_matrix` coming from `ray_cast`
+            # and usual `matrix_world`, maybe we can just get it from object always.
+            if instance_matrix is None:
+                instance_matrix = obj.matrix_world
+
+            cls.deselect_queried_linked_element()
+            cls.set_queried_linked_element(obj, guid, instance_matrix)
+            cls.select_linked_element_geom(obj, guid)
+            # diana-bonsai-fork: resolve the cache from the loaded library (obj["db"] goes stale when the
+            # project folder moves) and open it read-only, so a missing file never creates an empty DB.
+            # If the cache can't be read, show at least the GlobalId instead of raising.
+            LinksData.linked_data = {"attributes": {"GlobalId": guid}, "properties": [], "type_properties": []}
+            db = cls.open_link_cache_db(obj)
+            if db is not None:
+                try:
+                    row = db.execute("SELECT * FROM elements WHERE global_id = ? LIMIT 1", (guid,)).fetchone()
+                    if row is not None:
+                        cls._read_linked_element_data(db, row)
+                except sqlite3.Error as e:
+                    print(f"[Links] Couldn't read linked element {guid}: {e!r}")
+                finally:
+                    db.close()
 
             assert context.screen
             for area in context.screen.areas:
@@ -1264,16 +1352,30 @@ class Project(bonsai.core.tool.Project):
 
         @classmethod
         def find_obj_root(cls, obj: bpy.types.Object, matrix: Matrix) -> bpy.types.Object | None:
+            # diana-bonsai-fork: chunks live in per-storey sub-collections of the link's instance
+            # collection, so match link handles by library too, not only by the chunk's own
+            # collections. Prefer a matching matrix (the same IFC linked twice); else the one handle.
             collections = set(obj.users_collection)
-            for o in bpy.data.objects:
-                if (
-                    o.type != "EMPTY"
-                    or o.instance_type != "COLLECTION"
-                    or o.instance_collection not in collections
-                    or not np.allclose(matrix, o.matrix_world, atol=1e-4)
-                ):
-                    continue
-                return o
+            candidates = [
+                o
+                for o in bpy.data.objects
+                if o.type == "EMPTY"
+                and o.instance_type == "COLLECTION"
+                and o.instance_collection
+                and (
+                    o.instance_collection in collections
+                    or (obj.library is not None and o.instance_collection.library == obj.library)
+                )
+            ]
+            # Real link handles before the Explore Tool's temporary isolation instancers.
+            candidates.sort(key=lambda o: "bbim_link_isolation" in o)
+            for o in candidates:
+                if np.allclose(matrix, o.matrix_world, atol=1e-4):
+                    return o
+            handles = [o for o in candidates if "bbim_link_isolation" not in o]
+            if len(handles) == 1:
+                return handles[0]
+            return None
 
         class SelectedGeometry(NamedTuple):
             selected_vertices: list[tuple[float, float, float]]

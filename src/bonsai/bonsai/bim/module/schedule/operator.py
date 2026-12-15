@@ -1,7 +1,15 @@
+import math
+import re
+
 import bpy
+import ifcopenshell
 import ifcopenshell.api.attribute
 import ifcopenshell.api.pset
+import ifcopenshell.ifcopenshell_wrapper
+import ifcopenshell.util.attribute
 import ifcopenshell.util.element
+import ifcopenshell.util.pset
+from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, IntProperty, StringProperty
 
 import bonsai.tool as tool
@@ -30,21 +38,70 @@ def get_schedule_props():
     return bpy.context.scene.BIMScheduleProperties
 
 
+# Shown in a grouped row's cell when the elements of the group have different values. Left as it is,
+# nothing is written; a typed value is set on every element of the group.
+MIXED_TEXT = "<varies>"
+
+
+def template_signature(template) -> str:
+    """What the rows depend on. Rows loaded with other columns no longer line up with the columns."""
+    cols = [(c.source, c.attribute_name, c.pset_name, c.prop_name) for c in template.columns]
+    return repr((template.name, template.ifc_class, cols))
+
+
+def _raw_value(element, col):
+    if col.source == "ATTRIBUTE":
+        return getattr(element, col.attribute_name, None)
+    if col.source == "TYPE_ATTRIBUTE":
+        element_type = ifcopenshell.util.element.get_type(element)
+        return getattr(element_type, col.attribute_name, None) if element_type else None
+    if col.source == "PSET":
+        return ifcopenshell.util.element.get_psets(element).get(col.pset_name, {}).get(col.prop_name)
+    return None
+
+
+def _is_readonly_value(value) -> bool:
+    return isinstance(value, (ifcopenshell.entity_instance, tuple, list))
+
+
+def format_value(value) -> str:
+    """None is an empty cell. False and 0 are real values and are shown (they used to look empty)."""
+    if value is None:
+        return ""
+    if isinstance(value, ifcopenshell.entity_instance):
+        return f"{value.is_a()} #{value.id()}"
+    if isinstance(value, (tuple, list)):
+        return ", ".join(format_value(v) for v in value)
+    return str(value)
+
+
 def get_cell_value(ifc, element, col) -> str:
     try:
-        if col.source == "ATTRIBUTE":
-            return str(getattr(element, col.attribute_name, "") or "")
-        elif col.source == "TYPE_ATTRIBUTE":
-            element_type = ifcopenshell.util.element.get_type(element)
-            if element_type:
-                return str(getattr(element_type, col.attribute_name, "") or "")
-            return ""
-        elif col.source == "PSET":
-            psets = ifcopenshell.util.element.get_psets(element)
-            return str(psets.get(col.pset_name, {}).get(col.prop_name, "") or "")
+        return format_value(_raw_value(element, col))
     except Exception:
-        pass
-    return ""
+        return ""
+
+
+def load_cell(ifc, elements, col, cell) -> None:
+    """Fill a cell from the model; elements are the row's elements (several for a grouped row)."""
+    cell.is_mixed = cell.is_readonly = False
+    if col.source == "COUNT":
+        cell.value = str(len(elements))
+    else:
+        values = set()
+        for element in elements:
+            try:
+                raw = _raw_value(element, col)
+            except Exception:
+                raw = None
+            cell.is_readonly = cell.is_readonly or _is_readonly_value(raw)
+            values.add(format_value(raw))
+        if len(values) > 1:
+            cell.value = MIXED_TEXT
+            cell.is_mixed = True
+        else:
+            cell.value = next(iter(values), "")
+    cell.original = cell.value
 
 
 _inset_edits: list = []  # (element, text) queued by set_cell_value, applied by _apply_inset_edits
@@ -56,9 +113,12 @@ def _is_inset_column(col) -> bool:
     return col.source == "PSET" and (col.pset_name, col.prop_name) == (fill_inset.PSET, fill_inset.PROP)
 
 
-def _apply_inset_edits(operator) -> None:
+def _apply_inset_edits(operator, problems: dict) -> None:
     """Inset is measured from the geometry: an edited Inset cell moves the window/door, it never just
-    rewrites the number (that would leave the stored value lying about the real position)."""
+    rewrites the number (that would leave the stored value lying about the real position).
+
+    An Inset the model refuses (it would take the element out of its host, or the element faces no host face so
+    its Inset can't be measured) is reported as a value not written, and its cell stays as typed (audit R2)."""
     import ifcopenshell.util.unit
 
     from bonsai.bim.module.model import fill_autoregen, fill_inset
@@ -66,7 +126,7 @@ def _apply_inset_edits(operator) -> None:
     edits = _inset_edits[:]
     _inset_edits.clear()
     unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
-    moved, bad = [], []
+    moved, bad, wanted = [], [], []
     for element, text in edits:
         obj = tool.Ifc.get_object(element)
         try:
@@ -74,38 +134,246 @@ def _apply_inset_edits(operator) -> None:
         except ValueError:
             bad.append(text)
             continue
+        wanted.append((element, obj, value))
         if obj and obj not in moved and fill_inset.set_inset(obj, value):
             moved.append(obj)
     if moved:
         bpy.context.view_layer.update()
         fill_autoregen.update_fillings(moved)
+        bpy.context.view_layer.update()
+    refused = problems.setdefault("inset_refused", set())
+    for element, obj, value in wanted:
+        real = fill_inset.measure_inset(obj) if obj else None
+        if real is None:
+            reason = "can't be measured (no host loaded, or it faces no face of its host)"
+        elif abs(real - value) > 1e-4:  # 0.1 mm: float noise from moving through placements
+            reason = f"{_text_mm(value)} would take it out of its host; kept at {_text_mm(real)}"
+        else:
+            continue
+        refused.add(element.id())
+        problems["errors"].append(f"{_element_label(element)} / Inset: {reason}")
     if bad:
         operator.report({"WARNING"}, f"Inset must be a number: {', '.join(sorted(set(bad)))}")
 
 
-def set_cell_value(ifc, element, col, value: str) -> None:
+def _text_mm(metres: float) -> str:
+    return f"{round(metres * 1000, 1):g} mm"
+
+
+_TRUE_TEXTS = {"true", "yes", "ja", "sant", "1", ".t."}
+_FALSE_TEXTS = {"false", "no", "nej", "falskt", "0", ".f."}
+
+
+def _parse_text(text: str, primitive):
+    """The text typed in a cell as the Python value an IFC value of this primitive type needs.
+    Empty text clears the value (None). Raises ValueError with a message for the user."""
+    t = text.strip()
+    if not t:
+        return None
+    if primitive == "boolean":
+        if t.lower() in _TRUE_TEXTS:
+            return True
+        if t.lower() in _FALSE_TEXTS:
+            return False
+        raise ValueError(f"'{text}' is not True/False (Yes/No)")
+    if primitive in ("float", "integer"):
+        try:
+            number = float(t.replace(",", "."))
+        except ValueError:
+            raise ValueError(f"'{text}' is not a number") from None
+        if not math.isfinite(number):
+            raise ValueError(f"'{text}' is not a number")
+        if primitive == "integer":
+            if not number.is_integer():
+                raise ValueError(f"'{text}' is not a whole number")
+            return int(number)
+        return number
+    return text
+
+
+def _attribute_primitive(ifc, product, name: str):
+    schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(ifc.schema)
+    for attribute in schema.declaration_by_name(product.is_a()).as_entity().all_attributes():
+        if attribute.name() == name:
+            return ifcopenshell.util.attribute.get_primitive_type(attribute), attribute.optional()
+    raise ValueError(f"{product.is_a()} has no attribute {name}")
+
+
+def _edit_attribute(ifc, product, name: str, text: str) -> None:
+    primitive, optional = _attribute_primitive(ifc, product, name)
+    if primitive not in ("string", "float", "integer", "boolean", "enum"):
+        raise ValueError(f"{name} is a reference or a list, not editable in a schedule")
+    value = _parse_text(text, primitive)
+    if primitive == "enum" and value is not None:
+        value = value.strip().upper()  # IFC enumeration items are upper case (NOTDEFINED, USERDEFINED ...)
+    if value is None and not optional:
+        raise ValueError(f"{name} is required and can't be empty")
+    ifcopenshell.api.attribute.edit_attributes(ifc, product=product, attributes={name: value})
+
+
+def _pset_primitive(ifc, element, col):
+    """The type a typed property value must have: the type of the value the element has now (own or
+    from its type), else the standard property template (Pset_WallCommon.IsExternal is a boolean),
+    else text. Passing the raw text made 'False' a True boolean (any non-empty string is truthy)."""
+    current = ifcopenshell.util.element.get_psets(element).get(col.pset_name, {}).get(col.prop_name)
+    if isinstance(current, bool):
+        return "boolean"
+    if isinstance(current, int):
+        return "integer"
+    if isinstance(current, float):
+        return "float"
+    if isinstance(current, str):
+        return "string"
+    if current is not None:
+        raise ValueError("list and enumerated values are not editable in a schedule")
+    template = ifcopenshell.util.pset.get_template(ifc.schema).get_by_name(col.pset_name)
+    for prop_template in getattr(template, "HasPropertyTemplates", None) or ():
+        if prop_template.Name == col.prop_name and getattr(prop_template, "PrimaryMeasureType", None):
+            schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(ifc.schema)
+            declaration = schema.declaration_by_name(prop_template.PrimaryMeasureType).as_type_declaration()
+            if declaration:
+                return ifcopenshell.util.attribute.get_primitive_type(declaration.declared_type())
+    return "string"
+
+
+def set_cell_value(ifc, element, col, value: str) -> str | None:
+    """Write one cell's text to one element. Returns None when written, else the reason it was not."""
     if _is_inset_column(col):
         _inset_edits.append((element, value))
-        return
+        return None
     try:
         if col.source == "ATTRIBUTE":
-            ifcopenshell.api.attribute.edit_attributes(ifc, product=element, attributes={col.attribute_name: value})
+            _edit_attribute(ifc, element, col.attribute_name, value)
         elif col.source == "TYPE_ATTRIBUTE":
             element_type = ifcopenshell.util.element.get_type(element)
-            if element_type:
-                ifcopenshell.api.attribute.edit_attributes(
-                    ifc, product=element_type, attributes={col.attribute_name: value}
-                )
+            if not element_type:
+                return "the element has no type"
+            _edit_attribute(ifc, element_type, col.attribute_name, value)
         elif col.source == "PSET":
+            if not col.pset_name or not col.prop_name:
+                return "the column has no property chosen"
+            parsed = _parse_text(value, _pset_primitive(ifc, element, col))
             psets = ifcopenshell.util.element.get_psets(element, should_inherit=False)
             if col.pset_name in psets:
                 pset = ifc.by_id(psets[col.pset_name]["id"])
-                ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={col.prop_name: value})
+            elif parsed is None:
+                return None  # nothing to clear: the element has no such property set of its own
             else:
                 pset = ifcopenshell.api.pset.add_pset(ifc, product=element, name=col.pset_name)
-                ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={col.prop_name: value})
+            ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={col.prop_name: parsed})
     except Exception as e:
-        print(f"Schedule: could not write cell value: {e}")
+        return str(e) or type(e).__name__
+    return None
+
+
+def _row_elements(ifc, row) -> tuple[list, int]:
+    """The row's elements that still exist, and how many were deleted since Refresh (by_id raises for those)."""
+    ids = [int(x) for x in row.all_ifc_ids.split(",") if x.strip()] if row.all_ifc_ids else [row.ifc_id]
+    elements, missing = [], 0
+    for ifc_id in ids:
+        try:
+            elements.append(ifc.by_id(ifc_id))
+        except RuntimeError:
+            missing += 1
+    return elements, missing
+
+
+def _element_label(element) -> str:
+    return getattr(element, "Name", None) or f"{element.is_a()} #{element.id()}"
+
+
+def _new_problems() -> dict:
+    return {"errors": [], "stale": [], "missing": 0, "written": 0}
+
+
+def _write_row(ifc, template, row, problems: dict) -> None:
+    """Write back only the cells the user changed since Refresh (cell.value != cell.original).
+
+    Untouched cells are never written: a mixed group cell would wipe the value on every element of the group,
+    an inherited type value would become an instance override, an unset property would be created. A changed
+    cell whose model value changed after Refresh (another tool, another row sharing the type) is not written
+    either: the user typed over a value they no longer see. An unchanged Inset cell may be stale (the window was
+    moved after Refresh); applying it would move the window back. Cells that failed stay as typed (highlighted)."""
+    changed = [
+        (col, cell)
+        for col, cell in zip(template.columns, row.cells)
+        if col.source != "COUNT" and not cell.is_readonly and cell.value != cell.original
+    ]
+    if not changed:
+        return
+    elements, missing = _row_elements(ifc, row)
+    problems["missing"] += missing
+    if not elements:
+        return
+    written = []
+    for col, cell in changed:
+        if not cell.is_mixed and not _is_inset_column(col):
+            if any(get_cell_value(ifc, e, col) != cell.original for e in elements):
+                problems["stale"].append(f"{_element_label(elements[0])} / {col.name}")
+                continue
+        failed = False
+        for element in elements:
+            error = set_cell_value(ifc, element, col, cell.value)
+            if error:
+                problems["errors"].append(f"{_element_label(element)} / {col.name}: {error}")
+                failed = True
+        if not failed:
+            written.append((col, cell))
+            problems["written"] += 1
+    problems.setdefault("reload", []).append((row, elements, written))
+
+
+def _reload_written_cells(ifc, problems: dict) -> None:
+    """Show what the model now holds in the cells just written (after Inset edits were applied): the
+    typed text may be normalised ('0,30' -> 0.3, 'yes' -> True)."""
+    refused = problems.get("inset_refused", set())
+    for row, elements, written in problems.get("reload", []):
+        for col, cell in written:
+            if _is_inset_column(col) and any(e.id() in refused for e in elements):
+                continue  # refused Inset: stays as typed, like any value not written
+            load_cell(ifc, elements, col, cell)
+
+
+def _report_problems(operator, problems: dict) -> None:
+    messages = []
+    if problems["errors"]:
+        for line in problems["errors"]:
+            print(f"Schedule: could not write {line}")
+        messages.append(f"{len(problems['errors'])} value(s) not written ({problems['errors'][0]})")
+    if problems["stale"]:
+        messages.append(
+            f"{len(problems['stale'])} cell(s) changed in the model after Refresh, not written "
+            f"({', '.join(problems['stale'][:3])})"
+        )
+    if problems["missing"]:
+        messages.append(f"{problems['missing']} element(s) of the schedule were deleted")
+    if messages:
+        operator.report({"WARNING"}, "; ".join(messages) + ". Press Refresh to see the model's values.")
+    elif not problems["written"]:
+        operator.report({"INFO"}, "Nothing to update: no cell was changed")
+
+
+def _rows_are_current(operator, rows) -> bool:
+    props = get_schedule_props()
+    template = props.templates[props.active_template_index]
+    if not props.is_loaded or props.loaded_signature != template_signature(template):
+        operator.report({"WARNING"}, "The schedule's columns changed after Refresh: press Refresh first")
+        return False
+    if all(row.has_originals and len(row.cells) == len(template.columns) for row in rows):
+        return True
+    operator.report({"WARNING"}, "The schedule rows were loaded by an older version: press Refresh first")
+    return False
+
+
+@persistent
+def _on_load_post(*args) -> None:
+    """Rows are a snapshot of the model, saved in the .blend. After reopening, the IFC may have changed
+    (edited elsewhere, ids renumbered), so the old rows are dropped and Refresh reads the model again."""
+    for scene in bpy.data.scenes:
+        props = getattr(scene, "BIMScheduleProperties", None)
+        if props is not None and (props.rows or props.is_loaded):
+            props.rows.clear()
+            props.is_loaded = False
 
 
 def _matches_filter(cell_value: str, operator: str, filter_value: str) -> bool:
@@ -127,19 +395,38 @@ def _matches_filter(cell_value: str, operator: str, filter_value: str) -> bool:
         return cv.startswith(fv)
     if operator == "ENDS":
         return cv.endswith(fv)
-    try:
-        cv_n, fv_n = float(cell_value), float(filter_value)
-        if operator == "GT":
-            return cv_n > fv_n
-        if operator == "LT":
-            return cv_n < fv_n
-        if operator == "GTE":
-            return cv_n >= fv_n
-        if operator == "LTE":
-            return cv_n <= fv_n
-    except (ValueError, TypeError):
-        pass
+    # Numeric comparisons: an empty or non-numeric value never matches (it used to always match, so
+    # "U > 0.3" listed exactly the elements that have no U value). A decimal comma is accepted.
+    cv_n, fv_n = _to_number(cell_value), _to_number(filter_value)
+    if cv_n is None or fv_n is None:
+        return False
+    if operator == "GT":
+        return cv_n > fv_n
+    if operator == "LT":
+        return cv_n < fv_n
+    if operator == "GTE":
+        return cv_n >= fv_n
+    if operator == "LTE":
+        return cv_n <= fv_n
     return True
+
+
+def _to_number(text: str) -> float | None:
+    try:
+        number = float(text.strip().replace(",", "."))
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _sort_key(text: str):
+    """Numbers in numeric order (2 < 10 < 100), then text in natural order (D2 < D10), case-insensitive."""
+    number = _to_number(text)
+    if number is not None:
+        return (0, number, [])
+    # re.split with a capture group alternates text, digits, text ...: same types at the same positions.
+    parts = re.split(r"(\d+)", text.strip().lower())
+    return (1, 0.0, [int(p) if i % 2 else p for i, p in enumerate(parts)])
 
 
 class RefreshSchedule(bpy.types.Operator):
@@ -177,7 +464,7 @@ class RefreshSchedule(bpy.types.Operator):
             if 0 <= idx < n_cols:
                 col = template.columns[idx]
                 elements.sort(
-                    key=lambda e, c=col: get_cell_value(ifc, e, c).lower(),
+                    key=lambda e, c=col: _sort_key(get_cell_value(ifc, e, c)),
                     reverse=rule.reverse,
                 )
 
@@ -213,8 +500,8 @@ class RefreshSchedule(bpy.types.Operator):
                 row.all_ifc_ids = str(element.id())
                 row.count = 1
                 for col in template.columns:
-                    cell = row.cells.add()
-                    cell.value = "1" if col.source == "COUNT" else get_cell_value(ifc, element, col)
+                    load_cell(ifc, [element], col, row.cells.add())
+                row.has_originals = True
         else:
             # Group by columns marked group=True in sort rules; fall back to all columns.
             from collections import OrderedDict
@@ -239,16 +526,13 @@ class RefreshSchedule(bpy.types.Operator):
                 row.ifc_id = group_elements[0].id()
                 row.all_ifc_ids = ",".join(str(e.id()) for e in group_elements)
                 row.count = len(group_elements)
-                for col_idx, col in enumerate(template.columns):
-                    cell = row.cells.add()
-                    if col.source == "COUNT":
-                        cell.value = str(len(group_elements))
-                    else:
-                        values = set(get_cell_value(ifc, e, col) for e in group_elements)
-                        cell.value = next(iter(values)) if len(values) == 1 else ""
+                for col in template.columns:
+                    load_cell(ifc, group_elements, col, row.cells.add())
+                row.has_originals = True
 
         props.page = 0
         props.is_loaded = True
+        props.loaded_signature = template_signature(template)
         return {"FINISHED"}
 
 
@@ -332,15 +616,13 @@ class UpdateScheduleRow(bpy.types.Operator, tool.Ifc.Operator):
         if self.row_index >= len(props.rows):
             return {"CANCELLED"}
         row = props.rows[self.row_index]
-        all_ids = [int(x) for x in row.all_ifc_ids.split(",") if x.strip()] if row.all_ifc_ids else [row.ifc_id]
-        for ifc_id in all_ids:
-            element = ifc.by_id(ifc_id)
-            if not element:
-                continue
-            for col, cell in zip(template.columns, row.cells):
-                if col.source != "COUNT":
-                    set_cell_value(ifc, element, col, cell.value)
-        _apply_inset_edits(self)
+        if not _rows_are_current(self, [row]):
+            return {"CANCELLED"}
+        problems = _new_problems()
+        _write_row(ifc, template, row, problems)
+        _apply_inset_edits(self, problems)
+        _reload_written_cells(ifc, problems)
+        _report_problems(self, problems)
         return {"FINISHED"}
 
 
@@ -356,16 +638,14 @@ class UpdateAllScheduleRows(bpy.types.Operator, tool.Ifc.Operator):
         if not ifc or not props.templates:
             return {"CANCELLED"}
         template = props.templates[props.active_template_index]
+        if not _rows_are_current(self, props.rows):
+            return {"CANCELLED"}
+        problems = _new_problems()
         for row in props.rows:
-            all_ids = [int(x) for x in row.all_ifc_ids.split(",") if x.strip()] if row.all_ifc_ids else [row.ifc_id]
-            for ifc_id in all_ids:
-                element = ifc.by_id(ifc_id)
-                if not element:
-                    continue
-                for col, cell in zip(template.columns, row.cells):
-                    if col.source != "COUNT":
-                        set_cell_value(ifc, element, col, cell.value)
-        _apply_inset_edits(self)
+            _write_row(ifc, template, row, problems)
+        _apply_inset_edits(self, problems)
+        _reload_written_cells(ifc, problems)
+        _report_problems(self, problems)
         return {"FINISHED"}
 
 
@@ -418,6 +698,13 @@ class RemoveScheduleTemplate(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _copy_enum(src, dst, name: str) -> None:
+    try:
+        setattr(dst, name, getattr(src, name))
+    except (TypeError, ValueError):
+        pass  # the column list of the copy isn't known to the dynamic enum yet
+
+
 class DuplicateScheduleTemplate(bpy.types.Operator):
     bl_idname = "bim.duplicate_schedule_template"
     bl_label = "Duplicate Schedule"
@@ -431,9 +718,8 @@ class DuplicateScheduleTemplate(bpy.types.Operator):
         dst = props.templates.add()
         dst.name = src.name + " (Copy)"
         dst.ifc_class = src.ifc_class
-        dst.sort_by_index = src.sort_by_index
-        dst.sort_reverse = src.sort_reverse
-        dst.filter_text = src.filter_text
+        dst.orientation = src.orientation
+        dst.itemize_all = src.itemize_all
         for src_col in src.columns:
             dst_col = dst.columns.add()
             dst_col.name = src_col.name
@@ -441,6 +727,19 @@ class DuplicateScheduleTemplate(bpy.types.Operator):
             dst_col.attribute_name = src_col.attribute_name
             dst_col.pset_name = src_col.pset_name
             dst_col.prop_name = src_col.prop_name
+        # sort_by_index/sort_reverse/filter_text were replaced by these rule lists (audit DW-12, 2026-12-15)
+        for src_rule in src.sort_rules:
+            dst_rule = dst.sort_rules.add()
+            dst_rule.reverse = src_rule.reverse
+            dst_rule.group = src_rule.group
+            _copy_enum(src_rule, dst_rule, "column_index_enum")
+        for src_rule in src.filter_rules:
+            dst_rule = dst.filter_rules.add()
+            dst_rule.enabled = src_rule.enabled
+            dst_rule.combinator = src_rule.combinator
+            dst_rule.operator = src_rule.operator
+            dst_rule.value = src_rule.value
+            _copy_enum(src_rule, dst_rule, "column_index_enum")
         props.active_template_index = len(props.templates) - 1
         props.is_loaded = False
         return {"FINISHED"}
@@ -512,7 +811,10 @@ class ScheduleNextPage(bpy.types.Operator):
 
     def execute(self, context):
         props = get_schedule_props()
-        max_page = max(0, (len(props.rows) - 1) // props.rows_per_page)
+        # Vertical schedules show cols_per_page elements per page (as the panel does).
+        vertical = props.templates and props.templates[props.active_template_index].orientation == "VERTICAL"
+        per_page = props.cols_per_page if vertical else props.rows_per_page
+        max_page = max(0, (len(props.rows) - 1) // per_page)
         if props.page < max_page:
             props.page += 1
         return {"FINISHED"}
@@ -541,10 +843,117 @@ class SortScheduleByColumn(bpy.types.Operator):
         if not props.templates:
             return {"CANCELLED"}
         template = props.templates[props.active_template_index]
-        if template.sort_by_index == self.column_index:
-            template.sort_reverse = not template.sort_reverse
+        # The old single sort_by_index/sort_reverse fields were replaced by sort_rules: sort by this column first.
+        if self.column_index >= len(template.columns):
+            return {"CANCELLED"}
+        key = str(self.column_index)
+        rules = template.sort_rules
+        if rules and rules[0].column_index_enum == key:
+            rules[0].reverse = not rules[0].reverse
         else:
-            template.sort_by_index = self.column_index
-            template.sort_reverse = False
+            rule = rules.add()
+            try:
+                rule.column_index_enum = key
+            except (TypeError, ValueError):
+                rules.remove(len(rules) - 1)
+                return {"CANCELLED"}
+            rules.move(len(rules) - 1, 0)
         bpy.ops.bim.refresh_schedule()
+        return {"FINISHED"}
+
+
+_FIELD_LABELS = {
+    "ATTRIBUTE": "Attribute",
+    "TYPE_ATTRIBUTE": "Type Attribute",
+    "PSET": "Property Set",
+    "PROP": "Property",
+}
+_field_items_keys: dict[str, tuple] = {}
+
+
+def _active_column():
+    props = get_schedule_props()
+    if not props.templates or not (0 <= props.active_template_index < len(props.templates)):
+        return None, None
+    template = props.templates[props.active_template_index]
+    if not (0 <= template.active_column_index < len(template.columns)):
+        return template, None
+    return template, template.columns[template.active_column_index]
+
+
+def _fill_field_items(field: str, force: bool = False) -> None:
+    """Fill the picker's item list for the active column. Runs when the picker opens (force) and from the
+    item callback, never from the panel's draw()."""
+    from bonsai.bim.module.schedule import prop as schedule_prop
+
+    template, col = _active_column()
+    if not template:
+        return
+    key = (id(tool.Ifc.get()), template.ifc_class, col.pset_name if (col and field == "PROP") else "")
+    if not force and _field_items_keys.get(field) == key:
+        return
+    _field_items_keys[field] = key
+    if field == "ATTRIBUTE":
+        schedule_prop.update_attr_cache(template.ifc_class)
+    elif field == "TYPE_ATTRIBUTE":
+        schedule_prop.update_type_attr_cache(template.ifc_class)
+    elif field == "PSET":
+        schedule_prop.update_pset_cache(template.ifc_class)
+    elif field == "PROP":
+        schedule_prop.update_prop_cache(template.ifc_class, col.pset_name if col else "")
+
+
+def _get_field_items(self, context) -> list[tuple[str, str, str]]:
+    from bonsai.bim.module.schedule import prop as schedule_prop
+
+    _fill_field_items(self.field)
+    return schedule_prop.get_field_items(self.field)
+
+
+class PickScheduleColumnField(bpy.types.Operator):
+    """Choose what the active column shows. A searchable list that opens on click: it replaces the
+    dropdowns that rescanned the model on every panel redraw and could show the wrong attribute."""
+
+    bl_idname = "bim.pick_schedule_column_field"
+    bl_label = "Choose Column Field"
+    bl_description = "Choose the attribute, property set or property this column shows"
+    bl_options = {"REGISTER", "UNDO"}
+    bl_property = "value"
+
+    field: EnumProperty(items=[(k, v, "") for k, v in _FIELD_LABELS.items()])
+    value: EnumProperty(name="Value", items=_get_field_items)
+
+    @classmethod
+    def poll(cls, context):
+        return bool(tool.Ifc.get()) and _active_column()[1] is not None
+
+    def invoke(self, context, event):
+        _fill_field_items(self.field, force=True)
+        context.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        from bonsai.bim.module.schedule import prop as schedule_prop
+
+        template, col = _active_column()
+        if col is None:
+            return {"CANCELLED"}
+        value = self.value
+        if self.field in ("ATTRIBUTE", "TYPE_ATTRIBUTE"):
+            previous = col.attribute_name
+            col.attribute_name = value
+        elif self.field == "PSET":
+            previous = col.prop_name
+            col.pset_name = value
+            # Keep the property if the new set has one with that name, else let the user choose again.
+            schedule_prop.update_prop_cache(template.ifc_class, value)
+            _field_items_keys.pop("PROP", None)
+            if col.prop_name not in {item[0] for item in schedule_prop.get_field_items("PROP")}:
+                col.prop_name = ""
+        else:
+            previous = col.prop_name
+            col.prop_name = value
+        # A column still carrying the default or the previous field's name is renamed after the new field.
+        if self.field != "PSET" and value and col.name in ("Column", "", previous):
+            col.name = value
         return {"FINISHED"}

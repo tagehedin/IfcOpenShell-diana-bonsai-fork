@@ -17,6 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 # This file was generated with the assistance of an AI coding tool.
+import os
 import tempfile
 import time
 import uuid
@@ -46,7 +47,7 @@ from xsdata.models.datatype import XmlDateTime
 
 import bonsai.bim.module.bcf2.bcfstore as bcfstore
 import bonsai.tool as tool
-from bonsai.bim.module.bcf2 import viewpoint_camera, viewpoint_capture
+from bonsai.bim.module.bcf2 import viewpoint_camera, viewpoint_capture, viewpoint_lines
 from bonsai.bim.module.bcf2.undo import Bcf2UndoStore
 from bonsai.bim.module.project import link_visibility
 
@@ -109,18 +110,32 @@ class LoadBcfProject(bpy.types.Operator, ImportHelper):
         # Operator is also used when new project is created by not yet saved.
         if self.filepath and _is_viewpoint_open(context):
             bpy.ops.bcf2.close_bcf_viewpoint()
-        if self.filepath:
-            bcfstore.Bcf2Store.set_by_filepath(self.filepath)
-            if not bcfstore.is_own_file(self.filepath):
-                # A BCF from someone else - protect it from being overwritten (see SaveBcfProject).
-                tool.Bcf2.get_bcf_props().bcf_source_file = self.filepath
-
-        bcfxml = bcfstore.Bcf2Store.get_bcfxml()
-        assert bcfxml
-        _ensure_project(bcfxml)
-        props = tool.Bcf2.get_bcf_props()
-        props.name = bcfxml.project.name
-        bpy.ops.bcf2.load_bcf_topics()
+        try:
+            if self.filepath:
+                bcfstore.Bcf2Store.set_by_filepath(self.filepath)
+            bcfxml = bcfstore.Bcf2Store.get_bcfxml()
+            assert bcfxml
+            _ensure_project(bcfxml)
+            props = tool.Bcf2.get_bcf_props()
+            props.name = bcfxml.project.name
+            bpy.ops.bcf2.load_bcf_topics()
+        except Exception as e:
+            # Don't leave a half-loaded BCF (file name set, some topics listed) behind.
+            if self.filepath:
+                bcfstore.Bcf2Store.unload_bcfxml()
+            # Errors from the nested topic-loading operators carry a whole traceback: keep its last line.
+            lines = [line for line in str(e).splitlines() if line.strip() and not line.startswith("Location:")]
+            detail = lines[-1].strip() if lines else repr(e)
+            message = (
+                str(e)
+                if isinstance(e, ValueError)
+                else f"Couldn't load the BCF (only BCF 2.1 and 3.0 are supported): {detail[:200]}"
+            )
+            self.report({"ERROR"}, message)
+            return {"CANCELLED"}
+        if self.filepath and not bcfstore.is_own_file(self.filepath):
+            # A BCF from someone else - protect it from being overwritten (see SaveBcfProject).
+            props.bcf_source_file = self.filepath
         self.report({"INFO"}, f"BCF Project '{Path(self.filepath).name}' is loaded.")
         return {"FINISHED"}
 
@@ -318,9 +333,45 @@ class EditBcf2TopicName(bpy.types.Operator):
         bcfxml = bcfstore.Bcf2Store.get_bcfxml()
         assert bcfxml
 
+        if not blender_topic or blender_topic.name not in bcfxml.topics:
+            return {"CANCELLED"}  # a row the BCF no longer has (resynced after undo)
         topic = bcfxml.topics[blender_topic.name].topic
+        if not blender_topic.title.strip():
+            # BCF requires a title (Dalux and others reject a topic without one): put the old one back.
+            _show_error("A BCF topic needs a title - the previous title was kept.")
+            if topic.title:
+                blender_topic.title = topic.title
+            return {"CANCELLED"}
         topic.title = blender_topic.title
         return {"FINISHED"}
+
+
+def _show_error(message: str) -> None:
+    """Popup for errors from property callbacks (self.report isn't shown there). A popup without a
+    window (background Blender, scripts) crashes Blender, so it is only printed then."""
+    if bpy.app.background or not (bpy.context.window_manager and bpy.context.window_manager.windows):
+        print(f"[BCF2] ERROR: {message}")
+        return
+    tool.Blender.show_info_message(message, "ERROR")
+
+
+def _parse_due_date(text: str):
+    """(value, error) for the Due Date field: BCF stores an xs:dateTime. Accepts a full ISO date-time
+    or just a date (YYYY-MM-DD, taken as midnight); empty = no due date."""
+    import datetime
+
+    text = text.strip()
+    if not text:
+        return None, None
+    try:
+        return XmlDateTime.from_string(text), None
+    except Exception:
+        pass
+    try:
+        d = datetime.date.fromisoformat(text)
+        return XmlDateTime(d.year, d.month, d.day, 0, 0, 0), None
+    except ValueError:
+        return None, f"Due Date '{text}' isn't a date - write it as YYYY-MM-DD (e.g. 2027-01-31)."
 
 
 class EditBcf2Topic(bpy.types.Operator):
@@ -335,10 +386,23 @@ class EditBcf2Topic(bpy.types.Operator):
         assert bcfxml
         bcf_v2 = (bcfxml.version.version_id or "").startswith("2")
 
+        if not blender_topic or blender_topic.name not in bcfxml.topics:
+            self.report({"ERROR"}, "This topic isn't in the loaded BCF any more.")
+            return {"CANCELLED"}
         topic = bcfxml.topics[blender_topic.name].topic
-        topic.title = blender_topic.title or ""
+        # Check the fields BCF's schema restricts before writing anything, or the BCF saves fine
+        # but fails validation (and other tools may drop the topic).
+        due_date, error_msg = _parse_due_date(blender_topic.due_date)
+        if not blender_topic.title.strip():
+            error_msg = "A BCF topic needs a title."
+        if error_msg:
+            _show_error(error_msg)
+            self.report({"INFO"}, error_msg)
+            blender_topic.is_editable = True  # stay in edit mode so the field can be corrected
+            return {"CANCELLED"}
+        topic.title = blender_topic.title
         topic.priority = blender_topic.priority or None
-        topic.due_date = blender_topic.due_date or None
+        topic.due_date = due_date
         topic.assigned_to = blender_topic.assigned_to or None
         topic.stage = blender_topic.stage or None
         topic.description = blender_topic.description or None
@@ -391,7 +455,11 @@ class SaveBcfProject(bpy.types.Operator, ExportHelper):
                 {"ERROR"}, "That's the BCF you received - choose another file name so the original stays untouched."
             )
             return {"CANCELLED"}
-        bcfstore.save_bcf(bcfxml, self.filepath)
+        try:
+            bcfstore.save_bcf(bcfxml, self.filepath)
+        except Exception as e:
+            self.report({"ERROR"}, f"BCF save failed, the file on disk was not changed: {e!r}")
+            return {"CANCELLED"}
         bcfstore.Bcf2Store.set(bcfxml, self.filepath)
         bcfstore.remember_own_file(self.filepath)
         self.report({"INFO"}, f"BCF Project '{Path(self.filepath).name}' is saved.")
@@ -491,7 +559,7 @@ class SaveBcfWithCtrlS(bpy.types.Operator):
         try:
             level, msg = bcfstore.save_own_copy()
         except Exception as e:
-            level, msg = "ERROR", f"BCF save failed: {e!r}"
+            level, msg = "ERROR", f"BCF save failed, the file on disk was not changed: {e!r}"
         if msg:
             print(f"[BCF2] Ctrl+S: {msg}")
             self.report({level}, msg)
@@ -1436,6 +1504,13 @@ class AddBcf2Comment(bpy.types.Operator):
         blender_topic = props.active_topic
         topic = bcfxml.topics[blender_topic.name]
         comments = topic.comments
+        viewpoint_ref = None
+        if props.has_related_viewpoint:
+            # The list's value is the viewpoint *file name*; the comment must refer to its GUID.
+            viewpoint_ref = _viewpoint_entry_guid(topic, blender_topic.viewpoints)
+            if not viewpoint_ref:
+                self.report({"ERROR"}, f"Viewpoint '{blender_topic.viewpoints}' has no GUID in this topic.")
+                return {"CANCELLED"}
 
         if bcf_v2:
             comment = bcf.v2.model.Comment(
@@ -1445,7 +1520,7 @@ class AddBcf2Comment(bpy.types.Operator):
                 guid=str(uuid.uuid4()),
             )
             if props.has_related_viewpoint:
-                comment.viewpoint = bcf.v2.model.CommentViewpoint(guid=blender_topic.viewpoints)
+                comment.viewpoint = bcf.v2.model.CommentViewpoint(guid=viewpoint_ref)
             assert tool.Bcf2.is_list_of(comments, bcf.v2.model.Comment)
             comments.append(comment)
             assert isinstance(topic, bcf.v2.topic.TopicHandler)
@@ -1458,7 +1533,7 @@ class AddBcf2Comment(bpy.types.Operator):
                 guid=str(uuid.uuid4()),
             )
             if props.has_related_viewpoint:
-                comment.viewpoint = bcf.v3.model.CommentViewpoint(guid=blender_topic.viewpoints)
+                comment.viewpoint = bcf.v3.model.CommentViewpoint(guid=viewpoint_ref)
             assert tool.Bcf2.is_list_of(comments, bcf.v3.model.Comment)
             comments.append(comment)
             assert isinstance(topic, bcf.v3.topic.TopicHandler)
@@ -1468,6 +1543,40 @@ class AddBcf2Comment(bpy.types.Operator):
         props.comment = ""
         props.has_related_viewpoint = False
         return {"FINISHED"}
+
+
+# Clipping planes created by a viewpoint carry this tag; planes without it are the user's own.
+BCF_CLIPPING_PLANE_TAG = "bcf2_viewpoint_plane"
+# Scene property: names of the user's own clipping planes set aside while a viewpoint is open.
+USER_CLIPPING_PLANES_KEY = "bcf2_user_clipping_planes"
+
+
+def _restore_user_clipping_planes(context: bpy.types.Context) -> int:
+    """Bring back the user's own clipping planes that opening a viewpoint set aside."""
+    names = list(context.scene.get(USER_CLIPPING_PLANES_KEY, []))
+    if USER_CLIPPING_PLANES_KEY in context.scene:
+        del context.scene[USER_CLIPPING_PLANES_KEY]
+    props = tool.Project.get_project_props()
+    restored = 0
+    for name in names:
+        obj = bpy.data.objects.get(name)
+        if not obj or any(cp.obj == obj for cp in props.clipping_planes):
+            continue
+        if context.view_layer.objects.get(obj.name):
+            obj.hide_set(False)
+        props.clipping_planes.add().obj = obj
+        restored += 1
+    if restored:
+        import bonsai.bim.module.project.operator as proj_op
+        from bonsai.bim.module.project.decorator import ClippingPlaneDecorator
+
+        ClippingPlaneDecorator.install(context)
+        if not proj_op.RefreshClippingPlanes.is_running:
+            try:
+                bpy.ops.bim.refresh_clipping_planes("INVOKE_DEFAULT")
+            except RuntimeError as e:
+                print(f"[BCF2] Couldn't restart clipping-plane refresh: {e}")
+    return restored
 
 
 # The user's own view from before the first viewpoint activation, restored by CloseBcfViewpoint.
@@ -1539,6 +1648,39 @@ def _save_view_before_bcf(context: bpy.types.Context) -> None:
     }
 
 
+BCF_IMAGE_TAG = "bcf2_viewpoint_image"
+
+
+def _load_packed_image(data: bytes, name: str) -> bpy.types.Image:
+    """An image datablock packed into the .blend, with no file left behind: images.load needs a
+    file, which is deleted right after packing (it used to stay in the temp folder forever, and a
+    .blend saved with a viewpoint open pointed at a file gone after a reboot)."""
+    fd, path = tempfile.mkstemp(suffix=".png" if data[:4] == b"\x89PNG" else ".jpg")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        image = bpy.data.images.load(path)
+        image.name = name
+        image.pack()
+        image[BCF_IMAGE_TAG] = True  # ours: removed again when the viewpoint closes or changes
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    return image
+
+
+def _clear_background_images(camera: bpy.types.Camera) -> None:
+    """Remove the camera's background images and the snapshot datablocks nothing else uses."""
+    camera.background_images.clear()
+    # Remove our snapshot images nothing shows any more (the user count isn't reliable right after
+    # clearing background images, so check the cameras' backgrounds directly).
+    in_use = {bg.image for cam in bpy.data.cameras for bg in cam.background_images if bg.image}
+    for image in [i for i in bpy.data.images if i.get(BCF_IMAGE_TAG) and i not in in_use]:
+        bpy.data.images.remove(image)
+
+
 def _png_aspect(data: bytes) -> Optional[float]:
     """Width/height from a PNG header - no image datablock needed."""
     if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
@@ -1559,6 +1701,32 @@ def _bcf_aspect(viewpoint, render: bpy.types.RenderSettings) -> float:
     if not aspect and viewpoint.snapshot:
         aspect = _png_aspect(viewpoint.snapshot)
     return aspect or (render.resolution_x * render.pixel_aspect_x) / (render.resolution_y * render.pixel_aspect_y)
+
+
+def _viewpoint_entry_guid(topic, file_name: str) -> Optional[str]:
+    """The GUID of the topic's viewpoint stored in this file (comments refer to viewpoints by GUID)."""
+    for entry in tool.Bcf2.get_topic_viewpoints(topic) or []:
+        if entry.viewpoint == file_name:
+            return entry.guid
+    return None
+
+
+def _viewpoint_file_name(topic, ref: str) -> str:
+    """Viewpoint file name from a reference that is a viewpoint GUID (a comment's link), the file
+    name itself, or a file name without '.bcfv'. Files aren't always called '<guid>.bcfv'
+    (buildingSMART's own samples use 'Viewpoint_<guid>.bcfv'), so look the GUID up in the markup."""
+    entries = tool.Bcf2.get_topic_viewpoints(topic) or []
+    for entry in entries:
+        if entry.viewpoint == ref:
+            return ref
+    for entry in entries:
+        if entry.guid == ref and entry.viewpoint:
+            return entry.viewpoint
+    ref = ref.removesuffix(".bcfv")  # legacy comments stored the file name as the GUID
+    for entry in entries:
+        if entry.guid == ref and entry.viewpoint:
+            return entry.viewpoint
+    return ref + ".bcfv"
 
 
 class ActivateBcfViewpoint(bpy.types.Operator):
@@ -1601,9 +1769,9 @@ class ActivateBcfViewpoint(bpy.types.Operator):
         assert blender_topic
         topic = bcfxml.topics[blender_topic.name]
         if self.viewpoint_guid:
-            viewpoint_guid = self.viewpoint_guid + ".bcfv"
+            viewpoint_guid = _viewpoint_file_name(topic, self.viewpoint_guid)
             if viewpoint_guid not in topic.viewpoints:
-                self.report({"ERROR"}, f"No such viewpoint in the active topic: '{viewpoint_guid}'.")
+                self.report({"ERROR"}, f"No such viewpoint in the active topic: '{self.viewpoint_guid}'.")
                 return {"CANCELLED"}
         else:
             viewpoint_guid = tool.Blender.get_enum_safe(blender_topic, "viewpoints")
@@ -1643,13 +1811,11 @@ class ActivateBcfViewpoint(bpy.types.Operator):
         cam_aspect = (cam_width * render.pixel_aspect_x) / (cam_height * render.pixel_aspect_y)
 
         assert isinstance(obj.data, bpy.types.Camera)
-        obj.data.background_images.clear()
+        _clear_background_images(obj.data)
         if viewpoint.snapshot:
             obj.data.show_background_images = True
             background = obj.data.background_images.new()
-            with tempfile.NamedTemporaryFile(delete=False) as f:
-                f.write(viewpoint.snapshot)
-                background.image = bpy.data.images.load(f.name)
+            background.image = _load_packed_image(viewpoint.snapshot, "BCF Snapshot")
             src_aspect = _png_aspect(viewpoint.snapshot)
             if not src_aspect and background.image.size[1]:
                 src_aspect = background.image.size[0] / background.image.size[1]
@@ -1669,13 +1835,18 @@ class ActivateBcfViewpoint(bpy.types.Operator):
         if self.file:
             self.set_viewpoint_components(viewpoint, context)
 
+        # Leftover from Bonsai's old Grease Pencil line drawing (files saved with a viewpoint open).
         gp = bpy.data.grease_pencils.get("BCF")
         if gp:
             bpy.data.grease_pencils.remove(gp)
+        viewpoint_lines.clear()
         if viewpoint.visualization_info.lines:
             n_lines = len(viewpoint.visualization_info.lines.line)
             self.report({"INFO"}, f"[BCF2] Drawing {n_lines} viewpoint line(s)")
-            self.draw_lines(viewpoint, context)
+            try:
+                self.draw_lines(viewpoint, context)
+            except Exception as e:  # never leave the viewpoint half-opened because of its markup
+                self.report({"WARNING"}, f"[BCF2] Viewpoint lines couldn't be shown: {e!r}")
 
         self.delete_clipping_planes(context)
         if viewpoint.visualization_info.clipping_planes:
@@ -1879,23 +2050,21 @@ class ActivateBcfViewpoint(bpy.types.Operator):
         )
 
     def draw_lines(self, viewpoint: bcf.agnostic.visinfo.VisualizationInfoHandler, context: bpy.types.Context) -> None:
-        gp = bpy.data.grease_pencils.new("BCF")
-        scene = context.scene
-        scene.grease_pencil = gp
-        scene.frame_set(1)
-        layer = gp.layers.new("BCF Annotation", set_active=True)
-        layer.thickness = 3
-        layer.color = (1, 0, 0)
-        frame = layer.frames.new(1)
-        stroke = frame.strokes.new()
-        stroke.display_mode = "3DSPACE"
-        stroke.points.add(len(viewpoint.visualization_info.lines.line) * 2)
-        coords = []
+        """Lines as a viewport overlay (viewpoint_lines) - Bonsai's annotation Grease Pencil
+        (scene.grease_pencil) no longer exists in Blender 5.x. Same false-origin conversion as the
+        camera; a line with identical start and end is a point."""
+        segments, points = [], []
+        up = Vector((0.0, 0.0, 1.0))
         for l in viewpoint.visualization_info.lines.line:
-            coords.extend(
-                [l.start_point.x, l.start_point.y, l.start_point.z, l.end_point.x, l.end_point.y, l.end_point.z]
-            )
-        stroke.points.foreach_set("co", coords)
+            start = Vector((l.start_point.x, l.start_point.y, l.start_point.z))
+            end = Vector((l.end_point.x, l.end_point.y, l.end_point.z))
+            start = viewpoint_capture.to_local(start, Vector((0.0, 0.0, -1.0)), up)[0]
+            end = viewpoint_capture.to_local(end, Vector((0.0, 0.0, -1.0)), up)[0]
+            if (end - start).length < 1e-6:
+                points.append(start[:])
+            else:
+                segments.append((start[:], end[:]))
+        viewpoint_lines.show(segments, points)
 
     def create_clipping_planes(self, viewpoint: bcf.agnostic.visinfo.VisualizationInfoHandler) -> None:
         # Deliberately NOT bim.add_section_plane (Bonsai's upstream section
@@ -1916,11 +2085,15 @@ class ActivateBcfViewpoint(bpy.types.Operator):
         for plane in viewpoint.visualization_info.clipping_planes.clipping_plane:
             location = Vector((plane.location.x, plane.location.y, plane.location.z))
             normal = Vector((plane.direction.x, plane.direction.y, plane.direction.z)).normalized()
+            # BCF planes are in project (global) coordinates, like the camera: same false-origin
+            # conversion as setup_camera, or they land millions of metres away.
+            location, normal, _ = viewpoint_capture.to_local(location, normal)
 
             mesh = bpy.data.meshes.new(name="ClippingPlane")
             mesh.from_pydata(vertices, [], [(0, 1, 2, 3)])
             mesh.update()
             obj = bpy.data.objects.new("ClippingPlane", mesh)
+            obj[BCF_CLIPPING_PLANE_TAG] = True  # made by the viewpoint: removed again on Close
             obj.show_in_front = True
             obj.display_type = "WIRE"
             collection.objects.link(obj)
@@ -1955,22 +2128,41 @@ class ActivateBcfViewpoint(bpy.types.Operator):
 
         props = tool.Project.get_project_props()
         n_removed = len(props.clipping_planes)
+        # Planes a viewpoint made are removed. The user's own planes are only hidden and taken out of
+        # the active set (their names kept on the scene), so CloseBcfViewpoint can bring them back.
+        stashed = list(context.scene.get(USER_CLIPPING_PLANES_KEY, []))
         for cp in list(props.clipping_planes):
-            if cp.obj:
-                bpy.data.objects.remove(cp.obj, do_unlink=True)
+            obj = cp.obj
+            if not obj:
+                continue
+            if obj.get(BCF_CLIPPING_PLANE_TAG):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            else:
+                if obj.name not in stashed:
+                    stashed.append(obj.name)
+                if context.view_layer.objects.get(obj.name):
+                    obj.hide_set(True)
         props.clipping_planes.clear()
+        if stashed:
+            context.scene[USER_CLIPPING_PLANES_KEY] = stashed
         if n_removed:
             self.report({"INFO"}, f"[BCF2] Removed {n_removed} previous clipping plane(s)")
         if not props.clipping_planes:
             ClippingPlaneDecorator.uninstall()
 
     def delete_bitmaps(self, context: bpy.types.Context) -> None:
+        # Only clean up: the collection is made by create_bitmaps when a viewpoint has bitmaps, so
+        # opening ordinary viewpoints no longer leaves an empty "Bitmaps" collection in the scene.
         collection = bpy.data.collections.get("Bitmaps")
         if not collection:
-            collection = bpy.data.collections.new("Bitmaps")
-            context.scene.collection.children.link(collection)
-        for bitmap in collection.objects:
+            return
+        for bitmap in list(collection.objects):
+            image = bitmap.data if isinstance(bitmap.data, bpy.types.Image) else None
             bpy.data.objects.remove(bitmap)
+            if image and image.get(BCF_IMAGE_TAG) and not image.users:
+                bpy.data.images.remove(image)
+        if not collection.objects:
+            bpy.data.collections.remove(collection)
 
     def create_bitmaps(
         self, bcfxml, viewpoint: bcf.agnostic.visinfo.VisualizationInfoHandler, topic: bcf.agnostic.topic.TopicHandler
@@ -1978,14 +2170,23 @@ class ActivateBcfViewpoint(bpy.types.Operator):
         collection = bpy.data.collections.get("Bitmaps")
         if not collection:
             collection = bpy.data.collections.new("Bitmaps")
+        if bpy.context.scene.collection.children.get(collection.name) is None:
+            bpy.context.scene.collection.children.link(collection)
         for bitmap in tool.Bcf2.get_viewpoint_bitmaps(viewpoint):
             obj = bpy.data.objects.new("Bitmap", None)
             obj.empty_display_type = "IMAGE"
-            # image = bpy.data.images.load(os.path.join(bcfxml.filepath, topic.guid, bitmap.reference))
-            with tempfile.NamedTemporaryFile(delete=False) as f:
-                bcf.agnostic.topic.extract_file(topic, bitmap, outfile=Path(f.name))
-                # f.write(bitmap.what)
-                image = bpy.data.images.load(f.name)
+            fd, tmp_path = tempfile.mkstemp()
+            os.close(fd)
+            try:
+                bcf.agnostic.topic.extract_file(topic, bitmap, outfile=Path(tmp_path))
+                image = bpy.data.images.load(tmp_path)
+                image.pack()
+                image[BCF_IMAGE_TAG] = True
+            finally:
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
             src_width = image.size[0]
             src_height = image.size[1]
             if src_height > src_width:
@@ -1995,11 +2196,13 @@ class ActivateBcfViewpoint(bpy.types.Operator):
             obj.data = image
             y = Vector((bitmap.up.x, bitmap.up.y, bitmap.up.z))
             z = Vector((bitmap.normal.x, bitmap.normal.y, bitmap.normal.z))
+            location = Vector((bitmap.location.x, bitmap.location.y, bitmap.location.z))
+            location, z, y = viewpoint_capture.to_local(location, z, y)  # global -> false-origin local
             x = y.cross(z)
             obj.matrix_world = Matrix(
                 [[x[0], y[0], z[0], 0], [x[1], y[1], z[1], 0], [x[2], y[2], z[2], 0], [0, 0, 0, 1]]
             )
-            obj.location = (bitmap.location.x, bitmap.location.y, bitmap.location.z)
+            obj.location = location
             collection.objects.link(obj)
 
     def hex_to_rgb(self, value: str) -> list[float]:
@@ -2037,12 +2240,16 @@ class CloseBcfViewpoint(bpy.types.Operator):
         # Viewpoint leftovers. The helpers are ActivateBcfViewpoint's own (they only need an operator
         # for self.report), so both operators stay in sync about what a viewpoint creates.
         ActivateBcfViewpoint.delete_clipping_planes(self, context)
+        n_user_planes = _restore_user_clipping_planes(context)
+        if n_user_planes:
+            self.report({"INFO"}, f"[BCF2] Restored {n_user_planes} of your own clipping plane(s)")
         ActivateBcfViewpoint.delete_bitmaps(self, context)
         if gp := bpy.data.grease_pencils.get("BCF"):
             bpy.data.grease_pencils.remove(gp)
+        viewpoint_lines.clear()
         cam = bpy.data.objects.get("Viewpoint")
         if cam and isinstance(cam.data, bpy.types.Camera):
-            cam.data.background_images.clear()
+            _clear_background_images(cam.data)
             cam.data.show_background_images = False
 
         # Back to the user's own view. Blender keeps the non-camera view (location/rotation/distance)
@@ -2245,14 +2452,86 @@ def _track_changes(cls: type) -> None:
                 bcfstore.Bcf2Store.loading -= 1
 
     else:
+        own_undo = cls.__name__ in _OWN_UNDO_OPERATORS
 
         def execute(self, context):
+            before = None if own_undo or bcfstore.Bcf2Store.loading else _undo_state()
             result = original(self, context)
             if "FINISHED" in result and not bcfstore.Bcf2Store.loading:
                 bcfstore.Bcf2Store.dirty = True
+                if before is not None:
+                    _push_undo_state(before, _undo_state())
             return result
 
     cls.execute = execute
+
+
+# --- Undo for the BCF data itself ---------------------------------------------------------------
+# Ctrl+Z restores the topic rows (they are in the .blend), never the BCF in memory, so every change
+# needs its own BCF-side undo step or the two drift apart (an undone Add Topic still saved by Ctrl+S,
+# an undone Remove Topic back in the list but gone from the BCF -> KeyErrors). These operators push
+# their own, more precise steps; every other Add/Remove/Edit operator gets a generic one: the topic
+# list (handler objects, cheap) plus a copy of the active topic's markup and the project name.
+_OWN_UNDO_OPERATORS = ("UpdateBcfViewpoint", "RemoveBcfViewpoint")
+
+
+def _undo_state() -> Optional[dict]:
+    import copy
+
+    bcfxml = bcfstore.Bcf2Store.bcfxml
+    if bcfxml is None:
+        return None
+    props = tool.Bcf2.get_bcf_props()
+    active = props.active_topic.name if props.active_topic else None
+    markups = {}
+    if active and active in bcfxml.topics:
+        markups[active] = copy.deepcopy(bcfxml.topics[active].markup)
+    project = bcfxml.project
+    return {
+        "bcfxml": bcfxml,
+        "topics": dict(bcfxml.topics),
+        "markups": markups,
+        "project_name": project.name if project else None,
+    }
+
+
+def _push_undo_state(before: dict, after: Optional[dict]) -> None:
+    if after is None or after["bcfxml"] is not before["bcfxml"]:
+        return  # another project was loaded meanwhile: that reset the history anyway
+    import copy
+
+    bcfxml = before["bcfxml"]
+    # The "after" side also needs the markup of a topic the operator made active (a new topic).
+    for guid in before["markups"]:
+        if guid in bcfxml.topics and guid not in after["markups"]:
+            after["markups"][guid] = copy.deepcopy(bcfxml.topics[guid].markup)
+    key = Bcf2UndoStore.push(_apply_undo_state, _apply_undo_state_redo, {"before": before, "after": after})
+    tool.Bcf2.get_bcf_props().last_transaction = key
+    Bcf2UndoStore.last_transaction = key
+
+
+def _apply_state(state: dict) -> None:
+    import copy
+
+    bcfxml = state["bcfxml"]
+    if bcfxml is not bcfstore.Bcf2Store.bcfxml:
+        return
+    topics = bcfxml.topics
+    topics.clear()
+    topics.update(state["topics"])
+    for guid, markup in state["markups"].items():
+        if guid in topics and markup is not None:
+            topics[guid].markup = copy.deepcopy(markup)  # a copy: the step can be undone/redone again
+    if state["project_name"] is not None and bcfxml.project:
+        bcfxml.project.name = state["project_name"]
+
+
+def _apply_undo_state(data) -> None:
+    _apply_state(data["before"])
+
+
+def _apply_undo_state_redo(data) -> None:
+    _apply_state(data["after"])
 
 
 for _cls in list(globals().values()):

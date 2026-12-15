@@ -77,7 +77,12 @@ class ExecuteIfcFM(bpy.types.Operator, ExportHelper):
             writer = ifcfm.Writer(parser)
             writer.write()
             if props.format == "csv":
-                writer.write_csv("tmp/")
+                # One CSV per category, so write them into a folder named after the
+                # chosen file (it used to go to "tmp/" under Blender's working dir).
+                csv_folder = os.path.splitext(filepath)[0]
+                writer.write_csv(csv_folder)
+                self.report({"INFO"}, f"IfcFM CSV files are saved in {csv_folder}.")
+                continue
             elif props.format == "ods":
                 writer.write_ods(filepath)
             elif props.format == "xlsx":

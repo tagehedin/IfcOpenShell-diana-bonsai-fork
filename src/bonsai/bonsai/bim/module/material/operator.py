@@ -364,8 +364,22 @@ class AssignExistingMaterialSet(bpy.types.Operator, tool.Ifc.Operator):
         if omprops.existing_material_set in ("", NO_EXISTING_MATERIAL_SET):
             self.report({"ERROR"}, "No existing set selected.")
             return {"CANCELLED"}
-        material_set = tool.Ifc.get().by_id(int(omprops.existing_material_set))
+        ifc_file = tool.Ifc.get()
+        material_set = ifc_file.by_id(int(omprops.existing_material_set))
         objects = tool.Blender.get_selected_objects()
+        # Switching a TYPE's layer/profile set: the API removes the occurrences' set usages together with the
+        # type's old set and does not add new ones, so every wall of the type would stop being a layered wall
+        # (no parametric editing, no layer direction in IFC). Remember them and give them a usage of the new set,
+        # keeping direction, sense and offset (audit DW-06, 2026-12-15).
+        usages = {}
+        for obj in objects:
+            element = tool.Ifc.get_entity(obj)
+            if not element or not element.is_a("IfcTypeObject"):
+                continue
+            for occurrence in ifcopenshell.util.element.get_types(element):
+                own = ifcopenshell.util.element.get_material(occurrence, should_inherit=False)
+                if own and own.is_a() in ("IfcMaterialLayerSetUsage", "IfcMaterialProfileSetUsage"):
+                    usages[occurrence] = tool.Type.record_material_usage_attributes(occurrence)
         core.assign_material(
             tool.Ifc,
             tool.Material,
@@ -373,6 +387,18 @@ class AssignExistingMaterialSet(bpy.types.Operator, tool.Ifc.Operator):
             objects=objects,
             material=material_set,
         )
+        if material_set.is_a() not in ("IfcMaterialLayerSet", "IfcMaterialProfileSet"):
+            return  # a constituent set or list: occurrences inherit it from the type, no usage needed
+        usage_class = material_set.is_a() + "Usage"
+        lost = [o for o in usages if not ifcopenshell.util.element.get_material(o, should_inherit=False)]
+        if not lost:
+            return
+        # Without a material the API derives the set from each occurrence's type (now material_set).
+        ifcopenshell.api.material.assign_material(ifc_file, products=lost, type=usage_class)
+        for occurrence in lost:
+            attributes = usages[occurrence]
+            if attributes and attributes.get("type") == usage_class:
+                tool.Type.restore_material_usage_attributes(occurrence, attributes)
 
 
 class UnassignMaterial(bpy.types.Operator, tool.Ifc.Operator):

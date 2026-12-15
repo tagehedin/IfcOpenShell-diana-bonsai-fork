@@ -871,7 +871,7 @@ def pass_category_elements_as_data(ifc_file: ifcopenshell.file, element: dict[st
 
 
 def get_coordinate_elements(ifc_file: ifcopenshell.file) -> list[dict[str, Any]]:
-    elements = get_floors(ifc_file) + get_spaces(ifc_file)
+    elements = list(get_floors(ifc_file)) + list(get_spaces(ifc_file))
     results: list[dict[str, Any]] = []
     for element in elements:
         for data in get_coordinate_data_(element):

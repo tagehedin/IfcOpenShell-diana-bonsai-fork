@@ -22,6 +22,7 @@ import time
 
 import bpy
 import ifcopenshell
+import ifcopenshell.util.element
 import ifcopenshell.util.geolocation
 import ifcopenshell.util.unit
 import ifcpatch
@@ -46,6 +47,35 @@ def _fmt(value: float) -> str:
 
 def _same_file(a: str, b: str) -> bool:
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _purge_orphan_far_points(ifc_file: ifcopenshell.file, far: float) -> int:
+    """Remove placements that SetFalseOrigin left unused, return the far points still in use.
+
+    OffsetObjectPlacements gives each moved product a new placement and leaves the old
+    IfcAxis2Placement3D (with its survey-coordinate point) behind, unreferenced. Those
+    orphans would make the "still over 1000 m" check warn although localizing worked,
+    and would bloat the output, so they are deleted first. Only far points are inspected,
+    which keeps this cheap on big files.
+    """
+    far_points = [p for p in ifc_file.by_type("IfcCartesianPoint") if max(map(abs, p.Coordinates), default=0) > far]
+    orphans = set()
+    for point in far_points:
+        for parent in ifc_file.get_inverse(point):
+            if parent.is_a("IfcPlacement") and ifc_file.get_total_inverses(parent) == 0:
+                orphans.add(parent)
+    far_ids = [p.id() for p in far_points]
+    for placement in orphans:
+        ifcopenshell.util.element.remove_deep2(ifc_file, placement)
+    remaining = 0
+    for point_id in far_ids:
+        try:
+            point = ifc_file.by_id(point_id)
+        except RuntimeError:  # removed together with its orphan placement
+            continue
+        if ifc_file.get_total_inverses(point):
+            remaining += 1
+    return remaining
 
 
 class SuggestLocalOrigin(bpy.types.Operator):
@@ -155,7 +185,7 @@ class LocalizeIfcCoordinates(bpy.types.Operator):
         )
 
         far = FAR_LIMIT / scale
-        remaining = sum(1 for p in ifc_file.by_type("IfcCartesianPoint") if max(map(abs, p.Coordinates)) > far)
+        remaining = _purge_orphan_far_points(ifc_file, far)
         ifcpatch.write(ifc_file, output)
 
         msg = (

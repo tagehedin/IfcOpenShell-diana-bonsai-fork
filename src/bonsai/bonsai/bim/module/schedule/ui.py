@@ -1,5 +1,18 @@
 from bpy.types import Panel, UIList
 
+PICKER_LABELS = {"ATTRIBUTE": "Attribute", "TYPE_ATTRIBUTE": "Type Attribute", "PSET": "PSet", "PROP": "Property"}
+
+
+def draw_cell(layout, col, cell) -> None:
+    """COUNT and values that can't be typed (lists, references) are labels. An edited cell that has not been
+    written yet is drawn in red, so the user sees what Update will write."""
+    if col.source == "COUNT" or cell.is_readonly:
+        layout.label(text=cell.value)
+        return
+    sub = layout.row(align=True)
+    sub.alert = cell.value != cell.original
+    sub.prop(cell, "value", text="")
+
 
 class BIM_UL_schedule_columns(UIList):
     bl_idname = "BIM_UL_schedule_columns"
@@ -82,47 +95,16 @@ class BIM_PT_tab_ifc_schedule(Panel):
             sub.prop(col, "source", text="Source")
             if col.source == "COUNT":
                 sub.label(text="Displays the number of instances in each group.", icon="INFO")
-            elif col.source == "ATTRIBUTE":
-                from bonsai.bim.module.schedule.prop import update_attr_cache
-
-                update_attr_cache(template.ifc_class)
-                if col.attribute_name and col.attribute_name != col.attribute_name_enum:
-                    try:
-                        col.attribute_name_enum = col.attribute_name
-                    except Exception:
-                        pass
-                sub.prop(col, "attribute_name_enum", text="Attribute")
-            elif col.source == "TYPE_ATTRIBUTE":
-                from bonsai.bim.module.schedule.prop import update_type_attr_cache
-
-                update_type_attr_cache(template.ifc_class)
-                if col.attribute_name and col.attribute_name != col.type_attribute_name_enum:
-                    try:
-                        col.type_attribute_name_enum = col.attribute_name
-                    except Exception:
-                        pass
-                sub.prop(col, "type_attribute_name_enum", text="Type Attribute")
             else:
-                from bonsai.bim.module.schedule.prop import (
-                    update_prop_cache,
-                    update_pset_cache,
-                )
-
-                update_pset_cache(template.ifc_class)
-                if col.pset_name and col.pset_name != col.pset_name_enum:
-                    try:
-                        col.pset_name_enum = col.pset_name
-                    except Exception:
-                        pass
-                sub.prop(col, "pset_name_enum", text="PSet")
-                if col.pset_name:
-                    update_prop_cache(template.ifc_class, col.pset_name)
-                    if col.prop_name and col.prop_name != col.prop_name_enum:
-                        try:
-                            col.prop_name_enum = col.prop_name
-                        except Exception:
-                            pass
-                    sub.prop(col, "prop_name_enum", text="Property")
+                # Pickers open a searchable list on click. draw() neither scans the model (that took seconds
+                # per redraw on large MEP classes) nor writes properties (Blender forbids that in draw()).
+                fields = [col.source] if col.source != "PSET" else ["PSET"] + (["PROP"] if col.pset_name else [])
+                for field in fields:
+                    current = {"PSET": col.pset_name, "PROP": col.prop_name}.get(field, col.attribute_name)
+                    r = sub.row(align=True)
+                    r.label(text=PICKER_LABELS[field])
+                    op = r.operator("bim.pick_schedule_column_field", text=current or "Choose...", icon="DOWNARROW_HLT")
+                    op.field = field
 
         # --- Sort & Group ---
         from bonsai.bim.module.schedule.prop import update_col_cache
@@ -182,6 +164,11 @@ class BIM_PT_tab_ifc_schedule(Panel):
         if not props.is_loaded:
             layout.label(text="Press Refresh to load data.", icon="INFO")
             return
+        from bonsai.bim.module.schedule.operator import template_signature
+
+        if props.loaded_signature != template_signature(template):
+            layout.label(text="Columns changed: press Refresh to load data.", icon="INFO")
+            return
 
         # --- Pagination ---
         total = len(props.rows)
@@ -230,10 +217,7 @@ class BIM_PT_tab_ifc_schedule(Panel):
                         prev_group_val = group_val
                 row_ui = layout.row(align=True)
                 for col, cell in zip(template.columns, row_data.cells):
-                    if col.source == "COUNT":
-                        row_ui.label(text=cell.value)
-                    else:
-                        row_ui.prop(cell, "value", text="")
+                    draw_cell(row_ui, col, cell)
                 op = row_ui.operator("bim.update_schedule_row", icon="FILE_REFRESH", text="")
                 op.row_index = abs_idx
 
@@ -246,11 +230,7 @@ class BIM_PT_tab_ifc_schedule(Panel):
                 for abs_idx in range(start, end):
                     row_data = props.rows[abs_idx]
                     if prop_idx < len(row_data.cells):
-                        cell = row_data.cells[prop_idx]
-                        if col.source == "COUNT":
-                            row_ui.label(text=cell.value)
-                        else:
-                            row_ui.prop(cell, "value", text="")
+                        draw_cell(row_ui, col, row_data.cells[prop_idx])
             if elem_count:
                 update_row = layout.row(align=True)
                 update_row.label(text="")

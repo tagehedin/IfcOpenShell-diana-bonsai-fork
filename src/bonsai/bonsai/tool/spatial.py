@@ -704,7 +704,21 @@ class Spatial(bonsai.core.tool.Spatial):
                 break
         for _ in range(remove_count):
             containers.remove(idx + 1)
+        item = containers[idx]  # Collection items may move in memory after removals.
         item.is_expanded = False
+
+        # Keep the same container selected: rows below the removed block move up;
+        # a selected row inside the block falls back to the contracted container.
+        active_index = props.active_container_index
+        if active_index > idx + remove_count:
+            new_index = active_index - remove_count
+        elif active_index > idx:
+            new_index = idx
+        else:
+            new_index = active_index
+        new_index = tool.Blender.get_valid_uilist_index(new_index, containers)
+        if new_index != active_index:
+            props.active_container_index = new_index
 
     @classmethod
     def expand_container(cls, container: ifcopenshell.entity_instance, is_recursive: bool) -> None:

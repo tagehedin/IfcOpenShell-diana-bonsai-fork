@@ -230,6 +230,10 @@ class BIM_OT_remove_clip_box(bpy.types.Operator):
         entry = scene_props.clip_boxes[index]
         obj = entry.obj
         scene_props.clip_boxes.remove(index)
+        # diana-bonsai-fork audit 2026-12-15: removing a box listed before the active one shifts the list,
+        # so the active index must follow, or another box silently becomes active.
+        if index < scene_props.active_clip_box_index:
+            scene_props.active_clip_box_index -= 1
         if scene_props.active_clip_box_index >= len(scene_props.clip_boxes):
             scene_props.active_clip_box_index = max(0, len(scene_props.clip_boxes) - 1)
 

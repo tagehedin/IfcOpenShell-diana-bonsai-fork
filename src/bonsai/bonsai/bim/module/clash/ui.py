@@ -18,7 +18,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, assert_never
 
 import bpy
@@ -192,11 +191,10 @@ class BIM_PT_ifcclash(Panel):
         row = layout.row()
         row.prop(props, "should_create_clash_snapshots")
 
-        ifc_path = tool.Blender.get_bim_props().ifc_file
-        if ifc_path:
-            auto_label = str(Path(ifc_path).parent / "clashes" / f"{clash_set.name}.json")
+        if tool.Clash.get_results_folder():
+            auto_label = str(tool.Clash.get_clash_json_path(clash_set.name))
         else:
-            auto_label = f"<ifc dir>/clashes/{clash_set.name}.json"
+            auto_label = f"<save the file first>/clashes/{tool.Clash.get_clash_json_path(clash_set.name).name}"
 
         row = layout.row()
         row.enabled = False
@@ -244,6 +242,9 @@ class BIM_PT_ifcclash(Panel):
             col = row.column()
             col.alignment = "RIGHT"
             col.prop(clash_set, "clashes_loaded", text="", icon="TRASH", invert_checkbox=True)
+
+            if warning := tool.Clash.stale_link_placement_message(clash_set):
+                layout.label(text=warning, icon="ERROR")
 
             split = layout.split(factor=0.07, align=True)
             split.label(text="#")

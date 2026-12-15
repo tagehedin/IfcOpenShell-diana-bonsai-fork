@@ -26,6 +26,7 @@ classes = (
     operator.RemoveSortRule,
     operator.AddFilterRule,
     operator.RemoveFilterRule,
+    operator.PickScheduleColumnField,
     ui.BIM_PT_tab_ifc_schedule,
     ui.BIM_UL_schedule_columns,
 )
@@ -40,9 +41,13 @@ def register():
             pass
         bpy.utils.register_class(cls)
     bpy.types.Scene.BIMScheduleProperties = bpy.props.PointerProperty(type=prop.BIMScheduleProperties)
+    if operator._on_load_post not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(operator._on_load_post)
 
 
 def unregister():
+    if operator._on_load_post in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(operator._on_load_post)
     for cls in reversed(classes):
         if hasattr(bpy.types, cls.__name__):
             try:

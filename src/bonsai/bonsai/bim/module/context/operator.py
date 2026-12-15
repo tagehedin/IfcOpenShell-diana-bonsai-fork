@@ -85,7 +85,7 @@ class EditContext(bpy.types.Operator, tool.Ifc.Operator):
         core.edit_context(tool.Ifc, tool.Context)
 
 
-class MergeRepresentationContexts(bpy.types.Operator):
+class MergeRepresentationContexts(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.merge_representation_contexts"
     bl_label = "Merge Duplicate Contexts"
     bl_description = (
@@ -95,23 +95,37 @@ class MergeRepresentationContexts(bpy.types.Operator):
     )
     bl_options = {"REGISTER", "UNDO"}
 
-    def execute(self, context):
-        ifc = tool.Ifc.get()
-        if not ifc:
-            return {"CANCELLED"}
+    @classmethod
+    def poll(cls, context):
+        return bool(tool.Ifc.get())
 
-        removed = self._deduplicate(ifc)
+    # tool.Ifc.Operator records the IFC edits as one transaction, so Ctrl+Z
+    # restores the merged contexts and the IFC undo history stays in step.
+    def _execute(self, context):
+        ifc = tool.Ifc.get()
+        skipped: list = []
+        removed = self._deduplicate(ifc, skipped)
         from bonsai.bim.module.context.data import ContextData
 
         ContextData.is_loaded = False
+        if skipped:
+            self.report(
+                {"WARNING"},
+                f"Kept {len(skipped)} duplicate context(s) because they hold their own georeferencing "
+                f"(IfcMapConversion): {', '.join(f'#{c.id()}' for c in skipped)}.",
+            )
         if removed:
             self.report({"INFO"}, f"Merged {removed} duplicate context(s).")
-        else:
+        elif not skipped:
             self.report({"INFO"}, "No duplicate contexts found.")
-        return {"FINISHED"}
 
     @staticmethod
-    def _deduplicate(ifc) -> int:
+    def _deduplicate(ifc, skipped: list | None = None) -> int:
+        """Merge duplicate contexts. Root contexts that carry georeferencing
+        (HasCoordinateOperation, e.g. IfcMapConversion) are never deleted with it:
+        the operation is moved to the kept context if that has none, otherwise the
+        duplicate is kept and added to ``skipped``."""
+
         def ctx_key(ctx):
             if ctx.is_a("IfcGeometricRepresentationSubContext"):
                 return (True, ctx.ContextType, ctx.ContextIdentifier, ctx.TargetView)
@@ -122,7 +136,21 @@ class MergeRepresentationContexts(bpy.types.Operator):
         for c in all_contexts:
             canonical.setdefault(ctx_key(c), c)
 
-        remap = {c: canonical[ctx_key(c)] for c in all_contexts if c is not canonical[ctx_key(c)]}
+        remap = {}
+        for c in all_contexts:
+            target = canonical[ctx_key(c)]
+            if c is target:
+                continue
+            operations = list(getattr(c, "HasCoordinateOperation", None) or [])  # IFC4+ only
+            if operations:
+                if getattr(target, "HasCoordinateOperation", None):
+                    # Both carry georeferencing: deleting either would lose one silently.
+                    if skipped is not None:
+                        skipped.append(c)
+                    continue
+                for operation in operations:
+                    operation.SourceCRS = target
+            remap[c] = target
         if not remap:
             return 0
 

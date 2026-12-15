@@ -283,7 +283,8 @@ def html_to_pdf(browser: str, report: str, pdf_path: str) -> str | None:
         except OSError as e:
             return str(e)
         if not target.exists() or not target.stat().st_size:
-            return (run.stderr or run.stdout or f"exit code {run.returncode}").strip().splitlines()[-1][:200]
+            lines = (run.stderr or run.stdout or "").strip().splitlines()
+            return lines[-1][:200] if lines else f"exit code {run.returncode}"
         try:
             shutil.copyfile(target, pdf_path)
         except OSError as e:
@@ -362,7 +363,8 @@ class ExportBcf2PdfReport(bpy.types.Operator, ExportHelper):
         bcf_file = bpy.path.abspath(props.bcf_file) if props.bcf_file else ""
         path = bpy.path.ensure_ext(self.filepath, ".pdf")
         browser = find_browser() if self.use_browser else None
-        context.window.cursor_set("WAIT")
+        if context.window:
+            context.window.cursor_set("WAIT")
         try:
             error = None
             if browser:
@@ -375,7 +377,8 @@ class ExportBcf2PdfReport(bpy.types.Operator, ExportHelper):
             self.report({"ERROR"}, f"Couldn't write the PDF: {e}")
             return {"CANCELLED"}
         finally:
-            context.window.cursor_set("DEFAULT")
+            if context.window:
+                context.window.cursor_set("DEFAULT")
         how = os.path.basename(browser) if browser and not error else "built-in writer"
         if error:
             how += f" ({os.path.basename(browser)} failed: {error})"

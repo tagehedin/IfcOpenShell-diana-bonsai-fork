@@ -183,6 +183,11 @@ class LinkJobs:
         if cls.queued or cls.running or cls.ready:
             print("[Bonsai] Background link reloads cancelled.", flush=True)
         cls.queued, cls.running, cls.ready = [], [], []
+        # The tick timer is not persistent: Blender drops it when a file is loaded. Without this
+        # reset, _ensure_timer() would think it still runs and later reloads would never start.
+        if bpy.app.timers.is_registered(_tick_timer):
+            bpy.app.timers.unregister(_tick_timer)
+        cls.timer_running = False
 
     # --- internals ----------------------------------------------------------------------
 
@@ -190,7 +195,7 @@ class LinkJobs:
     def _ensure_timer(cls) -> None:
         if not cls.timer_running:
             cls.timer_running = True
-            bpy.app.timers.register(cls._tick, first_interval=TICK, persistent=False)
+            bpy.app.timers.register(_tick_timer, first_interval=TICK, persistent=False)
 
     @classmethod
     def _tick(cls) -> Optional[float]:
@@ -384,6 +389,11 @@ class LinkJobs:
     def _finish_message(cls, text: str) -> None:
         cls.message = text
         cls.message_until = time.time() + 10
+
+
+def _tick_timer() -> Optional[float]:
+    # A module-level function (not the bound classmethod) so bpy.app.timers.is_registered finds it.
+    return LinkJobs._tick()
 
 
 def _redraw() -> None:

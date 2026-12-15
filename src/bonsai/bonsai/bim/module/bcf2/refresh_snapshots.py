@@ -99,6 +99,16 @@ class RefreshBcf2Snapshots(bpy.types.Operator):
         return dict(window=window, area=area, region=region)
 
     def modal(self, context, event):
+        try:
+            return self._step(context, event)
+        except Exception as e:
+            # Leaving modal() with an exception cancels the operator without _finish: the timer and
+            # status text would stay, the viewpoint stay open and the snapshots already replaced
+            # get no undo step and no unsaved-changes flag.
+            print(f"[BCF2] Snapshot refresh stopped by an error: {e!r}")
+            return self._finish(context, cancelled=True)
+
+    def _step(self, context, event):
         if event.type == "ESC":
             return self._finish(context, cancelled=True)
         # Any timer's tick drives the steps (Blender's events don't say which timer fired), timed by
@@ -109,7 +119,14 @@ class RefreshBcf2Snapshots(bpy.types.Operator):
             return self._finish(context, cancelled=False)
         index, guid, key = self.items[self.position]
         if self.render_at is None:
-            self._open(context, index, key)
+            try:
+                self._open(context, index, key)
+            except Exception as e:  # e.g. a viewpoint that can't be opened: skip it, go on
+                self.failed += 1
+                self.position += 1
+                print(f"[BCF2]   couldn't open {key} of topic {guid}: {e!r}")
+                self._status(context)
+                return {"PASS_THROUGH"}
             self.render_at = time.time() + SETTLE
             return {"PASS_THROUGH"}
         if time.time() < self.render_at:
@@ -129,7 +146,7 @@ class RefreshBcf2Snapshots(bpy.types.Operator):
         if props.active_topic_index != index:
             props.active_topic_index = index
         with context.temp_override(**self._override()):
-            bpy.ops.bcf2.activate_bcf_viewpoint(viewpoint_guid=key.removesuffix(".bcfv"))
+            bpy.ops.bcf2.activate_bcf_viewpoint(viewpoint_guid=key)
 
     def _render(self, context, guid: str, key: str) -> None:
         bcfxml = bcfstore.Bcf2Store.get_bcfxml()
@@ -158,9 +175,12 @@ class RefreshBcf2Snapshots(bpy.types.Operator):
         if context.workspace:
             context.workspace.status_text_set(None)
         props = tool.Bcf2.get_bcf_props()
-        with context.temp_override(**self._override()):
-            if bpy.ops.bcf2.close_bcf_viewpoint.poll():
-                bpy.ops.bcf2.close_bcf_viewpoint()
+        try:
+            with context.temp_override(**self._override()):
+                if bpy.ops.bcf2.close_bcf_viewpoint.poll():
+                    bpy.ops.bcf2.close_bcf_viewpoint()
+        except Exception as e:  # still record what was refreshed (undo step + unsaved flag)
+            print(f"[BCF2] Couldn't close the viewpoint after refreshing: {e!r}")
         if props.active_topic_index != self.restore_topic:
             props.active_topic_index = self.restore_topic
         if self.new:

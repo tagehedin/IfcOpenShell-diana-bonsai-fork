@@ -206,6 +206,10 @@ def dimension_to_walls(objs: list[bpy.types.Object], camera: bpy.types.Object, f
     faces = wall_faces(camera) if faces is None else faces
     changed = skipped = 0
     for obj in objs:
+        if len(obj.data.splines) != 1:
+            # Several chains in one dimension: they would be merged into one chain along a wrong direction.
+            skipped += 1
+            continue
         pts = [obj.matrix_world @ p.co.to_3d() for sp in obj.data.splines for p in sp.points]
         if len(pts) < 2:
             skipped += 1
@@ -256,10 +260,13 @@ class DimensionToWalls(bpy.types.Operator, tool.Ifc.Operator):
         if not objs:
             self.report({"WARNING"}, "Select one or more dimensions")
             return {"CANCELLED"}
-        changed, skipped = dimension_to_walls(objs, context.scene.camera)
-        self.report(
-            {"INFO"}, f"{changed} dimensions set to wall faces" + (f", {skipped} without walls" if skipped else "")
-        )
+        multi = [o for o in objs if len(o.data.splines) > 1]
+        objs = [o for o in objs if o not in multi]
+        changed, skipped = dimension_to_walls(objs, context.scene.camera) if objs else (0, 0)
+        message = f"{changed} dimensions set to wall faces" + (f", {skipped} without walls" if skipped else "")
+        if multi:
+            message += f", {len(multi)} left unchanged (more than one chain in one dimension: {multi[0].name})"
+        self.report({"WARNING"} if multi else {"INFO"}, message)
 
 
 def draw_button(self, context):

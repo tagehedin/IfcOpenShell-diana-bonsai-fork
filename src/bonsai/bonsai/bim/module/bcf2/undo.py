@@ -113,6 +113,15 @@ class Bcf2UndoStore:
             cls.history.append(event)
 
 
+def _resync() -> None:
+    from bonsai.bim.module.bcf2 import bcfstore
+
+    try:
+        bcfstore.resync_after_undo()
+    except Exception as e:  # handler errors are otherwise invisible
+        print(f"[BCF2 undo] Couldn't resync the topic list: {e!r}")
+
+
 @persistent
 def undo_post(scene: bpy.types.Scene) -> None:
     # Linked-model visibility has its own handler (bim/module/project/link_visibility.py).
@@ -125,6 +134,7 @@ def undo_post(scene: bpy.types.Scene) -> None:
             Bcf2UndoStore.undo(until_key=props.last_transaction)
         except Exception as e:  # handler errors are otherwise invisible
             print(f"[BCF2 undo] Undo failed: {e!r}")
+    _resync()
 
 
 @persistent
@@ -138,3 +148,4 @@ def redo_post(scene: bpy.types.Scene) -> None:
             Bcf2UndoStore.redo(until_key=props.last_transaction)
         except Exception as e:  # handler errors are otherwise invisible
             print(f"[BCF2 redo] Redo failed: {e!r}")
+    _resync()

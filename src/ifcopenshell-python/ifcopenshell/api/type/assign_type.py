@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import Union
+from typing import Optional, Union
 
 import ifcopenshell
 import ifcopenshell.api.material
@@ -235,6 +235,15 @@ class Usecase:
         if not objects_to_change:
             return types
 
+        # Remember each re-typed object's previous type material, so that only a
+        # material usage that came from the previous type is treated as stale.
+        previous_type_materials: dict[ifcopenshell.entity_instance, ifcopenshell.entity_instance] = {}
+        for is_typed_by in previous_types_rels:
+            previous_material = ifcopenshell.util.element.get_material(is_typed_by.RelatingType)
+            if previous_material:
+                for obj in set(is_typed_by.RelatedObjects) & related_objects_set:
+                    previous_type_materials[obj] = previous_material
+
         # unassign from previous types
         for is_typed_by in previous_types_rels:
             cur_related_objects = set(is_typed_by.RelatedObjects) - related_objects_set
@@ -268,7 +277,7 @@ class Usecase:
                         related_object=related_object,
                         relating_type=relating_type,
                     )
-            self.map_material_usages(objects_to_change, relating_type)
+            self.map_material_usages(objects_to_change, relating_type, previous_type_materials)
 
         # Remove PredefinedType  / ObjectType if existing to forbid double typing(See #7006)
         predefined_type = ifcopenshell.util.element.get_predefined_type(relating_type)
@@ -280,18 +289,29 @@ class Usecase:
         return types
 
     def map_material_usages(
-        self, related_objects: list[ifcopenshell.entity_instance], relating_type: ifcopenshell.entity_instance
+        self,
+        related_objects: list[ifcopenshell.entity_instance],
+        relating_type: ifcopenshell.entity_instance,
+        previous_type_materials: Optional[dict[ifcopenshell.entity_instance, ifcopenshell.entity_instance]] = None,
     ) -> None:
         type_material = ifcopenshell.util.element.get_material(relating_type)
-        if not type_material:
-            # The new type has no material of its own. Clear any material usage
-            # the objects may carry over from their previous type, so they don't
-            # keep referencing a layer/profile set that no longer corresponds to
-            # their current type.
+        if not type_material or type_material.is_a() not in ("IfcMaterialLayerSet", "IfcMaterialProfileSet"):
+            # The new type has no material of its own, or one that occurrences
+            # simply inherit (IfcMaterial, constituent set, list). Clear any
+            # material usage the objects may carry over from their previous type,
+            # so they don't keep referencing a layer/profile set that no longer
+            # corresponds to their current type (and overrides its material).
+            # Only a usage of the previous type's own layer/profile set is stale:
+            # an occurrence's own usage (e.g. an untyped wall from another tool)
+            # is its real material and must never be removed silently.
+            previous_type_materials = previous_type_materials or {}
             objects_with_stale_usage = [
                 o
                 for o in related_objects
-                if (m := ifcopenshell.util.element.get_material(o, should_inherit=False)) and "Usage" in m.is_a()
+                if (m := ifcopenshell.util.element.get_material(o, should_inherit=False))
+                and "Usage" in m.is_a()
+                and (previous_material := previous_type_materials.get(o)) is not None
+                and (getattr(m, "ForLayerSet", None) or getattr(m, "ForProfileSet", None)) == previous_material
             ]
             if objects_with_stale_usage:
                 ifcopenshell.api.material.unassign_material(self.file, products=objects_with_stale_usage)

@@ -63,11 +63,14 @@ def _element_data(obj: bpy.types.Object, face_index: int) -> Optional[tuple[str,
     """(IFC class, {property name: value}) of the element under the hit, linked or hosted."""
     if tool.Project.Link.is_linked_element(obj):
         guid = tool.Project.Link.get_guid_by_face_index(obj, face_index)
-        if guid is None or "db" not in obj:
+        if guid is None:
             return None
         import sqlite3
 
-        con = sqlite3.connect(f"file:{obj['db']}?mode=ro", uri=True)
+        # Resolved from the loaded link, not the absolute path baked into the cache (stale after a move).
+        con = tool.Project.Link.open_link_cache_db(obj)
+        if con is None:
+            return None
         try:
             row = con.execute("SELECT id, ifc_class FROM elements WHERE global_id = ? LIMIT 1", (guid,)).fetchone()
             if row is None:

@@ -118,6 +118,7 @@ def register():
     bpy.app.handlers.load_post.append(_reload_icons_if_needed)
     bpy.app.handlers.exit_pre.append(decorator.free_gpu_resources_on_exit)
     bpy.app.handlers.load_pre.append(volume_jobs.cancel_on_load)
+    bpy.app.handlers.load_pre.append(decorator.uninstall_on_load)
     bpy.app.handlers.exit_pre.append(volume_jobs.cancel_on_exit)
     bpy.types.STATUSBAR_HT_header.append(volume_jobs.draw_status)
     _init_group_colors()
@@ -135,6 +136,8 @@ def unregister():
     bpy.types.STATUSBAR_HT_header.remove(volume_jobs.draw_status)
     if volume_jobs.cancel_on_load in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(volume_jobs.cancel_on_load)
+    if decorator.uninstall_on_load in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(decorator.uninstall_on_load)
     if volume_jobs.cancel_on_exit in bpy.app.handlers.exit_pre:
         bpy.app.handlers.exit_pre.remove(volume_jobs.cancel_on_exit)
     decorator.ClashDecorator.uninstall()

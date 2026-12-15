@@ -127,6 +127,10 @@ class ExecuteIfcPatch(bpy.types.Operator):
 
         # Store this in case the patch recipe resets the Blender session, such as by loading a new project.
         ifc_patch_output = props.ifc_patch_output or props.ifc_patch_input
+        if not ifc_patch_output and tool.Patch.does_patch_has_output(recipe_name):
+            # Check before patching: the in-memory model may already be changed by then.
+            self.report({"ERROR"}, "Choose an output file for the patched IFC.")
+            return {"CANCELLED"}
 
         output = ifcpatch.execute(args)
         if tool.Patch.does_patch_has_output(recipe_name):

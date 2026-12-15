@@ -36,12 +36,50 @@ from typing import Optional
 import bpy
 import ifcopenshell
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 import bonsai.tool as tool
 
 GROUPS = ("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l")
+
+
+def link_ifc_path(link) -> str:
+    """Absolute path of a loaded link's IFC file, from where Blender actually loaded its
+    <file>.ifc.cache.blend - not obj["ifc_filepath"], which is baked into the cache when it is
+    built and goes stale when the project folder is moved or opened from another machine."""
+    handle = tool.Project.get_link_empty_handle(link)
+    col = handle.instance_collection if handle else None
+    if col and col.library:
+        library = bpy.path.abspath(col.library.filepath)
+        if library.endswith(".cache.blend"):
+            return os.path.normpath(library[: -len(".cache.blend")])
+    if link.filepath:
+        try:
+            return os.path.normpath(tool.Ifc.resolve_uri(link.filepath))
+        except Exception:
+            pass
+    return ""
+
+
+def link_instance_matrix(handle) -> Matrix:
+    """World transform of a link's chunk objects: they sit in an instance collection shown by the
+    link's empty, so the empty's placement (model origin, project north, a moved link) applies on
+    top of the objects' own matrix_world."""
+    col = handle.instance_collection
+    return handle.matrix_world @ Matrix.Translation(-col.instance_offset)
+
+
+def same_file(path1: str, path2: str) -> bool:
+    if not path1 or not path2:
+        return False
+    if os.path.normcase(os.path.realpath(path1)) == os.path.normcase(os.path.realpath(path2)):
+        return True
+    try:
+        return os.path.samefile(path1, path2)
+    except OSError:
+        return False
+
 
 # ---------------------------------------------------------------------------
 # Per-element geometry wrapper
@@ -234,7 +272,11 @@ class BlenderClasher:
         self.clash_sets: list[dict] = []
         self.settings = None
         self._meta_cache: dict[str, dict[str, tuple[str, str]]] = {}
-        self._obj_cache: dict[int, _ObjCache] = {}  # keyed by id(obj)
+        self._obj_cache: dict[tuple, _ObjCache] = {}  # keyed by (id(obj), id(link empty))
+        # Why a run can't be trusted (e.g. a group's file isn't loaded): the operator shows these and
+        # doesn't save the results. Warnings are shown but don't stop the run.
+        self.problems: list[str] = []
+        self.warnings: list[str] = []
 
     # ------------------------------------------------------------------
     # Public interface
@@ -246,7 +288,9 @@ class BlenderClasher:
 
     def export(self) -> None:
         """Write clash results to settings.output as JSON (same format as ifcclash)."""
-        out = [{k: v for k, v in cs.items() if k != "ifc"} for cs in self.clash_sets]
+        # "link_placement": p1/p2 include the link empty's placement (see link_instance_matrix).
+        # Results without it were made before that, so moved links' clashes sit in the wrong place.
+        out = [{**{k: v for k, v in cs.items() if k != "ifc"}, "link_placement": True} for cs in self.clash_sets]
         with open(self.settings.output, "w", encoding="utf-8") as f:
             json.dump(out, f, indent=4)
 
@@ -289,8 +333,8 @@ class BlenderClasher:
     # Per-object numpy cache
     # ------------------------------------------------------------------
 
-    def _get_obj_cache(self, obj: bpy.types.Object, matrix_world) -> _ObjCache:
-        key = id(obj)
+    def _get_obj_cache(self, obj: bpy.types.Object, matrix_world, handle=None) -> _ObjCache:
+        key = (id(obj), id(handle))  # the same file linked twice is placed twice
         if key not in self._obj_cache:
             self._obj_cache[key] = _ObjCache(obj, matrix_world)
         return self._obj_cache[key]
@@ -303,9 +347,9 @@ class BlenderClasher:
         """
         Return all _ElementGeom for one clash source.
 
-        Matching uses obj["ifc_filepath"] (absolute, posix, set at load time) rather
-        than re-resolving link.name, which fails in coordination-only .blend files
-        where there is no active IFC to anchor relative paths.
+        A source matches a loaded link whose cache Blender loaded from <source>.cache.blend
+        (link_ifc_path), so a moved project folder still works. Fallback: obj["ifc_filepath"],
+        the absolute path baked into the cache when it was built.
 
         source["file"] may arrive as a Blender "//" relative path if abspath wasn't
         applied — we resolve it here so path comparison always works.
@@ -326,6 +370,9 @@ class BlenderClasher:
             col = handle.instance_collection
             if not col:
                 continue
+            link_path = link_ifc_path(link)
+            is_link = same_file(link_path, abs_path)
+            instance = link_instance_matrix(handle)
 
             for obj in self._iter_objects(col):
                 if obj.type != "MESH":
@@ -337,16 +384,17 @@ class BlenderClasher:
                 if not guids:
                     continue
                 obj_ifc_raw: str = obj.get("ifc_filepath", "")
-                if not obj_ifc_raw:
-                    continue
-                if os.path.normcase(os.path.normpath(obj_ifc_raw)) != ifc_path_norm:
+                if is_link:
+                    obj_ifc_raw = abs_path
+                elif not obj_ifc_raw or os.path.normcase(os.path.normpath(obj_ifc_raw)) != ifc_path_norm:
                     continue
 
                 if meta is None:
-                    meta = self._preload_meta(abs_path)
+                    # A source still naming the old (baked) path: read the names from the link's file.
+                    meta = self._preload_meta(abs_path if is_link or os.path.isfile(abs_path) else link_path)
 
-                mat = obj.matrix_world.copy()
-                cache = self._get_obj_cache(obj, mat)
+                mat = instance @ obj.matrix_world
+                cache = self._get_obj_cache(obj, mat, handle)
 
                 if len(guids) == 1:
                     guid = guids[0]
@@ -450,19 +498,33 @@ class BlenderClasher:
 
         # Collect elements for all non-empty groups
         all_groups: dict[str, list[_ElementGeom]] = {}
-        for group in GROUPS:
-            sources = clash_set.get(group, [])
-            if not sources:
-                continue
+        configured = [g for g in GROUPS if clash_set.get(g)]
+        problems: list[str] = []
+        for group in configured:
+            sources = clash_set[group]
             elements: list[_ElementGeom] = []
             for src in sources:
-                elements.extend(self._collect_elements(src))
+                # Never run on without a source's elements: A vs B with B missing used to become A vs A.
+                file = src.get("file") or ""
+                if not file or os.path.isdir(file):
+                    problems.append(f"Group {group.upper()}: a source has no IFC file chosen")
+                    continue
+                found = self._collect_elements(src)
+                if not found:
+                    problems.append(
+                        f"Group {group.upper()}: no elements from '{os.path.basename(file)}'"
+                        " - is it linked and loaded in this file?"
+                    )
+                elements.extend(found)
+            collected = bool(elements)
             rule = rules.get(group) or {}
             classes = set(rule.get("classes", []))
             if rule.get("mode") == "include":
                 elements = [e for e in elements if e.ifc_class in classes]
             elif rule.get("mode") == "exclude":
                 elements = [e for e in elements if e.ifc_class not in classes]
+            if collected and not elements:
+                self.warnings.append(f"Group {group.upper()}: the class filter leaves no elements")
             if elements:
                 all_groups[group] = elements
                 note = (
@@ -474,9 +536,17 @@ class BlenderClasher:
                     note += f", clearance {float(rule['clearance']) * 1000:g} mm"
                 self._log(f"  Group {group.upper()}: {len(elements)} elements{note}")
 
-        # If only A has sources, self-clash A vs A
+        if problems:
+            self.problems.extend(f"'{name}': {p}" for p in problems)
+            for p in problems:
+                self._log(f"  {p}")
+            clash_set["clashes"] = {}
+            return
+
+        # If only one group has sources, self-clash it (A vs A). Not when other groups were asked for
+        # and their class filter left nothing: that's A vs (nothing), not A vs A.
         group_list = list(all_groups.keys())
-        if len(group_list) == 1:
+        if len(configured) == 1 and len(group_list) == 1:
             g = group_list[0]
             all_groups["_self"] = all_groups[g]
             group_list = [g, "_self"]
@@ -636,6 +706,10 @@ class BlenderClasher:
             if overlaps:
                 p1, p2 = self._contact_point(a, b, overlaps)
                 return self._result(a, b, "collision", p1, p2, 0.0)
+            # No surfaces cross, but one element may lie wholly inside the other (a pipe cast in a
+            # slab, a fitting inside a recess): a hard clash at the inner element.
+            if (inner := self._contained(a, b)) is not None:
+                return self._result(a, b, "collision", inner, inner, 0.0)
             if mode == "clearance":
                 return self._check_clearance(a, b, clearance)
         return None
@@ -670,6 +744,62 @@ class BlenderClasher:
             sum_b += b.face_center(fb)
         n = len(sample)
         return sum_a / n, sum_b / n
+
+    @staticmethod
+    def _winding_number(outer: _ElementGeom, point: Vector) -> float:
+        """Generalised winding number of the outer element's triangles around a point (solid angle
+        sum / 4 pi): about +-1 inside a closed solid, 0 outside. Unlike counting ray hits it stays
+        right when the element is several solids that share a face (layered slab or roof, pipe +
+        insulation, flanges): the two copies of a shared face point opposite ways and cancel,
+        where a ray counts them as one hit and flips inside/outside."""
+        tri = outer._ws_verts[outer._loop_verts].astype(np.float64) - np.array(point, dtype=np.float64)
+        a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+        la, lb, lc = (np.linalg.norm(v, axis=1) for v in (a, b, c))
+        det = np.einsum("ij,ij->i", a, np.cross(b, c))
+        div = (
+            la * lb * lc
+            + np.einsum("ij,ij->i", a, b) * lc
+            + np.einsum("ij,ij->i", b, c) * la
+            + np.einsum("ij,ij->i", c, a) * lb
+        )
+        return float(np.arctan2(det, div).sum() / (2 * np.pi))
+
+    # Rooms, zones, storeys and openings are volumes, not physical parts: an element inside a room
+    # is where it should be, not clashing with it (upstream ifcclash leaves them out altogether).
+    _NOT_SOLID = {
+        "IfcSpace",
+        "IfcSpatialZone",
+        "IfcExternalSpatialElement",
+        "IfcSite",
+        "IfcBuilding",
+        "IfcBuildingStorey",
+        "IfcOpeningElement",
+        "IfcOpeningStandardCase",
+        "IfcVoidingFeature",
+        "IfcProjectionElement",
+        "IfcSurfaceFeature",
+    }
+
+    def _contained(self, a: _ElementGeom, b: _ElementGeom) -> Optional[Vector]:
+        """Centre of whichever element lies wholly inside the other, or None. Only called when no
+        triangles overlap, so in theory one vertex inside means the whole surface is inside. Three
+        vertices must be, though: a vertex resting on the other's surface (a touch) can fool the test."""
+        if a.ifc_class in self._NOT_SOLID or b.ifc_class in self._NOT_SOLID:
+            return None
+        for inner, outer in ((a, b), (b, a)):
+            if inner._ws_verts is None or not len(inner._ws_verts) or outer._ws_verts is None:
+                continue
+            if outer._loop_verts is None or not len(outer._loop_verts):
+                continue
+            if any(inner.bbox_min[i] < outer.bbox_min[i] or inner.bbox_max[i] > outer.bbox_max[i] for i in range(3)):
+                continue
+            verts = inner._ws_verts
+            if all(
+                abs(self._winding_number(outer, Vector(verts[i].tolist()))) > 0.5
+                for i in {0, len(verts) // 2, len(verts) - 1}
+            ):
+                return (inner.bbox_min + inner.bbox_max) / 2
+        return None
 
     _COARSE_MIN = 0.2  # m between first-pass samples along an edge
     _REFINE = 16  # closest first-pass samples refined per direction

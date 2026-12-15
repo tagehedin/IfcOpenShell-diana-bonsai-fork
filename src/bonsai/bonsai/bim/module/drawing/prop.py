@@ -650,7 +650,7 @@ def get_min_line_length(self: "BIMCameraProperties") -> float:
     if not element:
         return 0.1
     value = ifcopenshell.util.element.get_pset(element, "EPset_Drawing", "MinLineLengthMm")
-    return float(value) if value is not None else 0.5
+    return float(value) if value is not None else 0.1  # Same fallback as CreateDrawing.generate_linework
 
 
 def set_min_line_length(self: "BIMCameraProperties", value: float) -> None:
@@ -834,6 +834,7 @@ class BIMCameraProperties(PropertyGroup):
     depth: FloatProperty(name="Depth", subtype="DISTANCE", get=get_depth, set=set_depth)
     min_line_length: FloatProperty(
         name="Min Line Length (mm)",
+        description="Drop printed lines shorter than this on paper. Used only by the OpenCASCADE linework mode",
         default=0.1,
         min=0.0,
         soft_max=5.0,

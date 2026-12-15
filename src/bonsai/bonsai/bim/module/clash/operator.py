@@ -18,6 +18,7 @@
 
 import json
 import logging
+import os
 import tempfile
 import time
 from math import radians
@@ -109,6 +110,8 @@ class ImportClashSets(bpy.types.Operator, ImportHelper):
             new.name = clash_set["name"]
             tool.Clash.apply_clash_set_config(new, clash_set)
         tool.Clash.import_active_clashes()
+        if warning := tool.Clash.stale_link_placement_message(props.active_clash_set):
+            self.report({"WARNING"}, warning)
         return {"FINISHED"}
 
 
@@ -122,9 +125,15 @@ class AddClashSet(bpy.types.Operator):
         from bonsai.bim.module.clash.prop import ensure_group_colors
 
         props = tool.Clash.get_clash_props()
+        # Unique: a set is found by its name, and its results file is named after it.
+        names = {s.name for s in props.clash_sets}
+        name, i = "New Clash Set", 0
+        while name in names:
+            i += 1
+            name = f"New Clash Set.{i:03d}"
         new = props.clash_sets.add()
         storage.prepare_clash_set(new)
-        new.name = "New Clash Set"
+        new.name = name
         ensure_group_colors(props)
         return {"FINISHED"}
 
@@ -149,6 +158,13 @@ class AddClashSource(bpy.types.Operator):
     bl_description = "Add a clash source to this group"
     group: bpy.props.StringProperty()
 
+    @classmethod
+    def poll(cls, context):
+        if not tool.Clash.get_clash_props().active_clash_set:
+            cls.poll_message_set("No active clash set.")
+            return False
+        return True
+
     def execute(self, context):
         props = tool.Clash.get_clash_props()
         clash_set = props.active_clash_set
@@ -158,7 +174,12 @@ class AddClashSource(bpy.types.Operator):
 
 
 def _link_abs_ifc_path(link) -> str:
-    """Return absolute IFC filepath for a loaded link by reading obj['ifc_filepath'] from its chunk objects."""
+    """Return absolute IFC filepath for a loaded link: where its cache was loaded from, else
+    obj['ifc_filepath'] from its chunk objects (baked into the cache, stale after a folder move)."""
+    from bonsai.bim.module.clash.blenderclash import link_ifc_path
+
+    if link.is_loaded and (path := link_ifc_path(link)) and os.path.isfile(path):
+        return path
     handle = tool.Project.get_link_empty_handle(link)
     if not handle:
         return ""
@@ -456,20 +477,21 @@ def _restore_clip_planes(context, view) -> None:
                 pass
         proj_props.clipping_planes.remove(i)
 
-    # Recreate from saved matrices
-    verts = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)]
+    # Recreate from saved matrices. diana-bonsai-fork audit 2026-12-15: through the shared helper, so the
+    # planes go into the "Clipping Planes" collection (not the active, maybe IFC storey, collection), and
+    # start the plane decorator + refresh modal like CreateClippingPlane/BCF2 do - without it, moving or
+    # deleting a restored plane did not update the cut when no plane had been made earlier in the session.
+    from bonsai.bim.module.project.operator import add_clipping_plane_object, start_clipping_plane_display
+
     for plane_data in view.planes:
-        mesh = bpy.data.meshes.new(name="ClippingPlane")
-        mesh.from_pydata(verts, [], [(0, 1, 2, 3)])
-        mesh.update()
-        obj = bpy.data.objects.new("ClippingPlane", mesh)
-        obj.show_in_front = True
-        obj.display_type = "WIRE"
-        context.collection.objects.link(obj)
         m = plane_data.matrix
-        obj.matrix_world = Matrix([[m[r * 4 + c] for c in range(4)] for r in range(4)])
-        new_cp = proj_props.clipping_planes.add()
-        new_cp.obj = obj
+        add_clipping_plane_object(context, Matrix([[m[r * 4 + c] for c in range(4)] for r in range(4)]))
+    if proj_props.clipping_planes:
+        context.view_layer.update()
+        try:
+            start_clipping_plane_display(context)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not start the clipping plane refresh")
 
     # Update viewport clip state directly (mirrors RefreshClippingPlanes.refresh_clipping_planes)
     area, region, data = _get_view3d_region_data(context)
@@ -802,6 +824,13 @@ class ExecuteBlenderClash(bpy.types.Operator, ExportHelper):
         filepath: str
         quick_clash: bool
 
+    @classmethod
+    def poll(cls, context):
+        if not tool.Clash.get_clash_props().active_clash_set:
+            cls.poll_message_set("No active clash set.")
+            return False
+        return True
+
     def invoke(self, context, event):
         if event.alt:
             self.quick_clash = True
@@ -809,6 +838,9 @@ class ExecuteBlenderClash(bpy.types.Operator, ExportHelper):
         props = tool.Clash.get_clash_props()
         clash_set = props.active_clash_set
         if clash_set:
+            if not tool.Clash.get_results_folder():
+                self.report({"ERROR"}, "Save the .blend file first: clash results are saved next to it")
+                return {"CANCELLED"}
             abs_path = tool.Clash.get_clash_json_path(clash_set.name)
             abs_path.parent.mkdir(parents=True, exist_ok=True)
             self.filepath = str(abs_path)
@@ -819,6 +851,23 @@ class ExecuteBlenderClash(bpy.types.Operator, ExportHelper):
         from bonsai.bim.module.clash.blenderclash import BlenderClasher
 
         props = tool.Clash.get_clash_props()
+        if (active := props.active_clash_set) and any(
+            s.name == active.name for i, s in enumerate(props.clash_sets) if i != props.active_clash_set_index
+        ):
+            self.report(
+                {"ERROR"}, f"Two clash sets are named '{active.name}': rename one (they would share one results file)"
+            )
+            return {"CANCELLED"}
+
+        if not self.quick_clash and not self.filepath and active:
+            # Called without a path (e.g. from a script): the set's own results file, never the
+            # folder Blender was started from.
+            if not tool.Clash.get_results_folder():
+                self.report({"ERROR"}, "Save the .blend file first: clash results are saved next to it")
+                return {"CANCELLED"}
+            path = tool.Clash.get_clash_json_path(active.name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.filepath = str(path)
 
         temp_file = None
         if self.quick_clash:
@@ -845,10 +894,20 @@ class ExecuteBlenderClash(bpy.types.Operator, ExportHelper):
         # own <set>.json - running every set wasted time and put the other sets' fresh results into
         # this set's file, where Load Executed Clash for those sets never looks.
         clash_sets = tool.Clash.export_clash_sets()
-        if active := props.active_clash_set:
-            clash_sets = [s for s in clash_sets if s["name"] == active.name]
+        if active and 0 <= props.active_clash_set_index < len(clash_sets):
+            clash_sets = [clash_sets[props.active_clash_set_index]]
         clasher.clash_sets = clash_sets
         clasher.clash()
+        if clasher.problems:
+            # E.g. group B's file isn't loaded: results for A alone would look like a clean A vs B.
+            if temp_file is not None:
+                Path(temp_file.name).unlink(missing_ok=True)
+            for problem in clasher.problems:
+                print(f"[Bonsai Clash] {problem}")
+            self.report({"ERROR"}, "Clash not run. " + "; ".join(clasher.problems))
+            return {"CANCELLED"}
+        for warning in clasher.warnings:
+            self.report({"WARNING"}, warning)
         clasher.export()
 
         tool.Clash.load_clash_sets(self.filepath)
@@ -876,6 +935,9 @@ class LoadExecutedClash(bpy.types.Operator):
         if not clash_set:
             cls.poll_message_set("No active clash set.")
             return False
+        if sum(s.name == clash_set.name for s in props.clash_sets) > 1:
+            cls.poll_message_set(f"Two clash sets are named '{clash_set.name}': rename one.")
+            return False
         path = tool.Clash.get_clash_json_path(clash_set.name)
         if not path.exists():
             cls.poll_message_set(f"No clash results file found at '{path}'.")
@@ -893,7 +955,10 @@ class LoadExecutedClash(bpy.types.Operator):
             return {"CANCELLED"}
         tool.Clash.load_clash_sets(str(path))
         tool.Clash.import_active_clashes()
-        self.report({"INFO"}, f"Loaded clash results from '{path.name}'.")
+        if warning := tool.Clash.stale_link_placement_message(tool.Clash.get_clash_props().active_clash_set):
+            self.report({"WARNING"}, warning)
+        else:
+            self.report({"INFO"}, f"Loaded clash results from '{path.name}'.")
         return {"FINISHED"}
 
 
@@ -969,6 +1034,20 @@ class SelectClash(bpy.types.Operator):
     index: bpy.props.IntProperty()
     move_camera: bpy.props.BoolProperty(default=True, options={"SKIP_SAVE"})
 
+    @classmethod
+    def poll(cls, context):
+        props = tool.Clash.get_clash_props()
+        if not (clash_set := props.active_clash_set):
+            cls.poll_message_set("No active clash set.")
+            return False
+        if not len(clash_set.clashes):
+            cls.poll_message_set("No clash to show.")
+            return False
+        if not props.active_clash and not any(c.selected for c in clash_set.clashes):
+            cls.poll_message_set("No clash selected.")
+            return False
+        return True
+
     @staticmethod
     def find_linked_obj_by_guid(collection: bpy.types.Collection, guid: str) -> Union[bpy.types.Object, None]:
         for obj in collection.objects:
@@ -1014,11 +1093,12 @@ class SelectClash(bpy.types.Operator):
         ``product`` is the ``ifcopenshell.entity_instance`` for active file
         elements, else ``None``.
         """
-        try:
-            product = ifc_file.by_guid(global_id)
-            return tool.Ifc.get_object(product), product
-        except RuntimeError:
-            pass
+        if ifc_file is not None:  # None in a coordination file (links only)
+            try:
+                product = ifc_file.by_guid(global_id)
+                return tool.Ifc.get_object(product), product
+            except RuntimeError:
+                pass
 
         # Not part of the active IFC file - check loaded link models.
         if link_index is not None:
@@ -1316,10 +1396,8 @@ class SmartClashGroup(bpy.types.Operator):
         assert props.active_clash_set
         clash_set_name = props.active_clash_set.name
 
-        ifc_path = tool.Blender.get_bim_props().ifc_file
-        base = Path(ifc_path).parent if ifc_path else Path(bpy.path.abspath("//"))
-        clash_json = base / "clashes" / f"{clash_set_name}.json"
-        smart_json = base / "clashes" / f"{clash_set_name}_smartgroups.json"
+        clash_json = tool.Clash.get_clash_json_path(clash_set_name)
+        smart_json = tool.Clash.get_smart_groups_json_path(clash_set_name)
 
         self.filepath = str(clash_json)
         settings.output = self.filepath
@@ -1364,18 +1442,14 @@ class LoadSmartGroupsForActiveClashSet(bpy.types.Operator):
         props = tool.Clash.get_clash_props()
         if not props.active_clash_set:
             return False
-        ifc_path = tool.Blender.get_bim_props().ifc_file
-        base = Path(ifc_path).parent if ifc_path else Path(bpy.path.abspath("//"))
-        return (base / "clashes" / f"{props.active_clash_set.name}_smartgroups.json").exists()
+        return tool.Clash.get_smart_groups_json_path(props.active_clash_set.name).exists()
 
     def execute(self, context):
         props = tool.Clash.get_clash_props()
         assert props.active_clash_set
         clash_set_name = props.active_clash_set.name
 
-        ifc_path = tool.Blender.get_bim_props().ifc_file
-        base = Path(ifc_path).parent if ifc_path else Path(bpy.path.abspath("//"))
-        smart_json = base / "clashes" / f"{clash_set_name}_smartgroups.json"
+        smart_json = tool.Clash.get_smart_groups_json_path(clash_set_name)
 
         with open(smart_json) as f:
             smart_grouped_clashes = json.load(f)
@@ -1407,8 +1481,11 @@ class SelectSmartGroup(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        props = tool.Clash.get_clash_props()
-        return tool.Ifc.get() and context.visible_objects and props.active_smart_group
+        # No IFC needed: a coordination file with only links can show its smart groups too.
+        if not tool.Clash.get_clash_props().active_smart_group:
+            cls.poll_message_set("No smart group selected.")
+            return False
+        return True
 
     def execute(self, context):
         ifc_file = tool.Ifc.get()

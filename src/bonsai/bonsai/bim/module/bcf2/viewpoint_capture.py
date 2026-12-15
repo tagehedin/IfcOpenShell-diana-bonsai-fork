@@ -137,6 +137,16 @@ def camera_from_matrices(view: Matrix, projection: Matrix):
 def to_global(location: Vector, direction: Vector, up: Optional[Vector] = None):
     """Inverse of what ActivateBcfViewpoint.setup_camera does with the Blender false-origin offset, so a
     viewpoint round-trips. No-op for projects without an offset."""
+    return _convert(location, direction, up, ifcopenshell.util.geolocation.local2global)
+
+
+def to_local(location: Vector, direction: Vector, up: Optional[Vector] = None):
+    """BCF (global, project coordinates) -> Blender (local, after the false-origin offset): what
+    setup_camera does for the camera, for clipping planes, lines and bitmaps. No-op without an offset."""
+    return _convert(location, direction, up, ifcopenshell.util.geolocation.global2local)
+
+
+def _convert(location: Vector, direction: Vector, up: Optional[Vector], convert):
     props = tool.Georeference.get_georeference_props()
     ifc_file = tool.Ifc.get()
     if not props.has_blender_offset or not ifc_file:
@@ -154,7 +164,7 @@ def to_global(location: Vector, direction: Vector, up: Optional[Vector] = None):
         ]
     )
     unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
-    matrix = ifcopenshell.util.geolocation.local2global(
+    matrix = convert(
         matrix,
         float(props.blender_offset_x) * unit_scale,
         float(props.blender_offset_y) * unit_scale,

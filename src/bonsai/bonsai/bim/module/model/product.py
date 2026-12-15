@@ -490,7 +490,14 @@ class AddOccurrence(bpy.types.Operator, tool.Ifc.Operator):
             and instance_class in ["IfcWindow", "IfcDoor"]
         ):
             # TODO For now we are hardcoding windows and doors as a prototype
-            tool.Model.add_filled_opening(building_obj, obj)
+            if error := tool.Model.add_filled_opening(building_obj, obj):
+                # The filling still exists (contained like its host) but is not cut
+                # into the host: tell the user instead of failing silently.
+                self.report(
+                    {"WARNING"},
+                    f"{obj.name} was added but NOT cut into {building_obj.name}: the 3D cursor is not on "
+                    f"a solid part of it (e.g. inside another opening). Undo, move the cursor and add again. ({error})",
+                )
         else:
             if self.container_obj:
                 bonsai.core.spatial.assign_container(

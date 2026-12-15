@@ -109,6 +109,11 @@ class ClipBox:
     # Flushed when the gate flips back to inactive — one save per dirty
     # box on commit, no writes during the drag.
     _dirty_for_save: set[str] = set()
+    # diana-bonsai-fork audit 2026-12-15: (id of the IFC file, names of the boxes) last written to or read from
+    # the pset; None = not known yet. The depsgraph handler re-writes the pset when the list differs (native X
+    # delete, Ctrl+Z, rename), so a deleted box does not come back from the IFC on reopen and a renamed box is
+    # not duplicated.
+    _last_saved_names: Optional[tuple] = None
     # Per-object cache of cross-section cap triangles in world space.
     # Key: obj.name. Value: (cache_key_tuple, gpu_batch). Invalidated when
     # the object's mesh data block, world matrix, or the clip box matrix
@@ -494,17 +499,18 @@ class ClipBox:
         if pset is None:
             return
 
+        # diana-bonsai-fork audit 2026-12-15: number only the live boxes, so a dead entry cannot leave a gap
+        # (Count covering an index whose stale Box_<i>_* rows the loader would then recreate).
+        live = [entry.obj for entry in scene_props.clip_boxes if entry.obj is not None]
         properties: dict[str, str | int] = {
-            "Count": len(scene_props.clip_boxes),
+            "Count": len(live),
             "ShowCaps": int(scene_props.show_caps),
         }
-        for i, entry in enumerate(scene_props.clip_boxes):
-            obj = entry.obj
-            if obj is None:
-                continue
+        for i, obj in enumerate(live):
             properties[f"Box_{i}_Name"] = obj.name
             properties[f"Box_{i}_Matrix"] = tool.Blender.serialize_matrix(obj.matrix_world)
         tool.Ifc.run("pset.edit_pset", pset=pset, properties=properties)
+        cls._last_saved_names = (id(tool.Ifc.get()), tuple(obj.name for obj in live))
 
     @classmethod
     def load_from_project_pset(cls, scene: Optional[bpy.types.Scene] = None) -> None:
@@ -549,6 +555,11 @@ class ClipBox:
         existing_by_name = {entry.obj.name: entry.obj for entry in scene_props.clip_boxes if entry.obj}
         existing_objs = set(existing_by_name.values())
         count = int(pset.get("Count", 0) or 0)
+        # diana-bonsai-fork audit 2026-12-15: a box renamed after the IFC was last saved has its old name in
+        # the pset. Fall back to the .blend's list entry at the same position (if that box's own name is not
+        # in the pset), instead of creating a duplicate box with the old name.
+        blend_list = [entry.obj for entry in scene_props.clip_boxes if entry.obj]
+        pset_names = {pset.get(f"Box_{i}_Name") for i in range(count)}
         for i in range(count):
             name = pset.get(f"Box_{i}_Name") or f"ClipBox.{i:03d}"
             matrix_str = pset.get(f"Box_{i}_Matrix")
@@ -556,6 +567,8 @@ class ClipBox:
                 continue
             matrix = tool.Blender.deserialize_matrix(matrix_str)
             existing_obj = bpy.data.objects.get(name)
+            if existing_obj is None and i < len(blend_list) and blend_list[i].name not in pset_names:
+                existing_obj = blend_list[i]
             if existing_obj is None:
                 # Fresh IFC load: no .blend backing, no viewport clip state.
                 # Create the empty, place it, and force enabled=False so we
@@ -582,6 +595,8 @@ class ClipBox:
 
         if scene_props.clip_boxes and scene_props.active_clip_box_index >= len(scene_props.clip_boxes):
             scene_props.active_clip_box_index = 0
+        # diana-bonsai-fork audit 2026-12-15: the list now matches the pset; nothing to write back.
+        cls._last_saved_names = (id(ifc_file), tuple(e.obj.name for e in scene_props.clip_boxes if e.obj))
 
     @classmethod
     def apply_clip_planes_direct(cls, planes: PlaneSet) -> None:
@@ -645,6 +660,42 @@ class ClipBox:
             cls.save_to_project_pset(scene)
 
     @classmethod
+    def _prune_dead_entries(cls, scene_props: BIMSceneClipBoxProperties) -> None:
+        """diana-bonsai-fork audit 2026-12-15: drop list entries whose empty was deleted outside
+        bim.remove_clip_box (native X/Delete), for every box, not only the active one, keeping the active
+        index on the same box. Turns clipping off when no box is left."""
+        dead = [i for i, entry in enumerate(scene_props.clip_boxes) if entry.obj is None]
+        if not dead:
+            return
+        active = scene_props.active_clip_box_index
+        for index in reversed(dead):
+            scene_props.clip_boxes.remove(index)
+            if index < active:
+                active -= 1
+        scene_props.active_clip_box_index = min(max(active, 0), max(0, len(scene_props.clip_boxes) - 1))
+        if not scene_props.clip_boxes:
+            scene_props.enabled = False
+
+    @classmethod
+    def _sync_pset_with_list(cls, scene) -> None:
+        """diana-bonsai-fork audit 2026-12-15: prune dead entries and re-write IfcProject.BBIM_ClipBoxes when
+        the boxes differ from what was last written or read (native delete, Ctrl+Z of Add/Remove, rename).
+        Never writes for a file it has not seen yet: the first call per IFC file only records the state.
+        Cheap (a handful of list entries), skipped while a transform is being dragged."""
+        ifc_file = tool.Ifc.get()
+        if ifc_file is None or tool.Blender.is_transform_modal_active(bpy.context):
+            return
+        scene_props = cls.get_scene_props(scene)
+        cls._prune_dead_entries(scene_props)
+        current = (id(ifc_file), tuple(entry.obj.name for entry in scene_props.clip_boxes if entry.obj))
+        last = cls._last_saved_names
+        if last is None or last[0] != current[0]:
+            cls._last_saved_names = current
+            return
+        if current != last:
+            cls.save_to_project_pset(scene)
+
+    @classmethod
     def on_depsgraph_update(cls, scene, depsgraph) -> None:
         """Safety-net re-arm, IFC-load rehydrate, sync + pset persistence.
 
@@ -679,6 +730,8 @@ class ClipBox:
             return
         if getattr(bpy.context, "screen", None) is None:
             return
+        # diana-bonsai-fork audit 2026-12-15: also while clipping is off (Ctrl+Z of Add Clip Box turns it off).
+        cls._sync_pset_with_list(scene)
         scene_props = cls._active_scene_props(scene)
         if scene_props is None:
             return

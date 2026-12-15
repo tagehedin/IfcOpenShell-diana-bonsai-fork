@@ -614,7 +614,9 @@ class ExtendWallsToPolylinePoint(bpy.types.Operator, PolylineOperator, tool.Ifc.
             polyline_props = tool.Model.get_polyline_props()
             snap_prop = polyline_props.snap_mouse_point[0]
             snap_obj = bpy.data.objects.get(snap_prop.snap_object)
-            if snap_obj and tool.Ifc.get_entity(snap_obj).is_a("IfcWall"):
+            # diana-bonsai-fork: the snapped object may be a linked model chunk or a plain mesh (no entity).
+            snap_element = tool.Ifc.get_entity(snap_obj) if snap_obj else None
+            if snap_element and snap_element.is_a("IfcWall"):
                 tool.Blender.set_active_object(snap_obj)
                 ExtendWallsToWall._execute(self, context)
             else:

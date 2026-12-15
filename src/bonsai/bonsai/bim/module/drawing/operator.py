@@ -3095,10 +3095,21 @@ class RequiresActiveDrawingCamera:
 
     @classmethod
     def poll(cls, context):
-        if not (context.scene and context.scene.camera):
+        # Bonsai fork: a plain Blender camera is not enough - the style operators read the active drawing's
+        # EPset_Drawing, so the scene camera must be the activated IFC drawing.
+        if not drawing_camera_is_active(context):
             cls.poll_message_set("No active drawing.")
             return False
         return True
+
+
+def drawing_camera_is_active(context: bpy.types.Context) -> bool:
+    """True when the scene camera is an IFC drawing and it is the activated drawing."""
+    camera = context.scene.camera if context.scene else None
+    element = tool.Ifc.get_entity(camera) if camera else None
+    if not element or not element.is_a("IfcAnnotation") or element.ObjectType != "DRAWING":
+        return False
+    return tool.Drawing.get_document_props().active_drawing_id == element.id()
 
 
 class ReloadDrawingStyles(bpy.types.Operator, RequiresActiveDrawingCamera):
@@ -3246,6 +3257,9 @@ class SaveDrawingStyle(bpy.types.Operator, tool.Ifc.Operator, RequiresActiveDraw
             props = tool.Drawing.get_camera_props(camera)
             index = props.active_drawing_style_index
         props = tool.Drawing.get_document_props()
+        if not 0 <= index < len(props.drawing_styles):
+            self.report({"ERROR"}, "No drawing style selected to save to.")
+            return {"CANCELLED"}
         props.drawing_styles[index].raster_style = json.dumps(style)
 
         bpy.ops.bim.save_drawing_styles_data()
@@ -4604,7 +4618,13 @@ class ConvertSVGToDXF(bpy.types.Operator):
                 tool.Ifc.get().by_id(d.ifc_definition_id) for d in props.drawings if d.is_drawing and d.is_selected
             ]
         else:
-            drawings = [tool.Ifc.get().by_id(props.drawings.get(self.view).ifc_definition_id)]
+            # Bonsai fork: the view name is optional (search menu, scripts); fall back to the selected drawing.
+            item = props.drawings.get(self.view) if self.view else None
+            item = item or tool.Drawing.get_active_drawing_item()
+            if not item:
+                self.report({"ERROR"}, "No drawing selected.")
+                return {"CANCELLED"}
+            drawings = [tool.Ifc.get().by_id(item.ifc_definition_id)]
 
         drawing_uris: list[Path] = []
         drawings_not_found: list[str] = []
@@ -4657,7 +4677,13 @@ class ConvertSVGToPDF(bpy.types.Operator):
                 tool.Ifc.get().by_id(d.ifc_definition_id) for d in props.drawings if d.is_drawing and d.is_selected
             ]
         else:
-            drawings = [tool.Ifc.get().by_id(props.drawings.get(self.view).ifc_definition_id)]
+            # Bonsai fork: the view name is optional (search menu, scripts); fall back to the selected drawing.
+            item = props.drawings.get(self.view) if self.view else None
+            item = item or tool.Drawing.get_active_drawing_item()
+            if not item:
+                self.report({"ERROR"}, "No drawing selected.")
+                return {"CANCELLED"}
+            drawings = [tool.Ifc.get().by_id(item.ifc_definition_id)]
 
         drawing_uris: list[Path] = []
         drawings_not_found: list[str] = []
@@ -4676,8 +4702,12 @@ class ConvertSVGToPDF(bpy.types.Operator):
             self.report({"ERROR"}, msg)
             return {"CANCELLED"}
 
-        for drawing_uri in drawing_uris:
-            tool.Drawing.convert_svg_to_pdf(drawing_uri, drawing_uri.with_suffix(".pdf"))
+        try:
+            for drawing_uri in drawing_uris:
+                tool.Drawing.convert_svg_to_pdf(drawing_uri, drawing_uri.with_suffix(".pdf"))
+        except (RuntimeError, OSError) as e:  # No PDF converter (Inkscape / cairosvg) or conversion failed
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
 
         self.report({"INFO"}, f"{len(drawing_uris)} drawings were converted to .pdf.")
         return {"FINISHED"}
@@ -4741,8 +4771,12 @@ class ConvertSheetSVGToPDF(bpy.types.Operator):
             self.report({"ERROR"}, msg)
             return {"CANCELLED"}
 
-        for sheet_uri in sheet_uris:
-            tool.Drawing.convert_svg_to_pdf(sheet_uri, sheet_uri.with_suffix(".pdf"))
+        try:
+            for sheet_uri in sheet_uris:
+                tool.Drawing.convert_svg_to_pdf(sheet_uri, sheet_uri.with_suffix(".pdf"))
+        except (RuntimeError, OSError) as e:  # No PDF converter (Inkscape / cairosvg) or conversion failed
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
 
         self.report({"INFO"}, f"{len(sheet_uris)} sheets were converted to .pdf.")
         return {"FINISHED"}
@@ -4770,11 +4804,31 @@ class ExcludeHiddenFromDrawing(bpy.types.Operator, tool.Ifc.Operator):
     )
     bl_options = {"REGISTER", "UNDO"}
 
+    @classmethod
+    def poll(cls, context):
+        if not drawing_camera_is_active(context):
+            cls.poll_message_set("No active drawing.")
+            return False
+        return True
+
     def _execute(self, context):
+        # Bonsai fork. The Exclude filter is written as union groups joined with " + " (the same format as the
+        # window trim toggle in cad2/drawing_trim.py). In ifcopenshell's selector a comma ANDs facets, so
+        # 'GlobalId="a", GlobalId="b"' would select nothing; each excluded part must be its own "+" group.
+        from bonsai.bim.module.cad2 import drawing_trim
+
         camera = context.scene.camera
         if not camera or not (drawing := tool.Ifc.get_entity(camera)):
             return
         ifc = tool.Ifc.get()
+
+        if not drawing_trim.is_editable(drawing):
+            self.report(
+                {"ERROR"},
+                "This drawing's Exclude filter is a saved search. Edit it in the drawing's filter instead; "
+                "nothing was changed.",
+            )
+            return
 
         # Elements the current filter says should be visible
         drawing_elements = tool.Drawing.get_drawing_elements(drawing)
@@ -4794,45 +4848,35 @@ class ExcludeHiddenFromDrawing(bpy.types.Operator, tool.Ifc.Operator):
         # otherwise fall back to individual GlobalIds
         from collections import defaultdict
 
-        by_class: dict[str, list] = defaultdict(list)
         class_totals: dict[str, int] = defaultdict(int)
         for element in drawing_elements:
-            by_class[element.is_a()].append(element) if element in hidden_elements else None
             class_totals[element.is_a()] += 1
 
         hidden_by_class: dict[str, list] = defaultdict(list)
         for el in hidden_elements:
             hidden_by_class[el.is_a()].append(el)
 
-        class_queries = []
-        guid_queries = []
-        for ifc_class, hidden in hidden_by_class.items():
+        new_parts: list[str] = []
+        for ifc_class, hidden in sorted(hidden_by_class.items()):
             if len(hidden) == class_totals[ifc_class]:
-                class_queries.append(ifc_class)
+                new_parts.append(ifc_class)
             else:
-                guid_queries.extend([f'GlobalId="{el.GlobalId}"' for el in hidden])
+                # A bare GlobalId is the selector's additive instance facet: it adds exactly that element.
+                new_parts.extend(sorted(el.GlobalId for el in hidden))
 
-        parts = class_queries[:]
-        if guid_queries:
-            parts.append(", ".join(guid_queries))
-        new_query = ", ".join(parts)
+        # Merge with the existing Exclude filter, keeping its "+" groups intact
+        existing_parts = drawing_trim._split(drawing_trim.exclude_of(drawing))
+        added = [p for p in new_parts if p not in existing_parts]
+        if not added:
+            self.report({"INFO"}, "The hidden elements are already excluded.")
+            return
+        combined = " + ".join(existing_parts + added)
 
-        # Merge with existing Exclude filter
         pset = tool.Pset.get_element_pset(drawing, "EPset_Drawing")
         if not pset:
             pset = ifcopenshell.api.pset.add_pset(ifc, product=drawing, name="EPset_Drawing")
-        existing = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Exclude") or ""
-        if existing:
-            # Avoid duplicating already-excluded classes
-            existing_parts = [p.strip() for p in existing.split(",")]
-            new_parts = [p.strip() for p in new_query.split(",")]
-            merged = existing_parts + [p for p in new_parts if p not in existing_parts]
-            combined = ", ".join(merged)
-        else:
-            combined = new_query
-
         ifcopenshell.api.pset.edit_pset(ifc, pset=pset, properties={"Exclude": combined})
-        self.report({"INFO"}, f"Excluded: {new_query}")
+        self.report({"INFO"}, f"Excluded: {' + '.join(added)}")
         bpy.ops.bim.activate_drawing(drawing=drawing.id(), should_view_from_camera=False)
 
 
@@ -5244,29 +5288,55 @@ class RemoveUnusedLayerStyles(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class SaveLayerStylesToIfc(bpy.types.Operator):
+def layer_styles_data(props) -> dict[str, dict]:
+    """The Layer Properties as stored in EPset_DrawingLayerStyles.LayerStyles (JSON) on IfcProject."""
+    return {
+        ls.name: {
+            "visible": ls.visible,
+            "svg_color": ls.svg_color,
+            "svg_fill": ls.svg_fill,
+            "dxf_layer_name": ls.dxf_layer_name,
+            "dxf_color": ls.dxf_color,
+            "line_weight": ls.line_weight,
+            "linetype": ls.linetype,
+        }
+        for ls in props.layer_styles
+    }
+
+
+def stored_layer_styles(ifc: ifcopenshell.file) -> Union[dict, None]:
+    """The layer styles saved in the IFC, or None when there are none (or they cannot be read)."""
+    projects = ifc.by_type("IfcProject")
+    if not projects:
+        return None
+    json_str = ifcopenshell.util.element.get_pset(projects[0], "EPset_DrawingLayerStyles", "LayerStyles")
+    if not json_str:
+        return None
+    try:
+        data = json.loads(json_str)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+class SaveLayerStylesToIfc(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.save_layer_styles_to_ifc"
     bl_label = "Save Layer Styles to IFC"
     bl_description = "Store layer styles as JSON in EPset_DrawingLayerStyles on IfcProject"
+    # Bonsai fork: a tool.Ifc.Operator, so the IFC edit marks the project as changed and is on the IFC undo stack.
+    bl_options = {"REGISTER", "UNDO"}
 
-    def execute(self, context):
+    @classmethod
+    def poll(cls, context):
+        if not tool.Ifc.get():
+            cls.poll_message_set("No IFC file loaded")
+            return False
+        return True
+
+    def _execute(self, context):
         ifc = tool.Ifc.get()
-        if not ifc:
-            self.report({"WARNING"}, "No IFC file loaded")
-            return {"CANCELLED"}
         props = tool.Drawing.get_document_props()
-        data = {
-            ls.name: {
-                "visible": ls.visible,
-                "svg_color": ls.svg_color,
-                "svg_fill": ls.svg_fill,
-                "dxf_layer_name": ls.dxf_layer_name,
-                "dxf_color": ls.dxf_color,
-                "line_weight": ls.line_weight,
-                "linetype": ls.linetype,
-            }
-            for ls in props.layer_styles
-        }
+        data = layer_styles_data(props)
         project = ifc.by_type("IfcProject")[0]
         psets = ifcopenshell.util.element.get_psets(project, should_inherit=False)
         if "EPset_DrawingLayerStyles" in psets:
@@ -5275,7 +5345,6 @@ class SaveLayerStylesToIfc(bpy.types.Operator):
             pset = ifcopenshell.api.run("pset.add_pset", ifc, product=project, name="EPset_DrawingLayerStyles")
         ifcopenshell.api.run("pset.edit_pset", ifc, pset=pset, properties={"LayerStyles": json.dumps(data)})
         self.report({"INFO"}, f"Saved {len(data)} layer styles to IFC")
-        return {"FINISHED"}
 
 
 class LoadLayerStylesFromIfc(bpy.types.Operator):

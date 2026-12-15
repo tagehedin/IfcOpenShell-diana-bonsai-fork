@@ -549,7 +549,9 @@ class ShowBoundaries(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         loader = Loader(self)
-        for obj in context.selected_objects:
+        # Include the active object, as Add Boundary does, so a space that is active
+        # but not selectable (spaces are hidden by default) still shows its boundaries.
+        for obj in tool.Blender.get_selected_objects():
             element = tool.Ifc.get_entity(obj)
             if not element or not getattr(element, "BoundedBy", None):
                 continue
@@ -688,8 +690,10 @@ class AddBoundary(bpy.types.Operator, tool.Ifc.Operator):
 
         bpy.ops.bim.show_boundaries()
         for parent_boundary in parent_boundaries:
-            obj = tool.Ifc.get_object(parent_boundary)
-            obj.select_set(True)
+            # The space may be active but not selected (e.g. hidden, picked in
+            # the outliner), then show_boundaries creates no objects for it.
+            if obj := tool.Ifc.get_object(parent_boundary):
+                obj.select_set(True)
 
     def auto_generate_boundaries(
         self, space: ifcopenshell.entity_instance, space_obj: bpy.types.Object
@@ -737,6 +741,18 @@ class AddBoundary(bpy.types.Operator, tool.Ifc.Operator):
                 }
                 if not iterator.next():
                     break
+
+        # The util deletes the space's existing boundaries to these elements before
+        # regenerating them. Remove their Blender objects first, or they stay linked
+        # to deleted entities and Save Project fails ("Instance #N not found").
+        building_element_set = set(building_elements)
+        for boundary in list(space.BoundedBy or []):
+            if boundary.RelatedBuildingElement not in building_element_set:
+                continue
+            if boundary_obj := tool.Ifc.get_object(boundary):
+                tool.Boundary.undecorate_boundary(boundary_obj)
+                tool.Ifc.unlink(element=boundary)
+                bpy.data.objects.remove(boundary_obj)
 
         # Pass all building element shapes to the auto-generation function.
         # The function performs its own spatial filtering (coplanarity + overlap),

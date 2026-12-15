@@ -123,8 +123,12 @@ class _State:
     damaged: dict = {}  # cache path -> stat whose sidecar read but was inconsistent once
     failed: dict = {}  # cache path -> cache stat a sidecar job failed for (not retried until the cache changes)
     next_ensure = 0.0  # when to look for new, changed or unloaded links again
-    excluded_key: Optional[tuple] = None  # link flags the cached excluded libraries were computed from
-    excluded: frozenset = frozenset()
+    link_libs_key: Optional[tuple] = None  # links and libraries the cached link_libs were computed from
+    link_libs: dict = {}  # library pointer -> Link.filepath of every loaded link
+    hidden_before: frozenset = frozenset()  # of hidden_by_us: names whose link was already hidden by the user
+    reselect: list[str] = []  # hidden instancers that were selected (hide_set deselects; reselected after)
+    selection_after: frozenset = frozenset()  # names selected right after switching on
+    fill_stale = False  # a cut fill was due while simplified: made again once the full model is back
     measured_key: Optional[tuple] = None  # loaded links when a full-model frame was last timed while idle
     seen_key: Optional[tuple] = None  # loaded links last seen, and since when (measuring waits for Blender's
     seen_since = 0.0  # own first draw of new links, which uploads everything to the GPU: 5.9 s for B311)
@@ -196,29 +200,61 @@ def _hidden_elements(chunk: bpy.types.Object) -> set[int]:
     return set(chunk.get("hidden_indices") or [])
 
 
+def _link_libraries() -> dict[int, str]:
+    """Library pointer -> Link.filepath of every loaded link. Looking up a link's handle is slow (~13 ms each
+    on B311), so the result is kept until the links or the libraries change. Reopening the file or reloading a
+    link gives the link new library data at a new address, so the libraries are part of the key (before, an
+    excluded link showed its walls again after that). Reading these is cheap: a project has a few libraries."""
+    props = tool.Project.get_project_props()
+    key = (
+        tuple((link.filepath, link.is_loaded) for link in props.links),
+        tuple((lib.as_pointer(), lib.filepath) for lib in bpy.data.libraries),
+    )
+    if key != _State.link_libs_key:
+        result = {}
+        for link in props.links:
+            if (
+                link.is_loaded
+                and (handle := tool.Project.get_link_empty_handle(link))
+                and (col := handle.instance_collection)
+                and col.library
+            ):
+                result[col.library.as_pointer()] = link.filepath
+        _State.link_libs_key, _State.link_libs = key, result
+    return _State.link_libs
+
+
 def _excluded_libraries() -> frozenset:
     """Libraries of links whose "walls, roofs and floors while navigating" icon is off in the Links list:
     they hide completely while the view moves (Martin 2026-12-14)."""
     try:
         props = tool.Project.get_project_props()
-        # Looking up a link's handle is slow (~13 ms each on B311), so the result is kept until a link's
-        # loaded state or setting changes. Reading these flags is cheap.
-        key = tuple((link.filepath, link.is_loaded, link.nav_show_shell) for link in props.links)
-        if key == _State.excluded_key:
-            return _State.excluded
-        result = frozenset(
-            col.library.as_pointer()
-            for link in props.links
-            if link.is_loaded
-            and not link.nav_show_shell
-            and (handle := tool.Project.get_link_empty_handle(link))
-            and (col := handle.instance_collection)
-            and col.library
-        )
-        _State.excluded_key, _State.excluded = key, result
-        return result
+        off = {link.filepath for link in props.links if link.is_loaded and not link.nav_show_shell}
+        return frozenset(ptr for ptr, filepath in _link_libraries().items() if filepath in off) if off else frozenset()
     except Exception:
         return frozenset()  # no project or a link without handle: exclude nothing rather than fail a draw
+
+
+def _hidden_by_others(inst: bpy.types.Object) -> bool:
+    """True when an instancer we hid must stay hidden when the full model comes back, because the user hid its
+    link meanwhile: in the Links panel, or by isolating another link (link_visibility). Both set the same
+    hide flag as we do, and while we hold it they cannot tell, so switch_off would show the link again."""
+    try:
+        col = inst.instance_collection
+        if not col or not col.library:
+            return False  # a link isolation instancer: link_visibility removes it when it is no longer wanted
+        filepath = _link_libraries().get(col.library.as_pointer())
+        if filepath is None:
+            return False
+        link = next((l for l in tool.Project.get_project_props().links if l.filepath == filepath), None)
+        if link is not None and link.is_hidden:
+            return True
+        from bonsai.bim.module.project import link_visibility
+
+        spec = link_visibility.current()  # same rule as link_visibility._apply: an isolated link's handle hides
+        return spec["only"] is not None and (spec["only_scope"] is None or filepath in spec["only_scope"])
+    except Exception:
+        return False  # never keep a link hidden because of an error here
 
 
 def _instancer_library(inst: bpy.types.Object) -> Optional[bpy.types.Library]:
@@ -240,6 +276,7 @@ class _Shell:
     """One link's simplified model in memory: the sidecar arrays plus one object per storey."""
 
     def __init__(self, path: str, lib: bpy.types.Library, stat: tuple, data: dict):
+        nav_sidecar.check(data)  # a damaged file fails here, so _ensure_shells remakes it once (not while drawing)
         self.path = path  # the link's cache .blend
         self.name = os.path.basename(path).removesuffix(".cache.blend")
         self.lib_ptr = lib.as_pointer()
@@ -683,9 +720,13 @@ def _switch_on(context, trigger: str = "") -> bool:
         _log(f"not simplified ({trigger}): {why}" + (f"; still being made: {not_ready}" if not_ready else ""))
         return False
     _State.hidden_by_us = []
+    # hide_set deselects: a selected link handle is selected again when the full model is back.
+    _State.reselect = [inst.name for inst in to_hide if inst.select_get(view_layer=view_layer)]
+    _State.hidden_before = frozenset(inst.name for inst in to_hide if _hidden_by_others(inst))
     for inst in to_hide:
         inst.hide_set(True, view_layer=view_layer)
         _State.hidden_by_us.append(inst.name)
+    _State.selection_after = frozenset(o.name for o in view_layer.objects.selected) if _State.reselect else frozenset()
     # Blender may store an undo step (or an autosave) while simplified, e.g. when a clip plane arrow is
     # released. Recording what we hid in that same state lets undo/recovery show the links again (_recover).
     context.scene[HIDDEN_PROP] = list(_State.hidden_by_us)
@@ -703,6 +744,27 @@ def _switch_on(context, trigger: str = "") -> bool:
     return True
 
 
+def _hold_cut_fill() -> None:
+    """Clipping plane cut fills are made from what is drawn, so one made while simplified misses the hidden
+    links (released clip plane arrows schedule one 0.3 s later, during the hold). While simplified, a pending
+    fill is put off; when the full model is back it is made (Clipping Plane Fill, clipping_plane_fill.py)."""
+    try:
+        from bonsai.bim.module.project import clipping_plane_fill
+
+        if _State.shell_on:
+            if bpy.app.timers.is_registered(clipping_plane_fill._on_timer):
+                clipping_plane_fill.cancel_scheduled_regenerate()
+                _State.fill_stale = True
+        elif _State.fill_stale:
+            _State.fill_stale = False
+            props = tool.Project.get_project_props()
+            if props.clipping_plane_fill and props.clipping_planes:
+                clipping_plane_fill.schedule_regenerate()
+                _log("cut fill put off while simplified: made again from the full model")
+    except Exception:
+        _log(f"could not put off the cut fill:\n{traceback.format_exc()}")
+
+
 def switch_off(context=None, reason: str = "", settle: bool = True) -> None:
     """Show the real links again. Safe to call any time."""
     if not _State.shell_on:
@@ -710,14 +772,26 @@ def switch_off(context=None, reason: str = "", settle: bool = True) -> None:
     t0 = time.perf_counter()
     context = context or bpy.context
     view_layer = context.view_layer
+    # The selection is restored only if the user did not select something else meanwhile.
+    reselect = bool(_State.reselect) and _State.selection_after == frozenset(
+        o.name for o in view_layer.objects.selected
+    )
+    kept_hidden = []
     for name in _State.hidden_by_us:
         if obj := view_layer.objects.get(name):  # the view layer holds ~40 objects, the file ~25,000
+            if name not in _State.hidden_before and _hidden_by_others(obj):
+                kept_hidden.append(_short(name))  # the user hid this link meanwhile (Links panel, isolation)
+                continue
             obj.hide_set(False, view_layer=view_layer)
+            if reselect and name in _State.reselect:
+                obj.select_set(True, view_layer=view_layer)
     for obj in _shell_objects():
         if view_layer.objects.get(obj.name):
             obj.hide_set(True, view_layer=view_layer)
-    restored = len(_State.hidden_by_us)
+    restored = len(_State.hidden_by_us) - len(kept_hidden)
     _State.hidden_by_us = []
+    _State.reselect = []
+    _State.hidden_before = frozenset()
     _State.shell_on = False
     if HIDDEN_PROP in context.scene:
         del context.scene[HIDDEN_PROP]
@@ -728,7 +802,9 @@ def switch_off(context=None, reason: str = "", settle: bool = True) -> None:
     _log(
         f"FULL MODEL back ({reason or 'view stopped'}): {restored} link view(s) shown after {held:.2f} s "
         f"simplified, switch took {(_State.switched_off_at - t0) * 1000:.0f} ms"
+        + (f"; kept hidden because they were hidden meanwhile: {kept_hidden}" if kept_hidden else "")
     )
+    _hold_cut_fill()  # a cut fill due while simplified is made now, from the full model
 
 
 def _tick() -> Optional[float]:
@@ -742,6 +818,7 @@ def _tick() -> Optional[float]:
             _State.timer_running = False
             return None
         if _State.shell_on:
+            _hold_cut_fill()
             # Stay simplified until the view has been still for the hold time (Martin 2026-12-14: "a cooldown
             # [...] otherwise we have jumping back and forth hanging up the view"; 5 s first, then 3 s, 2 s, 1 s).
             if _navigating() or time.perf_counter() - _State.last_move <= _hold_s():
@@ -1144,6 +1221,8 @@ def load_post(*_) -> None:
     _State.shells.clear()  # the old file's library data is gone; the sidecars are read again (fast)
     _State.failed.clear()
     _State.damaged.clear()
+    _State.link_libs_key, _State.link_libs = None, {}  # new library data; never compare old addresses
+    _State.reselect, _State.hidden_before, _State.fill_stale = [], frozenset(), False
     _State.next_ensure = 0.0
     _State.measured_key = _State.seen_key = None
     _recover(bpy.context)
@@ -1194,6 +1273,7 @@ def _recover(context) -> None:
     for obj in _shell_objects():
         if view_layer.objects.get(obj.name) and not obj.hide_get(view_layer=view_layer):
             obj.hide_set(True, view_layer=view_layer)
+    _hold_cut_fill()  # undone while a cut fill was put off: make it now, from the full model
 
 
 def _settle(context) -> None:
