@@ -119,11 +119,28 @@ def edited_anchor() -> Optional[bpy.types.Object]:
     if block_props is None or not block_props.editing_instance_id:
         return None
     current = block_props.editing_instance_id
+    # Review BLK-4: the panel asks on every redraw while a block is edited; a full scan costs ~18 ms with 22,000
+    # (linked) objects. Remember the anchor by name (never the Object itself: undo frees it) and check it again.
+    global _anchor_hint
+    if _anchor_hint is not None and _anchor_hint[0] == current:
+        obj = bpy.data.objects.get(_anchor_hint[1])
+        if (
+            obj is not None
+            and obj.library is None
+            and obj.get("bim_block_role") in ANCHOR_ROLES
+            and edit_id(obj) == current
+        ):
+            return obj
     for obj in ifc_store.local_objects():
         role = obj.get("bim_block_role")
         if role in ANCHOR_ROLES and edit_id(obj) == current:
+            _anchor_hint = (current, obj.name)
             return obj
+    _anchor_hint = None
     return None
+
+
+_anchor_hint: Optional[tuple] = None  # (editing_instance_id, anchor object name), see edited_anchor
 
 
 def excluded_keys(anchor: bpy.types.Object) -> list[str]:

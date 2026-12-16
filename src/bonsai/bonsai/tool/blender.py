@@ -612,6 +612,8 @@ class Blender(bonsai.core.tool.Blender):
             "BIM_OT_override_object_duplicate_move_macro",  # Shift+D
             "BIM_OT_override_object_duplicate_move_linked_macro",  # Alt+D
             "BIM_OT_object_duplicate_move_linked_aggregate_macro",  # Ctrl+Shift+D
+            "BIM_OT_fork_rotate_macro",  # fork: R (bim/module/model/fill_autoregen.py)
+            "BIM_OT_fork_resize_macro",  # fork: S
         }
     )
 

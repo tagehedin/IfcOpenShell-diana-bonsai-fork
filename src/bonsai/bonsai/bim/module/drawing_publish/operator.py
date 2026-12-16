@@ -111,7 +111,11 @@ class PublishDrawingSet(bpy.types.Operator, tool.Ifc.Operator):
 
         wm.progress_begin(0, 10000)
         try:
-            result = publish.run(context, settings, progress)
+            from bonsai.bim.module.project import work_area
+
+            # A Work Area is cleared once for the whole set, not per drawing (review WA-2).
+            with work_area.suspended(context):
+                result = publish.run(context, settings, progress)
         finally:
             wm.progress_end()
             if context.workspace:

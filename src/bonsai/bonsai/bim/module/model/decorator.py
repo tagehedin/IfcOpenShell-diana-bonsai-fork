@@ -1396,8 +1396,10 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
 
         polyline_data = tool.Model.get_polyline_props().insertion_polyline
         points = polyline_data[0].polyline_points if polyline_data else []
+        from bonsai.bim.file_token import file_token  # fork: not id(), a new file can reuse a freed address
+
         key = (
-            id(IfcStore.file),
+            file_token(IfcStore.file),
             IfcStore.last_transaction,
             len(IfcStore.history),
             len(IfcStore.future),

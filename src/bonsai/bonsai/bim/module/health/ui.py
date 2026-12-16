@@ -120,6 +120,13 @@ def draw_report(layout, context) -> None:
         layout.label(
             text=f"{count} problem(s) - {source} at {_clock(Results.when)} ({report.seconds:.1f} s)", icon=icon
         )
+        if Results.out_of_date:
+            _wrap(
+                layout,
+                "Undo or redo changed the model since then: this list may be out of date. "
+                "Press Check Model to see the current state.",
+                width,
+            )
         later = [s for s in report.skipped if s not in report.too_big]
         if later:
             names = ", ".join(checks.CHECK_NAMES.get(s, s) for s in later)

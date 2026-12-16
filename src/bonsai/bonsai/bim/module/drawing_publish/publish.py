@@ -156,6 +156,20 @@ def default_base_folder() -> Path:
     return Path(tool.Ifc.get_path()).parent / "publish"
 
 
+def resolve_base_folder(folder: str) -> Path:
+    """The publish folder setting as an absolute path. Empty: 'publish' next to the IFC. A Blender-relative '//'
+    path is relative to the saved .blend; if the .blend was never saved (or the path is plain relative), it is
+    taken relative to the IFC file, never Blender's working folder (review N3, fixes-nits 2026-12-16)."""
+    text = folder.strip()
+    if not text:
+        return default_base_folder()
+    ifc_dir = Path(tool.Ifc.get_path()).parent
+    if text.startswith("//") and not bpy.data.filepath:
+        return ifc_dir / text[2:]
+    path = Path(bpy.path.abspath(text))
+    return path if path.is_absolute() else ifc_dir / path
+
+
 def new_output_folder(base: Path) -> Path:
     """'<base>/2026-12-15 1930', or '... 1930 (2)' when published twice in one minute. No ':' (Windows)."""
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H%M")
@@ -368,7 +382,7 @@ def run(context, settings: Settings, progress: Progress = print) -> Result:
     result.sheets = len(infos)
 
     # ---- export
-    base = Path(bpy.path.abspath(settings.folder)) if settings.folder.strip() else default_base_folder()
+    base = resolve_base_folder(settings.folder)
     try:
         folder = new_output_folder(base)
     except OSError as e:

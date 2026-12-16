@@ -40,10 +40,21 @@ Part 2 rules, applied by ``update_fillings`` before the Regen (Martin 2026-12-14
 - another wall (part 4, 2026-12-16, fill_rehost): a filling whose centre now lies in another wall moves into it.
 - save: ``sync_before_save`` (called from bim.save_project) updates every moved filling first.
 
-Known limits (part 1): a move made without any operator (typing in the N panel) is regenerated at the
-user's next action, and so is a redo (regenerating inside a redo would clear the rest of the redo
-stack). Undo: the Regen is its own undo step, so the first Ctrl+Z restores the old hole with the window
-still moved (Bonsai's ordinary "moved, not yet regenerated" state) and the second restores the window.
+One move = one undo step (2026-12-16). Bonsai ties its IFC transactions to Blender's undo steps through
+``BIMProperties.last_transaction``, which Blender saves with each undo step: on undo/redo Bonsai rolls the IFC
+back or forward to the key stored in the step it lands on. Blender writes an undo step the moment an operator
+finishes, so a Regen that runs later (from the timer) can only become a second step, and the first Ctrl+Z then
+took the IFC back while the window stayed moved. So the Regen now runs inside the move itself, as the last step
+of the macro the keys start (``UpdateFillingsAfterTransform``): Bonsai's G, Shift+D, Alt+D and Ctrl+Shift+D
+macros (one line each in geometry/__init__.py) and the fork's R, S, Alt+G and Alt+R macros below. Blender then
+writes one undo step after the Regen, and Bonsai's history holds both IFC transactions (the move's and the
+Regen's) under that one step, so one Ctrl+Z / Ctrl+Shift+Z restores Blender and IFC together.
+
+The timer remains as a fallback for moves that do not come from those keys (the Move tool's gizmo, a Tweak-tool
+drag, menu entries, typing in the N panel). Known limits there: the Regen is its own undo step (the first
+Ctrl+Z restores the old hole with the window still moved, Bonsai's ordinary "moved, not yet regenerated"
+state, the second restores the window); a move made without any operator (N panel) is regenerated at the
+user's next action, and so is a redo (regenerating inside a redo would clear the rest of the redo stack).
 """
 
 from __future__ import annotations
@@ -90,7 +101,9 @@ def _ifc_state_key() -> tuple | None:
 
     if IfcStore.current_transaction:
         return None
-    return (id(IfcStore.file), IfcStore.last_transaction, len(IfcStore.history), len(IfcStore.future))
+    from bonsai.bim.file_token import file_token  # not id(): a new file can reuse a freed file's address
+
+    return (file_token(IfcStore.file), IfcStore.last_transaction, len(IfcStore.history), len(IfcStore.future))
 
 
 @persistent
@@ -133,6 +146,17 @@ def on_load(*args) -> None:
     reset()
 
 
+@persistent
+def on_undo_redo(*args) -> None:
+    """An undo/redo is not a confirmed move. It also empties the operator history, which _poll took as one,
+    and it ran right away, before the depsgraph had re-evaluated the restored objects: their matrix_world still
+    read as the origin, so the window counted as moved and a Regen ran inside the undo, clearing Bonsai's redo
+    history (found 2026-12-16). Wait for the user's next operator instead."""
+    global _baseline
+    if bpy.app.timers.is_registered(_poll):
+        _baseline = None
+
+
 def reset() -> None:
     global _baseline, _not_filling_key
     _pending.clear()
@@ -144,8 +168,12 @@ def reset() -> None:
 
 
 def _poll():
+    global _baseline
     if not _pending:
         return None
+    if _baseline is None:  # set by on_undo_redo: count only operators run after the undo/redo
+        _baseline = _history_key()
+        return POLL_S
     if _history_key() == _baseline:
         return POLL_S  # the move (or whatever changed it) hasn't been confirmed yet
     _finalize()
@@ -447,16 +475,149 @@ class UpdateMovedFillings(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
+class UpdateFillingsAfterTransform(bpy.types.Operator, tool.Ifc.Operator):
+    """Last step of the move/rotate/scale macros: regenerate moved fillings before Blender writes the undo step.
+
+    Always returns FINISHED: a macro whose last step is cancelled writes no undo step at all, which would leave
+    the move itself without one. Starts no IFC transaction when there is nothing to do (the usual case)."""
+
+    bl_idname = "bim.update_fillings_after_transform"
+    bl_label = "Update Moved Fillings"
+    bl_options = {"INTERNAL"}
+
+    def execute(self, context):
+        global _running
+        if _running or not tool.Ifc.get():
+            return {"FINISHED"}
+        names = set(_pending)
+        candidates = []
+        # Elements the depsgraph handler already found not to be fillings during this drag (same IFC state).
+        not_filling = _not_filling if _ifc_state_key() == _not_filling_key else ()
+        for obj in context.selected_objects:
+            name = obj.name
+            names.discard(name)
+            if obj.library or (name, obj.as_pointer()) in not_filling:
+                continue
+            element = tool.Ifc.get_entity(obj)
+            if element is None:
+                # A non-IFC parent such as a Block copy's origin moves its elements with it.
+                if obj.children:
+                    candidates += [c for c in obj.children_recursive if not c.select_get() and _is_filling(c)]
+            elif getattr(element, "FillsVoids", None):
+                candidates.append(obj)
+        candidates += [obj for n in names if (obj := bpy.data.objects.get(n)) and _is_filling(obj)]
+        candidates = list(dict.fromkeys(candidates))
+        if not candidates:
+            return {"FINISHED"}
+        _running = True  # our own depsgraph updates below must not queue the same fillings for the timer
+        try:
+            # Children of moved objects and constraint targets get their matrix_world only in the depsgraph pass.
+            context.view_layer.update()
+            self.objs = moved_fillings(candidates)
+            if self.objs:
+                from bonsai.bim.ifc import IfcStore
+
+                try:
+                    IfcStore.execute_ifc_operator(self, context)
+                except Exception as e:  # never let a failed Regen cancel the macro (no undo step for the move)
+                    print(f"Moved fillings: update failed: {e!r}")
+                    self.report({"WARNING"}, f"Moved fillings: update failed ({e})")
+        finally:
+            _running = False
+            _pending.difference_update(o.name for o in candidates)
+        return {"FINISHED"}
+
+    def _execute(self, context):
+        stats = update_fillings(self.objs)
+        parts = [f"{v} {k}" for k, v in stats.items() if v]
+        if parts:
+            self.report({"INFO"}, "Moved fillings: " + ", ".join(parts))
+        from bonsai.bim.module.model import fill_rehost
+
+        for message in fill_rehost.messages:
+            self.report({"INFO"} if " moved into " in message else {"WARNING"}, message)
+        return {"FINISHED"}
+
+
+AFTER_TRANSFORM_STEP = "BIM_OT_update_fillings_after_transform"
+
+
+class RotateMacro(bpy.types.Macro):
+    bl_idname = "bim.fork_rotate_macro"
+    bl_label = "Rotate"
+    bl_description = "Rotate selected items; moved windows and doors get their openings updated in the same undo step"
+    bl_options = {"REGISTER", "UNDO"}
+
+
+class ResizeMacro(bpy.types.Macro):
+    bl_idname = "bim.fork_resize_macro"
+    bl_label = "Resize"
+    bl_description = "Scale selected items; moved windows and doors get their openings updated in the same undo step"
+    bl_options = {"REGISTER", "UNDO"}
+
+
+class ClearLocationMacro(bpy.types.Macro):
+    bl_idname = "bim.fork_clear_location_macro"
+    bl_label = "Clear Location"
+    bl_description = "Clear the location of selected items; windows and doors stay in their host, in the same undo step"
+    bl_options = {"REGISTER", "UNDO"}
+
+
+class ClearRotationMacro(bpy.types.Macro):
+    bl_idname = "bim.fork_clear_rotation_macro"
+    bl_label = "Clear Rotation"
+    bl_description = "Clear the rotation of selected items; moved windows and doors are updated in the same undo step"
+    bl_options = {"REGISTER", "UNDO"}
+
+
+# (macro, Blender operator it wraps, key, alt) - Object Mode keys taken over like Bonsai's own G macro.
+_MACROS = (
+    (RotateMacro, "TRANSFORM_OT_rotate", "R", False),
+    (ResizeMacro, "TRANSFORM_OT_resize", "S", False),
+    (ClearLocationMacro, "OBJECT_OT_location_clear", "G", True),
+    (ClearRotationMacro, "OBJECT_OT_rotation_clear", "R", True),
+)
+_keymaps: list = []
+
+
+def _install_macros() -> None:
+    for macro, wrapped, _key, _alt in _MACROS:
+        macro.define(wrapped)
+        macro.define(AFTER_TRANSFORM_STEP)
+    wm = bpy.context.window_manager
+    if wm.keyconfigs.addon:
+        km = wm.keyconfigs.addon.keymaps.new(name="Object Mode", space_type="EMPTY")
+        for macro, _wrapped, key, alt in _MACROS:
+            _keymaps.append((km, km.keymap_items.new(macro.bl_idname, key, "PRESS", alt=alt)))
+
+
+def _uninstall_macros() -> None:
+    for km, kmi in _keymaps:
+        try:
+            km.keymap_items.remove(kmi)
+        except (ReferenceError, RuntimeError):
+            pass
+    _keymaps.clear()
+
+
 def install() -> None:
+    _install_macros()
     if on_depsgraph_update not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(on_depsgraph_update)
     if on_load not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(on_load)
+    for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if on_undo_redo not in handlers:
+            handlers.append(on_undo_redo)
 
 
 def uninstall() -> None:
+    _uninstall_macros()
     reset()
     if on_depsgraph_update in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(on_depsgraph_update)
     if on_load in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(on_load)
+    for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if on_undo_redo in handlers:
+            handlers.remove(on_undo_redo)

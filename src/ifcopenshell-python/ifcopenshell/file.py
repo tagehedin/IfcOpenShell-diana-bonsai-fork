@@ -477,6 +477,39 @@ class rocksdb_file_storage:
         return "".join("".join(map(str, t)) if t[1] else "" for t in zip(prefixes, version_tuple[0:2]))
 
 
+# fork: buffered STEP writer (perf, 2026-12-16). The compiled _write() sends the file to disk in ~3 write
+# system calls per entity (A-40, 181 MB: 9,975,551 calls, 48.7 s of which 14 s kernel time), while
+# to_string() builds the identical text in memory in 29.9 s. Writing that text in large chunks takes 0.1 s.
+# The bytes are the same: only pure ASCII text is written this way (the STEP writer escapes everything else),
+# anything else falls back to the compiled writer. Costs RAM while writing: the text is held in memory, briefly twice
+# (C++ and Python copy), so about 2x the file size (A-40: ~370 MB) on top of the open model.
+_SPF_CHUNK = 1 << 24
+
+
+def _write_spf_buffered(f, path: str) -> None:
+    to_string = getattr(f, "to_string", None)
+    text = to_string() if to_string is not None else None
+    if not isinstance(text, str) or not text.isascii():
+        del text
+        f._write(path)
+        return
+    # Atomic like the compiled writer (issue #4797): write a temp file next to the target, then rename it
+    # into place, so a failed or interrupted write (disk full, crash) never leaves a truncated IFC behind.
+    tmp = f"{path}.{int.from_bytes(os.urandom(4), 'little')}.tmp"
+    try:
+        # Text mode like the compiled writer's std::ofstream: on Windows both turn "\n" into "\r\n".
+        with open(tmp, "x", encoding="ascii", newline=None) as fh:
+            for i in range(0, len(text), _SPF_CHUNK):
+                fh.write(text[i : i + _SPF_CHUNK])
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
 class file_mixin:
     """Base class for containing IFC files.
 
@@ -894,7 +927,7 @@ class file_mixin:
             raise NotImplementedError("Writing .ifcXML files is not supported")
         if format == ".ifcZIP":
             return self.write(path, ".ifc", zipped=True)
-        self._write(str(path))
+        _write_spf_buffered(self, str(path))  # fork: was self._write(str(path)), see _write_spf_buffered
 
         if zipped:
             unzipped_path = path.with_suffix(format)

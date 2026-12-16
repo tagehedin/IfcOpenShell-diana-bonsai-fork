@@ -36,6 +36,7 @@ import ifcopenshell.util.unit
 from mathutils import Vector
 
 import bonsai.tool as tool
+from bonsai.bim.file_token import file_token
 
 
 class ForkSnapOverrides:
@@ -61,7 +62,7 @@ class ForkSnapOverrides:
         cache_key = (
             view_key,
             tool.Drawing.get_unit_system(),
-            id(ifc_file) if ifc_file else context.scene.unit_settings.scale_length,
+            file_token(ifc_file) if ifc_file else context.scene.unit_settings.scale_length,
         )
 
         cache = cls._increment_cache

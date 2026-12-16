@@ -32,6 +32,8 @@ default too, replacing the copied status: a wall copied in a renovation project 
 
 from __future__ import annotations
 
+import weakref
+
 import ifcopenshell
 import ifcopenshell.api
 import ifcopenshell.api.pset
@@ -45,7 +47,9 @@ _NAME = "Bonsai.Fork.RenovationDefaultStatus"
 
 _before: list[tuple[int, int]] = []  # (id of the file, max id before the call), a stack for nested calls
 _busy = False
-_cache: dict[int, str | None] = {}  # id(file) -> default, refreshed when the setting is changed or a file loads
+# file -> default, refreshed when the setting is changed or a file loads. Keyed weakly by the file object, not by
+# id(file): a new file at a freed file's address must not inherit its default (review R5, fixes-nits 2026-12-16).
+_cache: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 def _project(ifc_file):
@@ -56,12 +60,11 @@ def _project(ifc_file):
 def get_default(ifc_file: ifcopenshell.file | None) -> str | None:
     if ifc_file is None:
         return None
-    key = id(ifc_file)
-    if key not in _cache:
+    if ifc_file not in _cache:
         project = _project(ifc_file)
         value = ifcopenshell.util.element.get_pset(project, PSET_NAME, "DefaultStatus") if project else None
-        _cache[key] = value if value in st.STATUSES else None
-    return _cache[key]
+        _cache[ifc_file] = value if value in st.STATUSES else None
+    return _cache[ifc_file]
 
 
 def set_default(ifc_file: ifcopenshell.file, status: str | None) -> None:

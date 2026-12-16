@@ -342,6 +342,79 @@ def clear_object_subscriptions() -> None:
     """Clear every per-object subscription (and the type-level one, re-added on the next setup_listeners)."""
     bpy.msgbus.clear_by_owner(object_subscription_owner)
     reset_active_material_index_subscription()
+    reset_name_subscription()  # fork: perf round 2
+
+
+# fork: perf round 2 - renames of IFC objects and style materials are watched with ONE type-level subscription per
+# type (Object.name, Material.name) instead of one subscription per object. Subscribing 6,000+ objects one by one
+# (and clearing them again) cost ~180 ms on every Ctrl+Z / redo on A-40. A type-level notification does not say
+# which object was renamed, so every linked object's last seen name is remembered (setup_listeners ->
+# remember_name) and _names_changed compares: an object whose name differs, or whose is_renaming flag is set (Bonsai
+# renamed it itself; the per-object callback always cleared that flag), goes through the same name_callback as
+# before. Blender delivers msgbus notifications after the operator/event, coalesced, exactly as before.
+_name_type_subscribed = False
+_name_owner = object()
+_name_snapshot: dict[int, str] = {}  # obj.as_pointer() -> name when last seen
+
+
+def remember_name(obj: Union[bpy.types.Object, bpy.types.Material, None]) -> None:
+    # None or a removed object is tolerated, as the old per-object subscribe_to did (IFC redo can relink a name
+    # that no longer exists)
+    try:
+        _name_snapshot[obj.as_pointer()] = obj.name
+    except (ReferenceError, AttributeError):
+        pass
+
+
+def subscribe_names() -> None:
+    global _name_type_subscribed
+    if _name_type_subscribed:
+        return
+    bpy.msgbus.clear_by_owner(_name_owner)  # never two at once
+    for id_type in (bpy.types.Object, bpy.types.Material):
+        bpy.msgbus.subscribe_rna(
+            key=(id_type, "name"), owner=_name_owner, args=(), notify=_names_changed, options={"PERSISTENT"}
+        )
+    _name_type_subscribed = True
+
+
+def reset_name_subscription() -> None:
+    """Drop the type-level name subscriptions and the remembered names; the next setup_listeners adds them again."""
+    global _name_type_subscribed
+    bpy.msgbus.clear_by_owner(_name_owner)
+    _name_type_subscribed = False
+    _name_snapshot.clear()
+
+
+def _names_changed(*args) -> None:
+    for obj in list(IfcStore.id_map.values()):
+        try:
+            key = obj.as_pointer()
+            name = obj.name
+        except (ReferenceError, AttributeError):  # removed since it was linked
+            continue
+        old = _name_snapshot.get(key)
+        if old is None:
+            continue  # never had a listener (the per-object code would not have called back either)
+        if old == name:
+            if isinstance(obj, bpy.types.Material):
+                flagged = tool.Style.get_material_style_props(obj).is_renaming
+            else:
+                flagged = tool.Blender.get_object_bim_props(obj).is_renaming
+            if not flagged:
+                continue
+        try:
+            name_callback(obj, "name")
+        except Exception:
+            # review: the per-object callbacks were independent; one broken object (e.g. its IFC element removed
+            # behind Bonsai's back) must not stop the other renames from reaching the IFC, now or on every later one
+            import traceback
+
+            traceback.print_exc()
+        try:
+            _name_snapshot[key] = obj.name  # name_callback may have renamed it (adds the IfcClass/ prefix)
+        except ReferenceError:
+            pass
 
 
 def subscribe_to(obj: bpy.types.ID, data_path: str, callback: Callable[[bpy.types.ID, str], None]):
@@ -398,6 +471,7 @@ def refresh_ui_data():
 @persistent
 def loadIfcStore(scene: bpy.types.Scene) -> None:
     reset_active_material_index_subscription()  # fork: perf rank 5 - re-subscribed by relink below / next link
+    reset_name_subscription()  # fork: perf round 2 - same for the type-level name subscriptions
     IfcStore.purge()
     refresh_ui_data()
     if not tool.Ifc.get():

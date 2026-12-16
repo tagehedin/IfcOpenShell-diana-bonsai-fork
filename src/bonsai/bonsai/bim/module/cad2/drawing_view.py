@@ -565,11 +565,25 @@ def _box_interval(
 ) -> tuple[float, float]:
     """The object's bounding box projected on a world axis, measured from origin: (min, max).
     bound_box[0] is the min corner and [6] the max corner in object space."""
+    return _box_interval_of(_box_mid_half(obj), matrix, axis, origin)
+
+
+def _box_mid_half(obj: bpy.types.Object) -> tuple[np.ndarray, np.ndarray]:
+    """perf round 2: the box centre and half size in object space, read once per object (compute_drawing_lines
+    tests three axes per object: 66k calls on B311)."""
     bb = obj.bound_box
     lo, hi = np.array(bb[0][:]), np.array(bb[6][:])
+    return (lo + hi) * 0.5, (hi - lo) * 0.5
+
+
+def _box_interval_of(
+    mid_half: tuple[np.ndarray, np.ndarray], matrix: np.ndarray, axis: np.ndarray, origin: np.ndarray
+) -> tuple[float, float]:
+    """_box_interval from a precomputed _box_mid_half: the same operations, so the same numbers."""
+    mid, half = mid_half
     rot_axis = matrix[:3, :3].T @ axis
-    centre = rot_axis @ ((lo + hi) * 0.5) + axis @ (matrix[:3, 3] - origin)
-    radius = np.abs(rot_axis) @ ((hi - lo) * 0.5)
+    centre = rot_axis @ mid + axis @ (matrix[:3, 3] - origin)
+    radius = np.abs(rot_axis) @ half
     return centre - radius, centre + radius
 
 
@@ -1180,14 +1194,15 @@ def compute_drawing_lines(
             if obj.type != "MESH" or obj == camera:
                 continue
             matrix = np.array(inst.matrix_world, np.float64)
-            lo, hi = _box_interval(obj, matrix, normal, point)
+            box = _box_mid_half(obj)  # perf round 2: bound box read once for the three axis tests
+            lo, hi = _box_interval_of(box, matrix, normal, point)
             is_above = hi <= 0 and lo > -above_cut.ABOVE_RANGE and obj.data is not None and "guids" not in obj
             if getattr(inst, "only_above", False) and not is_above:
                 continue
             if (hi <= 0 and not is_above) or lo >= depth:
                 continue  # entirely in front of the cut or beyond the view depth
-            lo_x, hi_x = _box_interval(obj, matrix, axis_x, origin)
-            lo_y, hi_y = _box_interval(obj, matrix, axis_y, origin)
+            lo_x, hi_x = _box_interval_of(box, matrix, axis_x, origin)
+            lo_y, hi_y = _box_interval_of(box, matrix, axis_y, origin)
             if hi_x < -half_x or lo_x > half_x or hi_y < -half_y or lo_y > half_y:
                 continue  # outside the drawing frame
             if is_above:

@@ -109,6 +109,11 @@ classes = (
     wall.ChangeWallOffset,
     offset_live.ApplyWallOffsetAndRegen,
     fill_autoregen.UpdateMovedFillings,
+    fill_autoregen.UpdateFillingsAfterTransform,
+    fill_autoregen.RotateMacro,
+    fill_autoregen.ResizeMacro,
+    fill_autoregen.ClearLocationMacro,
+    fill_autoregen.ClearRotationMacro,
     fill_inset.ApplyFillInset,
     fill_rehost.RehostFilling,  # fork: re-host / Superglue (2026-12-16)
     fill_rehost.SlideFilling,

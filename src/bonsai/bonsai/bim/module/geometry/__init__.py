@@ -135,6 +135,15 @@ def register():
     operator.DuplicateMoveLinkedAggregateMacro.define("TRANSFORM_OT_translate")
     operator.OverrideMoveMacro.define("BIM_OT_override_move_select")
     operator.OverrideMoveMacro.define("TRANSFORM_OT_translate")
+    # fork: last step of each move macro - regenerate moved windows/doors before Blender writes the undo step,
+    # so one move is one undo step for Blender and IFC together (bim/module/model/fill_autoregen.py).
+    for macro in (
+        operator.OverrideDuplicateMoveMacro,
+        operator.OverrideDuplicateMoveLinkedMacro,
+        operator.DuplicateMoveLinkedAggregateMacro,
+        operator.OverrideMoveMacro,
+    ):
+        macro.define("BIM_OT_update_fillings_after_transform")
 
     bpy.types.Object.BIMGeometryProperties = bpy.props.PointerProperty(type=prop.BIMObjectGeometryProperties)
     bpy.types.Scene.BIMGeometryProperties = bpy.props.PointerProperty(type=prop.BIMGeometryProperties)

@@ -13,6 +13,7 @@ import ifcopenshell.util.unit
 import numpy as np
 
 import bonsai.tool as tool
+from bonsai.bim.file_token import file_token
 
 _unit_cache: dict[int, float] = {}
 
@@ -26,7 +27,10 @@ def _boundaries(entity: ifcopenshell.entity_instance) -> list[float] | None:
     if len(layers) < 2:
         return None
     ifc_file = tool.Ifc.get()
-    unit = _unit_cache.setdefault(id(ifc_file), ifcopenshell.util.unit.calculate_unit_scale(ifc_file))
+    # file_token, not id(): a newly loaded file in other units could reuse a freed file's address.
+    unit = _unit_cache.get(key := file_token(ifc_file))
+    if unit is None:
+        unit = _unit_cache[key] = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
     sense = 1.0 if usage.DirectionSense == "POSITIVE" else -1.0
     y = (usage.OffsetFromReferenceLine or 0.0) * unit
     out = []

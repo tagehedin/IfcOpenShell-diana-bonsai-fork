@@ -53,12 +53,18 @@ def register():
         bpy.app.handlers.load_post.append(save_guard.on_file_loaded)
     if ids_jobs.stop_on_exit not in bpy.app.handlers.exit_pre:
         bpy.app.handlers.exit_pre.append(ids_jobs.stop_on_exit)
+    for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if save_guard.on_undo_redo not in handlers:
+            handlers.append(save_guard.on_undo_redo)
 
 
 def unregister():
     if ids_jobs.stop_on_exit in bpy.app.handlers.exit_pre:
         bpy.app.handlers.exit_pre.remove(ids_jobs.stop_on_exit)
     ids_jobs.IdsJobs.reset()
+    for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if save_guard.on_undo_redo in handlers:
+            handlers.remove(save_guard.on_undo_redo)
     if save_guard.on_file_loaded in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(save_guard.on_file_loaded)
     del bpy.types.Scene.BIMHealthProperties

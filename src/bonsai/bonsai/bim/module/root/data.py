@@ -35,6 +35,27 @@ def refresh():
     IfcClassData.is_loaded = False
 
 
+# fork: perf round 2 - IfcClassData.load runs on every selection change, Ctrl+Z and G start. The class lists and
+# their documentation depend only on the schema (and the chosen product), so they are kept per schema. The
+# profile list scans every IfcProfileDef (7,691 on A-40, ~38 ms) and is kept until the IFC changes (same change key
+# as the storey cache: file, last Bonsai transaction, undo/redo depth, operations in the open step).
+_schema_cache: dict[tuple, object] = {}
+_profile_cache: tuple = (None, None)
+
+
+def _schema_key() -> tuple:
+    ifc_file = tool.Ifc.get()
+    return (tool.Ifc.get_schema(), getattr(ifc_file, "schema_identifier", None))
+
+
+def _cached(key: tuple, build):
+    key = key + _schema_key()
+    value = _schema_cache.get(key)
+    if value is None:
+        value = _schema_cache[key] = build()
+    return value
+
+
 class IfcClassData:
     element: Union[ifcopenshell.entity_instance, None] = None
     data = {}
@@ -60,6 +81,10 @@ class IfcClassData:
 
     @classmethod
     def ifc_products(cls):
+        return _cached(("products",), cls._ifc_products)  # fork: perf round 2
+
+    @classmethod
+    def _ifc_products(cls):
         products = tool.Root.get_ifc_products()
         version = tool.Ifc.get_schema()
         return [(e, e, (get_entity_doc(version, e) or {}).get("description", "")) for e in products]
@@ -68,6 +93,11 @@ class IfcClassData:
     def ifc_classes(cls):
         rprops = tool.Root.get_root_props()
         ifc_product = rprops.ifc_product
+        # fork: perf round 2 - same list for the same schema and product
+        return _cached(("classes", ifc_product), lambda: cls._ifc_classes(ifc_product))
+
+    @classmethod
+    def _ifc_classes(cls, ifc_product):
         declaration = tool.Ifc.schema().declaration_by_name(ifc_product)
         declarations = ifcopenshell.util.schema.get_subtypes(declaration)
         names = [d.name() for d in declarations]
@@ -105,6 +135,13 @@ class IfcClassData:
 
     @classmethod
     def ifc_classes_suggestions(cls) -> dict[str, list[dict[str, Union[str, None]]]]:
+        # fork: perf round 2 - built from the (cached) class list, so it is cached with the same key; a plain dict
+        # copy (still a defaultdict) so a lookup of a missing class cannot add keys to the cached one
+        key = ("suggestions", tool.Root.get_root_props().ifc_product)
+        return defaultdict(list, _cached(key, cls._ifc_classes_suggestions))
+
+    @classmethod
+    def _ifc_classes_suggestions(cls) -> dict[str, list[dict[str, Union[str, None]]]]:
         # suggestions : dict[class_name: list[dict[predefined_type, name(optional)]]]
         suggestions = defaultdict(list)
         version = tool.Ifc.get_schema()
@@ -310,6 +347,18 @@ class IfcClassData:
 
     @classmethod
     def profile(cls) -> list[tuple[str, str, str]]:
+        # fork: perf round 2 - rebuilt only when the IFC changed (see _profile_cache)
+        global _profile_cache
+        from bonsai.bim.module.spatial.storey_order import change_key
+
+        ifc_file = tool.Ifc.get()
+        key = change_key(ifc_file)
+        if _profile_cache[0] != key:
+            _profile_cache = (key, cls._profile())
+        return _profile_cache[1]
+
+    @classmethod
+    def _profile(cls) -> list[tuple[str, str, str]]:
         items = [("-", "-", "")]
         ifc_file = tool.Ifc.get()
         for profile in ifc_file.by_type("IfcProfileDef"):

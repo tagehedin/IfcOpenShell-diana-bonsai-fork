@@ -371,7 +371,14 @@ def _report_problems(operator, problems: dict) -> None:
 def _rows_are_current(operator, rows) -> bool:
     props = get_schedule_props()
     template = props.templates[props.active_template_index]
-    if not props.is_loaded or props.loaded_signature != template_signature(template):
+    if not props.is_loaded:
+        # Rows are not kept when a file is opened (see _on_load_post): say so, not "columns changed".
+        # (Only is_loaded: a Refresh that found no elements is loaded with 0 rows, and Refresh would not help.)
+        operator.report(
+            {"WARNING"}, "No schedule rows are loaded (they are read again after opening a file): press Refresh first"
+        )
+        return False
+    if props.loaded_signature != template_signature(template):
         operator.report({"WARNING"}, "The schedule's columns changed after Refresh: press Refresh first")
         return False
     if all(row.has_originals and len(row.cells) == len(template.columns) for row in rows):
@@ -924,7 +931,9 @@ def _fill_field_items(field: str, force: bool = False) -> None:
     template, col = _active_column()
     if not template:
         return
-    key = (id(tool.Ifc.get()), template.ifc_class, col.pset_name if (col and field == "PROP") else "")
+    from bonsai.bim.file_token import file_token  # not id(): a new file can reuse a freed file's address
+
+    key = (file_token(tool.Ifc.get()), template.ifc_class, col.pset_name if (col and field == "PROP") else "")
     if not force and _field_items_keys.get(field) == key:
         return
     _field_items_keys[field] = key

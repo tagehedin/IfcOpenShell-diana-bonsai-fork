@@ -780,11 +780,13 @@ class DeleteContainer(bpy.types.Operator, tool.Ifc.Operator):
         contents = container_delete.get_contents(tree)
         col = layout.column(align=True)
         col.label(text=f"It holds {len(contents)} element(s):", icon="INFO")
-        col.label(text=container_delete.describe_counts(contents))
+        # fork: wrapped, a long class list was cut off at the dialog's 460 px width
+        container_delete.wrapped_labels(col, container_delete.describe_counts(contents))
         if len(tree) > 1:
-            col.label(
-                text=f"Also deleted: {container_delete.describe_counts(tree[1:])} below it "
-                "(their elements are handled the same way)."
+            container_delete.wrapped_labels(
+                col,
+                f"Also deleted: {container_delete.describe_counts(tree[1:])} below it "
+                "(their elements are handled the same way).",
             )
         layout.separator()
         layout.label(text="What should happen to the elements?")

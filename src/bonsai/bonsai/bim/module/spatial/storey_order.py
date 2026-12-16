@@ -36,11 +36,15 @@ import ifcopenshell
 import ifcopenshell.util.placement
 
 import bonsai.tool as tool
+from bonsai.bim.file_token import file_token
 
 _key: tuple | None = None
 _storeys: list[ifcopenshell.entity_instance] = []
 _elevations: dict[int, float] = {}
-_generation = 0  # bumped whenever the cached storeys/elevations are recomputed
+# perf round 2 review: id(ifc_file) alone is not enough to tell files apart. Python reuses the address of a freed
+# file, so a newly loaded IFC (History empty, last transaction "") got the SAME key as the one before it and the
+# profile list cache showed the previous file's profiles (with that file's step ids). file_token gives every file
+# object its own number (shared helper bonsai/bim/file_token.py, weak, so the old file is not kept alive).
 
 
 def _change_key(ifc_file: ifcopenshell.file) -> tuple:
@@ -48,6 +52,7 @@ def _change_key(ifc_file: ifcopenshell.file) -> tuple:
 
     history = IfcStore.history
     return (
+        file_token(ifc_file),
         id(ifc_file),
         IfcStore.last_transaction,
         len(history),
@@ -56,8 +61,13 @@ def _change_key(ifc_file: ifcopenshell.file) -> tuple:
     )
 
 
+def change_key(ifc_file: ifcopenshell.file) -> tuple:
+    """Public form of the change key, also used by root/data.py (profile list cache)."""
+    return _change_key(ifc_file)
+
+
 def _refresh(ifc_file: ifcopenshell.file) -> None:
-    global _key, _storeys, _elevations, _generation
+    global _key, _storeys, _elevations
     storeys = ifc_file.by_type("IfcBuildingStorey")
     key = _change_key(ifc_file) + (tuple(s.id() for s in storeys),)
     if key == _key:
@@ -66,7 +76,6 @@ def _refresh(ifc_file: ifcopenshell.file) -> None:
     # Sorted exactly as sorted(by_type(...), key=get_storey_elevation) did: stable, by_type order on ties.
     _storeys = sorted(storeys, key=lambda s: _elevations[s.id()])
     _key = key
-    _generation += 1
 
 
 def sorted_storeys(ifc_file: ifcopenshell.file | None = None, reverse: bool = False) -> list:
@@ -79,14 +88,6 @@ def sorted_storeys(ifc_file: ifcopenshell.file | None = None, reverse: bool = Fa
         # same order as sorted(..., reverse=True): stable for ties, so not simply reversed()
         return sorted(_storeys, key=lambda s: _elevations[s.id()], reverse=True)
     return list(_storeys)
-
-
-def generation(ifc_file: ifcopenshell.file | None = None) -> int:
-    """A number that changes whenever the cached storeys (order, elevations, names via a transaction) may differ."""
-    ifc_file = ifc_file or tool.Ifc.get()
-    if ifc_file:
-        _refresh(ifc_file)
-    return _generation
 
 
 def clear() -> None:

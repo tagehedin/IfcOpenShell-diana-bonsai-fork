@@ -163,7 +163,8 @@ class BIM_PT_tab_ifc_schedule(Panel):
         row.operator("bim.update_all_schedule_rows", icon="CHECKMARK", text="Update All")
 
         if not props.is_loaded:
-            layout.label(text="Press Refresh to load data.", icon="INFO")
+            # Rows are a snapshot of the model and are read again after opening a file (operator._on_load_post).
+            layout.label(text="Press Refresh to load the rows from the model.", icon="INFO")
             return
         from bonsai.bim.module.schedule.operator import template_signature
 

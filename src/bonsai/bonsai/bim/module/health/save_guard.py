@@ -41,6 +41,7 @@ import bpy
 import ifcopenshell
 
 import bonsai.tool as tool
+from bonsai.bim.file_token import file_token
 from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.health import checks
 from bonsai.bim.module.health.checks import Finding, Item, Report
@@ -58,18 +59,20 @@ class Results:
     links: dict[str, dict] = {}  # link IDS results by link filepath (ids_jobs.py)
     expanded: set[str] = set()  # rule ids opened in the panel
     last_save_seconds: float = 0.0
-    file_id: int = 0  # id() of the ifcopenshell.file the report belongs to
+    out_of_date: bool = False  # an undo or redo changed the model after the report was made (review F8)
+    file_id: int = 0  # file_token() of the ifcopenshell.file the report belongs to (id() can be reused)
 
     @classmethod
     def current(cls) -> Optional[Report]:
         """The report, if it still belongs to the open IFC (another project opened = old step ids)."""
-        if cls.report is not None and cls.file_id != id(tool.Ifc.get()):
+        if cls.report is not None and cls.file_id != file_token(tool.Ifc.get()):
             cls.clear()
         return cls.report
 
     @classmethod
     def clear(cls) -> None:
         cls.report = None
+        cls.out_of_date = False
         cls.when = 0.0
         cls.source = ""
         cls.carried = set()
@@ -199,7 +202,8 @@ def store(report: Report, source: str) -> None:
         if carried:
             Results.carried_when = Results.carried_when if Results.carried else Results.when
     Results.report = report
-    Results.file_id = id(tool.Ifc.get())
+    Results.out_of_date = False
+    Results.file_id = file_token(tool.Ifc.get())
     Results.when = time.time()
     Results.source = source
     Results.carried = carried
@@ -274,6 +278,14 @@ def after_save(operator: bpy.types.Operator, context: bpy.types.Context) -> None
         bpy.ops.bim.health_show_report("INVOKE_DEFAULT")
     except RuntimeError as error:  # e.g. saved from a script without a window
         print(f"Bonsai Save Guard: could not show the report window ({error}).")
+
+
+@bpy.app.handlers.persistent
+def on_undo_redo(*args) -> None:
+    """Review F8: after Ctrl+Z of a Fix the list still showed the post-fix result. Running the check again on every
+    undo would cost up to 0.35 s on big models, so the panel only says the list may be out of date."""
+    if Results.report is not None:
+        Results.out_of_date = True
 
 
 @bpy.app.handlers.persistent

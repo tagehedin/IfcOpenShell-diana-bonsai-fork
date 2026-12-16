@@ -34,6 +34,7 @@ share one rule set:
 
 from __future__ import annotations
 
+import textwrap
 from collections import Counter
 from collections.abc import Iterable
 from typing import Optional
@@ -110,6 +111,13 @@ def describe_counts(elements: Iterable[ifcopenshell.entity_instance], limit: int
     if rest:
         parts.append(f"{rest} other")
     return ", ".join(parts)
+
+
+def wrapped_labels(layout, text: str, width: int = 62) -> None:
+    """One label per line, so long class lists are not cut off in the 460 px delete dialog.
+    62 characters fit 460 px at UI scale 1.0 (about 7 px per character)."""
+    for line in textwrap.wrap(text, width) or [""]:
+        layout.label(text=line)
 
 
 def container_label(container: ifcopenshell.entity_instance) -> str:

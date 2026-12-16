@@ -381,6 +381,13 @@ class CreateDrawing(bpy.types.Operator):
         return self.execute(context)
 
     def execute(self, context):
+        # fork: a Work Area (Links > Link Speed) must not leave linked content out of a drawing (review WA-2)
+        from bonsai.bim.module.project import work_area
+
+        with work_area.suspended(context):
+            return self._execute_drawing(context)
+
+    def _execute_drawing(self, context):
         self.props = tool.Drawing.get_document_props()
         assert context.scene and context.scene.camera
 

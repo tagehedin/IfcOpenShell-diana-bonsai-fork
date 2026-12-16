@@ -286,6 +286,8 @@ class Parametric(bonsai.core.tool.Parametric):
         (e.g. a save that bypassed the auto-commit flush) is consistent the
         moment it opens."""
         for obj in bpy.data.objects:
+            if obj.library is not None:  # fork: perf round 2 - linked (read-only) data cannot carry a local draft
+                continue
             cls._validated_editing_feature(obj)
 
     @classmethod
@@ -307,6 +309,8 @@ class Parametric(bonsai.core.tool.Parametric):
         place and excluded."""
         pending: list[tuple[bpy.types.Object, str]] = []
         for obj in bpy.data.objects:
+            if obj.library is not None:  # fork: perf round 2 - skip linked objects (22k on B311, ~170 ms per Ctrl+S)
+                continue
             feature = cls._validated_editing_feature(obj)
             if feature is not None:
                 pending.append((obj, feature.finish_op))

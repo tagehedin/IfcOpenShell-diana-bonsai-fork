@@ -2687,13 +2687,15 @@ class Drawing(bonsai.core.tool.Drawing):
         y = props.height
 
         camera_inverse_matrix = camera.matrix_world.inverted()
+        # fork: perf round 2 - the cheap IFC test first, so objects without an IFC element (22k link chunks on
+        # B311) skip the bounding-box test (340 ms per call there). Same result: both tests must pass.
         return set(
             [
                 tool.Ifc.get_entity(o)
                 for o in objs
                 if o
-                and cls.is_in_camera_view(o, camera_inverse_matrix, x, y, camera.data.clip_start, camera.data.clip_end)
                 and tool.Ifc.get_entity(o)
+                and cls.is_in_camera_view(o, camera_inverse_matrix, x, y, camera.data.clip_start, camera.data.clip_end)
             ]
         )
 

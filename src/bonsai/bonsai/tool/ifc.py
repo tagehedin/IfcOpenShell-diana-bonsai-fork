@@ -330,7 +330,9 @@ class Ifc(bonsai.core.tool.Ifc):
         if isinstance(obj, bpy.types.Object):
             # fork: perf rank 5 - one type-level subscription for all objects (was one per object)
             bonsai.bim.handler.subscribe_active_material_index()
-        bonsai.bim.handler.subscribe_to(obj, "name", bonsai.bim.handler.name_callback)
+        # fork: perf round 2 - type-level name subscription + remembered name (was one subscription per object)
+        bonsai.bim.handler.subscribe_names()
+        bonsai.bim.handler.remember_name(obj)
 
     @classmethod
     def link(
