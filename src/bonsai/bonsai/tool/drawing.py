@@ -2440,6 +2440,10 @@ class Drawing(bonsai.core.tool.Drawing):
                 elements -= ifcopenshell.util.selector.filter_elements(ifc_file, exclude)
                 elements -= ifcopenshell.util.selector.filter_elements(ifc_file, exclude)
         elements -= set(ifc_file.by_type("IfcOpeningElement"))
+        # fork: the drawing's renovation phase leaves out e.g. demolished elements (bim/module/status/phase.py)
+        from bonsai.bim.module.status import phase as status_phase
+
+        elements = status_phase.filter_elements(drawing, elements, ifc_file)
         return elements
 
     @classmethod

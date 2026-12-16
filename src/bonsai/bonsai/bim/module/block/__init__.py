@@ -18,7 +18,7 @@
 
 import bpy
 
-from . import ifc_store, operator, prop, ui
+from . import ifc_store, manage, operator, prop, selection, ui
 
 classes = (
     operator.CreateBlock,
@@ -30,6 +30,14 @@ classes = (
     operator.MirrorBlockInstance,
     operator.SelectBlockDefinition,
     operator.SyncBlock,
+    manage.AddToBlock,
+    manage.RemoveFromBlock,
+    manage.ExcludeFromBlockCopy,
+    manage.RestoreBlockCopy,
+    manage.SelectBlockCopies,
+    manage.RenameBlock,
+    manage.DuplicateBlock,
+    manage.MakeBlockCopyUnique,
     prop.BIMBlockDefinition,
     prop.BIMBlockProperties,
     ui.BIM_PT_blocks,
@@ -42,9 +50,20 @@ def register():
     # Blocks are stored in the IFC: restore them when a .blend with an IFC project is opened.
     # (Opening an .ifc is handled at the end of bim.load_project_elements.)
     bpy.app.handlers.load_post.append(ifc_store.load_post)
+    # A click on a block copy selects the whole copy (message bus; cleared on every file load).
+    bpy.app.handlers.load_post.append(_subscribe_selection)
+    selection.subscribe()
+
+
+@bpy.app.handlers.persistent
+def _subscribe_selection(*args) -> None:
+    selection.subscribe()
 
 
 def unregister():
     if ifc_store.load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(ifc_store.load_post)
+    if _subscribe_selection in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_subscribe_selection)
+    selection.unsubscribe()
     del bpy.types.Scene.BIMBlockProperties

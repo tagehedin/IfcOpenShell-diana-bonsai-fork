@@ -68,7 +68,10 @@ import bonsai.core.root
 import bonsai.core.spatial
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
-from bonsai.bim.module.geometry import paste_reuse  # fork: IFC Paste reuses existing types (DW-07)
+from bonsai.bim.module.geometry import (
+    bulk_delete,  # fork: fast delete of many elements
+    paste_reuse,  # fork: IFC Paste reuses existing types (DW-07)
+)
 from bonsai.bim.module.model import preview_base
 from bonsai.bim.module.model.decorator import ProfileDecorator
 from bonsai.bim.module.spatial import container_delete  # fork: container delete rules
@@ -1103,6 +1106,7 @@ class OverrideDelete(bpy.types.Operator):
         row = self.layout.row()
         row.label(text="See system console for deletion progress.")
 
+    @bulk_delete.finishes_session  # fork: ends the bulk delete below, also on errors
     def _execute(self, context: bpy.types.Context):
         start_time = time()
 
@@ -1145,6 +1149,9 @@ class OverrideDelete(bpy.types.Operator):
                 batch_being_deleted_ids.add(entity.id())
 
         clear_active_object = True
+
+        if not self.is_batch:  # fork: delete many elements fast, same IFC result (bulk_delete.py)
+            bulk_delete.begin(self, objects_to_remove, batch_being_deleted_ids)
 
         for i, obj in enumerate(objects_to_remove, 1):
             # Log time.
@@ -1198,6 +1205,7 @@ class OverrideDelete(bpy.types.Operator):
             if opening.obj is not None and not tool.Ifc.get_entity(opening.obj):
                 bpy.data.objects.remove(opening.obj)
         tool.Model.purge_scene_openings()
+        bulk_delete.end(self)  # fork
 
         if self.is_batch:
             old_file = tool.Ifc.get()
@@ -3073,6 +3081,11 @@ class OverrideModeSetEdit(bpy.types.Operator, tool.Ifc.Operator):
         return self.execute(context)
 
     def _execute(self, context):
+        # fork: Tab on a block copy opens Edit Block (its elements are protected outside it).
+        from bonsai.bim.module.block import selection as block_selection
+
+        if (block_result := block_selection.tab_into_block(self, context)) is not None:
+            return block_result
         selected_objs = context.selected_objects  # Purposely exclude active object
         aprops = tool.Aggregate.get_aggregate_props()
         nprops = tool.Nest.get_nest_props()

@@ -106,6 +106,7 @@ class ClashDecorator(tool.Blender.ViewportDecorator):
     )
     # {"cd": [{"a": highlight, "b": highlight, "intersection": (positions, tris) | None, "soft": bool}, ...], ...}
     # "soft": a clearance clash - its volume is drawn blue instead of red.
+    # "duplicate" (fork): the same element modelled twice - its volume is drawn amber.
     # Keyed by 2-letter pair (e.g. "cd") so highlights and the intersection volume for
     # one clash can all be gated together on both member groups being visible.
     pair_highlights: dict = {}
@@ -180,6 +181,7 @@ class ClashDecorator(tool.Blender.ViewportDecorator):
                     "b": cls._normalize_highlight(entry.get("b")),
                     "intersection": entry.get("intersection"),
                     "soft": bool(entry.get("soft")),
+                    "duplicate": bool(entry.get("duplicate")),  # fork
                 }
                 for entry in entries
             ]
@@ -194,7 +196,7 @@ class ClashDecorator(tool.Blender.ViewportDecorator):
         if not entries or idx >= len(entries):
             return
         entries[idx]["intersection"] = geometry
-        side = "s" if entries[idx]["soft"] else "c"
+        side = "s" if entries[idx]["soft"] else "d" if entries[idx].get("duplicate") else "c"  # fork: "d"
         merged = ("__m__", side, pair, idx // cls.VOLUME_BUCKET)
         cls._merged_geom.pop(merged, None)
         for key in [k for k in cls._batch_cache if k[0] == merged]:
@@ -282,9 +284,10 @@ class ClashDecorator(tool.Blender.ViewportDecorator):
         _, side, pair, bucket = merged
         entries = cls.pair_highlights.get(pair, [])
         parts = []
-        if side in ("c", "s"):  # hard / soft (clearance) volumes
+        if side in ("c", "s", "d"):  # hard / soft (clearance) / duplicate (fork) volumes
             for entry in entries[bucket * cls.VOLUME_BUCKET : (bucket + 1) * cls.VOLUME_BUCKET]:
-                if entry["soft"] != (side == "s"):
+                kind = "s" if entry["soft"] else "d" if entry.get("duplicate") else "c"
+                if kind != side:
                     continue
                 if (volume := entry["intersection"]) is not None and len(volume[0]) and len(volume[1]):
                     parts.append((np.array(volume[0], dtype=np.float32), np.array(volume[1], dtype=np.int32)))
@@ -444,6 +447,8 @@ class ClashDecorator(tool.Blender.ViewportDecorator):
                 if self.show_volume and (both_visible or self.show_all_intersections):
                     for bucket in buckets:
                         self.draw_merged(("__m__", "c", pair, bucket), (1.0, 0.1, 0.1, 0.4), draw_planes, draw_key)
+                        # fork: duplicates (the same element modelled twice) in amber
+                        self.draw_merged(("__m__", "d", pair, bucket), (1.0, 0.65, 0.0, 0.45), draw_planes, draw_key)
                 if self.show_soft_volume and (both_visible or self.show_all_soft_intersections):
                     for bucket in buckets:
                         self.draw_merged(("__m__", "s", pair, bucket), (0.1, 0.4, 1.0, 0.5), draw_planes, draw_key)

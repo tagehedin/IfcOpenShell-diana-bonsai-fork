@@ -1796,6 +1796,10 @@ def build_link_cache_command(
     # Wall-clock time just before the spawn, baked into the script so the
     # child can report how long its own startup took.
     spawn_time = time.time()
+    # fork: Lean link cache (lean_links.py): as this IFC's cache is now, or a pending Lean switch.
+    from bonsai.bim.module.project import lean_links
+
+    lean = lean_links.wanted(filepath)
 
     code = f"""
 import bpy
@@ -1840,6 +1844,12 @@ def run():
             print("[Bonsai] Wrote storey elevation cache", flush=True)
     except Exception as e:
         print(f"[Bonsai] Storey elevation cache skipped: {{e}}", flush=True)
+    # fork: Lean link cache (lean_links.py): merge the link's objects before saving; records the setting.
+    try:
+        from bonsai.bim.module.project import lean_links
+        lean_links.worker_step(r"{str(filepath)}", {lean!r})
+    except Exception as e:
+        print(f"[Bonsai] Lean link step skipped: {{e}}", flush=True)
     # Use str instead of as_posix to avoid issues with Windows shared paths.
     print("[Bonsai] Saving link cache .blend...", flush=True)
     t = time.time()
@@ -1854,6 +1864,14 @@ def run():
         )
     except Exception as e:
         print(f"[Bonsai] Simplified navigation model skipped: {{e}}", flush=True)
+    # fork: Link Check data and the element fingerprint for the change report (link_check.py). Optional.
+    try:
+        from bonsai.bim.module.project import link_check
+        link_check.write_worker_sidecars(
+            r"{str(filepath)}", tool.Ifc.get(), bpy.data.objects, r"{str(tmp_blend_filepath)}"
+        )
+    except Exception as e:
+        print(f"[Bonsai] Link Check data skipped: {{e}}", flush=True)
 
 try:
     run()
@@ -2022,6 +2040,11 @@ class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
             # Reading the collection names is cheap; links without 2D symbols are left alone.
             if not data.get("edge_ids") and _cache_has_2d_symbols(blend_filepath):
                 return True
+            # fork: a Lean switch is waiting for this link's cache (lean_links.py).
+            from bonsai.bim.module.project import lean_links
+
+            if bool(data.get(lean_links.CACHE_KEY, False)) != lean_links.wanted(self.filepath_):
+                return True
             return False
 
         needs_rebuild = should_clear_cache() or not blend_filepath.exists()
@@ -2062,6 +2085,11 @@ class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
         self.set_model_origin_from_link()
         self.set_georeferencing_indicator()
         self.link_blend(blend_filepath)
+        if needs_rebuild:
+            # fork: change report + Link Check for the rebuilt cache (link_check.py); never raises.
+            from bonsai.bim.module.project import link_check
+
+            link_check.after_link_rebuilt(self.link.filepath, self.filepath_, self.link.name)
 
     def set_model_origin_from_link(self) -> None:
         if tool.Ifc.get():
@@ -2996,6 +3024,13 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
                 {"INFO"},
                 f'IFC Project "{os.path.basename(output_file)}" {"" if not save_blend_file else "And Current Blend File Are"} Saved{commit_suffix}',
             )
+        # fork: Save Guard - quick model check of what was just saved; warns, never blocks (bim/module/health).
+        try:
+            from bonsai.bim.module.health import save_guard
+
+            save_guard.after_save(self, context)
+        except Exception as error:
+            print(f"Bonsai Save Guard skipped: {error}")
 
         bonsai.bim.handler.refresh_ui_data()
         tool.Autosave.reset_timer()

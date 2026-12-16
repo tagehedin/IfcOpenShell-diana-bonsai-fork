@@ -271,7 +271,8 @@ def element_visibility(context: bpy.types.Context) -> tuple[set[str], set[str], 
         for chunk in link_visibility._entry(link, handle)["chunks"]:
             guids = chunk["guids"]
             every.update(guids)
-            if chunk in drawn:
+            # fork: the Work Area is a view setting, never exported as hidden elements (link_visibility).
+            if chunk in drawn or link_visibility.area_hides(chunk, link, handle):
                 hidden = set(chunk.get("hidden_indices") or [])
                 visible.update(g for i, g in enumerate(guids) if i not in hidden)
     return visible, every - visible, spaces_visible

@@ -94,6 +94,45 @@ _current: Spec = EMPTY
 _applied_token: str = ""
 _verified = False
 
+# fork: Work Area (work_area.py). Plan rectangle (xmin, ymin, xmax, ymax) in world coordinates: linked
+# chunks lying completely outside it are hidden whole (hide_viewport, which also frees their GPU data).
+# Kept apart from the Spec on purpose: Unhide All, undo steps and BCF viewpoints don't change it, and BCF
+# capture treats what it hides as visible (area_hides), so a viewpoint never carries the Work Area.
+_area: Optional[tuple[float, float, float, float]] = None
+_area_hidden: set[int] = set()  # as_pointer() of chunks hidden only because of the Work Area
+
+
+def _chunk_bounds(entry: dict, handle: bpy.types.Object) -> dict:
+    """{chunk: (xmin, ymin, xmax, ymax)} in world space, cached per link placement. Chunks with
+    non-finite bounds (NaN vertices in the IFC) are left out, so the Work Area never hides them."""
+    col = handle.instance_collection
+    key = (tuple(v for row in handle.matrix_world for v in row), tuple(col.instance_offset))
+    cached = entry.get("bounds")
+    if cached and cached[0] == key:
+        return cached[1]
+    from mathutils import Matrix
+
+    instance = np.array(handle.matrix_world @ Matrix.Translation(-col.instance_offset), dtype=np.float64)
+    bounds = {}
+    for chunk in entry["chunks"]:
+        corners = np.array(chunk.bound_box, dtype=np.float64)
+        m = instance @ np.array(chunk.matrix_world, dtype=np.float64)
+        world = corners @ m[:3, :3].T + m[:3, 3]
+        lo, hi = world.min(axis=0), world.max(axis=0)
+        if np.isfinite(lo).all() and np.isfinite(hi).all():
+            bounds[chunk] = (lo[0], lo[1], hi[0], hi[1])
+    entry["bounds"] = (key, bounds)
+    return bounds
+
+
+def _outside_area(entry: dict, handle: bpy.types.Object, area) -> list[bpy.types.Object]:
+    xmin, ymin, xmax, ymax = area
+    return [
+        chunk
+        for chunk, (x0, y0, x1, y1) in _chunk_bounds(entry, handle).items()
+        if x1 < xmin or x0 > xmax or y1 < ymin or y0 > ymax
+    ]
+
 
 # --- lookup ------------------------------------------------------------------------------------
 
@@ -205,6 +244,13 @@ def _element_verts(obj: bpy.types.Object, indices: Iterable[int]) -> list[int]:
     selected = np.nonzero(face_mask)[0]
     if not len(selected):
         return []
+    n_loops = len(mesh.loops)
+    if n_loops == 3 * n_faces and ".corner_vert" in mesh.attributes:
+        # Triangulated (all link chunks): the attribute API is ~10x faster than polygons/loops.foreach_get,
+        # which cost ~25 ms per 60k-vertex chunk (lean_links.py).
+        corner_vert = np.empty(n_loops, dtype=np.int32)
+        mesh.attributes[".corner_vert"].data.foreach_get("value", corner_vert)
+        return np.unique(corner_vert.reshape(-1, 3)[selected]).tolist()
     loop_start = np.empty(n_faces, dtype=np.int32)
     loop_total = np.empty(n_faces, dtype=np.int32)
     mesh.polygons.foreach_get("loop_start", loop_start)
@@ -389,6 +435,14 @@ def _apply(context, spec: Spec, *, previous: Spec, library_only: bool = False) -
             iso_chunks[link.filepath] = list(kept)
     stats["not_found"] = remaining
 
+    # fork: Work Area - chunks completely outside it are kept hidden whole, like a 2D-swapped chunk: their
+    # element masks still follow the Spec, so the right elements show when the Work Area is cleared.
+    _area_hidden.clear()
+    if _area is not None:
+        for link, handle in links:
+            _area_hidden.update(c.as_pointer() for c in _outside_area(entries[link.filepath], handle, _area))
+    stats["area_hidden"] = len(_area_hidden)
+
     for link, handle in links:
         entry = entries[link.filepath]
         # Storeys whose "(3D for 2D)" chunks a plan drawing has swapped for their 2D symbols.
@@ -396,6 +450,7 @@ def _apply(context, spec: Spec, *, previous: Spec, library_only: bool = False) -
         for chunk in entry["chunks"]:
             want = desired.get(chunk)
             swapped_out = bool(swapped) and entry["plan_3d"].get(chunk) in swapped
+            swapped_out = swapped_out or (bool(_area_hidden) and chunk.as_pointer() in _area_hidden)  # fork
             if want is None and "hidden_indices" not in chunk and chunk.hide_viewport == swapped_out:
                 continue  # fast path - already as visible as it should be
             _set_chunk(chunk, want or set(), stats, swapped_out)
@@ -477,7 +532,7 @@ def isolate(context, link: Link, guids: Iterable[str], label: str = "Hide All Ex
 def reapply(context) -> None:
     """Re-apply the current state after something else changed chunk visibility (the plan-drawing
     2D swap shows and hides whole "(3D for 2D)" chunks, which would undo whole-chunk hides)."""
-    if _current == EMPTY:
+    if _current == EMPTY and _area is None:  # fork: a Work Area also needs re-applying
         return
     try:
         _apply(context, _current, previous=_current)
@@ -487,6 +542,79 @@ def reapply(context) -> None:
 
 def unhide_all(context, label: str = "Unhide All") -> dict:
     return _commit(context, EMPTY, label)
+
+
+# fork: Work Area (work_area.py) ---------------------------------------------------------------
+
+
+def get_area() -> Optional[tuple[float, float, float, float]]:
+    return _area
+
+
+def set_area(context, area: Optional[tuple[float, float, float, float]]) -> dict:
+    """Set (or with None clear) the Work Area and apply it at once. Not an undo step: like the
+    Links panel's Hide, it is a view setting, and undo never brings back what it hid."""
+    global _area
+    t0 = time.perf_counter()
+    _area = None if area is None else tuple(float(v) for v in area)
+    stats = _apply(context, _current, previous=_current)
+    context.view_layer.update()
+    stats["ms"] = (time.perf_counter() - t0) * 1000
+    shown = sum(len(_entry(link, handle)["chunks"]) for link, handle in _loaded_links()) - len(_area_hidden)
+    stats["shown"] = shown
+    print(
+        f"[Links] Work Area {'cleared' if _area is None else 'set'}: {len(_area_hidden)} linked piece(s) "
+        f"switched off, {shown} shown, {stats['ms']:.0f} ms"
+    )
+    return stats
+
+
+def area_hides(chunk: bpy.types.Object, link: Link, handle: bpy.types.Object) -> bool:
+    """True when the Work Area is the only thing keeping this chunk from being drawn (for BCF capture,
+    which must not export the Work Area as hidden elements)."""
+    if not _area_hidden or chunk.as_pointer() not in _area_hidden:
+        return False
+    entry = _entry(link, handle)
+    swapped = set(handle.get("bim_2d_swapped_storeys") or ()) if entry["plan_3d"] else set()
+    if swapped and entry["plan_3d"].get(chunk) in swapped:
+        return False
+    # Its instancer must be shown: the link handle, or this link's isolation instance holding the chunk.
+    shown_by = handle.visible_get() if bpy.context.view_layer.objects.get(handle.name) else False
+    if not shown_by:
+        objs, cols = _isolation_ids(link.filepath)
+        shown_by = any(
+            o.visible_get()
+            and o.instance_collection is not None
+            and any(x == chunk for x in o.instance_collection.objects)
+            for o in objs
+            if bpy.context.view_layer.objects.get(o.name)
+        )
+    if not shown_by:
+        return False
+    # Every collection from the link's root down to the chunk must be shown (storey visibility).
+    parents = entry.get("parents")
+    if parents is None:
+        parents = {}
+        stack = [handle.instance_collection]
+        while stack:
+            c = stack.pop()
+            for child in c.children:
+                parents[child] = c
+                stack.append(child)
+        entry["parents"] = parents
+    root = handle.instance_collection
+    for c in chunk.users_collection:
+        if c is not root and c not in parents:
+            continue
+        ok = True
+        while c is not None:
+            if c.hide_viewport:
+                ok = False
+                break
+            c = parents.get(c)
+        if ok:
+            return True
+    return False
 
 
 def apply_bcf(context, default_visibility: bool, guids: Iterable[str]) -> str:
@@ -690,7 +818,7 @@ def _reapply_after_reload():
 @persistent
 def depsgraph_update_post(scene, depsgraph) -> None:
     # O(links) and only while something is hidden - this runs on every depsgraph update.
-    if _current == EMPTY or not _cache:
+    if (_current == EMPTY and _area is None) or not _cache:  # fork: or a Work Area is set
         return
     # Look handles up fresh - stored Python references to local objects go stale after an undo,
     # which would look like a reload on every Ctrl+Z.
@@ -712,9 +840,11 @@ def load_post(*args) -> None:
     """New file: forget session state; remove isolation leftovers saved in the file (the linked data
     they masked is fresh from disk) and show the link handles they had hidden. Then restore what
     the Explore Tool had hidden / isolated / queried when the file was saved (see save_pre)."""
-    global _current, _applied_token
+    global _current, _applied_token, _area
     _cache.clear()
     _specs.clear()
+    _area = None  # fork: Work Area - restored from the file by _restore_visibility
+    _area_hidden.clear()
     _decomposition_cache.clear()
     _current, _applied_token = EMPTY, ""
     _remove_isolation_leftovers()
@@ -785,7 +915,7 @@ def _write_saved_state() -> None:
         return
     holder = bpy.data.texts.get(STATE_HOLDER)
     spec, culling = _current, bool(LinksData.enable_culling)
-    if spec == EMPTY and not culling:
+    if spec == EMPTY and not culling and _area is None:  # fork: or a Work Area
         if holder is not None:
             bpy.data.texts.remove(holder)
         return
@@ -797,6 +927,7 @@ def _write_saved_state() -> None:
         "only": None if spec["only"] is None else sorted(spec["only"]),
         "only_scope": None if spec["only_scope"] is None else sorted(spec["only_scope"]),
         "culling": culling,
+        "work_area": None if _area is None else list(_area),  # fork: Work Area (work_area.py)
     }
     if holder is None:
         holder = bpy.data.texts.new(STATE_HOLDER)
@@ -836,10 +967,17 @@ def _restore_saved_state():
 
 
 def _restore_visibility(context) -> None:
-    global _current, _applied_token
+    global _current, _applied_token, _area
     state = _read_saved_state()
     if not state:
         return
+    # fork: Work Area (work_area.py) - set before applying, so one pass does both.
+    area = state.get("work_area")
+    if isinstance(area, list) and len(area) == 4 and all(isinstance(v, (int, float)) for v in area):
+        _area = tuple(float(v) for v in area)
+        if _current == EMPTY and not (state.get("hidden") or state.get("only") is not None):
+            set_area(context, _area)
+            print("[Links] Restored the saved Work Area")
     spec: Spec = {
         "hidden": frozenset(state.get("hidden") or ()),
         "only": None if state.get("only") is None else frozenset(state["only"]),

@@ -46,7 +46,7 @@ MIXED_TEXT = "<varies>"
 def template_signature(template) -> str:
     """What the rows depend on. Rows loaded with other columns no longer line up with the columns."""
     cols = [(c.source, c.attribute_name, c.pset_name, c.prop_name) for c in template.columns]
-    return repr((template.name, template.ifc_class, cols))
+    return repr((template.name, template.ifc_class, cols, template.include_demolished))
 
 
 def _raw_value(element, col):
@@ -139,7 +139,7 @@ def _apply_inset_edits(operator, problems: dict) -> None:
             moved.append(obj)
     if moved:
         bpy.context.view_layer.update()
-        fill_autoregen.update_fillings(moved)
+        fill_autoregen.update_fillings(moved, allow_rehost=False)  # fork: an Inset never changes the wall
         bpy.context.view_layer.update()
     refused = problems.setdefault("inset_refused", set())
     for element, obj, value in wanted:
@@ -458,6 +458,17 @@ class RefreshSchedule(bpy.types.Operator):
 
         n_cols = len(template.columns)
 
+        # diana-bonsai-fork 2026-12-15: elements with the status Rivs (effective: also a door in a demolished
+        # wall) are left out and not counted unless the template asks for them (bim/module/status).
+        props.n_demolished_left_out = 0
+        if not template.include_demolished:
+            from bonsai.bim.module.status import status as renovation_status
+
+            statuses = renovation_status.effective_statuses(ifc, elements)
+            kept = [e for e in elements if statuses.get(e.id()) != "DEMOLISH"]
+            props.n_demolished_left_out = len(elements) - len(kept)
+            elements = kept
+
         # --- Multi-key sort (apply rules in reverse for stable sort) ---
         for rule in reversed(list(template.sort_rules)):
             idx = int(rule.column_index_enum) if rule.column_index_enum else 0
@@ -720,6 +731,7 @@ class DuplicateScheduleTemplate(bpy.types.Operator):
         dst.ifc_class = src.ifc_class
         dst.orientation = src.orientation
         dst.itemize_all = src.itemize_all
+        dst.include_demolished = src.include_demolished
         for src_col in src.columns:
             dst_col = dst.columns.add()
             dst_col.name = src_col.name

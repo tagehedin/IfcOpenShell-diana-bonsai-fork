@@ -856,6 +856,7 @@ class EditObjectUI:
             # diana-bonsai-fork 2026-12-14: Inset (depth in the wall) between Offset and RL, Enter applies.
             row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
             row.prop(data=cls.props, property="fill_inset", text="Inset")
+            row.operator("bim.slide_filling", text="", icon="ARROW_LEFTRIGHT")  # fork: Superglue slide (2026-12-16)
             if AuthoringData.data["active_class"] in ("IfcWindow", "IfcWindowStandardCase"):
                 row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
                 row.prop(

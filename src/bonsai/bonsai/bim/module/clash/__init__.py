@@ -19,7 +19,7 @@
 import bpy
 from bpy.app.handlers import persistent
 
-from . import decorator, operator, prop, ui, volume_jobs
+from . import decorator, history, operator, prop, rules_ops, ui, volume_jobs
 
 
 @persistent
@@ -97,6 +97,7 @@ classes = (
     prop.ClashSource,
     prop.ClashGroupRule,
     prop.ClashPairRule,
+    prop.ClashIgnoreRule,  # fork: clash rules
     prop.SmartClashGroup,
     prop.ClashSet,
     prop.BIMClashProperties,
@@ -106,6 +107,8 @@ classes = (
     ui.BIM_UL_clashes,
     ui.BIM_UL_clash_sets,
     ui.BIM_UL_smart_groups,
+    *history.classes,  # fork: clash history (New / Still open / Resolved / Approved)
+    *rules_ops.classes,  # fork: clash rules (Where queries, ignore rules, duplicates)
 )
 
 
@@ -114,6 +117,8 @@ def register():
     # only so files saved before that can be read and migrated.
     bpy.types.Scene.BIMClashProperties = bpy.props.PointerProperty(type=prop.BIMClashProperties)
     bpy.types.Text.BIMClashProperties = bpy.props.PointerProperty(type=prop.BIMClashProperties)
+    history.register()  # fork
+    rules_ops.register()  # fork
     bpy.app.handlers.load_post.append(_init_group_colors)
     bpy.app.handlers.load_post.append(_reload_icons_if_needed)
     bpy.app.handlers.exit_pre.append(decorator.free_gpu_resources_on_exit)
@@ -150,5 +155,7 @@ def unregister():
         bpy.app.handlers.exit_pre.remove(decorator.free_gpu_resources_on_exit)
     if bpy.app.timers.is_registered(_init_group_colors):
         bpy.app.timers.unregister(_init_group_colors)
+    history.unregister()  # fork
+    rules_ops.unregister()  # fork
     del bpy.types.Text.BIMClashProperties
     del bpy.types.Scene.BIMClashProperties

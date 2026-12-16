@@ -310,11 +310,23 @@ class SheetBuilder:
         self.build_titleblock(root, sheet)
         self.build_drawings(root, sheet)
         self.build_documents(root, sheet)
+        self.add_font_faces(root)  # fork
 
         with open(sheet_path, "wb") as output:
             tree.write(output)
 
         return {"SHEET": sheet_path}
+
+    def add_font_faces(self, root: ET.Element) -> None:
+        """diana-bonsai-fork: a titleblock in the shipped drawing font (OpenGost) carries no @font-face of its own;
+        on a sheet with a drawing it borrows the drawing's, on a sheet without one a browser fell back to another
+        font. Add the font when the sheet uses it and nothing on the sheet defines it yet."""
+        from bonsai.bim.module.drawing import drawing_font
+
+        text = ET.tostring(root, encoding="unicode")
+        if css := drawing_font.font_face_css(text):
+            style = ET.SubElement(self.defs, "style")
+            style.text = css
 
     def build_titleblock(self, root: ET.Element, sheet: ifcopenshell.entity_instance) -> None:
         titleblock = root.findall(f'{SVG}g[@data-type="titleblock"]')[0]

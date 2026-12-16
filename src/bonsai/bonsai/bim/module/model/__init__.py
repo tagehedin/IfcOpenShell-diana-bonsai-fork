@@ -32,6 +32,7 @@ from . import (
     external,
     fill_autoregen,
     fill_inset,
+    fill_rehost,
     grid,
     handler,
     host_add_opening_gizmo,
@@ -109,6 +110,9 @@ classes = (
     offset_live.ApplyWallOffsetAndRegen,
     fill_autoregen.UpdateMovedFillings,
     fill_inset.ApplyFillInset,
+    fill_rehost.RehostFilling,  # fork: re-host / Superglue (2026-12-16)
+    fill_rehost.SlideFilling,
+    fill_rehost.SlideFillingApply,
     wall.ChangeWallStorey,
     wall.GetElementStorey,
     wall.GetWallHeight,
@@ -393,6 +397,7 @@ def register():
 
     bpy.types.VIEW3D_MT_add.prepend(ui.add_menu)
     bpy.types.VIEW3D_MT_object_context_menu.append(walls_from_edges_menu)
+    bpy.types.VIEW3D_MT_object_context_menu.append(fill_rehost.object_menu)  # fork
     bpy.app.handlers.load_post.append(handler.load_post)
     fill_autoregen.install()
 
@@ -455,5 +460,6 @@ def unregister():
     bpy.app.handlers.load_post.remove(handler.load_post)
     bpy.types.VIEW3D_MT_add.remove(ui.add_menu)
     bpy.types.VIEW3D_MT_object_context_menu.remove(walls_from_edges_menu)
+    bpy.types.VIEW3D_MT_object_context_menu.remove(fill_rehost.object_menu)  # fork
 
     workspace.unload_custom_icons()

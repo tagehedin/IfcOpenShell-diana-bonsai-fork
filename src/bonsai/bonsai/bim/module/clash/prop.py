@@ -206,19 +206,32 @@ class ClashSource(PropertyGroup):
 
 
 class ClashGroupRule(PropertyGroup):
-    """What a clash group contributes beyond its files: a class filter and its own clearance -
-    e.g. "only IfcCovering, 50 mm clearance" checked against every other group."""
+    """What a clash group contributes beyond its files: a filter (IFC classes and/or a query on
+    properties) and its own clearance - e.g. "only IfcCovering, 50 mm clearance" checked against every
+    other group."""
 
+    # fork: the filter matches elements of the listed classes (any class if none) that also match
+    # the query (any element if it is empty); "Only" keeps those, "All Except" leaves them out.
     filter_mode: EnumProperty(
         name="Filter",
         items=[
             ("ALL", "All Elements", "Every element of the group's files takes part"),
-            ("INCLUDE", "Only Classes", "Only elements of the listed IFC classes take part"),
-            ("EXCLUDE", "All Except Classes", "Every element except the listed IFC classes takes part"),
+            ("INCLUDE", "Only", "Only elements of the listed IFC classes that also match the Where query take part"),
+            (
+                "EXCLUDE",
+                "All Except",
+                "Every element takes part except those of the listed IFC classes that also match the Where query",
+            ),
         ],
         default="ALL",
     )
     classes: CollectionProperty(name="IFC Classes", type=StrProperty)
+    query: StringProperty(
+        name="Where",
+        description="Which elements, by property or name, written like the Search panel's queries, e.g. "
+        "Pset_WallCommon.LoadBearing=TRUE or BIP.SystemName=/LB.*/ (comma = and, + = or). "
+        "Use the button beside it to pick a property and value found in the group's files",
+    )
     use_clearance: BoolProperty(
         name="Clearance",
         description="Also report elements of this group closer than the clearance distance to another group's "
@@ -230,16 +243,22 @@ class ClashGroupRule(PropertyGroup):
     if TYPE_CHECKING:
         filter_mode: Literal["ALL", "INCLUDE", "EXCLUDE"]
         classes: bpy.types.bpy_prop_collection_idprop[StrProperty]
+        query: str
         use_clearance: bool
         clearance: float
 
+    def has_filter(self) -> bool:
+        return self.filter_mode != "ALL" and (len(self.classes) > 0 or bool(self.query.strip()))
+
     def is_active(self) -> bool:
-        return (self.filter_mode != "ALL" and len(self.classes) > 0) or self.use_clearance
+        return self.has_filter() or self.use_clearance
 
     def summary(self) -> str:
         parts = []
-        if self.filter_mode != "ALL" and len(self.classes):
+        if self.has_filter():
             names = ", ".join(c.name for c in self.classes)
+            if self.query.strip():
+                names += (" where " if names else "") + self.query.strip()
             parts.append(("only " if self.filter_mode == "INCLUDE" else "except ") + names)
         if self.use_clearance:
             parts.append(f"clearance {self.clearance * 1000:g} mm")
@@ -271,7 +290,8 @@ class Clash(PropertyGroup):
     b_name: StringProperty(name="B Name")
     clash_type: EnumProperty(
         name="Clash Type",
-        items=tuple((i, i, "") for i in CLASH_TYPE_ITEMS),
+        # fork: + "duplicate" (the same element modelled twice, see rules.py)
+        items=tuple((i, i, "") for i in CLASH_TYPE_ITEMS) + (("duplicate", "duplicate", ""),),
     )
     clash_pair: StringProperty(name="Pair", default="ab")
     status: BoolProperty(
@@ -482,6 +502,27 @@ class ClashPairRule(PropertyGroup):
         clearance: float
 
 
+class ClashIgnoreRule(PropertyGroup):
+    """fork: clashes between an element matching side 1 and one matching side 2 (either way round)
+    are not reported - counted per rule in the run. ``name`` says why, e.g. "Small pipes through walls"."""
+
+    enabled: BoolProperty(name="Use", description="Use this ignore rule in the next run", default=True)
+    query_a: StringProperty(
+        name="Side 1",
+        description="Elements on one side, written like the Search panel's queries, e.g. IfcCovering, "
+        "PredefinedType=INSULATION. Empty: any element",
+    )
+    query_b: StringProperty(
+        name="Side 2",
+        description="Elements on the other side, e.g. IfcWall. Empty: any element",
+    )
+
+    if TYPE_CHECKING:
+        enabled: bool
+        query_a: str
+        query_b: str
+
+
 class ClashSet(PropertyGroup):
     mode: EnumProperty(
         items=[
@@ -554,6 +595,23 @@ class ClashSet(PropertyGroup):
     rule_j: PointerProperty(type=ClashGroupRule)
     rule_k: PointerProperty(type=ClashGroupRule)
     rule_l: PointerProperty(type=ClashGroupRule)
+    # fork: clash rules (rules.py)
+    ignore_rules: CollectionProperty(name="Ignore Rules", type=ClashIgnoreRule)
+    find_duplicates: BoolProperty(
+        name="Find Duplicates",
+        description="Report elements that are the same thing modelled twice (e.g. a slab in both the architect's "
+        "and the structural model) as duplicates, listed apart from the other clashes",
+        default=True,
+    )
+    duplicate_overlap: FloatProperty(
+        name="Overlap",
+        description="How much two elements of the same kind must overlap to be the same element modelled twice "
+        "(shared volume of their combined volume)",
+        default=90.0,
+        min=50.0,
+        max=100.0,
+        subtype="PERCENTAGE",
+    )
     clashes: CollectionProperty(name="Clashes", type=Clash)
     clashes_loaded: BoolProperty(
         name="Clash Results Are Loaded",
@@ -589,6 +647,9 @@ class ClashSet(PropertyGroup):
         active_smart_group_index: int
         skipped_pairs: str
         pair_rules: bpy.types.bpy_prop_collection_idprop[ClashPairRule]
+        ignore_rules: bpy.types.bpy_prop_collection_idprop[ClashIgnoreRule]
+        find_duplicates: bool
+        duplicate_overlap: float
 
     smart_clash_groups: CollectionProperty(name="Smart Clash Groups", type=SmartClashGroup)
     active_smart_group_index: IntProperty(name="Active Smart Group Index")

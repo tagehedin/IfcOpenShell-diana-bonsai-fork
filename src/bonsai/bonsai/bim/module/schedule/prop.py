@@ -227,6 +227,16 @@ class BIMScheduleTemplate(PropertyGroup):
         description="Show every element as its own row. When off, elements with matching group-column values are collapsed into one row.",
         default=True,
     )
+    # diana-bonsai-fork 2026-12-15 (renovation status, bim/module/status): demolished elements are never counted
+    # unless asked for here.
+    include_demolished: BoolProperty(
+        name="Include Demolished (Rivs)",
+        description=(
+            "List elements with the status Rivs (to be demolished) too. Off: they are left out and not counted, "
+            "and the schedule says how many were left out"
+        ),
+        default=False,
+    )
 
 
 class BIMScheduleProperties(PropertyGroup):
@@ -240,3 +250,4 @@ class BIMScheduleProperties(PropertyGroup):
     # Template + column definition the rows were loaded with (see operator.template_signature). If the
     # columns change after Refresh, the rows no longer line up with them and must not be written back.
     loaded_signature: StringProperty(default="")
+    n_demolished_left_out: IntProperty(default=0)  # diana-bonsai-fork: shown under the schedule

@@ -64,6 +64,16 @@ DEFINITION_PSET = "BBIM_BlockDefinition"
 INSTANCE_PSET = "BBIM_BlockInstance"
 MEMBER_PSET = "BBIM_BlockMember"
 BLOCK_PSETS = (DEFINITION_PSET, INSTANCE_PSET, MEMBER_PSET)
+# Pset values stored as IfcText (IfcLabel is limited to 255 characters).
+TEXT_VALUES = ("Transform", "Excluded")
+DEFINITION_EDIT_PREFIX = "definition:"  # same as guard.DEFINITION_EDIT_PREFIX
+
+# Bumped by every write_blocks(): lets the UI cache block counts.
+_generation = [0]
+
+
+def generation() -> int:
+    return _generation[0]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -184,7 +194,10 @@ def _edit_pset(ifc: ifcopenshell.file, element: ifcopenshell.entity_instance, na
                 continue
             changed[key] = ifc.create_entity("IfcText", value)
         elif old != value:
-            changed[key] = ifc.create_entity("IfcLabel", value) if isinstance(value, str) else value
+            if isinstance(value, str):
+                changed[key] = ifc.create_entity("IfcText" if key in TEXT_VALUES else "IfcLabel", value)
+            else:
+                changed[key] = value
     if not changed:
         return 0
     if current:
@@ -302,6 +315,7 @@ def write_blocks(update_view_layer: bool = True) -> int:
     ifc = tool.Ifc.get()
     if not ifc:
         return 0
+    _generation[0] += 1
     tagged = sorted((o for o in local_objects() if o.get("bim_block_role")), key=lambda o: o.name)
     if not tagged and not get_block_groups(ifc, INSTANCE_TYPE):
         return 0  # no blocks: keep load and save of large models free of this
@@ -325,6 +339,7 @@ def write_blocks(update_view_layer: bool = True) -> int:
 
     changes = 0
     claimed: set[ifcopenshell.entity_instance] = set()
+    props = _block_props()
 
     # 1. Definition groups.
     definition_groups: dict[str, ifcopenshell.entity_instance] = {}
@@ -344,7 +359,13 @@ def write_blocks(update_view_layer: bool = True) -> int:
         if anchor.get("bim_block_group") != group.GlobalId:
             anchor["bim_block_group"] = group.GlobalId
         transform = _encode_matrix(_blender_to_ifc_matrix(anchor.matrix_world))
-        changes += _edit_pset(ifc, group, DEFINITION_PSET, {"Transform": transform})
+        values = {"Transform": transform}
+        # The original being edited (Edit Block on it) is remembered like an edited copy. Written
+        # only when true or already present, so files without it do not change on open.
+        editing = props is not None and props.editing_instance_id == DEFINITION_EDIT_PREFIX + name
+        if editing or "IsEditing" in _pset_values(group, DEFINITION_PSET):
+            values["IsEditing"] = editing
+        changes += _edit_pset(ifc, group, DEFINITION_PSET, values)
         desired = {e for o in definition_objects.get(name, []) if (e := block_element(o))}
         changes += _sync_membership(ifc, group, desired, strip_member_pset=False)
         for element in desired:
@@ -356,7 +377,6 @@ def write_blocks(update_view_layer: bool = True) -> int:
     # 2. Instance groups. An instance's bim_block_id is its group's GlobalId; an anchor whose id
     #    is not (a new placement, a split duplicate, a block made before blocks were stored in the
     #    IFC) gets a new group, and its id is rewritten on the anchor and its members.
-    props = _block_props()
     for anchor in instance_anchors:
         name = anchor.get("bim_block", "")
         definition = definition_groups.get(name)
@@ -391,6 +411,13 @@ def write_blocks(update_view_layer: bool = True) -> int:
             "MirroredY": bool(anchor.get("bim_block_mirrored_y", False)),
             "IsEditing": bool(props is not None and props.editing_instance_id == new_id),
         }
+        # Keys of the elements left out of this copy (Exclude from This Copy), as JSON. Written only
+        # when there are some or the value is already present, so older files do not change.
+        excluded = anchor.get("bim_block_excluded") or ""
+        if excluded == "[]":
+            excluded = ""
+        if excluded or _pset_values(group, INSTANCE_PSET).get("Excluded"):
+            values["Excluded"] = excluded or "[]"
         changes += _edit_pset(ifc, group, INSTANCE_PSET, values)
         desired = set()
         for member in members:
@@ -501,9 +528,20 @@ def rebuild_from_ifc() -> dict[str, int]:
             anchor["bim_block_role"] = "definition_anchor"
             stats["definitions"] += 1
         anchor["bim_block_group"] = group.GlobalId
+        edit_value = DEFINITION_EDIT_PREFIX + name
+        editing = bool(_pset_values(group, DEFINITION_PSET).get("IsEditing")) and props.editing_instance_id in (
+            "",
+            edit_value,
+        )
+        if editing:
+            props.editing_instance_id = edit_value
         anchor_matrix = anchor.matrix_world.copy()
         for obj in objects:
-            if obj.get("bim_block_role") == "definition" and obj.get("bim_block") == name and obj.parent is anchor:
+            if (
+                obj.get("bim_block_role") == "definition"
+                and obj.get("bim_block") == name
+                and (obj.parent is anchor or editing)
+            ):
                 continue
             obj["bim_block"] = name
             obj["bim_block_role"] = "definition"
@@ -511,7 +549,8 @@ def rebuild_from_ifc() -> dict[str, int]:
             for key in ("bim_block_id", "bim_block_key"):
                 if key in obj:
                     del obj[key]
-            _attach(obj, anchor, anchor_matrix, parent=True)
+            _attach(obj, anchor, anchor_matrix, parent=not editing)
+            _lock_obj(obj, not editing)
             stats["objects"] += 1
         if name not in known_names:
             props.block_definitions.add().name = name
@@ -533,6 +572,11 @@ def rebuild_from_ifc() -> dict[str, int]:
             anchor["bim_block_role"] = "instance"
             anchor["bim_block_id"] = group.GlobalId
             stats["instances"] += 1
+        excluded = values.get("Excluded")
+        if excluded and excluded != "[]":
+            anchor["bim_block_excluded"] = excluded
+        elif "bim_block_excluded" in anchor:
+            del anchor["bim_block_excluded"]
         for axis in ("x", "y"):
             if values.get(f"Mirrored{axis.upper()}"):
                 anchor[f"bim_block_mirrored_{axis}"] = True
@@ -591,6 +635,10 @@ def on_project_loaded() -> None:
             f"from the IFC ({stats['objects']} objects)."
         )
     _repair_block_identities(None)
+    from bonsai.bim.module.block import guard
+
+    # Blocks made before the original was protected have unlocked original elements.
+    guard.lock_all_protected()
     if write_blocks(update_view_layer=True):
         tool.Blender.get_bim_props().is_dirty = True
         print("Blocks: block data from the .blend file was written into the IFC. Save the IFC project to keep it.")

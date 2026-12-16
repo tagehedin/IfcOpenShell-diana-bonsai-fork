@@ -36,7 +36,8 @@ Part 2 rules, applied by ``update_fillings`` before the Regen (Martin 2026-12-14
   (90 deg, tilt) is snapped back to the nearer of the two, since the hole would follow it and become a slot.
 - a 180 deg turn is redone about the filling's own centre (a flip in place), not about its corner origin.
 - leaving the host: not allowed (Revit rule, Martin 2026-12-14, replacing an earlier "detach"): a filling
-  moved completely out of its host is put back at its last position. Re-hosting into another wall is part 4.
+  moved completely out of its host is put back at its last position.
+- another wall (part 4, 2026-12-16, fill_rehost): a filling whose centre now lies in another wall moves into it.
 - save: ``sync_before_save`` (called from bim.save_project) updates every moved filling first.
 
 Known limits (part 1): a move made without any operator (typing in the N panel) is regenerated at the
@@ -330,15 +331,37 @@ def _refresh_header(objs) -> None:
                 area.tag_redraw()
 
 
-def update_fillings(objs: list[bpy.types.Object]) -> dict[str, int]:
-    """Apply the rules to moved fillings, then regenerate their openings. Must run inside an IFC operator."""
-    stats = {"flipped": 0, "rotation restored": 0, "kept in host": 0, "regenerated": 0}
+def update_fillings(objs: list[bpy.types.Object], allow_rehost: bool = True) -> dict[str, int]:
+    """Apply the rules to moved fillings, then regenerate their openings. Must run inside an IFC operator.
+
+    allow_rehost: a filling whose centre now lies in another wall moves into that wall (part 4, fill_rehost);
+    messages for the user are left in fill_rehost.messages."""
+    from bonsai.bim.module.model import fill_rehost  # imports this module
+
+    stats = {"re-hosted": 0, "flipped": 0, "rotation restored": 0, "kept in host": 0, "regenerated": 0}
+    fill_rehost.messages.clear()
     regen = []
+    rehosted = []
     for obj in objs:
         element = tool.Ifc.get_entity(obj)
         if not element or not element.FillsVoids:
             continue
         host_obj = get_host_obj(element)
+        # Part 4 (2026-12-16): moved into another wall -> re-host there, before the rotation rule (the new wall
+        # decides the orientation). If refused, the filling goes back to where it was in its own wall.
+        if allow_rehost and host_obj and (target := fill_rehost.find_target_wall(obj, host_obj)):
+            reason = fill_rehost.rehost_moved(obj, host_obj, target)
+            if reason is None:
+                stats["re-hosted"] += 1
+                rehosted.append(obj)
+                fill_rehost.messages.append(f"{obj.name} moved into {target.name}")
+                continue
+            fill_rehost.messages.append(reason)
+            if restore_last_position(obj, host_obj):
+                stats["kept in host"] += 1
+                bpy.context.view_layer.update()
+                if not tool.Ifc.is_moved(obj):
+                    continue
         result = limit_rotation(obj, host_obj)
         if result == "flipped":
             stats["flipped"] += 1
@@ -364,7 +387,8 @@ def update_fillings(objs: list[bpy.types.Object]) -> dict[str, int]:
         bpy.context.view_layer.update()
         for obj in regen:
             fill_inset.write_inset_pset(obj)
-        _refresh_header(regen)
+    if regen or rehosted:
+        _refresh_header(regen + rehosted)
     return stats
 
 
@@ -384,6 +408,10 @@ class UpdateMovedFillings(bpy.types.Operator, tool.Ifc.Operator):
         parts = [f"{v} {k}" for k, v in stats.items() if v]
         if parts:
             self.report({"INFO"}, "Moved fillings: " + ", ".join(parts))
+        from bonsai.bim.module.model import fill_rehost
+
+        for message in fill_rehost.messages:
+            self.report({"INFO"} if " moved into " in message else {"WARNING"}, message)
         return {"FINISHED"}
 
 

@@ -148,6 +148,7 @@ class BIM_PT_tab_ifc_schedule(Panel):
             icon="LINENUMBERS_ON" if template.itemize_all else "LINENUMBERS_OFF",
             toggle=True,
         )
+        layout.prop(template, "include_demolished")  # diana-bonsai-fork: renovation status
 
         # --- Page size ---
         row = layout.row(align=True)
@@ -169,6 +170,11 @@ class BIM_PT_tab_ifc_schedule(Panel):
         if props.loaded_signature != template_signature(template):
             layout.label(text="Columns changed: press Refresh to load data.", icon="INFO")
             return
+        if props.n_demolished_left_out:  # diana-bonsai-fork: renovation status
+            layout.label(
+                text=f"{props.n_demolished_left_out} demolished (Rivs) element(s) left out and not counted.",
+                icon="INFO",
+            )
 
         # --- Pagination ---
         total = len(props.rows)

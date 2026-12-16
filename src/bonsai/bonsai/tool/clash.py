@@ -113,9 +113,11 @@ class Clash(bonsai.core.tool.Clash):
                 if not groups[g] or not rule.is_active():
                     continue
                 rules[g] = {}
-                if rule.filter_mode != "ALL" and len(rule.classes):
+                if rule.has_filter():  # fork: classes and/or a Where query
                     rules[g]["mode"] = rule.filter_mode.lower()
                     rules[g]["classes"] = [c.name for c in rule.classes]
+                    if rule.query.strip():
+                        rules[g]["query"] = rule.query.strip()
                 if rule.use_clearance:
                     rules[g]["clearance"] = rule.clearance
             if rules:
@@ -130,6 +132,15 @@ class Clash(bonsai.core.tool.Clash):
                     pair_rules[rule.name] = {"mode": "clearance", "clearance": rule.clearance}
             if pair_rules:
                 clash_set_data["pair_rules"] = pair_rules
+            # fork: ignore rules and the duplicate check (clash/rules.py)
+            ignore = [
+                {"name": r.name, "a": r.query_a.strip(), "b": r.query_b.strip(), "enabled": r.enabled}
+                for r in clash_set.ignore_rules
+            ]
+            if ignore:
+                clash_set_data["ignore_rules"] = ignore
+            if clash_set.find_duplicates:
+                clash_set_data["duplicates"] = {"min_overlap": round(clash_set.duplicate_overlap / 100.0, 4)}
             if clash_set.mode == "intersection":
                 clash_set_data["tolerance"] = clash_set.tolerance
                 clash_set_data["check_all"] = clash_set.check_all
@@ -162,6 +173,17 @@ class Clash(bonsai.core.tool.Clash):
             rule.mode = saved.get("mode", "default").upper()
             if "clearance" in saved:
                 rule.clearance = saved["clearance"]
+        # fork: ignore rules and the duplicate check (clash/rules.py). Sets saved before them had neither.
+        clash_set.ignore_rules.clear()
+        for saved in data.get("ignore_rules") or []:
+            item = clash_set.ignore_rules.add()
+            item.name = saved.get("name", "Ignore rule")
+            item.query_a = saved.get("a", "")
+            item.query_b = saved.get("b", "")
+            item.enabled = saved.get("enabled", True)
+        clash_set.find_duplicates = bool(data.get("duplicates"))
+        if data.get("duplicates"):
+            clash_set.duplicate_overlap = float(data["duplicates"].get("min_overlap", 0.9)) * 100.0
         rules = data.get("group_rules", {}) or {}
 
         def key(path: str) -> str:
@@ -185,6 +207,7 @@ class Clash(bonsai.core.tool.Clash):
             rule.filter_mode = saved.get("mode", "all").upper()
             for name in saved.get("classes", []):
                 rule.classes.add().name = name
+            rule.query = saved.get("query", "")  # fork
             rule.use_clearance = "clearance" in saved
             if "clearance" in saved:
                 rule.clearance = saved["clearance"]

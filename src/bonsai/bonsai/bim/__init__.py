@@ -52,9 +52,12 @@ modules = {
     "context": None,
     "drawing": None,
     "cad2": None,  # diana-bonsai-fork: CAD2 engine + drawing view (after drawing: its panel sits in the Drawings tab)
+    "drawing_tags": None,  # fork: Tag Drawing (littera, room, wall-type, fire tags), panel in the Drawings tab
+    "drawing_publish": None,  # fork: Publish Drawing Set (PDF per sheet, merged PDF, DXF, ritningsförteckning)
     "misc": None,
     "attribute": None,
     "type": None,
+    "type_tools": None,  # fork: Make Type, New Type from This Copy, Edit Type Shape, Type Links, Match Properties
     "spatial": None,
     "void": None,
     "aggregate": None,
@@ -85,6 +88,7 @@ modules = {
     "clash": None,
     "csv": None,
     "schedule": None,
+    "status": None,  # diana-bonsai-fork: renovation status Befintligt/Nytt/Rivs + drawing phase (bim/module/status)
     "tester": None,
     "diff": None,
     "patch": None,
@@ -99,6 +103,8 @@ modules = {
     "light": None,
     "alignment": None,
     "clip_box": None,
+    "rooms": None,  # fork: rooms follow walls, Rumsdata, room numbering/function (bim/module/rooms)
+    "health": None,  # fork: Save Guard + Modellkontroll (model check on save, on demand, IDS) (bim/module/health)
     # Uncomment this line to enable loading of the demo module. Happy hacking!
     # The name "demo" must correlate to a folder name in `bim/module/`.
     # "demo": None,

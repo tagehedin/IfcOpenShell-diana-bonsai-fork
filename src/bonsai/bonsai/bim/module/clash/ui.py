@@ -24,6 +24,8 @@ import bpy
 from bpy.types import Panel
 
 import bonsai.tool as tool
+from bonsai.bim.module.clash import history as clash_history  # fork
+from bonsai.bim.module.clash import rules_ops as clash_rules_ops  # fork
 from bonsai.bim.module.clash.data import ClashData
 
 if TYPE_CHECKING:
@@ -130,8 +132,12 @@ class BIM_PT_ifcclash(Panel):
                         op = cell.operator("bim.remove_clash_group_class", text="", icon="X")
                         op.group = group
                         op.index = class_index
-                else:
-                    layout_.label(text="No classes yet - every element takes part until you add one", icon="INFO")
+                elif not rule.query.strip():
+                    layout_.label(
+                        text="No classes or query yet - every element takes part until you add one", icon="INFO"
+                    )
+                # fork: Where query (by property, name, type, material or storey)
+                clash_rules_ops.draw_group_where(layout_, group, rule)
             for index, source in enumerate(sources):
                 row = layout_.row(align=True)
                 row.column().label(text="", icon="POINTCLOUD_POINT")
@@ -228,6 +234,9 @@ class BIM_PT_ifcclash(Panel):
                 if mode == "CLEARANCE":
                     sub.prop(rule, "clearance", text="")
 
+        # fork: duplicate check and ignore rules
+        clash_rules_ops.draw_set_rules(layout, clash_set)
+
         row = layout.row()
         row.operator("bim.execute_blender_clash", icon="MESH_DATA")
 
@@ -245,6 +254,12 @@ class BIM_PT_ifcclash(Panel):
             if warning := tool.Clash.stale_link_placement_message(clash_set):
                 layout.label(text=warning, icon="ERROR")
 
+            # fork: clash history - stale warning, counts per status, status filter.
+            clash_history.draw_summary(layout, clash_set)
+            clash_rules_ops.draw_run_report(layout, clash_set)  # fork: what the rules left out
+            clash_rules_ops.draw_kind_filter(layout, clash_set)  # fork: Clashes / Duplicates
+            status_filter = clash_history.get_filter()
+
             split = layout.split(factor=0.07, align=True)
             split.label(text="#")
 
@@ -254,15 +269,26 @@ class BIM_PT_ifcclash(Panel):
             row.label(text="Type")
 
             clashes = props.active_clash_set.clashes
-            all_selected = bool(clashes) and all(c.selected for c in clashes)
-            row = layout.row()
-            row.operator(
-                "bim.select_all_clashes",
-                text="Deselect All" if all_selected else "Select All",
-                icon="CHECKBOX_HLT" if all_selected else "CHECKBOX_DEHLT",
-                emboss=False,
-            )
-            layout.template_list("BIM_UL_clashes", "", props.active_clash_set, "clashes", props, "active_clash_index")
+            if status_filter == "resolved":
+                clash_history.draw_resolved(layout, clash_set)
+            else:
+                if not clash_history.list_is_filtered(clash_set):
+                    all_selected = bool(clashes) and all(c.selected for c in clashes)
+                else:
+                    flags = clash_history.filter_flags(clash_set, status_filter, 1)
+                    shown = [c for c, f in zip(clashes, flags) if f]
+                    all_selected = bool(shown) and all(c.selected for c in shown)
+                row = layout.row()
+                row.operator(
+                    "bim.select_all_clashes",
+                    text="Deselect All" if all_selected else "Select All",
+                    icon="CHECKBOX_HLT" if all_selected else "CHECKBOX_DEHLT",
+                    emboss=False,
+                )
+                layout.template_list(
+                    "BIM_UL_clashes", "", props.active_clash_set, "clashes", props, "active_clash_index"
+                )
+                clash_history.draw_active_details(layout, clash_set, props.active_clash)
             row = layout.row()
             row.prop(
                 props,
@@ -464,6 +490,15 @@ class BIM_UL_clashes(bpy.types.UIList):
             col.enabled = False
             col.prop(item, "clash_type", text="")
 
-            inner.prop(item, "status", text="")
+            # fork: the clash's status across runs (New / Still open / Approved) instead of the unsaved
+            # upstream "status" tickbox.
+            clash_history.draw_row_badge(inner, data.name, item)
         else:
             layout.label(text="", translate=False)
+
+    def filter_items(self, context, data, propname):
+        # fork: status filter (New / Still open / Approved) from the clash history.
+        status_filter = clash_history.get_filter()
+        if status_filter == "resolved" or not clash_history.list_is_filtered(data):
+            return [], []
+        return list(clash_history.filter_flags(data, status_filter, self.bitflag_filter_item)), []

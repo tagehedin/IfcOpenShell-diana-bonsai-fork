@@ -370,20 +370,69 @@ def _link_tags(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connectio
     IsExternal (doors and windows) in the link cache."""
     con = cons[db_path]  # opened by _link_layers
     marks = ",".join("?" * len(guids))
+    # fork review 2026-12-16: Status also from EPset_Status (where IFC2X3 models and classes without a Common
+    # Status keep it, bim/module/status), read the same way as _link_statuses, so the layer letter and the
+    # phase filter agree
     rows = con.execute(
         f"SELECT e.global_id, p.name, p.value FROM elements e JOIN properties p ON p.element_id = e.id "
         f"WHERE e.global_id IN ({marks}) AND p.name IN ('Status', 'IsExternal') "
-        "AND p.set_name LIKE 'Pset\\_%Common' ESCAPE '\\'",
+        "AND (p.set_name LIKE 'Pset\\_%Common' ESCAPE '\\' OR (p.set_name = 'EPset_Status' AND p.name = 'Status'))",
         guids,
     ).fetchall()
-    status: dict[str, str] = {}
+    from bonsai.bim.module.status import status as st
+
+    statuses: dict[str, list[str]] = {}
     exterior: dict[str, str] = {}
     for guid, name, value in rows:
         if name == "Status":
-            status[guid] = layer_standard.status_code(value)
+            if found := st.parse_value(value):
+                statuses.setdefault(guid, []).append(found)
         else:
             exterior[guid] = "X" if _truthy(value) else "I"
-    return [(status.get(g, layer_standard.DEFAULT_STATUS), exterior.get(g, "-")) for g in guids]
+    return [(layer_standard.status_code(st.pick(statuses.get(g))), exterior.get(g, "-")) for g in guids]
+
+
+# diana-bonsai-fork 2026-12-15: the active drawing's renovation phase (bim/module/status/phase.py), set by
+# compute_drawing_lines for one run: statuses left out, whether demolished elements are drawn as existing
+# (phase Befintligt), and a per-run cache of effective statuses.
+_phase: dict = {"hidden": frozenset(), "existing": False, "cache": {}}
+
+
+def _set_phase(camera) -> None:
+    from bonsai.bim.module.status import phase
+
+    drawing = tool.Ifc.get_entity(camera) if tool.Ifc.get() else None
+    name = phase.get_phase(drawing)
+    _phase.update(hidden=phase.HIDDEN[name], existing=name == "EXISTING", cache={})
+
+
+def _is_left_out(entity) -> bool:
+    """True when the drawing's phase leaves this own element out (e.g. Rivs in Nytt läge)."""
+    if not _phase["hidden"] or entity is None or not entity.is_a("IfcElement"):
+        return False
+    from bonsai.bim.module.status import status as st
+
+    return st.effective_status(entity, _phase["cache"]) in _phase["hidden"]
+
+
+def _phase_letter(letter: str) -> str:
+    return "E" if _phase["existing"] and letter == layer_standard.STATUS_CODES["DEMOLISH"] else letter
+
+
+def _link_statuses(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connection]) -> list[str | None]:
+    """Status (None when none) per GUID of a linked-model chunk, from the link cache."""
+    from bonsai.bim.module.status import status as st
+
+    con = cons[db_path]
+    marks = ",".join("?" * len(guids))
+    rows = con.execute(
+        f"SELECT e.global_id, p.value FROM elements e JOIN properties p ON p.element_id = e.id "
+        f"WHERE e.global_id IN ({marks}) AND p.name = 'Status' "
+        "AND (p.set_name LIKE 'Pset\\_%Common' ESCAPE '\\' OR p.set_name = 'EPset_Status')",
+        guids,
+    ).fetchall()
+    found = {g: st.parse_value(v) for g, v in rows}
+    return [found.get(g) for g in guids]
 
 
 def _entity_tag(entity) -> tuple[str, str]:
@@ -403,7 +452,16 @@ def _entity_tag(entity) -> tuple[str, str]:
                 status = layer_standard.status_code(values[0].wrappedValue if values else None)
             elif prop.Name == "IsExternal" and prop.is_a("IfcPropertySingleValue") and prop.NominalValue:
                 exterior = "X" if _truthy(prop.NominalValue.wrappedValue) else "I"
-    return status, exterior
+    # diana-bonsai-fork 2026-12-15: the effective status (also a door in a demolished wall, a type's status)
+    try:
+        from bonsai.bim.module.status import status as st
+
+        effective = st.effective_status(entity, _phase["cache"])
+        if effective:
+            status = layer_standard.status_code(effective)
+    except Exception:
+        pass
+    return _phase_letter(status), exterior
 
 
 def _link_drawing_settings() -> dict[str, int | None]:
@@ -1086,6 +1144,7 @@ def compute_drawing_lines(
     depsgraph = bpy.context.evaluated_depsgraph_get()
     per_layer: dict[str, list[np.ndarray]] = {}
     cons: dict[str, sqlite3.Connection] = {}
+    _set_phase(camera)
     n_objects = 0
     n_unmapped = 0
     link_settings = _link_drawing_settings()
@@ -1133,6 +1192,8 @@ def compute_drawing_lines(
                 # outline (cad2/above_cut.py). Own elements only; links are not drawn above the cut yet.
                 entity = tool.Ifc.get_entity(inst.instance_object if inst.is_instance else obj)
                 stem = _layer_of_entity(entity) if above_cut.is_drawn_above(entity) else None
+                if stem and _is_left_out(entity):
+                    stem = None
                 if stem:
                     suffix = ""
                     tag = layer_standard.tag(own_part, *_entity_tag(entity))
@@ -1169,7 +1230,15 @@ def compute_drawing_lines(
                 # SB11 Part + Status ride along in the layer stem ("IfcWall~K-N").
                 part = link_parts.get(link_path) or layer_standard.guess_part(link_path)
                 tags = _link_tags(list(obj["guids"]), obj["db"], cons)
-                stems = [f"{s}{layer_standard.tag(part, *t)}" if s else s for s, t in zip(stems, tags)]
+                stems = [
+                    f"{s}{layer_standard.tag(part, _phase_letter(t[0]), t[1])}" if s else s for s, t in zip(stems, tags)
+                ]
+                if _phase["hidden"]:
+                    # the drawing's phase leaves these out: an empty stem drops the element's faces below
+                    link_statuses = _link_statuses(list(obj["guids"]), obj["db"], cons)
+                    stems = [None if st_ in _phase["hidden"] else s for s, st_ in zip(stems, link_statuses)]
+                    if not any(stems):
+                        continue
                 boxed = _link_boxed(list(obj["guids"]), obj["db"], cons) if radiators_as_boxes else []
                 if obj.data is not None and not len(obj.data.polygons):
                     # A linked 2D chunk: plan symbols swapped in for a Plan drawing (doors, furniture).
@@ -1190,7 +1259,7 @@ def compute_drawing_lines(
                     tool.Ifc.get_entity(obj.original) if obj.original else None
                 )
                 stem = _layer_of_entity(entity) if entity else None
-                if not stem:
+                if not stem or _is_left_out(entity):
                     continue
                 stems = [f"{stem}{layer_standard.tag(own_part, *_entity_tag(entity))}"]
                 boxed = [radiators_as_boxes and _is_boxed_entity(entity)]

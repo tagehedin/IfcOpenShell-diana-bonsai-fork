@@ -43,7 +43,8 @@ from gpu_extras.batch import batch_for_shader
 from lxml import etree
 from mathutils import Matrix
 
-from bonsai.bim.module.cad2 import drawing_view, fire_lines, plot_styles
+import bonsai.tool as tool
+from bonsai.bim.module.cad2 import drawing_view, fire_lines, layer_standard, plot_styles
 
 if TYPE_CHECKING:
     pass
@@ -648,6 +649,27 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     return svg_path
 
 
+# "N" is left out: it is also the letter of elements without a status
+STATUS_CLASSES = {"E": "status-existing", "R": "status-demolish", "T": "status-temporary"}
+
+
+def _layer_aci(layer_name: str) -> int:
+    """The DXF colour of a layer in the Layer Properties list, else its default colour there."""
+    try:
+        for ls in tool.Drawing.get_document_props().layer_styles:
+            if ls.name == layer_name and ls.dxf_color not in (0, 256):
+                return ls.dxf_color
+        # not in the list yet: the colour the list would give it (drawing/operator.py _LAYER_DEFAULTS)
+        from bonsai.bim.module.drawing.operator import _LAYER_DEFAULTS
+
+        defaults = _LAYER_DEFAULTS.get(layer_name) or _LAYER_DEFAULTS.get(
+            "-cut" if layer_name.endswith("-cut") else "-projection", {}
+        )
+        return int(defaults.get("dxf_color", 7))
+    except Exception:
+        return 7
+
+
 def _layer_group(group, key: str, stem: str, kind: str, link_color) -> etree._Element:
     g = etree.SubElement(group, f"{{{SVG_NS}}}g")
     g.set("class", f"{stem} material-null {kind}")
@@ -661,6 +683,16 @@ def _layer_group(group, key: str, stem: str, kind: str, link_color) -> etree._El
             g.set("data-layer-aci", str(sb11[1][0]))
             if sb11[1][1]:
                 g.set("data-layer-linetype", sb11[1][1])
+    # diana-bonsai-fork 2026-12-15: renovation status (bim/module/status): a class for the stylesheet, and demolished
+    # lines dashed on a layer of their own also without the SB11 standard (its R layers bring their own dashes).
+    status_letter = drawing_view.layer_tag(key)[1] if layer_standard.TAG in key else ""
+    status_class = STATUS_CLASSES.get(status_letter)
+    if status_class:
+        g.set("class", f"{g.get('class')} {status_class}")
+    if status_letter == layer_standard.STATUS_CODES["DEMOLISH"] and not sb11 and kind in ("cut", "projection"):
+        g.set("data-layer", f"{stem}-{kind}-DEMOLISH")
+        g.set("data-layer-aci", str(_layer_aci(f"{stem}-{kind}")))
+        g.set("data-layer-linetype", "DASHED")
     if kind == fire_lines.KIND and sb11 and sb11[1]:
         # printed in its own colour (not the office pen of that ACI), 0.70 mm, the Revit pattern
         g.set("data-layer-weight", f"{fire_lines.WEIGHT:.2f}")

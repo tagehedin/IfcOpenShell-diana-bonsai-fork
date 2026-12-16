@@ -135,6 +135,9 @@ class Geometry(bonsai.core.tool.Geometry):
     # the whole file: measured ~31 ms per call on a 200 MB model, 8 calls per Regen of a 13-opening
     # wall (~250 of its ~310 ms). `batch_remove` does that remap once for all of them.
     _deferred_data_deletes: list[bpy.types.ID] | None = None
+    # fork: while a bulk IFC Delete runs (bim/module/geometry/bulk_delete.py), deleted objects and their
+    # meshes are collected here and removed together with one `bpy.data.batch_remove`.
+    _deferred_object_deletes: list[bpy.types.ID] | None = None
 
     @classmethod
     @contextmanager
@@ -513,12 +516,8 @@ class Geometry(bonsai.core.tool.Geometry):
             if building_obj and building_obj.data:
                 representation = cls.get_active_representation(building_obj)
                 assert representation
-                bonsai.core.geometry.switch_representation(
-                    tool.Ifc,
-                    cls,
-                    obj=building_obj,
-                    representation=representation,
-                )
+                # fork: through recut_host, so a bulk delete re-cuts each surviving host once, at the end.
+                cls.recut_host(building_obj, representation)
         cls.unlock_scale_object_with_openings(obj)
 
     @classmethod
@@ -656,6 +655,10 @@ class Geometry(bonsai.core.tool.Geometry):
                     cls.recreate_object_with_data(occ_obj, None)
                     data_to_remove.add(occ_data)
                 for data_ in data_to_remove:
+                    if cls._deferred_object_deletes is not None:  # fork: bulk delete removes it at the end
+                        data_.name = "BBIM_pending_delete"
+                        cls._deferred_object_deletes.append(data_)
+                        continue
                     tool.Blender.remove_data_block(data_)
 
             if is_spatial:
@@ -665,6 +668,9 @@ class Geometry(bonsai.core.tool.Geometry):
             props = tool.Geometry.get_geometry_props()
             if props.representation_obj == obj:
                 props.representation_obj = None
+            if cls._deferred_object_deletes is not None:  # fork: bulk delete removes it at the end
+                cls._deferred_object_deletes.append(obj)
+                return
             bpy.data.objects.remove(obj)
         except:
             pass

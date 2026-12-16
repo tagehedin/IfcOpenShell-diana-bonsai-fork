@@ -39,11 +39,13 @@ from typing import Optional
 
 import bpy
 import ifcopenshell
+import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.representation
 import numpy as np
 
 import bonsai.core.geometry
+import bonsai.core.spatial
 import bonsai.tool as tool
 
 # Y flip in an element's own axes. Mirror Block Instance flips member geometry in local Y.
@@ -125,9 +127,22 @@ def duplicate(objs: list[bpy.types.Object]) -> tuple[dict[bpy.types.Object, bpy.
     if not objs:
         return {}, []
     selection = _remember_selection()
-    # One recut per wall at the end instead of one per copied door/window.
-    with tool.Geometry.batch_host_recut():
-        old_to_new, _ = tool.Geometry.duplicate_ifc_objects(objs)
+    # Rooms (IfcSpace) are spatial elements, which Bonsai's duplicate refuses while the spatial
+    # structure is locked (the default). A room in a block is copied with it, so the lock is
+    # lifted for this copy only (fork, blocks part 2).
+    spatial_props = tool.Spatial.get_spatial_props()
+    unlock_spatial = spatial_props.is_locked and any(
+        (e := tool.Ifc.get_entity(o)) is not None and e.is_a("IfcSpace") for o in objs
+    )
+    if unlock_spatial:
+        spatial_props.is_locked = False
+    try:
+        # One recut per wall at the end instead of one per copied door/window.
+        with tool.Geometry.batch_host_recut():
+            old_to_new, _ = tool.Geometry.duplicate_ifc_objects(objs)
+    finally:
+        if unlock_spatial:
+            spatial_props.is_locked = True
     copies: dict[bpy.types.Object, bpy.types.Object] = {}
     skipped: list[bpy.types.Object] = []
     for obj in objs:
@@ -140,6 +155,33 @@ def duplicate(objs: list[bpy.types.Object]) -> tuple[dict[bpy.types.Object, bpy.
             copies[obj] = new_obj
     _restore_selection(selection)
     return copies, skipped
+
+
+def get_storey(element: ifcopenshell.entity_instance) -> Optional[ifcopenshell.entity_instance]:
+    """The storey an element is on: its container, or for a room (IfcSpace) the storey it is part of."""
+    container = ifcopenshell.util.element.get_container(element)
+    if container is None and element.is_a("IfcSpace"):
+        container = ifcopenshell.util.element.get_aggregate(element)
+    return container if container is not None and container.is_a("IfcBuildingStorey") else None
+
+
+def assign_storey(storey: ifcopenshell.entity_instance, objs: list[bpy.types.Object]) -> None:
+    """Put the objects' elements on storey: rooms are aggregated to it, other elements contained."""
+    spaces = []
+    others = []
+    for obj in objs:
+        element = tool.Ifc.get_entity(obj)
+        if element is None:
+            continue
+        (spaces if element.is_a("IfcSpace") else others).append(obj)
+    if others:
+        bonsai.core.spatial.assign_container(tool.Ifc, tool.Collector, tool.Spatial, container=storey, objs=others)
+    if spaces:
+        tool.Ifc.run(
+            "aggregate.assign_object", relating_object=storey, products=[tool.Ifc.get_entity(o) for o in spaces]
+        )
+        for obj in spaces:
+            tool.Collector.assign(obj)
 
 
 def _placement(element: ifcopenshell.entity_instance) -> Optional[np.ndarray]:
@@ -296,6 +338,62 @@ def recut(hosts: Iterable[ifcopenshell.entity_instance]) -> int:
                 tool.Geometry.recut_host(obj, representation)
                 count += 1
     return count
+
+
+def _path_joins(objs_by_key: dict[str, bpy.types.Object]) -> dict[tuple[str, str], tuple]:
+    """(key, key) -> (relating end, related end, rel) for wall joins between two block elements."""
+    element_key = {}
+    for key, obj in objs_by_key.items():
+        element = tool.Ifc.get_entity(obj)
+        if element is not None:
+            element_key[element] = key
+    result = {}
+    for element, key in element_key.items():
+        for rel in getattr(element, "ConnectedTo", None) or []:
+            if rel.is_a("IfcRelConnectsPathElements") and rel.RelatedElement in element_key:
+                result[(key, element_key[rel.RelatedElement])] = (
+                    rel.RelatingConnectionType,
+                    rel.RelatedConnectionType,
+                    rel,
+                )
+    return result
+
+
+def sync_path_joins(source_by_key: dict[str, bpy.types.Object], target_by_key: dict[str, bpy.types.Object]) -> set[str]:
+    """Give a block copy the wall joins (IfcRelConnectsPathElements) its source has between block
+    elements, and drop joins between block elements the source no longer has. Joins with walls
+    outside the block (a corridor wall) belong to each copy and are left alone, unless the same
+    wall end is now joined inside the block. Returns the keys of the elements whose joins changed
+    (their walls need regenerating)."""
+    changed: set[str] = set()
+    source = _path_joins(source_by_key)
+    target = _path_joins(target_by_key)
+    for (a, b), (a_end, b_end, _rel) in source.items():
+        if a not in target_by_key or b not in target_by_key:
+            continue
+        current = target.get((a, b))
+        if current is not None and current[:2] == (a_end, b_end):
+            continue
+        tool.Ifc.run(
+            "geometry.connect_path",
+            relating_element=tool.Ifc.get_entity(target_by_key[a]),
+            related_element=tool.Ifc.get_entity(target_by_key[b]),
+            relating_connection=a_end,
+            related_connection=b_end,
+        )
+        changed.update((a, b))
+    if changed:
+        target = _path_joins(target_by_key)
+    for (a, b), (_a_end, _b_end, rel) in target.items():
+        if (a, b) in source or a not in source_by_key or b not in source_by_key:
+            continue
+        tool.Ifc.run(
+            "geometry.disconnect_path",
+            relating_element=rel.RelatingElement,
+            related_element=rel.RelatedElement,
+        )
+        changed.update((a, b))
+    return changed
 
 
 def write_placements(objs: Iterable[bpy.types.Object]) -> None:

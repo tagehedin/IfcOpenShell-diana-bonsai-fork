@@ -328,6 +328,9 @@ class LinkJobs:
         if index is None:
             # The link was removed while it was being rebuilt: keep the new cache, load nothing.
             cls._replace_cache(job, blend)
+            from bonsai.bim.module.project import link_check
+
+            link_check.commit_reload(job.ifc_path, job.name)
             return
         link = props.links[index]
         was_loaded = link.is_loaded
@@ -354,6 +357,10 @@ class LinkJobs:
                 obj.select_set(obj.name in selected)
             view_layer.objects.active = view_layer.objects.get(active) if active else None
             scan_outdated_links()
+            # Change report (what the consultant changed) and Link Check for this link; never raises.
+            from bonsai.bim.module.project import link_check
+
+            link_check.after_link_rebuilt(job.filepath, job.ifc_path, job.name)
             try:
                 bpy.ops.ed.undo_push(message=f"Reload Link {job.name}")
             except RuntimeError:

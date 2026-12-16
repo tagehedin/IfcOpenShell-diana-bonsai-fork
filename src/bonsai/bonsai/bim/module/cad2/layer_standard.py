@@ -334,9 +334,11 @@ def element_code(stem: str) -> str:
 
 def status_code(value) -> str:
     """IFC Pset_*Common.Status value ("NEW", "EXISTING", ...; may be a list) -> SB11 status letter."""
-    if isinstance(value, (list, tuple)):
-        value = value[0] if value else None
-    return STATUS_CODES.get(str(value or "").strip().upper(), DEFAULT_STATUS)
+    # diana-bonsai-fork 2026-12-15: also the text of a list ("['DEMOLISH']"), as the link cache stores an
+    # enumerated value - read before as "N", so a linked model's demolished elements were never on R layers.
+    from bonsai.bim.module.status.status import parse_value
+
+    return STATUS_CODES.get(parse_value(value) or "", DEFAULT_STATUS)
 
 
 def guess_part(filepath: str) -> str:
@@ -393,6 +395,10 @@ def office_style(name: str) -> tuple[int, str] | None:
         # not in the office file: the colour of the element's E- layer, always dashed
         base = OFFICE_LAYERS.get(f"A-{name[2:8]}E-{name[10:]}") or OFFICE_LAYERS.get(f"A-{name[2:8]}E-N")
         style = (base[0] if base else 8, "DASHED")
+    if name.endswith(STATUS_CODES["DEMOLISH"]) and (style is None or not style[1]):
+        # diana-bonsai-fork 2026-12-15 (renovation status): a demolished element is always dashed, also on a layer
+        # the office file has no R variant of; red (ACI 1) like every R layer of the office file.
+        style = (style[0] if style else 1, "DASHED")
     return style
 
 

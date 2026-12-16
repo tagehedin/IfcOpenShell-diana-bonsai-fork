@@ -182,7 +182,8 @@ class ApplyWallOffsetAndRegen(bpy.types.Operator, tool.Ifc.Operator):
                     # later (audit DW-05, 2026-12-15).
                     from bonsai.bim.module.model import fill_autoregen
 
-                    kept = fill_autoregen.update_fillings(group).get("kept in host", 0)
+                    # An Offset never changes the wall (re-hosting is for G moves only, review 2026-12-16).
+                    kept = fill_autoregen.update_fillings(group, allow_rehost=False).get("kept in host", 0)
                     if kept:
                         self.report(
                             {"WARNING"},

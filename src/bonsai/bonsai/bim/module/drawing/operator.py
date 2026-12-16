@@ -1608,6 +1608,10 @@ class CreateDrawing(bpy.types.Operator):
                     tool.Drawing.canonicalise_class_name(key) + "-" + tool.Drawing.canonicalise_class_name(str(value))
                 )
 
+        # fork: renovation status class (status-demolish, ...) for the stylesheet (bim/module/status/phase.py)
+        from bonsai.bim.module.status import phase as status_phase
+
+        classes.extend(status_phase.svg_classes(element, self.camera_element))
         return classes
 
     def is_manifold(self, obj) -> bool:
@@ -2027,6 +2031,10 @@ class CreateDrawing(bpy.types.Operator):
                     else:
                         keys.append(key)
 
+            # fork: never join the cut of a demolished wall with an existing one (bim/module/status/phase.py)
+            from bonsai.bim.module.status import phase as status_phase
+
+            keys.append(status_phase.drawn_status(element, self.camera_element))
             hash_keys = hash(tuple(keys))
 
             if el.findall("{http://www.w3.org/2000/svg}path"):

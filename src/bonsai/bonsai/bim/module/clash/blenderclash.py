@@ -40,6 +40,7 @@ from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 import bonsai.tool as tool
+from bonsai.bim.module.clash import rules as clash_rules  # fork: rules by property, ignore rules, duplicates
 
 GROUPS = ("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l")
 
@@ -382,6 +383,8 @@ class BlenderClasher:
         # doesn't save the results. Warnings are shown but don't stop the run.
         self.problems: list[str] = []
         self.warnings: list[str] = []
+        # fork: per clash set name, whether an earlier clash was left out by a rule (for the history)
+        self.ruled_out: dict[str, object] = {}
 
     # ------------------------------------------------------------------
     # Public interface
@@ -616,9 +619,18 @@ class BlenderClasher:
         all_groups: dict[str, list[_ElementGeom]] = {}
         configured = [g for g in GROUPS if clash_set.get(g)]
         problems: list[str] = []
+        # fork: rule queries (ifcopenshell.util.selector) answered from each link's cache database.
+        queries = clash_rules.QueryCache(log=self._log)
+        dropped: dict[str, set[str]] = {}  # per group: GlobalIds its rule left out
+        report: dict = {"groups": {}, "ignored": [], "duplicates": 0}
+        source_paths: list[str] = []
         for group in configured:
             sources = clash_set[group]
             elements: list[_ElementGeom] = []
+            rule = rules.get(group) or {}
+            classes = set(rule.get("classes", []))
+            query = (rule.get("query") or "").strip() if rule.get("mode") in ("include", "exclude") else ""
+            matched: set[str] = set()
             for src in sources:
                 # Never run on without a source's elements: A vs B with B missing used to become A vs A.
                 file = src.get("file") or ""
@@ -631,26 +643,85 @@ class BlenderClasher:
                         f"Group {group.upper()}: no elements from '{os.path.basename(file)}'"
                         " - is it linked and loaded in this file?"
                     )
+                path = bpy.path.abspath(file) if file.startswith("//") else file
+                source_paths.append(path)
+                if query and found:
+                    try:
+                        matched |= queries.matching(path, query)
+                    except clash_rules.RuleError as e:
+                        problems.append(f"Group {group.upper()}: {e}")
                 elements.extend(found)
             collected = bool(elements)
-            rule = rules.get(group) or {}
-            classes = set(rule.get("classes", []))
-            if rule.get("mode") == "include":
-                elements = [e for e in elements if e.ifc_class in classes]
-            elif rule.get("mode") == "exclude":
-                elements = [e for e in elements if e.ifc_class not in classes]
+            total = len(elements)
+            if rule.get("mode") in ("include", "exclude") and (classes or query):
+                include = rule["mode"] == "include"
+
+                def hit(e: _ElementGeom) -> bool:
+                    return (not classes or e.ifc_class in classes) and (not query or e.guid in matched)
+
+                kept = [e for e in elements if hit(e) == include]
+                dropped[group] = {e.guid for e in elements} - {e.guid for e in kept}
+                elements = kept
             if collected and not elements:
-                self.warnings.append(f"Group {group.upper()}: the class filter leaves no elements")
+                self.warnings.append(f"Group {group.upper()}: the rule leaves no elements")
+            report["groups"][group] = {"kept": len(elements), "total": total}
             if elements:
                 all_groups[group] = elements
+                what = ", ".join(sorted(classes)) + (" where " if classes and query else "") + query
                 note = (
-                    f" ({rule['mode']} {', '.join(sorted(classes))})"
-                    if rule.get("mode") in ("include", "exclude")
+                    f" ({'only' if rule['mode'] == 'include' else 'except'} {what}: {len(elements)} of {total})"
+                    if rule.get("mode") in ("include", "exclude") and what
                     else ""
                 )
                 if rule.get("clearance"):
                     note += f", clearance {float(rule['clearance']) * 1000:g} mm"
                 self._log(f"  Group {group.upper()}: {len(elements)} elements{note}")
+
+        # fork: ignore rules - clashes between elements matching one side and elements matching the
+        # other are checked but not reported (counted per rule, so nothing disappears unseen).
+        ignore_rules: list[tuple[str, Optional[set[str]], Optional[set[str]]]] = []
+        if not problems:
+            for item in clash_set.get("ignore_rules") or []:
+                if not item.get("enabled", True):
+                    continue
+                rule_name = item.get("name") or "Ignore rule"
+                if problem := clash_rules.ignore_rule_problem(item.get("a", ""), item.get("b", "")):
+                    problems.append(f"Ignore rule '{rule_name}': {problem}")
+                    continue
+                try:
+                    side_1 = clash_rules.matching_union(queries, source_paths, item.get("a", ""))
+                    side_2 = clash_rules.matching_union(queries, source_paths, item.get("b", ""))
+                except clash_rules.RuleError as e:
+                    problems.append(f"Ignore rule '{rule_name}': {e}")
+                    continue
+                ignore_rules.append((rule_name, side_1, side_2))
+                self._log(
+                    f"  Ignore rule '{rule_name}': "
+                    + " against ".join("any element" if s is None else f"{len(s)} elements" for s in (side_1, side_2))
+                )
+        ignored_counts = [0] * len(ignore_rules)
+        ignored_pairs: set[frozenset] = set()
+
+        def ignored_by(guid_a: str, guid_b: str) -> int:
+            for index, (_name, side_1, side_2) in enumerate(ignore_rules):
+                a1 = side_1 is None or guid_a in side_1
+                b2 = side_2 is None or guid_b in side_2
+                if a1 and b2:
+                    return index
+                if (side_1 is None or guid_b in side_1) and (side_2 is None or guid_a in side_2):
+                    return index
+            return -1
+
+        # fork: duplicate check - the same element modelled twice (e.g. a slab in both A and K)
+        duplicates = clash_set.get("duplicates") or {}
+        min_overlap = float(duplicates.get("min_overlap", clash_rules.DEFAULT_MIN_OVERLAP)) if duplicates else 0.0
+        if min_overlap:
+            self._log(f"  Duplicates: same or compatible class overlapping {min_overlap * 100:g} % or more")
+        if queries.notes:
+            self.warnings.extend(queries.notes)
+        if queries.seconds:
+            self._log(f"  Rules looked up in {queries.seconds:.2f} s")
+        queries.close()
 
         if problems:
             self.problems.extend(f"'{name}': {p}" for p in problems)
@@ -734,9 +805,17 @@ class BlenderClasher:
                 ):
                     duplicates += 1
                     continue
-                clash = self._check_pair(
-                    a, b, pair_mode, pair_clearance, hard_limit, check_all, report_depth=mode == "intersection"
-                )
+                clash = self._duplicate(a, b, min_overlap) if min_overlap else None  # fork
+                if clash is None:
+                    clash = self._check_pair(
+                        a, b, pair_mode, pair_clearance, hard_limit, check_all, report_depth=mode == "intersection"
+                    )
+                if clash and ignore_rules and (rule_index := ignored_by(a.guid, b.guid)) >= 0:
+                    # fork: a clash an ignore rule covers: counted, not reported
+                    ignored_counts[rule_index] += 1
+                    ignored_pairs.add(key)
+                    found.add(key)
+                    continue
                 if clash:
                     clash["pair"] = pair_name
                     if clash["type"] == "clearance":
@@ -753,6 +832,15 @@ class BlenderClasher:
                 self._log(f"  {label}: {duplicates} pair(s) already checked by an earlier group pair, not repeated")
 
         clash_set["clashes"] = results
+        # fork: what the rules did, saved with the results and shown in the clash panel
+        report["ignored"] = [{"name": r[0], "count": n} for r, n in zip(ignore_rules, ignored_counts)]
+        report["duplicates"] = sum(1 for c in results.values() if c["type"] == "duplicate")
+        clash_set["rule_report"] = report
+        self.ruled_out[name] = clash_rules.ruled_out_predicate(dropped, ignored_pairs)
+        for (rule_name, _s1, _s2), n in zip(ignore_rules, ignored_counts):
+            self._log(f"  Ignore rule '{rule_name}': {n} clash(es) not reported")
+        if report["duplicates"]:
+            self._log(f"  {report['duplicates']} duplicate(s): the same element modelled twice")
         elapsed = time.perf_counter() - t0
         self._log(f"  → {len(results)} clashes found in {elapsed:.1f}s")
 
@@ -822,6 +910,109 @@ class BlenderClasher:
     # Pair-level clash checks
     # ------------------------------------------------------------------
 
+    # fork: duplicates - two elements that are the same thing modelled twice
+    _DUP_GRID = 10  # sample points per axis of the two elements' combined box
+
+    def _duplicate(self, a: _ElementGeom, b: _ElementGeom, min_overlap: float) -> Optional[dict]:
+        """A "duplicate" result when a and b are of the same or compatible classes (a wall and a wall, a
+        proxy and anything) and overlap each other by at least `min_overlap` of their combined volume
+        (shared volume / combined volume, from sample points), else None. Checked before the normal
+        clash test: two identical copies only touch face to face, which the depth test can't tell from
+        two elements resting against each other."""
+        if a.ifc_class in self._NOT_SOLID or b.ifc_class in self._NOT_SOLID:
+            return None
+        if not clash_rules.compatible_classes(a.ifc_class, b.ifc_class):
+            return None
+        if a._ws_verts is None or b._ws_verts is None or not len(a._loop_verts) or not len(b._loop_verts):
+            return None
+        # Cheap first: their boxes must already be about the same box.
+        if clash_rules.box_iou(a.bbox_min, a.bbox_max, b.bbox_min, b.bbox_max) < min_overlap - 0.1:
+            return None
+        overlap = self._overlap_ratio(a, b)
+        if overlap is None or overlap < min_overlap:
+            return None
+        lo = np.maximum(np.array(a.bbox_min), np.array(b.bbox_min))
+        hi = np.minimum(np.array(a.bbox_max), np.array(b.bbox_max))
+        centre = Vector(((lo + hi) / 2).tolist())
+        result = self._result(a, b, "duplicate", centre, centre, 0.0)
+        result["overlap"] = round(float(overlap), 3)
+        return result
+
+    def _overlap_ratio(self, a: _ElementGeom, b: _ElementGeom) -> Optional[float]:
+        """Shared volume / combined volume of two elements (1 = the same solid): the smaller of their
+        boxes' overlap (exact, catches a copy shifted by a few cm, which a sample grid can't see) and
+        the overlap of the solids sampled on one grid over both boxes (catches different shapes in the
+        same box). The same grid for both: an exact copy reads 1.0 whatever its shape. None when too
+        few points fall inside to tell."""
+        overlap = self._sampled_overlap(a, b, self._DUP_GRID)
+        if overlap is None:
+            overlap = self._sampled_overlap(a, b, 2 * self._DUP_GRID)  # thin, slanted elements
+        if overlap is None:
+            # Too thin and slanted to sample (a roof sheet): an exact copy still has the same corners.
+            return 1.0 if self._same_vertices(a, b) else None
+        return min(overlap, clash_rules.box_iou(a.bbox_min, a.bbox_max, b.bbox_min, b.bbox_max))
+
+    @staticmethod
+    def _same_vertices(a: _ElementGeom, b: _ElementGeom, tolerance: float = 0.001) -> bool:
+        """Do two meshes have the same corners (within a millimetre), in whatever order?"""
+        va, vb = a._ws_verts, b._ws_verts
+        if va is None or vb is None or len(va) != len(vb) or not len(va):
+            return False
+        ra = np.round(np.asarray(va, dtype=np.float64) / tolerance)
+        rb = np.round(np.asarray(vb, dtype=np.float64) / tolerance)
+        ra = ra[np.lexsort(ra.T[::-1])]
+        rb = rb[np.lexsort(rb.T[::-1])]
+        return bool(np.all(np.abs(ra - rb) <= 1))
+
+    @staticmethod
+    def _grid(lo: np.ndarray, hi: np.ndarray, n: int) -> np.ndarray:
+        """n x n x n points in a box, each in the middle of its cell (never on the box's sides)."""
+        steps = [(np.arange(n) + 0.5) / n * (hi[i] - lo[i]) + lo[i] for i in range(3)]
+        return np.stack(np.meshgrid(*steps, indexing="ij"), axis=-1).reshape(-1, 3)
+
+    def _shared_volume(self, a: _ElementGeom, b: _ElementGeom, limit: float) -> Optional[tuple[float, Vector]]:
+        """(depth, a point inside both) when two elements whose surfaces only meet still share a volume
+        thicker than `limit` - two copies of the same element, whose faces lie on each other, so the
+        crossing-faces depth test sees nothing deeper than a touch. None otherwise (the usual touch: a
+        wall standing on a slab shares no volume). fork"""
+        if a._ws_verts is None or b._ws_verts is None:
+            return None
+        lo = np.maximum(np.array(a.bbox_min, dtype=np.float64), np.array(b.bbox_min, dtype=np.float64))
+        hi = np.minimum(np.array(a.bbox_max, dtype=np.float64), np.array(b.bbox_max, dtype=np.float64))
+        depth = float(np.min(hi - lo))
+        if depth <= max(limit, self._TOUCH):
+            return None  # the boxes only meet in a face or a thin sliver
+        # The middle of the shared box first (where a duplicate is reported too, so an approval made
+        # on either kind stays in place), then a grid over it.
+        points = np.vstack((((lo + hi) / 2)[np.newaxis], self._grid(lo, hi, 5)))
+        inside = np.flatnonzero((self._inside_values(a, points) > 0.5) & (self._inside_values(b, points) > 0.5))
+        # A point inside both only proves an overlap deeper than the tolerance when it is further than
+        # the tolerance from both surfaces: a slab sloping 15 mm into a wall top has points inside both
+        # in that 15 mm wedge, but under a 20 mm tolerance it is a touch (review 2026-12-16).
+        find_a, find_b = a.get_bvh().find_nearest, b.get_bvh().find_nearest
+        for i in inside:
+            co = points[i].tolist()
+            dist_a, dist_b = find_a(co)[3], find_b(co)[3]
+            if dist_a is not None and dist_b is not None and min(dist_a, dist_b) > limit:
+                return depth, Vector(co)
+        return None
+
+    def _sampled_overlap(self, a: _ElementGeom, b: _ElementGeom, n: int) -> Optional[float]:
+        """Shared volume / combined volume of two elements, from a grid of n x n x n points over both
+        boxes (the middle of each cell, so faces on the box's sides are never sampled). None when too
+        few points fall inside either element to tell."""
+        lo = np.minimum(np.array(a.bbox_min, dtype=np.float64), np.array(b.bbox_min, dtype=np.float64))
+        hi = np.maximum(np.array(a.bbox_max, dtype=np.float64), np.array(b.bbox_max, dtype=np.float64))
+        points = self._grid(lo, hi, n)
+        in_a = self._inside_values(a, points) > 0.5
+        if in_a.sum() < 30:
+            return None
+        in_b = self._inside_values(b, points) > 0.5
+        union = int((in_a | in_b).sum())
+        if union < 30:
+            return None
+        return int((in_a & in_b).sum()) / union
+
     # Overlaps up to this deep (m) are touching faces, not a collision: the meshes are single precision
     # and faces modelled flush meet within a few hundredths of a millimetre.
     _TOUCH = 1e-4
@@ -858,6 +1049,12 @@ class BlenderClasher:
                     return self._result(a, b, depth[3], depth[1], depth[2], depth[0])
                 # Points inside the overlap, not the average of the crossing faces' centres.
                 return self._result(a, b, "collision", depth[1], depth[2], 0.0)
+            # fork: faces lying on each other can still enclose a shared volume (an element modelled
+            # twice in the same place): the depth test above only sees a touch there.
+            if (shared := self._shared_volume(a, b, hard_limit)) is not None:
+                if report_depth:
+                    return self._result(a, b, "protrusion", shared[1], shared[1], shared[0])
+                return self._result(a, b, "collision", shared[1], shared[1], 0.0)
             if mode == "clearance":
                 # Touching (or overlapping less than the tolerance): closer than any clearance.
                 p1, p2 = self._contact_point(a, b, overlaps)
@@ -884,6 +1081,17 @@ class BlenderClasher:
                 return self._result(a, b, "clearance", centre, centre, 0.0) if mode == "clearance" else None
             p1, p2 = (point, surface) if inner is a else (surface, point)
             return self._result(a, b, "protrusion", p1, p2, depth)
+        # fork: two copies of one element whose faces lie exactly on each other may not even show
+        # crossing triangles. Only looked for when their boxes are much the same (cheap to rule out).
+        if (
+            clash_rules.box_iou(a.bbox_min, a.bbox_max, b.bbox_min, b.bbox_max) >= 0.5
+            and a.ifc_class not in self._NOT_SOLID
+            and b.ifc_class not in self._NOT_SOLID
+            and (shared := self._shared_volume(a, b, hard_limit)) is not None
+        ):
+            if report_depth:
+                return self._result(a, b, "protrusion", shared[1], shared[1], shared[0])
+            return self._result(a, b, "collision", shared[1], shared[1], 0.0)
         if mode == "clearance":
             return self._check_clearance(a, b, clearance)
         return None

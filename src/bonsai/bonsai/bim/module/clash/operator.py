@@ -33,6 +33,7 @@ from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
+from bonsai.bim.module.clash import history as clash_history  # fork
 from bonsai.bim.module.clash import storage, volumes
 from bonsai.bim.module.clash.decorator import ClashDecorator
 from bonsai.bim.module.clash.prop import PAIR_MODE_ITEMS
@@ -110,6 +111,7 @@ class ImportClashSets(bpy.types.Operator, ImportHelper):
             new.name = clash_set["name"]
             tool.Clash.apply_clash_set_config(new, clash_set)
         tool.Clash.import_active_clashes()
+        clash_history.invalidate()  # fork: list filters (status, duplicates) recount
         if warning := tool.Clash.stale_link_placement_message(props.active_clash_set):
             self.report({"WARNING"}, warning)
         return {"FINISHED"}
@@ -913,12 +915,26 @@ class ExecuteBlenderClash(bpy.types.Operator, ExportHelper):
         tool.Clash.load_clash_sets(self.filepath)
         tool.Clash.import_active_clashes(reuse_cache=False)
 
+        # fork: compare with the earlier runs (New / Still open / Resolved / Approved). A quick ALT run
+        # isn't saved, so it doesn't count as a run in the history either.
+        history_text = ""
+        if not self.quick_clash and active:
+            try:
+                # fork: ruled_out - clashes a clash rule left out are not "resolved"
+                ruled_out = clasher.ruled_out.get(active.name)
+                if summary := clash_history.record_run(active.name, self.filepath, ruled_out=ruled_out):
+                    history_text = " " + clash_history.summary_text(summary) + "."
+            except Exception as e:
+                print(f"[Clash history] Couldn't update the clash history: {e!r}")
+                self.report({"WARNING"}, f"Clash history not updated: {e}")
+        clash_history.invalidate()
+
         if self.quick_clash:
             assert temp_file is not None
             Path(temp_file.name).unlink()
-            self.report({"INFO"}, "Blender Clash completed and results are loaded.")
+            self.report({"INFO"}, "Blender Clash completed and results are loaded (quick run: not saved, no history).")
         else:
-            self.report({"INFO"}, f"Blender Clash results saved to '{Path(self.filepath).name}'.")
+            self.report({"INFO"}, f"Blender Clash results saved to '{Path(self.filepath).name}'.{history_text}")
         return {"FINISHED"}
 
 
@@ -955,7 +971,15 @@ class LoadExecutedClash(bpy.types.Operator):
             return {"CANCELLED"}
         tool.Clash.load_clash_sets(str(path))
         tool.Clash.import_active_clashes()
+        # fork: results without a history run (older Bonsai, another computer) are recorded now.
+        try:
+            clash_history.ensure_recorded(clash_set.name, path)
+        except Exception as e:
+            print(f"[Clash history] Couldn't read or update the clash history: {e!r}")
+        clash_history.invalidate()
         if warning := tool.Clash.stale_link_placement_message(tool.Clash.get_clash_props().active_clash_set):
+            self.report({"WARNING"}, warning)
+        elif warning := clash_history.stale_message(clash_set):
             self.report({"WARNING"}, warning)
         else:
             self.report({"INFO"}, f"Loaded clash results from '{path.name}'.")
@@ -1282,6 +1306,7 @@ class SelectClash(bpy.types.Operator):
                     "b": highlights[1],
                     "intersection": intersection,
                     "soft": clash_prop.clash_type == "clearance",
+                    "duplicate": clash_prop.clash_type == "duplicate",  # fork: drawn in its own colour
                 }
             )
 
@@ -1297,7 +1322,9 @@ class SelectClash(bpy.types.Operator):
         self.props.p1 = first_clash.p1
         self.props.p2 = first_clash.p2
         self.props.active_clash_text = (
-            first_clash.clash_type.title() + " " + str(round(first_clash.distance * 1000)) + "mm"
+            "Duplicate: the same element in both models"  # fork
+            if first_clash.clash_type == "duplicate"
+            else first_clash.clash_type.title() + " " + str(round(first_clash.distance * 1000)) + "mm"
         )
         print(f"[Bonsai Clash] Done in {time.time() - _t0:.2f}s\n")
         return {"FINISHED"}
@@ -1342,8 +1369,10 @@ class SelectClashListItem(bpy.types.Operator):
             start = min(props.last_selected_clash_index, self.index)
             end = max(props.last_selected_clash_index, self.index)
             target = not clashes[self.index].selected
+            shown = clash_history.visible_rows(clash_set)  # fork: rows hidden by the status filter stay as they are
             for i in range(start, end + 1):
-                clashes[i].selected = target
+                if shown is None or i in shown:
+                    clashes[i].selected = target
         elif event.ctrl:
             clashes[self.index].selected = not clashes[self.index].selected
         else:
@@ -1369,8 +1398,11 @@ class SelectAllClashes(bpy.types.Operator):
         clash_set = props.active_clash_set
         if not clash_set:
             return {"CANCELLED"}
-        target = not all(c.selected for c in clash_set.clashes)
-        for clash in clash_set.clashes:
+        # fork: with a status filter, only the clashes the list shows.
+        shown = clash_history.visible_rows(clash_set)
+        rows = [c for i, c in enumerate(clash_set.clashes) if shown is None or i in shown]
+        target = not all(c.selected for c in rows)
+        for clash in rows:
             clash.selected = target
         return {"FINISHED"}
 
@@ -1607,6 +1639,8 @@ class SelectSmartGroup(bpy.types.Operator):
                     "b": b_highlight,
                     "intersection": intersection,
                     "soft": cached_clash_prop is not None and cached_clash_prop.clash_type == "clearance",
+                    # fork: drawn in its own colour
+                    "duplicate": cached_clash_prop is not None and cached_clash_prop.clash_type == "duplicate",
                 }
             )
 

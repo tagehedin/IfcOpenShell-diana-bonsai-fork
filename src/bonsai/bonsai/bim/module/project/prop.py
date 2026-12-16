@@ -680,6 +680,16 @@ class BIMProjectProperties(PropertyGroup):
     queried_guid: bpy.props.StringProperty()
     # Undo bridge for linked-element visibility - plain tracked string, see link_visibility.py.
     link_visibility_token: bpy.props.StringProperty()
+    # fork: Work Area (work_area.py): how far around the selected objects linked models stay shown.
+    work_area_margin: bpy.props.FloatProperty(
+        name="Margin",
+        description="How far around the selected objects linked models stay shown when you set a Work Area",
+        default=5.0,
+        min=0.0,
+        subtype="DISTANCE",
+        unit="LENGTH",
+        options=set(),
+    )
     clipping_planes: bpy.props.CollectionProperty(type=ObjProperty)
     clipping_planes_active_index: bpy.props.IntProperty(min=0, default=0, max=5)
     clipping_plane_fill: bpy.props.BoolProperty(
@@ -797,6 +807,7 @@ class BIMProjectProperties(PropertyGroup):
         queried_obj_root: Union[bpy.types.Object, None]
         queried_guid: str
         link_visibility_token: str
+        work_area_margin: float
         clipping_planes: bpy.types.bpy_prop_collection_idprop[ObjProperty]
         clipping_planes_active_index: int
         clipping_plane_fill: bool

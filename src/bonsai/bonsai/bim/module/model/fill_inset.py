@@ -57,12 +57,17 @@ def facing_direction(obj: bpy.types.Object) -> Vector:
     return (obj.matrix_world.to_3x3() @ Vector((0.0, -1.0, 0.0))).normalized()
 
 
-def measure_inset(obj: bpy.types.Object) -> float | None:
-    """Inset in metres, or None if obj is not a filling with a loaded host."""
+def measure_inset(obj: bpy.types.Object, host_obj: bpy.types.Object | None = None) -> float | None:
+    """Inset in metres, or None if obj is not a filling with a loaded host.
+
+    host_obj: measure against this wall instead of the filling's own host (re-hosting, fill_rehost)."""
     element = tool.Ifc.get_entity(obj)
-    if not element or not getattr(element, "FillsVoids", None):
+    if not element:
         return None
-    host_obj = fill_autoregen.get_host_obj(element)
+    if host_obj is None:
+        if not getattr(element, "FillsVoids", None):
+            return None
+        host_obj = fill_autoregen.get_host_obj(element)
     if not host_obj:
         return None
     facing = facing_direction(obj)
@@ -232,7 +237,7 @@ class ApplyFillInset(bpy.types.Operator, tool.Ifc.Operator):
         if not moved:
             return {"CANCELLED"}
         context.view_layer.update()
-        stats = fill_autoregen.update_fillings(moved)
+        stats = fill_autoregen.update_fillings(moved, allow_rehost=False)  # an Inset never changes the wall
         # update_fillings puts back any filling the new Inset would take out of its host (audit DW-14, 2026-12-15)
         kept = stats.get("kept in host", 0)
         if kept:
