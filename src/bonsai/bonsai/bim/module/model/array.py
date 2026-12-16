@@ -31,6 +31,7 @@ from mathutils import Matrix, Vector
 import bonsai.bim.module.drawing.gizmos as gizmo
 import bonsai.tool as tool
 from bonsai.bim.decorator_cache import TokenCache
+from bonsai.bim.fast_selection import selected_count  # fork: perf rank 3, cheap selection count for polls
 from bonsai.bim.module.drawing.gizmos import (
     COLOR_GREEN,
     COLOR_RED,
@@ -1445,7 +1446,7 @@ class GizmoArrayChild(bpy.types.GizmoGroup, gizmo.BillboardingGizmoGroupMixin):
             return False
         if not tool.Blender.are_viewport_gizmos_enabled():
             return False
-        if len(tool.Blender.get_selected_objects()) != 1:
+        if selected_count() != 1:  # fork: perf rank 3 - count first, without building the whole selection
             return False
         element = tool.Ifc.get_entity(obj)
         if not element:

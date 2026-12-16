@@ -209,7 +209,7 @@ class LinkJobs:
 
             traceback.print_exc()
             print(f"[Bonsai] Background link reload error: {e}", flush=True)
-        _redraw()
+        _redraw_if_changed()
         if cls.queued or cls.running or cls.ready:
             return TICK
         cls.timer_running = False
@@ -403,14 +403,38 @@ def _tick_timer() -> Optional[float]:
     return LinkJobs._tick()
 
 
-def _redraw() -> None:
+def _redraw(area_types=frozenset({"STATUSBAR", "PROPERTIES"})) -> None:
+    # Only the status bar line and the Links panels (Properties editor) show job state. The 3D view is not
+    # tagged: the swap's own unload/load redraws it. Before 2026-12-16 every 0.5 s tick also tagged every 3D
+    # view, i.e. two full viewport frames per second (33-290 ms each with links on the Linux laptop) for the
+    # whole reload, which made editing feel sticky while a worker already used one of its two cores.
     try:
         for window in bpy.context.window_manager.windows:
             for area in window.screen.areas:
-                if area.type in {"STATUSBAR", "PROPERTIES", "VIEW_3D"}:
+                if area.type in area_types:
                     area.tag_redraw()
     except Exception:
         pass
+
+
+class _Shown:
+    status: Optional[str] = None  # status bar text at the last redraw
+    jobs: Optional[tuple] = None  # which links were queued / running / ready at the last redraw
+
+
+def _redraw_if_changed() -> None:
+    """Each tick: redraw the status bar only when its text changed (elapsed seconds, stage), and the
+    Properties editor only when a job was queued, started, built or finished."""
+    status = LinkJobs.status()
+    jobs = tuple(tuple(j.filepath for j in group) for group in (LinkJobs.queued, LinkJobs.running, LinkJobs.ready))
+    areas = set()
+    if status != _Shown.status:
+        areas.add("STATUSBAR")
+    if jobs != _Shown.jobs:
+        areas.update(("STATUSBAR", "PROPERTIES"))
+    _Shown.status, _Shown.jobs = status, jobs
+    if areas:
+        _redraw(frozenset(areas))
 
 
 def draw_status(self, context) -> None:

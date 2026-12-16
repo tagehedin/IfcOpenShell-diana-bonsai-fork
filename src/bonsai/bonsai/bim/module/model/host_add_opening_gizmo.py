@@ -32,6 +32,7 @@ import bpy
 from mathutils import Vector
 
 import bonsai.tool as tool
+from bonsai.bim.fast_selection import selected_count  # fork: perf rank 3, cheap selection count for polls
 from bonsai.bim.module.drawing import gizmos as gizmo
 from bonsai.bim.module.model.opening import is_filling_supported
 from bonsai.bim.module.model.wall import (
@@ -74,6 +75,9 @@ def _resolve_active_host(context: bpy.types.Context, n_selected: int):
     feature-specific checks past the early-return."""
     if not _wall_gizmo_poll_gate(context):
         return None
+    # fork: perf rank 3 - count first, without building the whole selection
+    if selected_count(cap=n_selected) != n_selected:
+        return None
     selected = tool.Blender.get_selected_objects()
     if len(selected) != n_selected:
         return None
@@ -108,6 +112,8 @@ class GizmoHostAddOpening(bpy.types.GizmoGroup, _WallGeomCachedBillboardingMixin
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
         if not _wall_gizmo_poll_gate(context):
+            return False
+        if selected_count() != 2:  # fork: perf rank 3 - count first, without building the whole selection
             return False
         selected = list(tool.Blender.get_selected_objects())
         if len(selected) != 2:

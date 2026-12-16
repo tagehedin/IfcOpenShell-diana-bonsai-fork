@@ -25,7 +25,6 @@ from typing import TYPE_CHECKING, Any, Literal, Optional, Union, get_args
 
 import bpy
 import ifcopenshell.util.element
-import ifcopenshell.util.placement
 from bpy.types import NodeTree, PropertyGroup
 from mathutils import Vector
 
@@ -56,10 +55,16 @@ def _get_storey_items() -> list[tuple[str, str, str]]:
     ifc = tool.Ifc.get()
     if not ifc:
         return [("0", "No IFC file", "")]
-    storeys = sorted(
-        ifc.by_type("IfcBuildingStorey"), key=lambda s: ifcopenshell.util.placement.get_storey_elevation(s)
-    )
-    _storey_items_cache = [(str(s.id()), s.Name or "Unnamed", "") for s in storeys] or [("0", "No Storeys", "")]
+    # fork: perf rank 6 - storey order (elevations) cached until the IFC changes
+    # (bonsai.bim.module.spatial.storey_order). Names are read live on every call: an outliner rename
+    # writes IfcBuildingStorey.Name without a Bonsai transaction, so a cached label would go stale.
+    from bonsai.bim.module.spatial import storey_order
+
+    items = [(str(s.id()), s.Name or "Unnamed", "") for s in storey_order.sorted_storeys(ifc)] or [
+        ("0", "No Storeys", "")
+    ]
+    if items != _storey_items_cache:
+        _storey_items_cache = items
     return _storey_items_cache
 
 

@@ -111,6 +111,7 @@ from mathutils.geometry import intersect_line_line
 from mathutils.kdtree import KDTree
 
 import bonsai.tool as tool
+from bonsai.bim.fast_selection import selected_count  # fork: perf rank 3, cheap selection count for polls
 from bonsai.bim.module.drawing.shaders import ExtrusionGuidesShader
 
 if TYPE_CHECKING:
@@ -5763,18 +5764,21 @@ class BaseParametricGizmoGroup:
             prefs = tool.Blender.get_addon_preferences()
             if not getattr(prefs.gizmos, cls.gizmo_pref_name, True):
                 return False
-        if len(tool.Blender.get_selected_objects()) != 1:
+        # fork: perf rank 3 - count without building the whole selection (orbit frames with a big selection)
+        if selected_count() != 1:
             return False
         element = tool.Ifc.get_entity(obj)
         if not element:
+            return False
+        # fork: perf rank 3 - the class check first: it rejects the element for all groups but one, so only
+        # that group pays for the BBIM_Array pset lookup below (same result, both are read-only checks).
+        if not cls.is_element_type(element):
             return False
         # Array children are managed replicas — their parametric attributes get
         # overwritten on the next ``regenerate_array``, so editing them via the
         # parametric gizmos would be silently undone. Skip across every gizmo
         # group (door/window/stair/wall/roof/railing/array all inherit this poll).
         if tool.Blender.Modifier.is_array_child(element):
-            return False
-        if not cls.is_element_type(element):
             return False
         # Mutual exclusion between parametric and array edit lifecycles — running two
         # finish operators against the same object would race, and the doubled

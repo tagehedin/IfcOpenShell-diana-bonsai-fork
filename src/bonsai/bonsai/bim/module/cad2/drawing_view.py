@@ -1123,6 +1123,7 @@ def compute_drawing_lines(
     triangles_out: list | None = None,
     silhouette_keys_out: set | None = None,
     blocks_out: list | None = None,
+    depth_image_out: list | None = None,
 ) -> tuple[dict[str, np.ndarray], str]:
     """Cut and projection lines of everything in the drawing camera's view box, per export layer.
 
@@ -1130,7 +1131,9 @@ def compute_drawing_lines(
     it, for the export's hidden-line depth image (drawing_export.py).
     blocks_out: if given, the 2D plan symbols of own elements (doors, furniture, ...) are not merged into the
     layers but appended as (layer key, segments in the object's own coordinates, world matrix, block name), so
-    the export can write each symbol once and place it per element (DXF BLOCK + INSERT, as Revit does)."""
+    the export can write each symbol once and place it per element (DXF BLOCK + INSERT, as Revit does).
+    depth_image_out: if given, the (DepthImage, depth) made for silhouettes is appended to it, so the export
+    can reuse it instead of rendering the same triangles again (perf 2026-12-16)."""
     t0 = time.perf_counter()
     point, normal = cut_plane(camera)
     m = camera.matrix_world
@@ -1341,6 +1344,8 @@ def compute_drawing_lines(
             from bonsai.bim.module.cad2.drawing_export import DepthImage
 
             image = DepthImage(camera, np.concatenate(all_triangles), depth)
+            if depth_image_out is not None:
+                depth_image_out.append((image, depth))
             sil_jobs = [job for job in pending if job[5] is not None]
             visibles = []
             for job in sil_jobs:
@@ -1422,7 +1427,10 @@ def compute_drawing_lines(
             joint = joint_rings(merged, normal)
             n_joint = int(joint.sum())
             for stems, suffix, seg, seg_elem, seg_ring, sil_job in pending:
-                keep = (seg_ring < 0) | ~joint[np.maximum(seg_ring, 0)]
+                # fork (2026-12-16): only lines of a ring look the ring up; with silhouettes but no pipe rings in
+                # the view `joint` is empty and indexing it with 0 crashed Create Drawing (IndexError).
+                keep = seg_ring < 0
+                keep[~keep] = ~joint[seg_ring[~keep]]
                 outline = seg_ring == -2
                 if outline.any():
                     keep[outline] = ~on_joint_lines(seg[outline], merged, joint, axis_x, axis_y)

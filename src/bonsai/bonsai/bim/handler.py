@@ -307,6 +307,43 @@ def active_material_index_callback(obj, data):
     BlenderMaterialStyleData.is_loaded = False
 
 
+# fork: perf rank 5 - active_material_index is watched with ONE type-level subscription instead of one per IFC
+# object. The callback ignores which object changed (it only marks the material/style UI data stale), so the
+# behaviour is the same; Blender's msgbus cost grows with the number of subscriptions on the same property, so
+# rebuild_element_maps on Ctrl+Z / redo went from 490 to 250 ms on a 6,100-object model (A-40, 2026-12-16).
+_ami_type_subscribed = False
+_ami_owner = object()  # own owner, so a file load can drop exactly this subscription
+
+
+def subscribe_active_material_index() -> None:
+    global _ami_type_subscribed
+    if _ami_type_subscribed:
+        return
+    bpy.msgbus.clear_by_owner(_ami_owner)  # never two at once
+    bpy.msgbus.subscribe_rna(
+        key=(bpy.types.Object, "active_material_index"),
+        owner=_ami_owner,
+        args=(None, "active_material_index"),
+        notify=active_material_index_callback,
+        options={"PERSISTENT"},
+    )
+    _ami_type_subscribed = True
+
+
+def reset_active_material_index_subscription() -> None:
+    """Drop the type-level subscription; the next setup_listeners adds it again. Called on undo/redo (with the
+    per-object ones) and on every file load, where Blender may have cleared the message bus already."""
+    global _ami_type_subscribed
+    bpy.msgbus.clear_by_owner(_ami_owner)
+    _ami_type_subscribed = False
+
+
+def clear_object_subscriptions() -> None:
+    """Clear every per-object subscription (and the type-level one, re-added on the next setup_listeners)."""
+    bpy.msgbus.clear_by_owner(object_subscription_owner)
+    reset_active_material_index_subscription()
+
+
 def subscribe_to(obj: bpy.types.ID, data_path: str, callback: Callable[[bpy.types.ID, str], None]):
     try:
         subscribe_to = obj.path_resolve(data_path, False)
@@ -360,6 +397,7 @@ def refresh_ui_data():
 
 @persistent
 def loadIfcStore(scene: bpy.types.Scene) -> None:
+    reset_active_material_index_subscription()  # fork: perf rank 5 - re-subscribed by relink below / next link
     IfcStore.purge()
     refresh_ui_data()
     if not tool.Ifc.get():

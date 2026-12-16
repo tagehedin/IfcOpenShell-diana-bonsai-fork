@@ -54,10 +54,11 @@ class ClippingPlane(GizmoGroup):
     def poll(cls, context):
         obj = context.object
         props = tool.Project.get_project_props()
+        # fork: perf rank 3 - the cheap name test first; context.selected_objects builds the whole selection
         return (
-            context.selected_objects
-            and obj
+            obj
             and obj.name.startswith("ClippingPlane")
+            and context.selected_objects
             and obj in [sp.obj for sp in props.clipping_planes]
         )
 

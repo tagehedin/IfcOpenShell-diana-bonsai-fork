@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import codecs  # fork: perf rank 10 (checksum decode)
 import os
 from collections.abc import Callable, Hashable
 from pathlib import Path
@@ -38,6 +39,33 @@ from bonsai.bim.ifc import IFC_CONNECTED_TYPE, IfcStore
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
+
+# fork: perf rank 10 - is_moved runs for every IFC object on each Ctrl+S (and in many tools). The checksums are
+# stored as repr(bytes) strings; eval() of each one was ~25 % of is_moved. Decode the bytes literal directly
+# (same bytes as eval) and remember the result per string; anything that is not a plain bytes literal still
+# goes through eval as before.
+_CHECKSUM_CACHE: dict[str, bytes] = {}
+
+
+def _checksum_bytes(text: str) -> bytes:
+    value = _CHECKSUM_CACHE.get(text)
+    if value is not None:
+        return value
+    value = None
+    if len(text) >= 3 and text[0] == "b" and text[1] in "'\"" and text[-1] == text[1]:
+        try:
+            value = codecs.escape_decode(text[2:-1].encode("ascii"))[0]
+        except Exception:
+            value = None
+        if value is not None and repr(value) != text:  # only the canonical repr() form Bonsai writes
+            value = None
+    if value is None:
+        value = eval(text)
+    if len(_CHECKSUM_CACHE) > 200_000:
+        _CHECKSUM_CACHE.clear()
+    _CHECKSUM_CACHE[text] = value
+    return value
 
 
 class Ifc(bonsai.core.tool.Ifc):
@@ -123,14 +151,18 @@ class Ifc(bonsai.core.tool.Ifc):
             return True  # Let's be conservative
 
         # Handle both old float64 and new float32 checksums for version compatibility
-        loc_checksum_bytes: bytes = eval(oprops.location_checksum)
+        loc_checksum_bytes: bytes = _checksum_bytes(oprops.location_checksum)  # fork: perf rank 10 (was eval)
         loc_check = tool.Blender.np_frombuffer_legacy(loc_checksum_bytes, 3)
         loc_real = tool.Blender.np_array_legacy(obj.matrix_world.translation)
-        if not np.allclose(loc_check, loc_real, atol=1e-4):  # 0.1 mm
-            return True
+        # fork: perf rank 10 - plain numpy test first; only when it fails does np.allclose decide (it is ~5x slower).
+        # When this fast test passes, every value is finite and within allclose's own tolerance, so the answer is
+        # the same.
+        if not (np.abs(loc_check - loc_real) <= 1e-4 + 1e-5 * np.abs(loc_real)).all():
+            if not np.allclose(loc_check, loc_real, atol=1e-4):  # 0.1 mm
+                return True
 
         # Handle both old float64 and new float32 checksums for version compatibility
-        rot_checksum_bytes: bytes = eval(oprops.rotation_checksum)
+        rot_checksum_bytes: bytes = _checksum_bytes(oprops.rotation_checksum)  # fork: perf rank 10 (was eval)
         rot_check = tool.Blender.np_frombuffer_legacy(rot_checksum_bytes, 9)
         rot_check = rot_check.reshape(3, 3)
         rot_real = tool.Blender.np_array_legacy(obj.matrix_world.to_3x3())
@@ -256,7 +288,7 @@ class Ifc(bonsai.core.tool.Ifc):
         # owner.  After undo/redo, per-object Python wrappers have new
         # identities so clearing by individual obj would miss stale
         # subscriptions registered with the old wrappers.
-        bpy.msgbus.clear_by_owner(bonsai.bim.handler.object_subscription_owner)
+        bonsai.bim.handler.clear_object_subscriptions()  # fork: perf rank 5 (also resets the type-level one)
 
         for obj in bpy.data.objects:
             if obj.library:
@@ -296,9 +328,8 @@ class Ifc(bonsai.core.tool.Ifc):
     @classmethod
     def setup_listeners(cls, obj: IFC_CONNECTED_TYPE) -> None:
         if isinstance(obj, bpy.types.Object):
-            bonsai.bim.handler.subscribe_to(
-                obj, "active_material_index", bonsai.bim.handler.active_material_index_callback
-            )
+            # fork: perf rank 5 - one type-level subscription for all objects (was one per object)
+            bonsai.bim.handler.subscribe_active_material_index()
         bonsai.bim.handler.subscribe_to(obj, "name", bonsai.bim.handler.name_callback)
 
     @classmethod

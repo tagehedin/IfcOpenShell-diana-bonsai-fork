@@ -36,6 +36,7 @@ one of the shared mixins in ``bim/parametric_lifecycle.py``."""
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 from collections.abc import Callable
@@ -106,7 +107,7 @@ class ParametricObject:
                 f"empty CamelCase segments in derived class names."
             )
 
-    @property
+    @functools.cached_property  # fork: perf rank 5 - was rebuilt on every access (10x per object per undo)
     def props_attr(self) -> str:
         return f"BIM{_camel_case(self.name)}Properties"
 

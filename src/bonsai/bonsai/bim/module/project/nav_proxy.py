@@ -89,6 +89,8 @@ WATCH_S = 0.02  # how often to look for a pressed navigation button once the mod
 LISTENER_S = 30.0  # the press listener ends and restarts this often, so Blender's autosave can run in between
 MEASURE_IDLE_S = 2.0  # after this long without navigation, time one full-model frame (once per set of loaded links)
 IDLE_CHECK_S = 1.0  # after this long without navigation, bring the simplified model in line with the links
+BURST_S = 0.25  # depsgraph updates closer together than this belong to one burst (e.g. the steps of a G-move)
+BURST_SCAN = 3  # updates of a burst looked through for link data; after that the next idle check runs in full
 ENSURE_S = 2.0  # how often to look for links whose simplified model must be loaded or made
 # Mouse-held view navigation. Seeing one of these running means a button is pressed, before the view moves,
 # so the simplified model can be shown for the very first frame (Martin 2026-12-13: the hitch at the
@@ -133,6 +135,13 @@ class _State:
     seen_key: Optional[tuple] = None  # loaded links last seen, and since when (measuring waits for Blender's
     seen_since = 0.0  # own first draw of new links, which uploads everything to the GPU: 5.9 s for B311)
     muted = False  # True while Blender processes our own hiding/showing: those change notices are not changes
+    # What the links' visibility looked like at the last full check (_signature), or None when the next idle
+    # check must run in full: a library's data changed (hidden elements/storeys/chunks), a link was loaded,
+    # reloaded or excluded, after undo, open or save. Most idle checks follow a click that changed nothing
+    # link-related; comparing this costs well under a millisecond instead of ~55 ms on B311 (2026-12-16).
+    sig: Optional[tuple] = None
+    idle_skipped = 0  # idle checks skipped because nothing link-related changed (for the perf bench)
+    burst = 0  # depsgraph updates in the current burst (a G/R/S move sends one per step), see depsgraph_update_post
 
 
 def _prefs():
@@ -396,6 +405,7 @@ def remove_all(quiet: bool = False, reason: str = "") -> None:
         shell.objects.clear()
         shell.applied.clear()
     _State.maybe_changed = True
+    _State.sig = None  # the next idle check runs in full
 
 
 def _shell_collection() -> Optional[bpy.types.Collection]:
@@ -476,6 +486,7 @@ def _ensure_shells() -> None:
             _State.shells[path] = shell
             _adopt(shell)
             _State.maybe_changed = True
+            _State.sig = None  # the next idle check runs in full
             if len(data["guids"]):
                 shell.template_mesh()  # now, while idle, instead of at the first orbit
             _log(
@@ -546,6 +557,7 @@ def _drop_shell(path: str, reason: str) -> None:
     if shell.template and (me := bpy.data.meshes.get(shell.template)) and TEMPLATE_TAG in me and not me.users:
         bpy.data.meshes.remove(me)
     _State.maybe_changed = True
+    _State.sig = None  # the next idle check runs in full
     _log(f"dropped simplified model of {shell.name} ({reason})")
 
 
@@ -595,6 +607,81 @@ def _poll_job() -> None:
     else:
         _log(f"background Blender FAILED for {name} (exit code {code}, {took:.1f} s); not retried until it changes")
         _State.failed[path] = stat
+
+
+def _collection_flags(col: bpy.types.Collection, out: list) -> None:
+    for child in col.children:
+        out.append(child.hide_viewport)
+        _collection_flags(child, out)
+
+
+def _signature(view_layer: bpy.types.ViewLayer) -> tuple:
+    """Everything _sync reads that can change WITHOUT a change to library data: which link views are visible
+    (view-layer hide, isolation instancers), where they are, the storey collections they show, excluded links,
+    link_visibility's state and our own storey objects. Changes to library data (hidden chunks or elements)
+    are noticed in depsgraph_update_post instead, which then clears _State.sig. Cheap: the view layer holds a
+    few dozen objects, the links' collections a few hundred."""
+    instancers = []
+    for inst in _link_instancers(view_layer):
+        col = inst.instance_collection
+        flags: list = []
+        _collection_flags(col, flags)
+        instancers.append(
+            (
+                inst.as_pointer(),
+                col.as_pointer(),
+                tuple(v for row in inst.matrix_world for v in row),
+                tuple(col.instance_offset),
+                tuple(flags),
+                # A link isolation collection is local: which chunks it holds is local data, not library data.
+                len(col.all_objects) if col.library is None else -1,
+            )
+        )
+    try:
+        token = tool.Project.get_project_props().link_visibility_token
+    except Exception:
+        token = None
+    col = _shell_collection()
+    return (
+        tuple(instancers),
+        _excluded_libraries(),
+        token,
+        tuple((s.path, s.lib_ptr, len(s.objects)) for s in _State.shells.values()),
+        len(col.objects) if col else -1,
+    )
+
+
+def _touches_link_data(depsgraph) -> bool:
+    """True when a depsgraph update may have changed what a link shows: any library data block among the
+    updates (a hidden chunk, element or storey of a link), or too many updates to look through cheaply."""
+    if depsgraph is None:
+        return True
+    try:
+        # One pass only: building depsgraph.updates walks every ID in the depsgraph (~2 ms on B311 with its
+        # 22k linked objects, whatever the number of updates), so len() and a loop would pay it twice.
+        for n, update in enumerate(depsgraph.updates):
+            if n >= 300 or update.id.library is not None:  # many updates: decide at the idle check, as before
+                return True
+    except Exception:
+        return True
+    return False
+
+
+def _needs_sync(view_layer: bpy.types.ViewLayer) -> bool:
+    """False when nothing _sync reads has changed since the last full check (see _State.sig); the pending
+    change notice is then cleared without touching the links. Martin's logs (2026-12-11..15): 84% of idle checks
+    changed nothing and cost ~55-62 ms each on B311, felt as a hitch after clicks."""
+    if _State.sig is None:
+        return True
+    try:
+        same = _signature(view_layer) == _State.sig
+    except Exception:
+        return True
+    if same:
+        _State.maybe_changed = False
+        _State.idle_skipped += 1
+        return False
+    return True
 
 
 def _sync(context) -> None:
@@ -674,6 +761,7 @@ def _sync(context) -> None:
             if obj is not None and matrix is not None and obj.matrix_world != matrix:
                 obj.matrix_world = matrix
     _State.maybe_changed = False
+    _State.sig = _signature(view_layer)
     took = (time.perf_counter() - t0) * 1000
     if rebuilt or took > 30:
         _log(
@@ -692,7 +780,7 @@ def _switch_on(context, trigger: str = "") -> bool:
     if not instancers:
         _log(f"not simplified ({trigger}): no visible links")
         return False
-    if _State.maybe_changed or any(
+    if (_State.maybe_changed and _needs_sync(view_layer)) or any(
         wanted and storey not in shell.objects
         for shell in _State.shells.values()
         for storey, wanted in shell.wanted.items()
@@ -1024,8 +1112,9 @@ def _watch() -> Optional[float]:
         ):
             # Ready before the next navigation: mirror what the links show now (no extraction, data in memory).
             # A slow model gets its storey objects here, hidden, so the first orbit does not wait for them.
-            _sync(context)
-            _settle(context)
+            if _needs_sync(context.view_layer):
+                _sync(context)
+                _settle(context)
         return WATCH_S if _State.slow else 0.25
     except Exception:
         _log_error("the watch timer")
@@ -1152,6 +1241,7 @@ def _on_draw() -> None:
 def mark_changed() -> None:
     """Called when a link's setting changes, so the simplified copies are rebuilt before the next orbit."""
     _State.maybe_changed = True
+    _State.sig = None  # the next idle check runs in full
 
 
 class BIM_OT_toggle_link_nav_shell(bpy.types.Operator):
@@ -1203,6 +1293,7 @@ def save_pre(*_) -> None:
     for shell in _State.shells.values():
         shell.applied.clear()  # refilled at the next check, a second after the save
     _State.maybe_changed = True
+    _State.sig = None  # the next idle check runs in full
     if emptied:
         _log(f"emptied {emptied} simplified storey object(s) for saving; they are refilled after the save")
 
@@ -1246,10 +1337,17 @@ def undo_redo_post(*_) -> None:
 
 
 @persistent
-def depsgraph_update_post(*_) -> None:
+def depsgraph_update_post(scene=None, depsgraph=None) -> None:
     if not _State.muted:
+        now = time.perf_counter()
+        # A burst (G/R/S move, one update per step) is looked through for its first few updates only, then the
+        # next idle check runs in full as before 2026-12-16: looking costs ~2-4 ms per update on B311, which
+        # every move step would otherwise pay (review 2026-12-16), while a full check after a move costs ~55 ms once.
+        _State.burst = _State.burst + 1 if now - _State.last_change < BURST_S else 1
         _State.maybe_changed = True  # cheap: the check against the links happens later, when idle
-        _State.last_change = time.perf_counter()
+        _State.last_change = now
+        if _State.sig is not None and (_State.burst > BURST_SCAN or _touches_link_data(depsgraph)):
+            _State.sig = None  # a link's own data may have changed: the idle check runs in full
 
 
 def _recover(context) -> None:
@@ -1258,6 +1356,7 @@ def _recover(context) -> None:
     _State.shell_on = False
     _State.hidden_by_us = []
     _State.maybe_changed = True
+    _State.sig = None  # the next idle check runs in full
     scene, view_layer = context.scene, context.view_layer
     if scene is None or view_layer is None:
         return

@@ -49,6 +49,21 @@ def template_signature(template) -> str:
     return repr((template.name, template.ifc_class, cols, template.include_demolished))
 
 
+# fork: perf rank 17 - one Refresh Schedule reads the same element's psets for every sort rule, filter rule,
+# group key and cell. While a refresh runs, get_psets is memoised per element (the model doesn't change inside it).
+_psets_memo: dict | None = None
+
+
+def _element_psets(element) -> dict:
+    if _psets_memo is None:
+        return ifcopenshell.util.element.get_psets(element)
+    key = element.id()
+    psets = _psets_memo.get(key)
+    if psets is None:
+        psets = _psets_memo[key] = ifcopenshell.util.element.get_psets(element)
+    return psets
+
+
 def _raw_value(element, col):
     if col.source == "ATTRIBUTE":
         return getattr(element, col.attribute_name, None)
@@ -56,7 +71,7 @@ def _raw_value(element, col):
         element_type = ifcopenshell.util.element.get_type(element)
         return getattr(element_type, col.attribute_name, None) if element_type else None
     if col.source == "PSET":
-        return ifcopenshell.util.element.get_psets(element).get(col.pset_name, {}).get(col.prop_name)
+        return _element_psets(element).get(col.pset_name, {}).get(col.prop_name)
     return None
 
 
@@ -436,6 +451,14 @@ class RefreshSchedule(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
+        global _psets_memo
+        _psets_memo = {}
+        try:
+            return self._refresh(context)
+        finally:
+            _psets_memo = None
+
+    def _refresh(self, context):
         props = get_schedule_props()
         ifc = tool.Ifc.get()
         if not ifc:

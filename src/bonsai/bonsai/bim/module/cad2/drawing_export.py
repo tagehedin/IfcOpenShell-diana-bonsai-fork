@@ -537,13 +537,23 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     triangles: list[np.ndarray] = []
     silhouette_keys: set[str] = set()
     blocks: list = []
+    silhouette_image: list = []
     layers, _stats = drawing_view.compute_drawing_lines(
-        camera, triangles_out=triangles, silhouette_keys_out=silhouette_keys, blocks_out=blocks
+        camera,
+        triangles_out=triangles,
+        silhouette_keys_out=silhouette_keys,
+        blocks_out=blocks,
+        depth_image_out=silhouette_image,
     )
     depth = max(1e-3, camera.data.clip_end - camera.data.clip_start * drawing_view.CUT_OFFSET_FACTOR)
     tris = np.concatenate(triangles) if triangles else np.empty((0, 3, 3), np.float32)
     t1 = time.perf_counter()
-    image = DepthImage(camera, tris, depth)
+    # fork (perf 2026-12-16): with silhouette links compute_drawing_lines already rendered this image from the
+    # same triangles; reuse it when its depth is the same (it is unless the view depth is under 1 mm).
+    if silhouette_image and silhouette_image[0][1] == depth:
+        image = silhouette_image[0][0]
+    else:
+        image = DepthImage(camera, tris, depth)
     t2 = time.perf_counter()
 
     raw_width, raw_height = operator.get_camera_dimensions()

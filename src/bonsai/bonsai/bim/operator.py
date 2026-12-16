@@ -1113,11 +1113,11 @@ class ReloadIfcFile(bpy.types.Operator, tool.Ifc.Operator, ImportHelper):
             path_log = os.path.join(
                 tempfile.mkdtemp(dir=tool.Blender.get_addon_preferences().tmp_dir or None), "process.log"
             )
-        logging.basicConfig(
-            filename=path_log,
-            filemode="a",
-            level=logging.DEBUG,
-        )
+        # fork: perf rank 7 - only Bonsai's ImportIFC/ExportIFC loggers write process.log (INFO+), the root logger
+        # stays as it was (basicConfig put it at DEBUG and every library's debug output went to the file).
+        from bonsai.bim import process_log
+
+        process_log.setup(path_log)
         settings = import_ifc.IfcImportSettings.factory(context, self.filepath, logger)
         settings.has_filter = True
         settings.should_filter_spatial_elements = False

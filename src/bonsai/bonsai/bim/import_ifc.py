@@ -569,7 +569,8 @@ class IfcImporter:
             self.material_creator.create(element, obj, mesh, False)
 
     def create_element_type(self, element: ifcopenshell.entity_instance) -> None:
-        self.ifc_import_settings.logger.info("Creating object %s", element)
+        # fork: perf rank 7 - per-element line at DEBUG (it was most of a 2.5 GB process.log); skipped at INFO
+        self.ifc_import_settings.logger.debug("Creating object %s", element)
         mesh = None
         if self.ifc_import_settings.should_load_geometry:
             for context in tool.Loader.settings.contexts:
@@ -842,7 +843,8 @@ class IfcImporter:
             if obj:
                 return obj
 
-        self.ifc_import_settings.logger.info("Creating object %s", element)
+        # fork: perf rank 7 - per-element line at DEBUG (it was most of a 2.5 GB process.log); skipped at INFO
+        self.ifc_import_settings.logger.debug("Creating object %s", element)
 
         # Skip material creation if mesh already exists (e.g., when during drawing activation
         # importing annotations that reuse their type meshes).

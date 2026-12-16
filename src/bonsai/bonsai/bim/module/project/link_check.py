@@ -877,7 +877,7 @@ def run_checks(indices: Optional[list[int]] = None) -> dict[str, LinkResult]:
     link_data = {}
     for link in links:
         try:
-            link_data[link.filepath] = _LinkData(link)
+            link_data[link.filepath] = _link_data(link)
         except Exception as e:
             _log(f"could not read the data of link {link.name}: {e!r}")
     for i, link in enumerate(links):
@@ -897,10 +897,45 @@ def run_checks(indices: Optional[list[int]] = None) -> dict[str, LinkResult]:
     for key in list(Results.by_link):
         if key not in keep:
             del Results.by_link[key]
+    for key in list(_LINK_DATA_CACHE):
+        if key not in keep:
+            del _LINK_DATA_CACHE[key]
     Results.last_run = time.time()
     Results.took = time.perf_counter() - t0
     _redraw()
     return Results.by_link
+
+
+def _stat_key(path: Path) -> Optional[tuple]:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+_LINK_DATA_CACHE: dict[str, tuple[tuple, _LinkData]] = {}
+
+
+def _link_data(link) -> _LinkData:
+    """_LinkData of a link, read again only when one of the files it reads changed (fork perf 2026-12-16). Every
+    run_checks reads every link's data for the duplicate-ID check; after a background reload that re-read the
+    fingerprints of all links (~120-170 ms on Samordning2) although only the reloaded link had changed."""
+    ifc_path = _ifc_path(link.filepath)
+    key = (
+        str(ifc_path),
+        _stat_key(sidecar(ifc_path, META_SUFFIX)),
+        _stat_key(ifc_path.with_suffix(".ifc.cache.json")),
+        _stat_key(sidecar(ifc_path, FP_SUFFIX)),
+        _stat_key(Path(str(ifc_path) + ".cache.sqlite")),
+        _stat_key(ifc_path.with_suffix(".ifc.cache.sqlite")),
+    )
+    cached = _LINK_DATA_CACHE.get(link.filepath)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    data = _LinkData(link)
+    _LINK_DATA_CACHE[link.filepath] = (key, data)
+    return data
 
 
 class _LinkData:
@@ -1274,6 +1309,7 @@ def after_link_rebuilt(link_filepath: str, ifc_path: str | os.PathLike, link_nam
 @bpy.app.handlers.persistent
 def check_links_on_load(*args) -> None:
     Results.by_link.clear()
+    _LINK_DATA_CACHE.clear()
     ChangeReports.forget()
     ChangeOverlay.highlight = None
     if bpy.app.background:

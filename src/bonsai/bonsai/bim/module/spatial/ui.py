@@ -21,7 +21,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import bpy
-import ifcopenshell.util.placement
 from bpy.types import Panel, UIList
 
 import bonsai.tool as tool
@@ -428,11 +427,10 @@ class BIM_PT_storey_visibility_npanel(Panel):
         if not ifc:
             return
 
-        storeys = sorted(
-            ifc.by_type("IfcBuildingStorey"),
-            key=lambda s: ifcopenshell.util.placement.get_storey_elevation(s),
-            reverse=True,
-        )
+        # fork: perf rank 6 - cached elevations (same values, same order) instead of the kernel per storey per draw
+        from bonsai.bim.module.spatial.storey_order import sorted_storeys
+
+        storeys = sorted_storeys(ifc, reverse=True)
 
         if not storeys:
             layout.label(text="No storeys in model", icon="INFO")

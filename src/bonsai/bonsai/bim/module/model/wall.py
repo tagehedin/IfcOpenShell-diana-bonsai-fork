@@ -54,6 +54,7 @@ import bonsai.core.model as core
 import bonsai.core.root
 import bonsai.core.spatial
 import bonsai.tool as tool
+from bonsai.bim.fast_selection import selected_count  # fork: perf rank 3, cheap selection count for polls
 from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.drawing import gizmos as gizmo
 from bonsai.bim.module.drawing.gizmos import DimensionGizmoConfig, IconSlot
@@ -118,6 +119,8 @@ def _resolve_active_partner_pair(
     active = tool.Blender.get_active_object(is_selected=True)
     if active is None:
         return None
+    if selected_count() != 2:  # fork: perf rank 3 - count first, without building the whole selection
+        return None
     selected = list(tool.Blender.get_selected_objects())
     if len(selected) != 2:
         return None
@@ -140,7 +143,7 @@ def _slab_connection_gizmo_poll_gate(context: bpy.types.Context, *, require_edit
     active = tool.Blender.get_active_object(is_selected=True)
     if active is None:
         return False
-    if len(tool.Blender.get_selected_objects()) != 1:
+    if selected_count() != 1:  # fork: perf rank 3 - count first, without building the whole selection
         return False
     element = tool.Ifc.get_entity(active)
     if element is None or not element.is_a("IfcSlab"):
@@ -1698,7 +1701,9 @@ class DumbWallGenerator:
         if self.container_obj:
             matrix_world.translation.z = self.container_obj.location.z + props.rl1
         obj.matrix_world = matrix_world
-        bpy.context.view_layer.update()
+        # fork: no view_layer.update() here (perf 2026-12-16, EL-4). The new object is unlinked and unparented,
+        # so matrix_world is already what was just set; the update only re-evaluated the whole scene once per
+        # polyline segment (a relations rebuild after the previous segment was linked: ~0.5 s each next to links).
 
         element = bonsai.core.root.assign_class(
             tool.Ifc,
@@ -4032,6 +4037,9 @@ class GizmoWallExtendVertically(bpy.types.GizmoGroup, _WallGeomCachedBillboardin
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
+        # fork: perf rank 3 - count first, without building the whole selection; before the gate, whose array-child check walks every selected object
+        if selected_count() != 2:
+            return False
         if not _wall_topology_gizmo_poll_gate(context):
             return False
         selected = tool.Blender.get_selected_objects()
@@ -4113,6 +4121,9 @@ class GizmoWallJoinIntersection(bpy.types.GizmoGroup, _WallGeomCachedBillboardin
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
+        # fork: perf rank 3 - count first, without building the whole selection; before the gate, whose array-child check walks every selected object
+        if selected_count() != 2:
+            return False
         if not _wall_topology_gizmo_poll_gate(context):
             return False
         selected = tool.Blender.get_selected_objects()
@@ -4356,6 +4367,8 @@ class GizmoWallUnjoinSingle(bpy.types.GizmoGroup, _WallGeomCachedBillboardingMix
         # AND by the fillet preview entry (so a fillet corner under preview
         # surfaces its connections in parallel with the radius drag).
         if not tool.Blender.are_viewport_gizmos_enabled():
+            return False
+        if selected_count() != 1:  # fork: perf rank 3 - count first, without building the whole selection
             return False
         if tool.Blender.Modifier.any_selected_is_array_child():
             return False
@@ -4617,6 +4630,8 @@ class GizmoPairDisconnect(bpy.types.GizmoGroup, gizmo.BillboardingGizmoGroupMixi
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
+        if selected_count() != 2:  # fork: perf rank 3 - count first, without building the whole selection
+            return False
         selected = list(tool.Blender.get_selected_objects())
         if len(selected) != 2:
             return False
@@ -4943,6 +4958,9 @@ class GizmoWallFilletReedit(bpy.types.GizmoGroup, _WallGeomCachedBillboardingMix
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
+        # fork: perf rank 3 - count first, without building the whole selection; before the gate, whose array-child check walks every selected object
+        if selected_count() != 1:
+            return False
         if not _wall_topology_gizmo_poll_gate(context):
             return False
         active = tool.Blender.get_active_object(is_selected=True)
@@ -5011,6 +5029,9 @@ class GizmoWallFilletToggleOpenings(bpy.types.GizmoGroup, _WallGeomCachedBillboa
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
+        # fork: perf rank 3 - count first, without building the whole selection; before the gate, whose array-child check walks every selected object
+        if selected_count() != 1:
+            return False
         if not _wall_topology_gizmo_poll_gate(context):
             return False
         active = tool.Blender.get_active_object(is_selected=True)

@@ -41,6 +41,7 @@ from mathutils import Matrix, Vector
 import bonsai.core.geometry
 import bonsai.core.root
 import bonsai.tool as tool
+from bonsai.bim.fast_selection import selected_count  # fork: perf rank 3, cheap selection count for polls
 from bonsai.bim.module.drawing import gizmos as gizmo
 from bonsai.bim.module.drawing.gizmos import DimensionGizmoConfig, IconActionConfig
 from bonsai.bim.module.model.profile import DumbProfileJoiner
@@ -2558,7 +2559,8 @@ class GizmoDuctSegmentEdition(bpy.types.GizmoGroup, _MEPSegmentEditionMixin, giz
 
 
 def _selection_size() -> int:
-    return len(tool.Blender.get_selected_objects())
+    # fork: perf rank 3 - only ever compared with 1 here: exact up to 2, "2" means two or more (no full selection build)
+    return selected_count(cap=1)
 
 
 def _active_is_flow_segment(obj: bpy.types.Object) -> bool:
@@ -2644,7 +2646,8 @@ class GizmoMEPActions(bpy.types.GizmoGroup, gizmo.BaseIconActionGroup):
             name="join",
             icon="VIEW3D_GT_merge",
             operator="bim.mep_join_segments",
-            visibility_condition=lambda _active: _n_mep_selected(2),
+            # fork: perf rank 3 - cheap count first (gizmo draw only; operator polls keep _n_mep_selected alone)
+            visibility_condition=lambda _active: selected_count() == 2 and _n_mep_selected(2),
         ),
         IconActionConfig(
             name="select_path",
@@ -2698,7 +2701,8 @@ class GizmoMEPActions(bpy.types.GizmoGroup, gizmo.BaseIconActionGroup):
             name="unjoin_pair",
             icon="VIEW3D_GT_wall_link_toggle",
             operator="bim.disconnect_elements",
-            visibility_condition=lambda _active: _n_mep_selected(2),
+            # fork: perf rank 3 - cheap count first (gizmo draw only; operator polls keep _n_mep_selected alone)
+            visibility_condition=lambda _active: selected_count() == 2 and _n_mep_selected(2),
         ),
     ]
 

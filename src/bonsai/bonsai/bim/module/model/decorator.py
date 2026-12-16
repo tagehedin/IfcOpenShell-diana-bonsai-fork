@@ -1387,7 +1387,32 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
         bm.free()
         return data
 
+    # fork: the horizontal profile preview depends only on the clicked polyline points, the type and the cardinal
+    # point, but was rebuilt on every redraw (bmesh work plus temporary meshes/objects whose name lookups grow with
+    # the scene: 12 ms per redraw on a small file, 62 ms next to 9 links, perf 2026-12-16 draw-4). Rebuilt only
+    # when one of those inputs or the IFC (any IFC operator, undo/redo) changes.
     def get_horizontal_profile_preview_data(self) -> dict[str, Any]:
+        from bonsai.bim.ifc import IfcStore
+
+        polyline_data = tool.Model.get_polyline_props().insertion_polyline
+        points = polyline_data[0].polyline_points if polyline_data else []
+        key = (
+            id(IfcStore.file),
+            IfcStore.last_transaction,
+            len(IfcStore.history),
+            len(IfcStore.future),
+            self.relating_type.id(),
+            tool.Model.get_model_props().cardinal_point,
+            tuple((p.x, p.y, p.z) for p in points),
+        )
+        cached = getattr(self, "_fork_horizontal_preview", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        data = self._get_horizontal_profile_preview_data()
+        self._fork_horizontal_preview = (key, data)
+        return data
+
+    def _get_horizontal_profile_preview_data(self) -> dict[str, Any]:  # fork: upstream body, renamed (see above)
         relating_type = self.relating_type
         material = ifcopenshell.util.element.get_material(relating_type)
         try:

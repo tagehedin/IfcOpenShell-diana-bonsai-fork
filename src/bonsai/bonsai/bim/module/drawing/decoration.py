@@ -41,6 +41,7 @@ from mathutils import Matrix, Vector
 
 import bonsai.bim.module.drawing.helper as helper
 import bonsai.tool as tool
+from bonsai.bim.module.drawing import cut_decorator_batches  # fork: cached CutDecorator batches
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
 from bonsai.bim.module.drawing.helper import format_distance
 from bonsai.bim.module.drawing.shaders import add_offsets, add_verts_sequence
@@ -163,6 +164,10 @@ def get_angle_circle(circle_start, circle_angle, counterclockwise, segments=20):
 class BaseDecorator:
     # base name of objects to decorate
     objecttype = "NOTDEFINED"
+    # fork (perf 2026-12-16): values that are the same for every annotation within one viewport draw
+    # (camera width on paper, mm -> px, preferences, camera rotation). DecorationsHandler.__call__ sets a
+    # fresh dict per draw and None afterwards; outside a draw everything is computed as before.
+    _frame: Optional[dict] = None
 
     def __init__(self):
         self.font_id = 0  # 0 is the default font
@@ -172,6 +177,9 @@ class BaseDecorator:
         self.base_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
 
     def get_camera_width_mm(self):
+        frame = BaseDecorator._frame  # fork: once per draw
+        if frame is not None and "camera_width_mm" in frame:
+            return frame["camera_width_mm"]
         # Horrific prototype code to ensure bgl draws at drawing scales
         # https://blender.stackexchange.com/questions/16493/is-there-a-way-to-fit-the-viewport-to-the-current-field-of-view
         camera = bpy.context.scene.camera
@@ -182,7 +190,34 @@ class BaseDecorator:
 
         scale = tool.Drawing.get_scale_ratio(tool.Drawing.get_diagram_scale(camera)["Scale"])
         camera_width_mm = scale * camera_width_model
+        if frame is not None:
+            frame["camera_width_mm"] = camera_width_mm
         return camera_width_mm
+
+    def _mm_to_px(self, context: bpy.types.Context) -> float:
+        """fork: paper mm -> region pixels, the same expression draw_label and get_viewport_drawing_scale used,
+        computed once per draw."""
+        frame = BaseDecorator._frame
+        if frame is not None and "mm_to_px" in frame:
+            return frame["mm_to_px"]
+        # Horrific prototype code
+        factor = self.camera_zoom_to_factor(context.space_data.region_3d.view_camera_zoom)
+        camera_width_px = factor * context.region.width
+        mm_to_px = camera_width_px / self.get_camera_width_mm()
+        if frame is not None:
+            frame["mm_to_px"] = mm_to_px
+        return mm_to_px
+
+    def _prefs_value(self, name: str):
+        """fork: an add-on preference read once per draw (decorations_colour, doc.magic_font_scale)."""
+        frame = BaseDecorator._frame
+        if frame is not None and name in frame:
+            return frame[name]
+        prefs = tool.Blender.get_addon_preferences()
+        value = prefs.doc.magic_font_scale if name == "magic_font_scale" else getattr(prefs, name)
+        if frame is not None:
+            frame[name] = value
+        return value
 
     def camera_zoom_to_factor(self, zoom):
         return math.pow(((zoom / 50) + math.sqrt(2)) / 2, 2)
@@ -334,7 +369,7 @@ class BaseDecorator:
         """`verts` should be in winspace with `(0,0,0)` in the screen left bottom corner, not in the center"""
         region = context.region
         if not color:
-            color = tool.Blender.get_addon_preferences().decorations_colour
+            color = self._prefs_value("decorations_colour")  # fork: once per draw
 
         self.line_shader.bind()
         # POLYLINE_UNIFORM_COLOR specific uniforms
@@ -344,10 +379,7 @@ class BaseDecorator:
         self.draw_batch("LINES", vertices, color, indices)
 
     def get_viewport_drawing_scale(self, context: bpy.types.Context) -> float:
-        # Horrific prototype code
-        factor = self.camera_zoom_to_factor(context.space_data.region_3d.view_camera_zoom)
-        camera_width_px = factor * context.region.width
-        mm_to_px = camera_width_px / self.get_camera_width_mm()
+        mm_to_px = self._mm_to_px(context)  # fork: once per draw
         # 0.00025 is a magic constant number I visually discovered to get the right number.
         # It probably should be dynamically calculated using system.dpi or something.
         viewport_drawing_scale = 0.00025 * mm_to_px
@@ -401,25 +433,21 @@ class BaseDecorator:
 
         font_id = self.font_id
 
-        color = tool.Blender.get_addon_preferences().decorations_colour
+        color = self._prefs_value("decorations_colour")  # fork: once per draw
 
         ang = -Vector((1, 0)).angle_signed(text_dir)
         cos = math.cos(ang)
         sin = math.sin(ang)
         rotation_matrix = Matrix.Rotation(-ang, 2)
 
-        # Horrific prototype code
-        factor = self.camera_zoom_to_factor(context.space_data.region_3d.view_camera_zoom)
-        camera_width_px = factor * context.region.width
-        mm_to_px = camera_width_px / self.get_camera_width_mm()
+        mm_to_px = self._mm_to_px(context)  # fork: once per draw
         # magic_font_scale's default of (0.004118616) is a magic constant number I visually discovered to get the right number.
         # In particular it works only for the OpenGOST font and produces a 2.5mm font size.
         # It probably should be dynamically calculated using system.dpi or something.
         # font_size = 16 <-- this is a good default
         # TODO: need to synchronize it better with svg
 
-        prefs = tool.Blender.get_addon_preferences()
-        magic_font_scale = prefs.doc.magic_font_scale
+        magic_font_scale = self._prefs_value("magic_font_scale")  # fork: once per draw
         font_size_px = int(magic_font_scale * mm_to_px) * font_size_mm / 2.5
         pos = pos - line_no * font_size_px * rotation_matrix[1]
 
@@ -543,8 +571,13 @@ class BaseDecorator:
             return matrix.inverted()[i].to_3d().normalized()
 
         text_dir_world_x_axis = get_basis_vector(obj.matrix_world)
-        camera_matrix = tool.Drawing.get_camera_matrix(camera)
-        text_dir = (camera_matrix.inverted().to_quaternion() @ text_dir_world_x_axis).to_2d().normalized()
+        frame = BaseDecorator._frame  # fork: the camera rotation once per draw
+        if frame is None or (camera_rotation := frame.get("camera_rotation")) is None:
+            camera_matrix = tool.Drawing.get_camera_matrix(camera)
+            camera_rotation = camera_matrix.inverted().to_quaternion()
+            if frame is not None:
+                frame["camera_rotation"] = camera_rotation
+        text_dir = (camera_rotation @ text_dir_world_x_axis).to_2d().normalized()
         return text_dir
 
     def draw_symbol(self, context: bpy.types.Context, obj: bpy.types.Object, annotation_dir: Vector) -> None:
@@ -1687,6 +1720,7 @@ class CutDecorator:
         except ValueError:
             pass
         cls.installed = None
+        cut_decorator_batches.clear()  # fork: free the cached GPU batches
 
     def __call__(self, context):
         if not context.scene.camera:
@@ -1777,11 +1811,8 @@ class CutDecorator:
             DecoratorData.cut_visible_signature = visible_signature
             DecoratorData.cut_selected_signature = selected_signature
         else:
-            cached_vertices, cached_edges, cached_fills = DecoratorData.cut_assembled
-            all_vertices = list(cached_vertices)
-            all_edges = list(cached_edges)
-            fills = {colour: list(element_fills) for colour, element_fills in cached_fills.items()}
-            all_vertex_i_offset = len(all_vertices)
+            # fork: no per-frame copies; the cached GPU batches below are drawn instead
+            all_vertices, all_edges, fills = DecoratorData.cut_assembled
 
         # Selected objects may be actively being transformed, so their
         # cut/slice/fill geometry is always recalculated, regardless of
@@ -1789,6 +1820,9 @@ class CutDecorator:
         selected_vertices = []
         selected_edges = []
         selected_vertex_i_offset = 0
+        # fork: selected fills are kept apart. Upstream appended them into the cached `fills` dict, so a
+        # selected element that was then moved left a ghost fill at its old position until the next rebuild.
+        selected_fills = {}
 
         for obj in context.selected_objects:
             if obj.type != "MESH" or not obj.visible_get():
@@ -1812,7 +1846,7 @@ class CutDecorator:
                 selected_vertex_i_offset += len(verts)
 
             for colour, element_fills in DecoratorData.fill_cache[element.id()].items():
-                fills.setdefault(colour, []).append(element_fills)
+                selected_fills.setdefault(colour, []).append(element_fills)  # fork: see selected_fills
 
         gpu.state.point_size_set(1)
         gpu.state.blend_set("ALPHA")
@@ -1830,18 +1864,27 @@ class CutDecorator:
 
         black = (0, 0, 0, 1)
         model_props = tool.Model.get_model_props()
+        # fork (perf 2026-12-16): the GPU batches of everything not selected are built once per assembly
+        # (cut_assembled) instead of once per fill piece every frame; drawing order is unchanged.
+        cached = cut_decorator_batches.get(self.line_shader, self.shader, all_vertices, all_edges, fills)
         if model_props.show_cut_decorator_fill:
-            for colour, element_fills in fills.items():
-                for verts_tris in element_fills:
+            for colour in list(cached.fill_batches) + [c for c in selected_fills if c not in cached.fill_batches]:
+                if (batch := cached.fill_batches.get(colour)) is not None:
+                    self.shader.uniform_float("color", colour)
+                    batch.draw(self.shader)
+                for verts_tris in selected_fills.get(colour, ()):
                     for verts, tris in verts_tris:
                         self.draw_batch("TRIS", verts, colour, tris)
 
         gpu.state.point_size_set(2)
         self.line_shader.uniform_float("lineWidth", 3.0)
 
-        if all_vertices:
-            self.draw_batch("LINES", all_vertices, black, all_edges)
-            self.draw_batch("POINTS", all_vertices, black)
+        if cached.lines is not None:
+            self.line_shader.uniform_float("color", black)
+            cached.lines.draw(self.line_shader)
+        if cached.points is not None:
+            self.shader.uniform_float("color", black)
+            cached.points.draw(self.shader)
         if selected_vertices:
             self.draw_batch("LINES", selected_vertices, selected_elements_color, selected_edges)
             self.draw_batch("POINTS", selected_vertices, selected_elements_color)
@@ -2209,5 +2252,9 @@ class DecorationsHandler:
             DecoratorData.load(self)
 
         object_decorators = DecoratorData.data.get("object_decorators", [])
-        for obj, decorator in object_decorators:
-            decorator.decorate(context, obj)
+        BaseDecorator._frame = {}  # fork (perf 2026-12-16): per-draw constants, see BaseDecorator._frame
+        try:
+            for obj, decorator in object_decorators:
+                decorator.decorate(context, obj)
+        finally:
+            BaseDecorator._frame = None

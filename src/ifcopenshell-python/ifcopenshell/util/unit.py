@@ -899,6 +899,22 @@ def get_unit_scale(unit: ifcopenshell.entity_instance) -> float:
     return get_named_unit_scale(unit)
 
 
+# fork: schema enumerations never change at run time, so build the set of valid unit type names once per schema
+# instead of on every calculate_unit_scale call (about 11 us of a 50-130 us call; ~200 call sites, some per frame).
+_VALID_UNIT_TYPES: dict[str, frozenset[str]] = {}
+
+
+def _valid_unit_types(schema_identifier: str) -> frozenset[str]:
+    valid_types = _VALID_UNIT_TYPES.get(schema_identifier)
+    if valid_types is None:
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(schema_identifier)
+        valid_types = frozenset(schema.declaration_by_name("IfcUnitEnum").enumeration_items()) | frozenset(
+            schema.declaration_by_name("IfcDerivedUnitEnum").enumeration_items()
+        )
+        _VALID_UNIT_TYPES[schema_identifier] = valid_types
+    return valid_types
+
+
 def calculate_unit_scale(ifc_file: ifcopenshell.file, unit_type: str = "LENGTHUNIT") -> float:
     """Returns a unit scale factor to convert to and from IFC project units and SI units.
 
@@ -916,10 +932,8 @@ def calculate_unit_scale(ifc_file: ifcopenshell.file, unit_type: str = "LENGTHUN
     :returns: The scale factor
     """
     if type(ifc_file) is ifcopenshell.file and unit_type:
-        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(ifc_file.schema_identifier)
-        valid_types = set(schema.declaration_by_name("IfcUnitEnum").enumeration_items())
-        valid_types |= set(schema.declaration_by_name("IfcDerivedUnitEnum").enumeration_items())
-        if unit_type not in valid_types:
+        # fork: the valid names are cached per schema (perf batch 2026-12-16); same check, same error.
+        if unit_type not in _valid_unit_types(ifc_file.schema_identifier):
             raise ValueError(f"Unit type {unit_type!r} does not name a valid type")
 
     # Currently we assume that all ifc projects must have IfcProject.

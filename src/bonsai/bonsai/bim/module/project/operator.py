@@ -1244,12 +1244,14 @@ class LoadProject(bpy.types.Operator, IFCFileSelector, ImportHelper):
                             pass  # already in scene root
 
                 bpy.ops.bim.convert_to_blender()
-                for name in ifc_obj_names:
-                    if (obj := bpy.data.objects.get(name)) and not obj.library:
-                        bpy.data.objects.remove(obj)
-                for name in ifc_col_names:
-                    if (col := bpy.data.collections.get(name)) and not col.library:
-                        bpy.data.collections.remove(col)
+                # fork: perf 2026-12-16, one batch_remove instead of a remove() per object (each single remove
+                # rescans the whole file for users, like UnloadLink before its fix), and the old host meshes go
+                # too: before, every reload left them orphaned in memory (renamed "<name>.old" by the importer).
+                old_objs = [o for o in bpy.data.objects if not o.library and o.name in ifc_obj_names]
+                old_meshes = {o.data for o in old_objs if o.type == "MESH" and o.data and not o.data.library}
+                old_cols = [c for c in bpy.data.collections if not c.library and c.name in ifc_col_names]
+                bpy.data.batch_remove(old_objs + old_cols)
+                bpy.data.batch_remove([m for m in old_meshes if m.users == 0])
 
             tool.Ifc.set_path(filepath)
             if not tool.Ifc.get():
@@ -1462,11 +1464,11 @@ class LoadProjectElements(bpy.types.Operator):
             path_log = os.path.join(
                 tempfile.mkdtemp(dir=tool.Blender.get_addon_preferences().tmp_dir or None), "process.log"
             )
-        logging.basicConfig(
-            filename=path_log,
-            filemode="a",
-            level=logging.DEBUG,
-        )
+        # fork: perf rank 7 - only Bonsai's ImportIFC/ExportIFC loggers write process.log (INFO+), the root logger
+        # stays as it was (basicConfig put it at DEBUG and every library's debug output went to the file).
+        from bonsai.bim import process_log
+
+        process_log.setup(path_log)
         props = tool.Blender.get_bim_props()
         settings = import_ifc.IfcImportSettings.factory(context, props.ifc_file, logger)
         settings.has_filter = self.props.filter_mode != "NONE"
@@ -2944,11 +2946,11 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
             path_log = os.path.join(
                 tempfile.mkdtemp(dir=tool.Blender.get_addon_preferences().tmp_dir or None), "process.log"
             )
-        logging.basicConfig(
-            filename=path_log,
-            filemode="a",
-            level=logging.DEBUG,
-        )
+        # fork: perf rank 7 - only Bonsai's ImportIFC/ExportIFC loggers write process.log (INFO+), the root logger
+        # stays as it was (basicConfig put it at DEBUG and every library's debug output went to the file).
+        from bonsai.bim import process_log
+
+        process_log.setup(path_log)
         extension = self.filepath.split(".")[-1]
         if extension == "ifczip":
             output_file = bpy.path.ensure_ext(self.filepath, ".ifczip")

@@ -622,7 +622,16 @@ def resync_parametric_drafts_after_undo() -> None:
     dispatches to the per-type regenerator in ``UNDO_REGENERATORS``. A type
     without an entry is left alone — its preview is either already correct
     (IFC-derived) or has no draft preview mesh."""
+    # fork: perf rank 5 - only objects in a draft of a type WITH a regenerator can need work, so test those types
+    # first (3 lookups instead of 10); the full is_object_editing below still decides, as before.
+    with_regenerator = [f for f in tool.Parametric.EDIT_TYPES if f.name in UNDO_REGENERATORS]
     for obj in bpy.data.objects:
+        # fork: perf rank 5 - linked objects (IFC link chunks) can't hold a local draft and their meshes can't be
+        # edited; skipping them saves ~10 property lookups each (F2: 22k linked objects, 377 ms per Ctrl+Z).
+        if obj.library:
+            continue
+        if not any(f.is_editing(obj) for f in with_regenerator):
+            continue
         feature = tool.Parametric.is_object_editing(obj)
         if feature is None:
             continue

@@ -75,22 +75,52 @@ def _is_filling(obj: bpy.types.Object) -> bool:
     return bool(element and getattr(element, "FillsVoids", None))
 
 
+# Objects known NOT to be fillings, so a G/R/S drag of many elements does not ask the IFC again on every step
+# (perf 2026-12-16: 2,000 moved walls cost ~30 ms per step here, ~8 ms with this set). Keyed by (object name, object
+# pointer): the pointer stops a rename (which is no IFC operator) from handing a cached name to a window.
+# Valid only for one IFC state: any IFC operator (a new IfcRelFillsElement, a re-host, a delete, a new object),
+# an undo/redo, or another file changes _ifc_state_key() and empties it. Never filled while an IFC operator runs.
+# Worst case if it were ever stale: a window's hole is not auto-regenerated (Regen and Save still fix it).
+_not_filling: set[tuple[str, int]] = set()
+_not_filling_key: tuple | None = None
+
+
+def _ifc_state_key() -> tuple | None:
+    from bonsai.bim.ifc import IfcStore
+
+    if IfcStore.current_transaction:
+        return None
+    return (id(IfcStore.file), IfcStore.last_transaction, len(IfcStore.history), len(IfcStore.future))
+
+
 @persistent
 def on_depsgraph_update(scene, depsgraph) -> None:
-    global _baseline
+    global _baseline, _not_filling_key
     if _running or not tool.Ifc.get():
         return
+    key = _ifc_state_key()
+    if key is None or key != _not_filling_key:
+        _not_filling.clear()
+        _not_filling_key = key
     found = False
     for update in depsgraph.updates:
         if not update.is_updated_transform or not isinstance(update.id, bpy.types.Object):
             continue
         obj = update.id.original
-        if obj.name in _pending:
-            continue
         try:
+            if obj.library:  # linked-library objects are never elements of this IFC
+                continue
+            name = obj.name
+            if name in _pending:
+                continue
+            cache_key = (name, obj.as_pointer())
+            if cache_key in _not_filling:
+                continue
             if _is_filling(obj):
-                _pending.add(obj.name)
+                _pending.add(name)
                 found = True
+            elif key is not None:
+                _not_filling.add(cache_key)
         except ReferenceError:
             continue
     if found and not bpy.app.timers.is_registered(_poll):
@@ -104,8 +134,10 @@ def on_load(*args) -> None:
 
 
 def reset() -> None:
-    global _baseline
+    global _baseline, _not_filling_key
     _pending.clear()
+    _not_filling.clear()
+    _not_filling_key = None
     _baseline = None
     if bpy.app.timers.is_registered(_poll):
         bpy.app.timers.unregister(_poll)

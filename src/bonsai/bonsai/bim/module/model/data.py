@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
+import collections.abc  # fork: perf rank 3
 import json
 import math
 from math import degrees
@@ -333,8 +334,14 @@ class AuthoringData:
 
     @classmethod
     def selected_material_usages(cls):
-        selected_usages = {}
-        for obj in tool.Blender.get_selected_objects():
+        # fork: perf rank 3 - computed lazily: the header only asks `"LAYER2" in ...`, and only in some branches,
+        # so with a storey or everything selected the per-object scan (40 ms per 2,000 objects) is skipped or
+        # stops at the first match. The selection is taken now, as before; the answers are the same.
+        return _LazySelectedUsages(tool.Blender.get_selected_objects())
+
+    @classmethod
+    def _iter_selected_material_usages(cls, selected):
+        for obj in selected:
             element = tool.Ifc.get_entity(obj)
             if not element:
                 continue
@@ -347,8 +354,44 @@ class AuthoringData:
                     usage = "SWEPTSOLID"
                 else:
                     continue
-            selected_usages.setdefault(usage, []).append(obj)
-        return selected_usages
+            yield usage, obj
+
+
+class _LazySelectedUsages(collections.abc.Mapping):
+    """fork: perf rank 3 - read-only {usage: [objects]} of the selection, filled only as far as a lookup needs.
+
+    ``usage in mapping`` scans until it finds that usage; any other access (``[]``, iteration, len) fills it
+    completely. Same keys, lists and order as the dict AuthoringData.selected_material_usages used to build."""
+
+    def __init__(self, selected):
+        self._pending = AuthoringData._iter_selected_material_usages(selected)
+        self._usages: dict = {}
+
+    def _fill(self, until=None) -> None:
+        if self._pending is None:
+            return
+        for usage, obj in self._pending:
+            self._usages.setdefault(usage, []).append(obj)
+            if usage == until:
+                return
+        self._pending = None
+
+    def __contains__(self, usage) -> bool:
+        if usage not in self._usages:
+            self._fill(until=usage)
+        return usage in self._usages
+
+    def __getitem__(self, usage):
+        self._fill()
+        return self._usages[usage]
+
+    def __iter__(self):
+        self._fill()
+        return iter(self._usages)
+
+    def __len__(self) -> int:
+        self._fill()
+        return len(self._usages)
 
 
 class ArrayData:
