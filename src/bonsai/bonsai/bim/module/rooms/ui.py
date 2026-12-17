@@ -72,6 +72,14 @@ class BIM_PT_rooms(Panel):
         op = row.operator("bim.rooms_update", icon="FILE_REFRESH")
         op.scope = "STOREY"
         col.operator("bim.rooms_number", icon="LINENUMBERS_ON")
+        retire = rc.retire_numbers(tool.Ifc.get())
+        op = col.operator(
+            "bim.rooms_set_retire_numbers",
+            text="Never Reuse Room Numbers",
+            icon="CHECKBOX_HLT" if retire else "CHECKBOX_DEHLT",
+            emboss=False,
+        )
+        op.retire = not retire
         # Bonsai hides all spatial elements (rooms included) unless they are switched on.
         visible = tool.Spatial.get_spatial_props().is_visible
         op = col.operator(

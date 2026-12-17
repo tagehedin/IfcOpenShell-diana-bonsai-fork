@@ -29,6 +29,8 @@ Where things are stored in the IFC:
 - Room function: pset AS_Rum, property "Rumsfunktion".
 - "Keep this room's own shape": pset AS_Rum, property "Följer väggar" = False.
 - Storey code used for numbering: pset AS_Våning, property "Våningskod" on the storey.
+- Highest room number the storey has given out: AS_Våning, "Högsta rumsnummer" (for retired numbers).
+- Room numbering rule of the project: IfcProject, pset AS_Rumsnumrering, "Spärra borttagna nummer".
 - Net floor area and perimeter: Qto_SpaceBaseQuantities (standard IFC quantities).
 - Room data: pset AS_Rumsdata (names as in A-Sidan's Revit tool, without the "AS." prefix).
 """
@@ -857,28 +859,43 @@ def reading_order(points: dict) -> list:
     return order
 
 
-def plan_numbers(spaces: list, code: str, points: dict, renumber_all: bool) -> dict:
+def plan_numbers(
+    spaces: list,
+    code: str,
+    points: dict,
+    renumber_all: bool,
+    only: Optional[list] = None,
+    after: Optional[int] = None,
+) -> dict:
     """New Name for each space that needs one.
 
-    Keeps a room's existing number when it already has this storey's code and is not used twice,
-    unless renumber_all. The others get the lowest free numbers in reading order.
+    Keeps a room's existing number when it already has this storey's code, unless renumber_all.
+    A number used twice stays with the first of its rooms in reading order. The others get numbers
+    in reading order:
+    - after is None: the lowest free numbers, so the gaps left by deleted rooms are used again;
+    - after = n (numbers are retired): numbers above n and above every number in use, never a gap.
+    :param only: number only these spaces; all others keep their names (their numbers count as taken).
     :return: space -> new number (only for spaces whose number changes).
     """
-    pattern = re.compile(rf"^{re.escape(code)}(\d{{2,3}})$")
+    pattern = number_pattern(code)
+    order = reading_order({s: points[s] for s in spaces})
+    targets = set(only) if only is not None else None
     kept = {}
     if not renumber_all:
-        counts = {}
-        for space in spaces:
-            counts[space.Name] = counts.get(space.Name, 0) + 1
-        for space in reading_order({s: points[s] for s in spaces}):
+        # Rooms that are not ours to change keep their numbers, even duplicates.
+        for space in order:
             m = pattern.match(space.Name or "")
-            if m and counts[space.Name] == 1:
+            if m and targets is not None and space not in targets:
+                kept[space] = int(m.group(1))
+        for space in order:
+            m = pattern.match(space.Name or "")
+            if m and space not in kept and int(m.group(1)) not in kept.values():
                 kept[space] = int(m.group(1))
     used = set(kept.values())
+    serial = 1 if after is None else max([after, *used]) + 1
     changes = {}
-    serial = 1
-    for space in reading_order({s: points[s] for s in spaces}):
-        if space in kept:
+    for space in order:
+        if space in kept or (targets is not None and space not in targets):
             continue
         while serial in used:
             serial += 1
@@ -887,6 +904,102 @@ def plan_numbers(spaces: list, code: str, points: dict, renumber_all: bool) -> d
         if number != space.Name:
             changes[space] = number
     return changes
+
+
+# Room numbers per storey: the shared base for Place Rooms, Number Rooms and everything that needs
+# a room number (door numbers, apartments, tags). One series per storey: storey code + serial.
+# Project option (IfcProject, pset AS_Rumsnumrering, "Spärra borttagna nummer"): off = a new room takes
+# the lowest free number of its storey (a deleted room's number is used again); on = numbers are
+# retired, a new room always gets a number above the highest one the storey has ever had. That highest
+# number is kept on the storey (AS_Våning, "Högsta rumsnummer"), in both modes, so turning the option on
+# later still knows the numbers of rooms deleted before.
+PSET_NUMBERING = "AS_Rumsnumrering"
+RETIRE_OPTION = "Spärra borttagna nummer"
+HIGHEST_NUMBER = "Högsta rumsnummer"
+
+
+def number_pattern(code: str) -> re.Pattern:
+    return re.compile(rf"^{re.escape(code)}(\d{{2,3}})$")
+
+
+def _project(ifc_file: ifcopenshell.file):
+    projects = ifc_file.by_type("IfcProject")
+    return projects[0] if projects else None
+
+
+def retire_numbers(ifc_file: ifcopenshell.file) -> bool:
+    """True when the project retires room numbers (a deleted room's number is never given again)."""
+    project = _project(ifc_file)
+    return bool(project and ifcopenshell.util.element.get_pset(project, PSET_NUMBERING, RETIRE_OPTION) is True)
+
+
+def set_retire_numbers(ifc_file: ifcopenshell.file, retire: bool) -> None:
+    project = _project(ifc_file)
+    if project is None:
+        raise RuntimeError("The IFC file has no IfcProject")
+    pset = ifcopenshell.util.element.get_pset(project, PSET_NUMBERING)
+    if retire:
+        pset_entity = (
+            ifc_file.by_id(pset["id"])
+            if pset
+            else ifcopenshell.api.pset.add_pset(ifc_file, product=project, name=PSET_NUMBERING)
+        )
+        ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset_entity, properties={RETIRE_OPTION: True})
+    elif pset and RETIRE_OPTION in pset:
+        pset_entity = ifc_file.by_id(pset["id"])
+        if len(pset_entity.HasProperties or ()) <= 1:
+            ifcopenshell.api.pset.remove_pset(ifc_file, product=project, pset=pset_entity)  # never an empty pset
+        else:
+            ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset_entity, properties={RETIRE_OPTION: None})
+
+
+def highest_serial(storey, code: str) -> Optional[int]:
+    """Serial of the highest room number this storey has given out under this code (None if unknown)."""
+    saved = ifcopenshell.util.element.get_pset(storey, PSET_STOREY, HIGHEST_NUMBER)
+    m = number_pattern(code).match(str(saved or ""))
+    return int(m.group(1)) if m else None
+
+
+def assign_numbers(
+    ifc_file: ifcopenshell.file,
+    storey,
+    spaces: list,
+    code: str,
+    points: dict,
+    renumber_all: bool = False,
+    only: Optional[list] = None,
+) -> dict:
+    """Plan room numbers on a storey with the project's numbering rule and remember the highest one.
+
+    Writes IfcSpace.Name for the rooms that change and AS_Våning."Högsta rumsnummer" on the storey.
+    Renumber all starts the series again from 01 (also when numbers are retired): it is an explicit
+    request for a clean series, and the highest number remembered becomes the new last one.
+    :return: space -> new number (only for spaces whose number changed).
+    """
+    previous = highest_serial(storey, code)
+    after = None
+    if retire_numbers(ifc_file) and not renumber_all:
+        after = previous or 0
+    changes = plan_numbers(spaces, code, points, renumber_all, only=only, after=after)
+    for space, number in changes.items():
+        space.Name = number
+    pattern = number_pattern(code)
+    serials = [int(m.group(1)) for s in spaces if (m := pattern.match(s.Name or ""))]
+    if previous is not None and not renumber_all:
+        serials.append(previous)
+    if serials and max(serials) != previous:
+        _set_highest(ifc_file, storey, f"{code}{max(serials):02d}")
+    return changes
+
+
+def _set_highest(ifc_file: ifcopenshell.file, storey, number: str) -> None:
+    pset = ifcopenshell.util.element.get_pset(storey, PSET_STOREY)
+    pset_entity = (
+        ifc_file.by_id(pset["id"])
+        if pset
+        else ifcopenshell.api.pset.add_pset(ifc_file, product=storey, name=PSET_STOREY)
+    )
+    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset_entity, properties={HIGHEST_NUMBER: number})
 
 
 def set_function(ifc_file: ifcopenshell.file, space, function: str) -> None:

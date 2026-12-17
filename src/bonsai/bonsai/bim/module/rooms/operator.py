@@ -267,6 +267,20 @@ def reshape_room(geometry: StoreyGeometry, space, match: rc.RoomMatch) -> Option
     return None
 
 
+def rename_space_objects(spaces) -> None:
+    """Give the objects of renumbered rooms their new names (review 2026-12-17). Two passes: renumbering can swap
+    numbers (1002 -> 1003 while another room still has 1003), and Blender then gives the renamed object ".001",
+    so the outliner would show a different number than the room has. First every object gets a temporary unique
+    name, then its final one. The IFC is not written here (set_object_name / is_renaming)."""
+    objects = [(obj, space) for space in spaces if (obj := tool.Ifc.get_object(space))]
+    for i, (obj, space) in enumerate(objects):
+        if obj.name != tool.Loader.get_name(space):
+            tool.Blender.get_object_bim_props(obj).is_renaming = True
+            obj.name = f"~renumber~{i}~{space.id()}"
+    for obj, space in objects:
+        tool.Root.set_object_name(obj, space)
+
+
 def store_results(storey, rows: list[tuple]) -> None:
     props = get_props()
     props.results.clear()
@@ -482,13 +496,10 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
         for space in created:
             geometry.spaces.append(space)
             geometry.footprints[space] = (self.outlines[space], base_z)
+        # The project's numbering rule decides between the lowest free number and one above the highest.
         code = rc.storey_code(ifc_file, storey, ifc_file.by_type("IfcBuildingStorey"))
-        changes = rc.plan_numbers(geometry.spaces, code, geometry.reading_points(), renumber_all=False)
-        for space, number in changes.items():
-            if space in created:
-                space.Name = number
-                if obj := tool.Ifc.get_object(space):
-                    tool.Root.set_object_name(obj, space)
+        changes = rc.assign_numbers(ifc_file, storey, geometry.spaces, code, geometry.reading_points(), only=created)
+        rename_space_objects(changes)
         for space in created:
             outline, base = geometry.footprints[space]
             if outline is not None:
@@ -597,6 +608,11 @@ class NumberRooms(bpy.types.Operator, tool.Ifc.Operator):
         self.layout.label(text=f"Storey: {storey.Name if storey else '-'}")
         self.layout.prop(self, "storey_code")
         self.layout.prop(self, "renumber_all")
+        if rc.retire_numbers(tool.Ifc.get()):
+            text = "Renumber all starts again at 01" if self.renumber_all else "New numbers come after the highest one"
+        else:
+            text = "New numbers fill the gaps of deleted rooms"
+        self.layout.label(text=text, icon="INFO")
 
     def _execute(self, context):
         storey = current_storey(context)
@@ -611,12 +627,41 @@ class NumberRooms(bpy.types.Operator, tool.Ifc.Operator):
             return
         if ifcopenshell.util.element.get_pset(storey, rc.PSET_STOREY, "Våningskod") != code:
             rc.set_storey_code(ifc_file, storey, code)
-        changes = rc.plan_numbers(geometry.spaces, code, geometry.reading_points(), self.renumber_all)
-        for space, number in changes.items():
-            space.Name = number
-            if obj := tool.Ifc.get_object(space):
-                tool.Root.set_object_name(obj, space)
+        changes = rc.assign_numbers(
+            ifc_file, storey, geometry.spaces, code, geometry.reading_points(), renumber_all=self.renumber_all
+        )
+        rename_space_objects(changes)
         self.report({"INFO"}, f"{len(changes)} of {len(geometry.spaces)} rooms on {storey.Name} got a new number.")
+
+
+class SetRetireRoomNumbers(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.rooms_set_retire_numbers"
+    bl_label = "Never Reuse Room Numbers"
+    bl_description = (
+        "Off: a new room gets the lowest free number on its storey, so the number of a deleted room is "
+        "used again. On: numbers of deleted rooms are retired, a new room always gets a number above the "
+        "highest one the storey has had. Saved in the IFC project"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    retire: bpy.props.BoolProperty(name="Never Reuse", default=True)
+
+    if TYPE_CHECKING:
+        retire: bool
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Ifc.get():
+            cls.poll_message_set("Open or start an IFC project first.")
+            return False
+        return True
+
+    def _execute(self, context):
+        rc.set_retire_numbers(tool.Ifc.get(), self.retire)
+        if self.retire:
+            self.report({"INFO"}, "Numbers of deleted rooms are never used again.")
+        else:
+            self.report({"INFO"}, "New rooms get the lowest free number on their storey.")
 
 
 def function_items(self, context):
