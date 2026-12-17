@@ -183,6 +183,19 @@ class LoadBcf2Topics(bpy.types.Operator):
             except:
                 print("Problems on reading topic, thus ignored: {}".format(topic_guid))
                 continue
+
+        # fork 2026-12-18: BCF has no topic order, and Dalux writes its export sorted by GUID, so file order
+        # scrambles the list. Show topics in the order they were made (CreationDate); topics without a date keep
+        # their file order, after the dated ones.
+        def _created(item):
+            index, guid = item
+            try:
+                created = bcfxml.topics[guid].topic.creation_date
+            except Exception:
+                created = None
+            return (created is None, str(created or ""), index)
+
+        topics2use = [guid for _, guid in sorted(enumerate(topics2use), key=_created)]
         for index, topic_guid in enumerate(topics2use):
             new = props.topics.add()
             bpy.ops.bcf2.load_bcf_topic(topic_guid=topic_guid, topic_index=index)
