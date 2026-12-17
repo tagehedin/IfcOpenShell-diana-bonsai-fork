@@ -317,6 +317,10 @@ class BIM_PT_link_speed(bpy.types.Panel):
                 width,
                 icon="ERROR",
             )
+        prefs = tool.Blender.get_addon_preferences()
+        if hasattr(prefs, "snap_warmup"):
+            layout.separator()
+            layout.prop(prefs, "snap_warmup")  # snap_warmup.py: a Blender preference, not saved in the file
 
 
 # --- viewport notice ----------------------------------------------------------------------------

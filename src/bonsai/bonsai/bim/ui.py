@@ -735,6 +735,16 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         min=0.3,
         max=60.0,
     )
+    # fork: snap_warmup.py
+    snap_warmup: BoolProperty(
+        name="Prepare Snapping to Links",
+        description=(
+            "While you are idle after opening a file or reloading a link, prepare snapping to the shown linked "
+            "models a little at a time, so the first G (grab) does not hang for seconds. Uses more memory only "
+            "when plenty is free"
+        ),
+        default=True,
+    )
 
     if TYPE_CHECKING:
         svg2pdf_command: str
@@ -782,6 +792,7 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         nav_simplify_links: bool
         nav_simplify_threshold_ms: float
         nav_simplify_hold_s: float
+        snap_warmup: bool
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
@@ -966,6 +977,7 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         sub.active = self.nav_simplify_links
         sub.prop(self, "nav_simplify_threshold_ms", text="Slower Than (ms)")
         sub.prop(self, "nav_simplify_hold_s", text="Stay (s)")
+        layout.prop(self, "snap_warmup")  # fork: snap_warmup.py
 
 
 # Scene panel groups

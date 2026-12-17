@@ -32,6 +32,7 @@ from . import (
     operator,
     prop,
     query_overlay,
+    snap_warmup,  # fork: fills snapping caches while idle (first-G hitch)
     ui,
     work_area,  # fork: Link Speed panel (Lean links, Work Area)
     workspace,
@@ -175,6 +176,7 @@ def register():
     link_check.register()  # fork
     work_area.register()  # fork
     nav_proxy.register()
+    snap_warmup.register()  # fork
     bpy.app.handlers.load_post.append(decorator.check_outdated_links_on_load)
     bpy.app.handlers.load_post.append(decorator.toggle_decorations_on_load)
     bpy.app.handlers.load_post.append(measure_decorator.restore_measurement_widgets_on_load)
@@ -235,6 +237,7 @@ def unregister():
     link_check.unregister()  # fork
     work_area.unregister()  # fork
     nav_proxy.unregister()
+    snap_warmup.unregister()  # fork
     del bpy.types.Scene.BIMProjectProperties
     del bpy.types.Scene.MeasureToolSettings
     bpy.app.handlers.load_post.remove(decorator.check_outdated_links_on_load)
