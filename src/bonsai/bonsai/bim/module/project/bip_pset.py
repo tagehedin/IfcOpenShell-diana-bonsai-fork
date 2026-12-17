@@ -33,7 +33,7 @@ Where each value comes from (sources live on the TYPE, so a change on the type r
   WallHeight       walls only: extrusion depth of the body
   SpaceName/Number IfcSpace: LongName / Name; elements contained in a space: that space's
 Only non-empty values are written, as Revit's exporter does. The pset is overwritten on every save: edit the
-type, not the occurrence's BIP pset.
+type, not the occurrence's BIP pset. Models made in another program (Archicad, Revit) are never touched.
 """
 
 from __future__ import annotations
@@ -268,9 +268,35 @@ def _typed(ifc_file: ifcopenshell.file, changes: dict[str, Any]) -> dict[str, An
     return typed
 
 
+# Programs whose models the fork writes the BIP pset for. A model whose IfcProject was made by another program
+# (Archicad, Revit, ...) keeps its own BIP values: its author exported them, and the fork's computed values would
+# overwrite or remove them (2026-12-17: one save of the Archicad A-40 model lost 15,234 values).
+OWN_APPLICATIONS = ("bonsai", "blenderbim", "ifcopenshell")
+
+
+def foreign_application(ifc_file: ifcopenshell.file) -> Optional[str]:
+    """The program that made the model's IfcProject when it is not Bonsai/IfcOpenShell, else None.
+    Bonsai-made projects have no owning application, and a foreign one survives a save in Bonsai."""
+    for project in ifc_file.by_type("IfcProject"):
+        history = getattr(project, "OwnerHistory", None)
+        app = getattr(history, "OwningApplication", None) if history else None
+        name = (
+            (getattr(app, "ApplicationFullName", None) or getattr(app, "ApplicationIdentifier", None) or "")
+            if app
+            else ""
+        )
+        if name and not any(own in name.lower() for own in OWN_APPLICATIONS):
+            return name
+    return None
+
+
 def sync(ifc_file: ifcopenshell.file, dry_run: bool = False) -> dict[str, int]:
-    """Write the BIP pset on every IfcElement occurrence and IfcSpace. Only changed psets are touched."""
+    """Write the BIP pset on every IfcElement occurrence and IfcSpace. Only changed psets are touched.
+    Models made in another program are left alone (see foreign_application)."""
     stats = {"elements": 0, "changed": 0, "removed": 0}
+    if foreign_application(ifc_file):
+        stats["skipped_foreign"] = 1
+        return stats
     # lengths to 0.1 mm in project units (1 decimal in mm, 4 in m)
     scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
     digits = max(0, round(math.log10(scale / 0.0001)))
