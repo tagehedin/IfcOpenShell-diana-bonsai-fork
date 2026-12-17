@@ -163,17 +163,35 @@ def get_extensions_items(
 ) -> list[str]:
     bcf_file = bcfstore.Bcf2Store.get_bcfxml()
     assert bcf_file
-    extensions = bcf_file.extensions
-    if extensions is None:
-        return []
+    values: list[str] = []
+    try:  # fork: a BCF 3.0 file without extensions.xml raises KeyError here in the bcf library
+        extensions = bcf_file.extensions
+        extension_data = getattr(extensions, extensions_attr, None) if extensions is not None else None
+        if extension_data is not None:
+            attrs = get_extensions_attributes(extensions)
+            attribute_data = attrs[extensions_attr]
+            values = list(getattr(extension_data, attribute_data.subattr_name) or [])
+    except Exception:
+        values = []
+    # fork 2026-12-18: without a project list, offer the values the file's topics already use - a Dalux export has
+    # no extensions list but carries its project's own statuses (every Dalux project has different ones) - and a
+    # generic fallback. A project list, when there is one, stays the only choice.
+    used_attr, fallback = _USED_AND_FALLBACK.get(extensions_attr, (None, ()))
+    if used_attr and not values:
+        for handler in bcf_file.topics.values():
+            value = getattr(getattr(handler, "topic", None), used_attr, None)
+            if value and value not in values:
+                values.append(value)
+        if not values:
+            values = list(fallback)
+    return values
 
-    extension_data = getattr(extensions, extensions_attr)
-    if extension_data is None:
-        return []
 
-    attrs = get_extensions_attributes(extensions)
-    attribute_data = attrs[extensions_attr]
-    return getattr(extension_data, attribute_data.subattr_name)
+# fork: extensions list -> (topic attribute whose used values are offered too, values offered when there are none)
+_USED_AND_FALLBACK = {
+    "topic_statuses": ("topic_status", ("Open", "Closed")),
+    "topic_types": ("topic_type", ("Clash",)),
+}
 
 
 class Bcf2Topic(PropertyGroup):

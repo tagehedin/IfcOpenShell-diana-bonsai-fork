@@ -223,13 +223,19 @@ class Clasher:
         self.export_json()
 
     def export_bcfxml(self) -> None:
+        import datetime
+
         from bcf.v2.bcfxml import BcfXml
+        from xsdata.models.datatype import XmlDateTime
 
         for i, clash_set in enumerate(self.clash_sets):
             bcfxml = BcfXml.create_new(clash_set["name"])
             for clash in clash_set["clashes"].values():
                 title = f"{clash['a_ifc_class']}/{clash['a_name']} and {clash['b_ifc_class']}/{clash['b_name']}"
-                topic = bcfxml.add_topic(title, title, "IfcClash")
+                # fork 2026-12-18: type "Clash" (Martin) and a creation time WITH its UTC offset - the bcf library
+                # writes local time without a zone, which Dalux reads as UTC (an hour off).
+                topic = bcfxml.add_topic(title, title, "IfcClash", topic_type="Clash", topic_status="Open")
+                topic.topic.creation_date = XmlDateTime.from_datetime(datetime.datetime.now().astimezone())
                 viewpoint = topic.add_viewpoint_from_point_and_guids(
                     np.array(clash["p1"]),
                     clash["a_global_id"],

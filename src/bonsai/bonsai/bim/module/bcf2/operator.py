@@ -193,7 +193,7 @@ class LoadBcf2Topics(bpy.types.Operator):
                 created = bcfxml.topics[guid].topic.creation_date
             except Exception:
                 created = None
-            return (created is None, str(created or ""), index)
+            return (*_created_key(created), index)
 
         topics2use = [guid for _, guid in sorted(enumerate(topics2use), key=_created)]
         for index, topic_guid in enumerate(topics2use):
@@ -580,12 +580,60 @@ class SaveBcfWithCtrlS(bpy.types.Operator):
         return {"PASS_THROUGH"}
 
 
+def _now() -> XmlDateTime:
+    """fork 2026-12-18: the current time WITH its UTC offset. XmlDateTime.now() and the bcf library write local time
+    without a zone, which BCF readers (Dalux) take as UTC, so times showed up an hour off."""
+    import datetime
+
+    return XmlDateTime.from_datetime(datetime.datetime.now().astimezone())
+
+
+def _created_key(created) -> tuple:
+    """fork 2026-12-18: sort key for a CreationDate. Compares real moments, so Dalux's UTC "Z" times and
+    Bonsai's "+01:00" times mix correctly; a time without a zone is taken as local (that is how older Bonsai
+    versions wrote it). Unreadable values sort after readable ones, by their text."""
+    if created is None:
+        return (2, "")
+    try:
+        moment = created.to_datetime()
+        if moment.tzinfo is None:
+            moment = moment.astimezone()  # naive = local time
+        return (0, moment.timestamp())
+    except Exception:
+        return (1, str(created))
+
+
+def _allowed_values(bcfxml, group_attr: str, values_attr: str) -> list[str]:
+    """The project's own list (extensions.xml) for this field, or [] when it has none or it can't be read."""
+    try:
+        return list(getattr(getattr(bcfxml.extensions, group_attr, None), values_attr, None) or [])
+    except Exception:
+        return []
+
+
+def _newest_topic_value(bcfxml, attr: str, allowed: list[str]) -> Optional[str]:
+    """fork 2026-12-18: the `attr` (topic_status / topic_type) of the most recently created topic in the loaded BCF,
+    so new topics follow the file's own vocabulary (every Dalux project has its own statuses, e.g. Aktiverad /
+    Löst). The NEWEST topic, not the most common value: in a mature project most topics are resolved, and a new
+    clash must not be born resolved. Values outside the project's own list (if it has one) are skipped."""
+    best = None
+    for handler in bcfxml.topics.values():
+        try:
+            topic = handler.topic
+            value = getattr(topic, attr, None)
+            key = _created_key(getattr(topic, "creation_date", None))
+        except Exception:
+            continue
+        if not value or (allowed and value not in allowed):
+            continue
+        if best is None or key[0] < best[0][0] or (key[0] == best[0][0] and key[1] > best[0][1]):
+            best = (key, value)
+    return best[1] if best else None
+
+
 def _extension_default(bcfxml, group_attr: str, values_attr: str, preferred: str) -> str:
     """`preferred` if the BCF's extensions allow it (or list nothing), else their first value."""
-    try:
-        values = list(getattr(getattr(bcfxml.extensions, group_attr, None), values_attr, None) or [])
-    except Exception:
-        values = []
+    values = _allowed_values(bcfxml, group_attr, values_attr)
     if not values or preferred in values:
         return preferred
     return values[0]
@@ -606,12 +654,17 @@ class AddBcf2Topic(bpy.types.Operator):
         assert bcfxml
 
         props = tool.Bcf2.get_bcf_props()
-        # TopicType and TopicStatus are required by the BCF 3.0 schema - prefill them from the
-        # project's own extensions list (PEAB: "Error", "Open"), as Solibri/Dalux topics have them.
-        topic_type = _extension_default(bcfxml, "topic_types", "topic_type", "Error")
-        topic_status = _extension_default(bcfxml, "topic_statuses", "topic_status", "Open")
+        # TopicType and TopicStatus are required by the BCF 3.0 schema. fork 2026-12-18 (Martin): the type is
+        # "Clash" (was "Error") unless the project's extensions list forbids it; the status is the one the newest
+        # topic in this file has (a Dalux export has its project's own statuses and no extensions list), then the
+        # extensions list's, then "Open".
+        topic_type = _extension_default(bcfxml, "topic_types", "topic_type", "Clash")
+        topic_status = _newest_topic_value(
+            bcfxml, "topic_status", _allowed_values(bcfxml, "topic_statuses", "topic_status")
+        ) or _extension_default(bcfxml, "topic_statuses", "topic_status", "Open")
         # No description: None leaves the element out - an empty <Description/> fails the BCF 3.0 schema.
         topic = bcfxml.add_topic("New Topic", None, props.author, topic_type, topic_status)
+        topic.topic.creation_date = _now()  # the bcf library writes local time without a zone
         bpy.ops.bcf2.load_bcf_topics()
         # Select the new topic (last in the list) so the list scrolls to it.
         guid = getattr(topic, "guid", None)
@@ -622,6 +675,8 @@ class AddBcf2Topic(bpy.types.Operator):
                 bpy.ops.bcf2.add_bcf_viewpoint()
             else:
                 self.report({"WARNING"}, "Topic added without a viewpoint - no 3D viewport to capture.")
+        # Show the chosen status, so a wrong guess is noticed before the BCF goes back to Dalux.
+        self.report({"INFO"}, f"New topic: status '{topic_status}', type '{topic_type}'")
         return {"FINISHED"}
 
 
@@ -730,7 +785,7 @@ class AddBcfHeaderFile(bpy.types.Operator):
         if bcf_v2:
             header_file = bcf.v2.model.HeaderFile(
                 filename=filename,
-                date=XmlDateTime.now(),
+                date=_now(),
                 reference=props.file_reference if is_external else filename,
                 ifc_project=props.file_ifc_project,
                 ifc_spatial_structure_element=props.file_ifc_spatial_structure_element,
@@ -741,7 +796,7 @@ class AddBcfHeaderFile(bpy.types.Operator):
         else:
             header_file = bcf.v3.model.File(
                 filename=filename,
-                date=XmlDateTime.now(),
+                date=_now(),
                 reference=props.file_reference if is_external else filename,
                 ifc_project=props.file_ifc_project,
                 ifc_spatial_structure_element=props.file_ifc_spatial_structure_element,
@@ -1476,7 +1531,7 @@ class EditBcf2Comment(bpy.types.Operator):
         for comment in topic.comments:
             if comment.guid == self.comment_guid:
                 comment.comment = blender_comment.comment
-                comment.modified_date = XmlDateTime.now()
+                comment.modified_date = _now()
                 comment.modified_author = props.author
         bpy.ops.bcf2.load_bcf_comments(topic_guid=topic.guid)
         return {"FINISHED"}
@@ -1527,7 +1582,7 @@ class AddBcf2Comment(bpy.types.Operator):
 
         if bcf_v2:
             comment = bcf.v2.model.Comment(
-                date=XmlDateTime.now(),
+                date=_now(),
                 author=props.author,
                 comment=props.comment,
                 guid=str(uuid.uuid4()),
@@ -1540,7 +1595,7 @@ class AddBcf2Comment(bpy.types.Operator):
             topic.comments = comments
         else:
             comment = bcf.v3.model.Comment(
-                date=XmlDateTime.now(),
+                date=_now(),
                 author=props.author,
                 comment=props.comment,
                 guid=str(uuid.uuid4()),
