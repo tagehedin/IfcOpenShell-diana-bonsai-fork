@@ -54,7 +54,7 @@ import bonsai.tool as tool
 
 TICK = 0.5  # seconds between checks
 # Modal operators that run all the time and don't make a swap unsafe.
-ALWAYS_RUNNING_MODALS = {"BIM_OT_refresh_clipping_planes"}
+ALWAYS_RUNNING_MODALS = {"BIM_OT_refresh_clipping_planes", "BIM_OT_nav_simplify_listener"}  # fork: listener
 
 
 def _max_workers() -> int:
@@ -315,6 +315,12 @@ class LinkJobs:
             for op in window.modal_operators:
                 if op.bl_idname not in ALWAYS_RUNNING_MODALS:
                     return False
+        # fork 2026-12-17: the simplified-navigation listener is always running on slow models, so it is in
+        # ALWAYS_RUNNING_MODALS; wait instead while the simplified model is shown or the user is navigating.
+        from bonsai.bim.module.project import nav_proxy
+
+        if nav_proxy._State.shell_on or nav_proxy._navigating():
+            return False
         return True
 
     @classmethod
