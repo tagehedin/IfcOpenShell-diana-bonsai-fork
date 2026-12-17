@@ -35,6 +35,7 @@ from mathutils import Vector
 import bonsai.bim
 import bonsai.core.model as core_model
 import bonsai.tool as tool
+from bonsai.bim import rename_undo  # fork: batch 6
 from bonsai.bim.decorator_cache import (
     install_decorator_cache_handlers,
     uninstall_decorator_cache_handlers,
@@ -403,8 +404,14 @@ def _names_changed(*args) -> None:
                 flagged = tool.Blender.get_object_bim_props(obj).is_renaming
             if not flagged:
                 continue
+        # fork: batch 6 - remember which IFC value goes with which object name, so Ctrl+Z / redo can put it back
+        element, attr, value_before = rename_undo.read_value(obj)
         try:
             name_callback(obj, "name")
+            if attr and old is not None and old != name:
+                value_after = getattr(element, attr, None)
+                if value_after != value_before:
+                    rename_undo.record(element, attr, old, value_before, obj.name, value_after, typed_obj_name=name)
         except Exception:
             # review: the per-object callbacks were independent; one broken object (e.g. its IFC element removed
             # behind Bonsai's back) must not stop the other renames from reaching the IFC, now or on every later one
@@ -472,6 +479,7 @@ def refresh_ui_data():
 def loadIfcStore(scene: bpy.types.Scene) -> None:
     reset_active_material_index_subscription()  # fork: perf rank 5 - re-subscribed by relink below / next link
     reset_name_subscription()  # fork: perf round 2 - same for the type-level name subscriptions
+    rename_undo.clear()  # fork: batch 6 - renames remembered for undo belong to the previous file
     IfcStore.purge()
     refresh_ui_data()
     if not tool.Ifc.get():
@@ -490,6 +498,8 @@ def undo_post(scene: bpy.types.Scene) -> None:
         IfcStore.undo(until_key=props.last_transaction)
         refresh_ui_data()
     tool.Ifc.rebuild_element_maps()
+    if rename_undo.sync_after_undo():  # fork: batch 6 - plain renames are Blender-only steps; bring the IFC along
+        refresh_ui_data()
 
 
 @persistent
@@ -500,6 +510,8 @@ def redo_post(scene: bpy.types.Scene) -> None:
         IfcStore.redo(until_key=props.last_transaction)
         refresh_ui_data()
     tool.Ifc.rebuild_element_maps()
+    if rename_undo.sync_after_undo():  # fork: batch 6 - plain renames are Blender-only steps; bring the IFC along
+        refresh_ui_data()
 
 
 # Cache is important as those entities will be retrieved very often,
