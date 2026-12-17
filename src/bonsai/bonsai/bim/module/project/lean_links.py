@@ -57,6 +57,8 @@ from typing import Optional
 import bpy
 import numpy as np
 
+from bonsai.bim.module.project import link_colour  # fork 2026-12-17
+
 # Vertices per merged chunk. Tuned on E-60/K-23 (H8-2): see memory feature_lean_links_work_area.
 MAX_VERTS = 20_000
 CACHE_KEY = "lean"  # key in <ifc>.cache.json: True when the cache was made lean
@@ -194,7 +196,7 @@ class _Source:
         # Material slots -> merged material list, one material per colour.
         slots = []
         for mat in me.materials:
-            key = tuple(round(float(c), 4) for c in mat.diffuse_color) if mat else None
+            key = link_colour.material_key(mat)  # fork 2026-12-17: Solid colour + Base Color (link_colour.py)
             if key not in mat_lut:
                 mat_lut[key] = len(mat_list)
                 mat_list.append(mat)

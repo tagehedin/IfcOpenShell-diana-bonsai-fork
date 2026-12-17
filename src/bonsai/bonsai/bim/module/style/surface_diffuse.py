@@ -27,6 +27,9 @@ Diffuse is valid IFC); the style editor starts a newly switched-on Diffuse at th
 and the button still writes it into the file when wanted (Martin 2026-12-11).
 Judgment call (Claude): only a missing or exactly white Diffuse counts as unset. A deliberate other Diffuse
 colour, or a factor (IfcNormalisedRatioMeasure), is kept; the button still copies all.
+
+Linked models (Martin 2026-12-17): link caches give their materials the same Base Color through base_colour()
+(bim/module/project/link_colour.py), so a link and the opened IFC look the same in Material Preview / Rendered.
 """
 
 from __future__ import annotations
@@ -47,3 +50,23 @@ def unset_diffuse(diffuse, surface) -> bool:
         return True
     kind, value = diffuse
     return kind == "IfcColourRgb" and _is_white(value)
+
+
+def base_colour(style):
+    """The Base Color Bonsai gives an IfcSurfaceStyleRendering, as an rgb tuple, or None to leave Blender's
+    default. style: dict from Loader.surface_style_to_dict. One place for the Diffuse interpretation, used by
+    tool/loader.py create_surface_style_rendering (opened projects) and by link caches (link_colour.py):
+    missing or white Diffuse -> SurfaceColour (unset_diffuse); a colour -> that colour; a factor -> SurfaceColour
+    times the factor; missing Diffuse with a white or no SurfaceColour -> None (Blender's default)."""
+    surface = style.get("SurfaceColour")
+    diffuse = style.get("DiffuseColour")
+    if unset_diffuse(diffuse, surface):
+        return tuple(surface)
+    if diffuse is None:
+        return None
+    kind, value = diffuse
+    if kind == "IfcColourRgb":
+        return tuple(value)
+    if not surface:  # a factor needs a Surface colour (mandatory in IFC); nothing to scale otherwise
+        return None
+    return tuple(v * value for v in surface)  # IfcNormalisedRatioMeasure

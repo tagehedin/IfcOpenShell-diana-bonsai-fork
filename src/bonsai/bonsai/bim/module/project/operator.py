@@ -2042,6 +2042,11 @@ class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
             # Reading the collection names is cheap; links without 2D symbols are left alone.
             if not data.get("edge_ids") and _cache_has_2d_symbols(blend_filepath):
                 return True
+            # fork 2026-12-17: caches from before link colours = opened-IFC colours rebuild once (link_colour.py)
+            from bonsai.bim.module.project import link_colour
+
+            if not link_colour.cache_is_current(data, json_filepath, blend_filepath):
+                return True
             # fork: a Lean switch is waiting for this link's cache (lean_links.py).
             from bonsai.bim.module.project import lean_links
 
@@ -3277,6 +3282,8 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
 
         tool.Georeference.set_model_origin()
         self.json_filepath = self.filepath + ".cache.json"
+        from bonsai.bim.module.project import link_colour  # fork 2026-12-17
+
         data = {
             "model_is_georeferenced": gprops.model_is_georeferenced,
             "model_crs": gprops.model_crs,
@@ -3297,6 +3304,8 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
             "detect_pipe_duct_profiles": self.detect_pipe_duct_profiles,
             # diana-bonsai-fork 2026-12-09: 2D chunks carry per-element edge_ids (CAD View colours).
             "edge_ids": True,
+            # fork 2026-12-17: materials use the opened-IFC colour rule (link_colour.py)
+            link_colour.CACHE_KEY: link_colour.RULE_VERSION,
         }
         with open(self.json_filepath, "w") as f:
             json.dump(data, f)
@@ -3425,9 +3434,12 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
         iterator = ifcopenshell.geom.iterator(settings, self.file, multiprocessing.cpu_count(), include=elements)
         self.meshes = {}
         self.blender_mats = {}
-        blender_mats: dict[tuple[float, float, float, float], bpy.types.Material] = {}
+        blender_mats: dict[tuple[float, ...], bpy.types.Material] = {}
+        # fork 2026-12-17: link colours = opened-IFC colours (link_colour.py); rows are Solid RGBA + Base Color RGBA
+        from bonsai.bim.module.project import link_colour
 
-        default_mat = np.array([[1, 1, 1, 1]], dtype=np.float32)
+        self.link_colours = getattr(self, "link_colours", None) or link_colour.LinkColours(self.file)
+        default_mat = np.array([link_colour.NO_MATERIAL], dtype=np.float32)
         chunk_size = 10000
 
         # Chunk buffers keyed by target collection (as returned by get_collection)
@@ -3461,7 +3473,7 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
                 blender_mat = blender_mats.get(mat, None)
                 if not blender_mat:
                     blender_mat = bpy.data.materials.new("Chunk")
-                    blender_mat.diffuse_color = mat
+                    link_colour.apply(blender_mat, mat)  # fork: Solid colour + Base Color + Alpha
                     blender_mats[mat] = blender_mat
                 mat_results.append(blender_mat)
             edges = np.concatenate(buf["edges"]) if buf["edges"] else np.array([], dtype=np.int32)
@@ -3509,11 +3521,12 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
 
                 buf = col_bufs.setdefault(target_col, _empty_buf())
 
-                ms = np.vstack([default_mat, ifcopenshell.util.shape.get_material_colors(shape.geometry)])
+                # fork 2026-12-17: colours from the IFC style, same rule as opening the IFC (link_colour.py)
+                ms = np.array(
+                    [default_mat[0]] + [self.link_colours.colours(m) for m in shape.geometry.materials],
+                    dtype=np.float32,
+                )
                 mi = ifcopenshell.util.shape.get_faces_material_style_ids(shape.geometry)
-                for geom_material_idx, geom_material in enumerate(shape.geometry.materials):
-                    if not geom_material.instance_id():
-                        ms[geom_material_idx + 1] = (0.8, 0.8, 0.8, 1)
                 buf["materials"].append(ms)
                 buf["material_ids"].append(mi + buf["material_offset"] + 1)
                 buf["material_offset"] += len(ms)
@@ -3584,19 +3597,18 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
             material_to_slot: dict[int, int] = {}
             max_slot_index = 0
 
+            # fork 2026-12-17: colours from the IFC style, same rule as opening the IFC (link_colour.py)
+            from bonsai.bim.module.project import link_colour
+
+            if getattr(self, "link_colours", None) is None:
+                self.link_colours = link_colour.LinkColours(self.file)
             for i, material in enumerate(geometry.materials):
-                alpha = 1.0
-                if material.has_transparency and material.transparency > 0:
-                    alpha = 1.0 - material.transparency
-                if material.instance_id():
-                    diffuse = (material.diffuse.r(), material.diffuse.g(), material.diffuse.b(), alpha)
-                else:
-                    diffuse = (0.8, 0.8, 0.8, 1)  # Blender's default material
-                material_name = f"{diffuse[0]}-{diffuse[1]}-{diffuse[2]}-{diffuse[3]}"
+                colours = self.link_colours.colours(material)
+                material_name = link_colour.material_name(colours)
                 blender_mat = self.blender_mats.get(material_name, None)
                 if not blender_mat:
                     blender_mat = bpy.data.materials.new(material_name)
-                    blender_mat.diffuse_color = diffuse
+                    link_colour.apply(blender_mat, colours)
                     self.blender_mats[material_name] = blender_mat
                 slot_index = mesh.materials.find(material.name)
                 if slot_index == -1:

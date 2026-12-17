@@ -203,7 +203,9 @@ class Loader(bonsai.core.tool.Loader):
         reflectance_method = surface_style["ReflectanceMethod"]
         if reflectance_method not in ("PHYSICAL", "NOTDEFINED", "FLAT"):
             print(f'WARNING. Unsupported reflectance method "{reflectance_method}" on style {surface_style}')
-            return
+            # fork 2026-12-17: render METAL/GLASS/etc. like NOTDEFINED instead of leaving Blender's grey 0.8, so
+            # opened MEP files (all METAL) show the same colours as their link caches (link_colour.py)
+            reflectance_method = "NOTDEFINED"
 
         # TODO: reset pins to default values if no values passed
         if reflectance_method in ["PHYSICAL", "NOTDEFINED"]:
@@ -224,8 +226,9 @@ class Loader(bonsai.core.tool.Loader):
             # links), else Material Preview / Rendered paint the element white (bim/module/style/surface_diffuse.py)
             from bonsai.bim.module.style import surface_diffuse
 
-            if surface_diffuse.unset_diffuse(surface_style["DiffuseColour"], surface_style["SurfaceColour"]):
-                bsdf.inputs["Base Color"].default_value = tuple(surface_style["SurfaceColour"]) + (1,)
+            # fork 2026-12-17: base_colour() is the one Diffuse rule, shared with link caches (link_colour.py)
+            if (base := surface_diffuse.base_colour(surface_style)) is not None:
+                bsdf.inputs["Base Color"].default_value = tuple(base) + (1,)
 
             if surface_style["SpecularColour"]:
                 color_type, color_value = surface_style["SpecularColour"]
@@ -272,6 +275,12 @@ class Loader(bonsai.core.tool.Loader):
                 color_type, color_value = surface_style["DiffuseColour"]
                 if color_type == "IfcColourRgb":
                     rgb.outputs[0].default_value = color_value + (1,)
+
+            # fork 2026-12-17: FLAT follows the same Diffuse rule (white/missing -> SurfaceColour), as links do
+            from bonsai.bim.module.style import surface_diffuse
+
+            if (base := surface_diffuse.base_colour(surface_style)) is not None:
+                rgb.outputs[0].default_value = tuple(base) + (1,)
 
     @classmethod
     def create_surface_style_with_textures(cls, blender_material, rendering_style, texture_style):
