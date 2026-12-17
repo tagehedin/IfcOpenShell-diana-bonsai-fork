@@ -784,8 +784,9 @@ class file_mixin:
         order. Set ``include_header=True`` to include all file header attributes,
         including the filename and timestamp. Headers are excluded by default.
         """
-        # fork: the fork ships upstream's frozen 0.9.0 compiled core, which has no file::hash (added upstream in C++
-        # after 0.9.0). Fail with a clear message instead of an AttributeError; works by itself on a newer core.
+        # fork: the fork ships the compiled core upstream's Makefile pins (0.9.1-7b8f129), which has no file::hash
+        # (added upstream in C++ on 2026-12-09, d64f3eb9b0). Fail with a clear message instead of an AttributeError;
+        # works by itself once the pin moves to a core that has it.
         _needed = (
             "hash_mode_id_sensitive",
             "hash_mode_id_agnostic",
@@ -794,7 +795,7 @@ class file_mixin:
         )
         if not hasattr(self, "_hash") or not all(hasattr(ifcopenshell_wrapper, n) for n in _needed):
             raise NotImplementedError(
-                "file.hash() needs a newer compiled IfcOpenShell core than the fork ships (0.9.0)."
+                f"file.hash() needs a newer compiled IfcOpenShell core than the fork ships ({ifcopenshell_wrapper.version()})."
             )
         modes = {
             "id_sensitive": getattr(ifcopenshell_wrapper, "hash_mode_id_sensitive"),

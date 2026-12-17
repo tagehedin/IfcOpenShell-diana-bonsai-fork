@@ -5164,7 +5164,7 @@ def _is_element_class(name: str) -> bool:
     """True for IfcElement subclasses in IFC4 or IFC2X3 (link databases also list types, storeys, groups)."""
     import ifcopenshell.ifcopenshell_wrapper as w
 
-    for schema_name in ("IFC4", "IFC2X3", "IFC4X3"):
+    for schema_name in ("IFC4", "IFC2X3", "IFC4X3_ADD2"):  # fork: core 7b8f129 names it IFC4X3_ADD2
         try:
             decl = w.schema_by_name(schema_name).declaration_by_name(name)
         except Exception:

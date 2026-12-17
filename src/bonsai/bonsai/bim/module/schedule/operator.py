@@ -207,7 +207,8 @@ def _parse_text(text: str, primitive):
 
 
 def _attribute_primitive(ifc, product, name: str):
-    schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(ifc.schema)
+    # fork: schema_identifier (IFC4X3_ADD2), core 7b8f129 has no plain IFC4X3
+    schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(ifc.schema_identifier)
     for attribute in schema.declaration_by_name(product.is_a()).as_entity().all_attributes():
         if attribute.name() == name:
             return ifcopenshell.util.attribute.get_primitive_type(attribute), attribute.optional()
@@ -244,7 +245,8 @@ def _pset_primitive(ifc, element, col):
     template = ifcopenshell.util.pset.get_template(ifc.schema).get_by_name(col.pset_name)
     for prop_template in getattr(template, "HasPropertyTemplates", None) or ():
         if prop_template.Name == col.prop_name and getattr(prop_template, "PrimaryMeasureType", None):
-            schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(ifc.schema)
+            # fork: schema_identifier (IFC4X3_ADD2), core 7b8f129 has no plain IFC4X3
+            schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(ifc.schema_identifier)
             declaration = schema.declaration_by_name(prop_template.PrimaryMeasureType).as_type_declaration()
             if declaration:
                 return ifcopenshell.util.attribute.get_primitive_type(declaration.declared_type())

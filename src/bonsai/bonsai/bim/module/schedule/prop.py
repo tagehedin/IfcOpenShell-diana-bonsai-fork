@@ -28,7 +28,8 @@ def _schema_attrs(ifc_class: str) -> list[tuple[str, str, str]]:
     if not ifc:
         return [("Name", "Name", "")]
     try:
-        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(ifc.schema)
+        # fork: schema_identifier (IFC4X3_ADD2), core 7b8f129 has no plain IFC4X3
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(ifc.schema_identifier)
         decl = schema.declaration_by_name(ifc_class)
         attrs = []
         for a in decl.all_attributes():
