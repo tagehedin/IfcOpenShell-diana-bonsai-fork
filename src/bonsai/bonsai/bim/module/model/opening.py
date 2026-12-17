@@ -684,6 +684,17 @@ class FlipFill(bpy.types.Operator, tool.Ifc.Operator):
         return context.selected_objects
 
     def _execute(self, context):
+        # fork: a window whose type carries trim flips by its karm box, not by the trim (window_trim/karm_box.py)
+        from bonsai.bim.module.window_trim import karm_box
+
+        objs = list(context.selected_objects)
+        before = karm_box.insets(objs)
+        with karm_box.trimless_bounds(objs):
+            result = self._execute_flip(context)
+        karm_box.finish_flip(objs, before)  # fork: keep the Inset, write the turned placement to the IFC at once
+        return result
+
+    def _execute_flip(self, context):  # fork: upstream's FlipFill._execute, unchanged
         for obj in context.selected_objects:
             element = tool.Ifc.get_entity(obj)
             if not element or not element.FillsVoids:

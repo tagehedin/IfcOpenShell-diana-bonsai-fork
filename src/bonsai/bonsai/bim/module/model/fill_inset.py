@@ -87,7 +87,9 @@ def measure_inset(obj: bpy.types.Object, host_obj: bpy.types.Object | None = Non
     if (frame_y := frame_front_local_y(element)) is not None:
         front = (obj.matrix_world @ Vector((0.0, frame_y, 0.0))).dot(facing)
     else:
-        front = max((obj.matrix_world @ Vector(c)).dot(facing) for c in obj.bound_box)
+        from bonsai.bim.module.window_trim import karm_box  # without a window type's trim (2026-12-17)
+
+        front = max((obj.matrix_world @ c).dot(facing) for c in karm_box.local_corners(obj))
     return face.dot(facing) - front
 
 
@@ -248,6 +250,11 @@ class ApplyFillInset(bpy.types.Operator, tool.Ifc.Operator):
             self._show_real_inset(context)
         if done := len(moved) - kept:
             self.report({"INFO"}, f"Inset: {done} element(s) moved")
+        from bonsai.bim.module.model import fill_rehost  # fork 2026-12-16: e.g. "passar inte längre sin typ"
+
+        for message in fill_rehost.messages:
+            if "passar inte" in message:
+                self.report({"WARNING"}, message)
         return {"FINISHED"}
 
     def _show_real_inset(self, context) -> None:

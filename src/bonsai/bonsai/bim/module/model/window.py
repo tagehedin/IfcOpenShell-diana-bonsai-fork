@@ -148,6 +148,12 @@ def update_window_modifier_representation(context: bpy.types.Context) -> None:
 
     tool.Model.update_simple_openings(element)
 
+    # fork: window trim is part of the window type (window_trim). The regeneration above dropped it and reset the
+    # constituent set: build it again for the type's stored wall (only types that have trim).
+    from bonsai.bim.module.window_trim import operator as window_trim_operator
+
+    window_trim_operator.after_window_regenerated(element, props)
+
 
 def create_bm_window_frame(
     bm: bmesh.types.BMesh, size: Vector, thickness: float | list[float], position: Vector = V_(0, 0, 0).freeze()

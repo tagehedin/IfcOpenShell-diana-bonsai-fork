@@ -260,6 +260,43 @@ UNITS = _rule(
     severity=NOTE,
     quick=False,
 )
+WINDOW_TRIM_MISMATCH = _rule(
+    id="window_trim_mismatch",
+    title="windows do not fit the wall their type's trim is made for",
+    explain="The window trim (smygbrädor, fönsterbänk, foder, bleck) is part of the window type, made for one wall "
+    "thickness and one Inset. These windows sit in another wall or at another Inset (moved, re-hosted, Inset "
+    "changed or the wall type changed), so their smyg is too short or too long; or they face the other way, so the "
+    "trim sits on the façade side (seen from the door/window data or the wall's layers). Nothing changes by itself. "
+    "The fix gives each selected window the variant of its type made for its wall and room side (FO05-2 ...), "
+    "making missing variants "
+    "with proposed names; the original type is never renamed. Windows in a Block are left alone (change the "
+    "Block's definition). In the Fönstertillbehör panel you can instead turn a window (Vänd fönstret).",
+    severity=WARNING,
+    fix="fit_window_trim",
+    fix_label="Byt till passande variant",
+)
+WINDOW_TRIM_STALE = _rule(
+    id="window_trim_stale",
+    title="window types have trim that is out of date",
+    explain="The trim of these window types no longer matches the window (its size was changed another way, or a "
+    "part switch was edited in the property panel). The fix builds the trim again for the type's wall. A type whose "
+    "shape was edited by hand is only listed: its trim is no longer generated.",
+    severity=WARNING,
+    fix="rebuild_window_trim",
+    fix_label="Bygg om tillbehör",
+)
+WINDOW_TRIM_LEGACY = _rule(
+    id="window_trim_legacy",
+    title="windows still have window trim from the old way (separate objects)",
+    explain="Until 2026-12-16 the fork made the window trim as separate objects (IfcCovering) at every window, "
+    "rebuilt on every save. Now the trim is part of the window type and nothing is made on save, so these old "
+    "objects no longer follow the windows. The fix moves the trim into the window types (Uppgradera "
+    "fönstertillbehör): the old objects are removed, windows in other walls get variants, drawings keep their "
+    "trim setting. One step, Ctrl+Z undoes it.",
+    severity=WARNING,
+    fix="upgrade_window_trim",
+    fix_label="Uppgradera fönstertillbehör",
+)
 IDS = _rule(
     id="ids",
     title="IDS requirements are not met",
@@ -677,6 +714,38 @@ def check_aggregates(scan: Scan) -> list[Finding]:
     return [finding]
 
 
+def check_window_trim(scan: Scan) -> list[Finding]:
+    """Window trim in the window type (window_trim): windows that no longer fit their type's wall, types whose trim
+    is out of date, and old generated trim objects. Only types with trim are looked at, so foreign models and
+    IFC2X3 files are never flagged (except old trim objects, which only the fork made)."""
+    from bonsai.bim.module.window_trim import logic as trim
+
+    ifc = scan.ifc
+    mismatch, stale, legacy = Finding(WINDOW_TRIM_MISMATCH), Finding(WINDOW_TRIM_STALE), Finding(WINDOW_TRIM_LEGACY)
+    old = trim.legacy_windows(ifc)
+    for window_id, coverings in old.items():
+        window = ifc.by_id(window_id) if window_id else None
+        where = label(window) if window is not None else "a window that no longer exists"
+        legacy.items.append(Item(window_id, f"{where} has {len(coverings)} old trim objects."))
+    if trim.supported(ifc):
+        for fit in trim.mismatches(ifc, tick=lambda i: scan.tick(i * 64)):
+            text = f"{label(fit.window)}: {fit.text()}."
+            mismatch.items.append(Item(fit.window.id(), text, fixable=not trim.is_block_member(fit.window)))
+        for counter, element_type in enumerate(scan.by_type("IfcWindowType"), 1):
+            scan.tick(counter * 64)
+            reason = trim.stale_reason(element_type)
+            if reason is None:
+                continue
+            windows = ifcopenshell.util.element.get_types(element_type)
+            shown = windows[0].id() if windows else element_type.id()
+            if reason == "handmade":
+                text = f"{label(element_type)} was edited by hand: its trim is no longer generated."
+            else:
+                text = f"{label(element_type)}: {reason}."
+            stale.items.append(Item(shown, text, target_id=element_type.id(), fixable=reason != "handmade"))
+    return [mismatch, stale, legacy]
+
+
 # Order = what matters most when time is short on a big model: IDs and storeys first, unused shapes last.
 QUICK_CHECKS: list[Callable[[Scan], list[Finding]]] = [
     check_duplicate_guids,
@@ -687,6 +756,7 @@ QUICK_CHECKS: list[Callable[[Scan], list[Finding]]] = [
     check_types,
     check_shapes,
     check_representations,
+    check_window_trim,  # fork 2026-12-16: window trim in the window type
 ]
 
 
@@ -856,6 +926,7 @@ CHECK_NAMES = {
     "check_types": "types",
     "check_shapes": "element shapes",
     "check_representations": "single shapes",
+    "check_window_trim": "window trim",
 }
 
 
@@ -869,6 +940,7 @@ CHECK_RULES = {
     "check_types": {"type_link", "type_shape"},
     "check_shapes": {"empty_shape", "detached_shape"},
     "check_representations": {"empty_shape", "orphan_shape"},
+    "check_window_trim": {"window_trim_mismatch", "window_trim_stale", "window_trim_legacy"},
     "check_storey_level": {"not_on_storey_level"},
     "check_doors_windows": {"not_in_wall", "no_type", "no_littera"},
     "check_units": {"units_mm"},

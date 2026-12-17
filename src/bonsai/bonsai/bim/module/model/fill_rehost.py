@@ -59,6 +59,7 @@ from mathutils import Matrix, Vector
 import bonsai.core.geometry
 import bonsai.core.spatial
 import bonsai.tool as tool
+from bonsai.bim.module.window_trim import karm_box  # the box without a window type's trim
 
 # A filling's centre within this distance outside a wall's faces still counts as "in" that wall (m).
 CENTRE_TOLERANCE = 0.1
@@ -171,7 +172,7 @@ def _box_contains(host_obj: bpy.types.Object, point: Vector, tolerance: float) -
 
 def filling_centre(obj: bpy.types.Object, matrix: Matrix | None = None) -> Vector:
     matrix = obj.matrix_world if matrix is None else matrix
-    return matrix @ (sum((Vector(c) for c in obj.bound_box), Vector()) / 8)
+    return matrix @ (sum(karm_box.local_corners(obj), Vector()) / 8)
 
 
 def find_target_wall(obj: bpy.types.Object, host_obj: bpy.types.Object | None) -> bpy.types.Object | None:
@@ -209,7 +210,7 @@ def find_target_wall(obj: bpy.types.Object, host_obj: bpy.types.Object | None) -
 def _local_corners(obj: bpy.types.Object, rotation: Matrix) -> list[Vector]:
     """The filling's box corners turned by rotation (3x3, in wall axes), relative to its origin."""
     scale = Matrix.Diagonal(obj.matrix_world.to_scale())
-    return [rotation @ (scale @ Vector(c)) for c in obj.bound_box]
+    return [rotation @ (scale @ c) for c in karm_box.local_corners(obj)]
 
 
 def _facing_sign(obj: bpy.types.Object, frame: WallFrame, world_matrix: Matrix) -> float:
@@ -335,7 +336,8 @@ def rehost(obj: bpy.types.Object, target_obj: bpy.types.Object, matrix: Matrix) 
         bonsai.core.spatial.assign_container(tool.Ifc, tool.Collector, tool.Spatial, container=container, objs=[obj])
     bpy.context.view_layer.update()
     fill_inset.write_inset_pset(obj)
-    _update_trim(element)
+    # 2026-12-16: the window trim is part of the window type; a window that no longer fits its type is flagged
+    # (window_trim: panel, status line, Modellkontroll), never changed here.
     return None
 
 
@@ -357,30 +359,6 @@ def _remove_if_unused(ifc_file, placement) -> None:
             ifcopenshell.util.element.remove_deep2(ifc_file, placement)
     except RuntimeError:  # already removed
         pass
-
-
-def _update_trim(element) -> None:
-    """Window trim (smyg, fönsterbänk...) depends on the wall: rebuild it now if the window has any."""
-    try:
-        from bonsai.bim.module.model import reveal_trim
-
-        if element.is_a("IfcWindow") and reveal_trim.existing(element):
-            reveal_trim.sync_blender([element])
-            # reveal_trim keeps an existing trim part's storey; after a move to another storey it must follow the
-            # window, or schedules per storey list the sill on the wrong floor (review 2026-12-16).
-            container = ifcopenshell.util.element.get_container(element)
-            stale = [
-                obj
-                for covering in reveal_trim.existing(element).values()
-                if ifcopenshell.util.element.get_container(covering) != container
-                and (obj := tool.Ifc.get_object(covering)) is not None
-            ]
-            if container and stale:
-                bonsai.core.spatial.assign_container(
-                    tool.Ifc, tool.Collector, tool.Spatial, container=container, objs=stale
-                )
-    except Exception as e:  # the trim is also rebuilt on save
-        print(f"Re-host: window trim not updated now ({e!r})")
 
 
 def rehost_moved(obj: bpy.types.Object, host_obj: bpy.types.Object, target_obj: bpy.types.Object) -> str | None:
@@ -411,7 +389,7 @@ def slide_limits(obj: bpy.types.Object, frame: WallFrame) -> tuple[float, float]
     """How far (m) the filling may move along the wall's X before its box leaves the wall's clear length.
 
     A filling that already sticks out past an end (e.g. a corner window) may still move inwards."""
-    xs = [frame.to_local(obj.matrix_world @ Vector(c)).x for c in obj.bound_box]
+    xs = [frame.to_local(obj.matrix_world @ c).x for c in karm_box.local_corners(obj)]
     low = frame.x0 - min(xs)
     high = frame.x1 - max(xs)
     return min(low, 0.0), max(high, 0.0)
@@ -456,7 +434,7 @@ def slide(objs: list[bpy.types.Object], frame: WallFrame, distance: float) -> tu
 
 def distances_to_ends(objs: list[bpy.types.Object], frame: WallFrame) -> tuple[float, float]:
     """Clear distance (m) from the group's box to the wall's start (x0) and end (x1)."""
-    xs = [frame.to_local(o.matrix_world @ Vector(c)).x for o in objs for c in o.bound_box]
+    xs = [frame.to_local(o.matrix_world @ c).x for o in objs for c in karm_box.local_corners(o)]
     return min(xs) - frame.x0, frame.x1 - max(xs)
 
 
@@ -543,16 +521,22 @@ class RehostFilling(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         target_obj = context.active_object
-        done, problems = 0, []
+        done, problems, glued = 0, [], []
         for obj in glue_candidates(context):
             if reason := glue(obj, target_obj):
                 problems.append(reason)
             else:
                 done += 1
+                glued.append(tool.Ifc.get_entity(obj))
         for reason in problems:
             self.report({"WARNING"}, reason)
         if done:
             self.report({"INFO"}, f"{done} element(s) moved into {target_obj.name}")
+            # fork 2026-12-16: a window whose trim (part of its type) no longer fits the wall is only flagged
+            from bonsai.bim.module.window_trim import logic as window_trim
+
+            if note := window_trim.mismatch_note(glued):
+                self.report({"WARNING"}, note)
             return {"FINISHED"}
         return {"CANCELLED"}
 

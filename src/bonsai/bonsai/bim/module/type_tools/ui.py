@@ -73,8 +73,20 @@ def _banner(obj):
             )
         elif link.element_type.RepresentationMaps:
             value = ("This copy has its own shape: only it changes", False)
+        if value is not None and link.linked_to_type and _has_generated_trim(link.element_type):
+            value = (*value, "Tillbehören byggs inte om efter handredigering")
     _banner_cache.update(key=key, time=now, value=value)
     return value
+
+
+def _has_generated_trim(element_type) -> bool:
+    """A window type whose trim (window_trim) is generated: editing its shape by hand freezes the trim."""
+    try:
+        from bonsai.bim.module.window_trim import logic as window_trim
+
+        return window_trim.has_trim(element_type) and window_trim.is_parametric(element_type)
+    except Exception:
+        return False
 
 
 def draw_edit_banner(self, context):
@@ -84,10 +96,12 @@ def draw_edit_banner(self, context):
     banner = _banner(obj)
     if not banner:
         return
-    text, alert = banner
+    text, alert, *extra = banner
     row = self.layout.row()
     row.alert = alert
     row.label(text=text, icon="ERROR" if alert else "INFO")
+    for line in extra:  # e.g. a window type's generated trim (window_trim, 2026-12-17)
+        row.label(text=line, icon="INFO")
 
 
 # ----------------------------------------------------------------------------------------------------------

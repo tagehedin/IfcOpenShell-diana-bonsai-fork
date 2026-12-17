@@ -40,10 +40,11 @@ class RefreshCad2DrawingLines(bpy.types.Operator):
 
 class ToggleDrawingWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.cad2_toggle_window_trim"
-    bl_label = "Window Trim in Drawing"
+    bl_label = "Window Trim in Plan"
     bl_description = (
-        "Show or hide the window trim (reveal boards, sill, casings, flashings) in the active drawing. "
-        "Stored in the drawing's own filter (EPset_Drawing Exclude)"
+        "Show or hide the window trim (fönstertillbehör: smyg, bänk, foder, bleck) in the active plan drawing. "
+        "Sections and elevations always show it, because it is part of the window type. "
+        "Stored on the drawing (AS_Ritning VisaFönstertillbehör)"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -52,13 +53,14 @@ class ToggleDrawingWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
         if not tool.Drawing.is_drawing_active():
             cls.poll_message_set("Activate a drawing first")
             return False
+        drawing = tool.Ifc.get_entity(context.scene.camera)
+        if drawing is None or not drawing_trim.is_plan(drawing):
+            cls.poll_message_set("Only plans can hide the window trim; sections and elevations always show it")
+            return False
         return True
 
     def _execute(self, context):
         drawing = tool.Ifc.get_entity(context.scene.camera)
-        if not drawing_trim.is_editable(drawing):
-            self.report({"ERROR"}, "This drawing's Exclude filter is a saved search - edit it in the drawing's filter")
-            return {"CANCELLED"}
-        drawing_trim.set_hidden(drawing, not drawing_trim.is_hidden(drawing))
+        drawing_trim.set_shown(drawing, not drawing_trim.is_shown(drawing))
         bpy.ops.bim.activate_drawing(drawing=drawing.id())  # apply the filter now
         drawing_view.request_refresh()

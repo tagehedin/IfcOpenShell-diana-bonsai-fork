@@ -2623,6 +2623,10 @@ class Drawing(bonsai.core.tool.Drawing):
         # ifcopenshell.geom.iterator (with its own multiprocessing worker pool)
         # for every element.
         representation_targets: dict[int, ifcopenshell.entity_instance] = {}
+        # fork: a plan that shows window trim swaps windows to their "MedFönstertillbehör" symbol (cad2/drawing_trim.py)
+        from bonsai.bim.module.cad2 import drawing_trim
+
+        trim_contexts = drawing_trim.linework_trim_contexts(tool.Ifc.get(), drawing)
         for element in filtered_elements:
             obj = tool.Ifc.get_object(element)
             if not obj:
@@ -2632,6 +2636,13 @@ class Drawing(bonsai.core.tool.Drawing):
             if current_representation:
                 subcontext = current_representation.ContextOfItems
                 current_representation_subcontext = tool.Geometry.get_subcontext_parameters(subcontext)
+
+            if trim_representation := drawing_trim.trim_representation(element, trim_contexts):  # fork
+                if not current_representation or current_representation.ContextOfItems.id() not in trim_contexts:
+                    representation_targets[element.id()] = ifcopenshell.util.representation.resolve_representation(
+                        trim_representation
+                    )
+                continue
 
             for subcontext in subcontexts:
                 # prioritize already active representation if it matches the subcontext

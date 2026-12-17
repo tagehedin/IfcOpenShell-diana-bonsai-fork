@@ -290,6 +290,54 @@ def write_edits(ifc: ifcopenshell.file, items: list[Item], outcome: Outcome) -> 
             outcome.done += 1
 
 
+def fit_window_trim(ifc: ifcopenshell.file, items: list[Item], outcome: Outcome) -> None:
+    """window_trim_mismatch: each window to the variant of its type made for its wall (missing ones are made)."""
+    from bonsai.bim.module.window_trim import logic as trim
+    from bonsai.bim.module.window_trim import operator as trim_operator
+
+    windows = [w for i in items if (w := _entity(ifc, i.element_id)) is not None and w.is_a("IfcWindow")]
+    windows, skipped = trim_operator._without_blocks(windows)
+    report = trim.fit_windows(windows, trim_operator.hooks())
+    outcome.done += report["moved"]
+    outcome.skipped += skipped + report["skipped"]
+    if report["created"]:
+        outcome.skipped.append("New variants: " + ", ".join(report["created"]))
+
+
+def rebuild_window_trim(ifc: ifcopenshell.file, items: list[Item], outcome: Outcome) -> None:
+    from bonsai.bim.module.window_trim import logic as trim
+    from bonsai.bim.module.window_trim import operator as trim_operator
+
+    done = []
+    for item in items:
+        element_type = _entity(ifc, item.target_id)
+        if element_type is None or element_type in done:
+            continue
+        reason = trim.stale_reason(element_type)
+        if reason is None or reason == "handmade":
+            continue
+        try:
+            trim.rebuild(element_type)
+            done.append(element_type)
+            outcome.done += 1
+        except trim.TrimError as error:
+            outcome.skipped.append(f"{element_type.Name}: {error}")
+    trim_operator.refresh_types(done)
+
+
+def upgrade_window_trim(ifc: ifcopenshell.file, items: list[Item], outcome: Outcome) -> None:
+    from bonsai.bim.module.window_trim import logic as trim
+    from bonsai.bim.module.window_trim import operator as trim_operator
+
+    if not trim.legacy_coverings(ifc):
+        return
+    report = trim.migrate(ifc, trim_operator.hooks())
+    trim_operator.refresh_types({ifcopenshell.util.element.get_type(w) for w in ifc.by_type("IfcWindow")} - {None})
+    outcome.done += report.coverings_removed
+    print("Uppgradera fönstertillbehör:\n  " + "\n  ".join(report.lines()))
+    outcome.skipped += [f"{n}: {why}" for n, why in report.windows_without_trim]
+
+
 FIXES = {
     "new_guid": new_guid,
     "assign_storey": assign_storey,
@@ -298,4 +346,7 @@ FIXES = {
     "remove_orphan_shape": remove_orphan_shape,
     "remove_relation": remove_relation,
     "write_edits": write_edits,
+    "fit_window_trim": fit_window_trim,  # fork 2026-12-16: window trim in the window type
+    "rebuild_window_trim": rebuild_window_trim,
+    "upgrade_window_trim": upgrade_window_trim,
 }

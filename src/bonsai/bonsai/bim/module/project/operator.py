@@ -2893,7 +2893,7 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
         except Exception as error:
             self.report({"WARNING"}, f"Block data not updated before save: {error}")
         # diana-bonsai-fork 2026-12-14: no window/door may be saved with its hole in the old place (e.g. redo, then
-        # save at once: the automatic Regen would come after the save). Before the window trim, which follows them.
+        # save at once: the automatic Regen would come after the save).
         try:
             from bonsai.bim.module.model import fill_autoregen
 
@@ -2906,16 +2906,8 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
                 print(f"Inset written for {inset_count} window(s)/door(s)")
         except Exception as error:
             self.report({"WARNING"}, f"Moved windows/doors not updated: {error}")
-        # diana-bonsai-fork 2026-12-11: window trim (smyg, fönsterbänk, foder, bleck) follows the windows and walls;
-        # only windows whose inputs changed are rebuilt. Runs before the BIP pset so the new coverings get one.
-        try:
-            from bonsai.bim.module.model import reveal_trim
-
-            trim_stats = reveal_trim.sync_blender()
-            if trim_stats["created"] or trim_stats["updated"] or trim_stats["removed"]:
-                print(f"Window trim: {trim_stats}")
-        except Exception as error:
-            self.report({"WARNING"}, f"Window trim not updated: {error}")
+        # diana-bonsai-fork 2026-12-16: window trim is part of the window type (window_trim); save generates nothing.
+        # Windows that no longer fit their type are listed by the Save Guard (Modellkontroll).
         # diana-bonsai-fork 2026-12-11: the BIP pset (A-Sidan's Revit export definition) is recomputed from the
         # model on every save. It must never stop a save: on error, report and save anyway.
         try:

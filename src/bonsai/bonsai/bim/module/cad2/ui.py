@@ -49,14 +49,18 @@ class BIM_PT_cad2_drawing_view(Panel):
         layout.prop(props, "radiators_as_boxes", icon="MESH_CUBE")
         if tool.Drawing.is_drawing_active():
             # diana-bonsai-fork 2026-12-11: window trim per drawing (cad2/drawing_trim.py)
+            # 2026-12-16: the trim is part of the window type; only plans can leave it out
             drawing = tool.Ifc.get_entity(context.scene.camera)
-            shown = drawing is not None and not drawing_trim.is_hidden(drawing)
-            layout.operator(
-                "bim.cad2_toggle_window_trim",
-                text="Window Trim: Shown" if shown else "Window Trim: Hidden",
-                icon="HIDE_OFF" if shown else "HIDE_ON",
-                depress=shown,
-            )
+            if drawing is not None and drawing_trim.is_plan(drawing):
+                shown = drawing_trim.is_shown(drawing)
+                layout.operator(
+                    "bim.cad2_toggle_window_trim",
+                    text="Window Trim: Shown" if shown else "Window Trim: Hidden",
+                    icon="HIDE_OFF" if shown else "HIDE_ON",
+                    depress=shown,
+                )
+            elif drawing is not None:
+                layout.label(text="Window trim is part of the window: always shown here", icon="INFO")
         if not props.show_drawing_lines:
             return
         if not tool.Drawing.is_drawing_active():

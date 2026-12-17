@@ -673,6 +673,13 @@ class CreateDrawing(bpy.types.Operator):
                 model_body_model_contexts,
             ]
         )
+        # fork: window trim in plans (window_trim): a plan drawing that shows trim draws windows from their
+        # "MedFönstertillbehör" plan symbol first (cad2/drawing_trim.py, AS_Ritning.VisaFönstertillbehör)
+        if target_view == "PLAN_VIEW":
+            from bonsai.bim.module.cad2 import drawing_trim
+
+            if trim_contexts := drawing_trim.linework_trim_contexts(ifc, getattr(self, "camera_element", None)):
+                body_contexts.insert(0, trim_contexts)
 
         annotation_contexts = (
             [

@@ -68,6 +68,7 @@ from bpy.app.handlers import persistent
 from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
+from bonsai.bim.module.window_trim import karm_box  # the box without a window type's trim
 
 POLL_S = 0.1
 
@@ -327,7 +328,8 @@ def limit_rotation(obj: bpy.types.Object, host_obj: bpy.types.Object | None = No
     if keep <= ROTATION_TOLERANCE:
         return None
     if flip <= ROTATION_TOLERANCE:
-        centre = previous @ (sum((Vector(c) for c in obj.bound_box), Vector()) / 8)
+        # the karm's centre: a window type's trim (bänk, bleck) must not shift the turn (2026-12-17, review R1)
+        centre = previous @ (sum(karm_box.local_corners(obj), Vector()) / 8)
         turned = Matrix.Translation(centre) @ Matrix.Rotation(math.pi, 4, "Z") @ Matrix.Translation(-centre) @ previous
         if (turned.translation - obj.matrix_world.translation).length <= OUTSIDE_TOLERANCE:
             return None  # already turned about its centre
@@ -449,6 +451,11 @@ def update_fillings(objs: list[bpy.types.Object], allow_rehost: bool = True) -> 
             fill_inset.write_inset_pset(obj)
     if regen or rehosted:
         _refresh_header(regen + rehosted)
+        # fork 2026-12-16: window trim is part of the window type; a window that no longer fits is only flagged
+        from bonsai.bim.module.window_trim import logic as window_trim
+
+        if note := window_trim.mismatch_note([tool.Ifc.get_entity(o) for o in regen + rehosted]):
+            fill_rehost.messages.append(note)
     return stats
 
 
