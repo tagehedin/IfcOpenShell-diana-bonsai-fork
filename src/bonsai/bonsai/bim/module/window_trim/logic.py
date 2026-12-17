@@ -1923,7 +1923,16 @@ def migrate_drawings(file: ifcopenshell.file, now_showing: Optional[list] = None
 
 
 def mismatch_note(elements) -> Optional[str]:
-    """Status-bar line after a re-host, Superglue or Inset change: never a pop-up, never a type change."""
+    """Status-bar line after a re-host, Superglue or Inset change: never a pop-up, never a type change. Doors whose
+    type's foder follows the wall are checked too (door_trim, 2026-12-17)."""
+    elements = list(elements or ())
+    from bonsai.bim.module.door_trim import logic as door_trim
+
+    notes = [n for n in (_window_mismatch_note(elements), door_trim.mismatch_note(elements)) if n]
+    return "; ".join(notes) or None
+
+
+def _window_mismatch_note(elements) -> Optional[str]:
     windows = [e for e in elements if e is not None and e.is_a("IfcWindow")]
     if not windows:
         return None

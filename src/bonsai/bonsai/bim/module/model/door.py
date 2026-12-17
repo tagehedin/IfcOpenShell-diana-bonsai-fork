@@ -175,6 +175,13 @@ def update_door_modifier_representation(obj: bpy.types.Object) -> None:
 
     tool.Model.update_simple_openings(element)
 
+    # fork: door foder that follows the wall is part of the door type (door_trim). The regeneration above put
+    # Bonsai's casing back on the karm and dropped the foder: build it again for the type's stored wall (only
+    # types that have it).
+    from bonsai.bim.module.door_trim import operator as door_trim_operator
+
+    door_trim_operator.after_door_regenerated(element, props)
+
 
 def bm_mirror(
     bm: bmesh.types.BMesh,

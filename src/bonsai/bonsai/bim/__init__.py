@@ -106,6 +106,7 @@ modules = {
     "rooms": None,  # fork: rooms follow walls, Rumsdata, room numbering/function (bim/module/rooms)
     "health": None,  # fork: Save Guard + Modellkontroll (model check on save, on demand, IDS) (bim/module/health)
     "window_trim": None,  # fork: window trim in the window type, variants per wall (bim/module/window_trim)
+    "door_trim": None,  # fork: door foder that can follow the wall, in the door type (bim/module/door_trim)
     # Uncomment this line to enable loading of the demo module. Happy hacking!
     # The name "demo" must correlate to a folder name in `bim/module/`.
     # "demo": None,

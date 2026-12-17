@@ -24,7 +24,8 @@ Since the trim is part of the window type, a window's Blender mesh (and so obj.b
 sill). Tools that place a window by its box must not count those parts: Flip Fill and the 180° turn would move the
 window to another position in the wall, and the slide limits and Superglue would stop at the bänk ears instead of
 the karm. They use this box instead: the bounds of the type's body items that are not in a trim shape aspect (karm,
-båge, glas). Elements without trim get their ordinary bound_box, so nothing changes for them."""
+båge, glas). Elements without trim get their ordinary bound_box, so nothing changes for them.
+Doors whose type has wall-following foder (door_trim) get their karm box the same way."""
 
 from __future__ import annotations
 
@@ -55,10 +56,16 @@ def local_bounds(obj: bpy.types.Object) -> Optional[tuple[Vector, Vector]]:
     object has no trim (then its bound_box is already right)."""
     try:
         element = tool.Ifc.get_entity(obj)
-        element_type = _trimmed_type(element)
-        if element_type is None:
-            return None
-        bounds = logic._body_bounds(element_type)
+        if element is not None and element.is_a("IfcDoor"):  # door foder in the type (door_trim, 2026-12-17)
+            from bonsai.bim.module.door_trim import logic as door_trim
+
+            element_type = ifcopenshell.util.element.get_type(element)
+            bounds = door_trim.karm_box(element_type) if element_type is not None else None
+        else:
+            element_type = _trimmed_type(element)
+            if element_type is None:
+                return None
+            bounds = logic._body_bounds(element_type)
     except Exception as error:  # a box must never break a move
         print(f"Window karm box: {error!r}")
         return None

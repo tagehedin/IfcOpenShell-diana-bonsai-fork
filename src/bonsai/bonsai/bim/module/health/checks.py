@@ -243,6 +243,17 @@ NO_LITTERA = _rule(
     severity=WARNING,
     quick=False,
 )
+BAD_LITTERA = _rule(
+    id="bad_littera",
+    title="door or window types have a littera that is not a BIP code",
+    explain="A littera starts with a BIP code (bipkoder.se), then the module width and the variant: DS9-1 is "
+    "Dörr, stål, 9M, variant 1. These types start with letters BIP does not have (e.g. DSN9-X), or a variant "
+    "that is not a number. Each line says the valid littera to use. A Troax mesh door is DS (Dörr, stål): "
+    "write 'nätdörr' in the type name after the littera. Nothing is renamed for you: rename the type yourself "
+    "(Object > Type > Edit) so schedules, the BIP TypeID and drawing tags show the right code.",
+    severity=WARNING,
+    quick=False,
+)
 NO_TYPE = _rule(
     id="no_type",
     title="doors or windows have no type",
@@ -296,6 +307,29 @@ WINDOW_TRIM_LEGACY = _rule(
     severity=WARNING,
     fix="upgrade_window_trim",
     fix_label="Uppgradera fönstertillbehör",
+)
+DOOR_FODER_MISMATCH = _rule(
+    id="door_foder_mismatch",
+    title="doors sit in another wall than their type's foder is made for",
+    explain="These door types have foder that follows the wall (Dörrfoder panel): the foder is part of the door type, "
+    "made for one wall thickness and one Inset. The karm keeps the type's fixed depth. These doors sit in another "
+    "wall or at another Inset (moved, re-hosted, Inset changed or the wall type changed), so the foder floats in "
+    "front of the wall or inside it. Nothing changes by itself. The fix gives each door the variant of its type made "
+    "for its wall (DT01-2 ...), making missing variants with proposed names; the original type is never renamed. "
+    "Doors in a Block are left alone (change the Block's definition).",
+    severity=WARNING,
+    fix="fit_door_foder",
+    fix_label="Byt till passande variant",
+)
+DOOR_FODER_STALE = _rule(
+    id="door_foder_stale",
+    title="door types have foder that is out of date",
+    explain="The wall-following foder of these door types no longer matches the door (its size was changed another "
+    "way, or the door was regenerated without its foder). The fix builds the foder again for the type's wall. A type "
+    "whose shape was edited by hand is only listed: its foder is no longer generated.",
+    severity=WARNING,
+    fix="rebuild_door_foder",
+    fix_label="Bygg om fodret",
 )
 IDS = _rule(
     id="ids",
@@ -746,6 +780,35 @@ def check_window_trim(scan: Scan) -> list[Finding]:
     return [mismatch, stale, legacy]
 
 
+def check_door_foder(scan: Scan) -> list[Finding]:
+    """Door foder that follows the wall (door_trim): doors in another wall than their type's foder is made for, and
+    types whose foder is out of date. Only types with such foder are looked at (none by default), so foreign models
+    and IFC2X3 files are never flagged."""
+    from bonsai.bim.module.door_trim import logic as foder
+    from bonsai.bim.module.window_trim import logic as trim
+
+    ifc = scan.ifc
+    mismatch, stale = Finding(DOOR_FODER_MISMATCH), Finding(DOOR_FODER_STALE)
+    if not foder.supported(ifc):
+        return [mismatch, stale]
+    for fit in foder.mismatches(ifc, tick=lambda i: scan.tick(i * 64)):
+        text = f"{label(fit.door)}: {fit.text()}."
+        mismatch.items.append(Item(fit.door.id(), text, fixable=not trim.is_block_member(fit.door)))
+    for counter, element_type in enumerate(scan.by_type("IfcDoorType"), 1):
+        scan.tick(counter * 64)
+        reason = foder.stale_reason(element_type)
+        if reason is None:
+            continue
+        doors = ifcopenshell.util.element.get_types(element_type)
+        shown = doors[0].id() if doors else element_type.id()
+        if reason == "handmade":
+            text = f"{label(element_type)} was edited by hand: its foder is no longer generated."
+        else:
+            text = f"{label(element_type)}: {reason}."
+        stale.items.append(Item(shown, text, target_id=element_type.id(), fixable=reason != "handmade"))
+    return [mismatch, stale]
+
+
 # Order = what matters most when time is short on a big model: IDs and storeys first, unused shapes last.
 QUICK_CHECKS: list[Callable[[Scan], list[Finding]]] = [
     check_duplicate_guids,
@@ -757,6 +820,7 @@ QUICK_CHECKS: list[Callable[[Scan], list[Finding]]] = [
     check_shapes,
     check_representations,
     check_window_trim,  # fork 2026-12-16: window trim in the window type
+    check_door_foder,  # fork 2026-12-17: door foder that follows the wall, in the door type
 ]
 
 
@@ -784,6 +848,9 @@ def check_doors_windows(scan: Scan) -> list[Finding]:
     not_in_wall = Finding(NOT_IN_WALL)
     no_type = Finding(NO_TYPE)
     no_littera = Finding(NO_LITTERA)
+    bad_littera = Finding(BAD_LITTERA)
+    from . import littera_bip
+
     try:
         from bonsai.bim.module.project import bip_pset
 
@@ -799,14 +866,28 @@ def check_doors_windows(scan: Scan) -> list[Finding]:
             if type_element is None:
                 no_type.items.append(Item(element.id(), f"{label(element)} has no type."))
                 continue
-            if type_element.id() in seen_types or littra is None:
+            if type_element.id() in seen_types:
                 continue
             seen_types.add(type_element.id())
-            if not littra(type_element):
+            # fork batch 6: the littera must be a BIP code (Martin 12-16/17: Troax door = DS9-1, no 'DSN')
+            word = littera_bip.first_word(type_element.Name)
+            if littera_bip.looks_like_littera(word):
+                found = word  # what the architect typed and sees, even when bip_pset would not read it (DSN9-X)
+            elif littra is not None:
+                found = littra(type_element)
+            else:
+                continue  # headless tests outside Blender
+            if not found:
                 no_littera.items.append(
                     Item(element.id(), f"{label(type_element)} has no littera (used by {label(element)} and others).")
                 )
-    return [not_in_wall, no_type, no_littera]
+                continue
+            if not littera_bip.looks_like_littera(found):
+                continue  # a Tag from another program (a GUID or id): accepted as before, not judged as BIP
+            verdict = littera_bip.check(found, type_element.is_a(), type_element.Name or "")
+            if not verdict.ok:
+                bad_littera.items.append(Item(element.id(), f"{label(type_element)}: {verdict.reason}"))
+    return [not_in_wall, no_type, no_littera, bad_littera]
 
 
 def check_units(scan: Scan) -> list[Finding]:
@@ -927,6 +1008,7 @@ CHECK_NAMES = {
     "check_shapes": "element shapes",
     "check_representations": "single shapes",
     "check_window_trim": "window trim",
+    "check_door_foder": "door foder",
 }
 
 
@@ -941,8 +1023,9 @@ CHECK_RULES = {
     "check_shapes": {"empty_shape", "detached_shape"},
     "check_representations": {"empty_shape", "orphan_shape"},
     "check_window_trim": {"window_trim_mismatch", "window_trim_stale", "window_trim_legacy"},
+    "check_door_foder": {"door_foder_mismatch", "door_foder_stale"},
     "check_storey_level": {"not_on_storey_level"},
-    "check_doors_windows": {"not_in_wall", "no_type", "no_littera"},
+    "check_doors_windows": {"not_in_wall", "no_type", "no_littera", "bad_littera"},
     "check_units": {"units_mm"},
     "check_schema": {"schema"},
 }

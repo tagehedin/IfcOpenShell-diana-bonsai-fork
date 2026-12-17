@@ -338,6 +338,41 @@ def upgrade_window_trim(ifc: ifcopenshell.file, items: list[Item], outcome: Outc
     outcome.skipped += [f"{n}: {why}" for n, why in report.windows_without_trim]
 
 
+def fit_door_foder(ifc: ifcopenshell.file, items: list[Item], outcome: Outcome) -> None:
+    """door_foder_mismatch: each door to the variant of its type made for its wall (missing ones are made)."""
+    from bonsai.bim.module.door_trim import logic as foder
+    from bonsai.bim.module.door_trim import operator as foder_operator
+
+    doors = [d for i in items if (d := _entity(ifc, i.element_id)) is not None and d.is_a("IfcDoor")]
+    doors, skipped = foder_operator._without_blocks(doors)
+    report = foder.fit_doors(doors, foder_operator.hooks())
+    outcome.done += report["moved"]
+    outcome.skipped += skipped + report["skipped"]
+    if report["created"]:
+        outcome.skipped.append("New variants: " + ", ".join(report["created"]))
+
+
+def rebuild_door_foder(ifc: ifcopenshell.file, items: list[Item], outcome: Outcome) -> None:
+    from bonsai.bim.module.door_trim import logic as foder
+    from bonsai.bim.module.door_trim import operator as foder_operator
+
+    done = []
+    for item in items:
+        element_type = _entity(ifc, item.target_id)
+        if element_type is None or element_type in done:
+            continue
+        reason = foder.stale_reason(element_type)
+        if reason is None or reason == "handmade":
+            continue
+        try:
+            foder.rebuild(element_type)
+            done.append(element_type)
+            outcome.done += 1
+        except foder.TrimError as error:
+            outcome.skipped.append(f"{element_type.Name}: {error}")
+    foder_operator.refresh_types(done)
+
+
 FIXES = {
     "new_guid": new_guid,
     "assign_storey": assign_storey,
@@ -349,4 +384,6 @@ FIXES = {
     "fit_window_trim": fit_window_trim,  # fork 2026-12-16: window trim in the window type
     "rebuild_window_trim": rebuild_window_trim,
     "upgrade_window_trim": upgrade_window_trim,
+    "fit_door_foder": fit_door_foder,  # fork 2026-12-17: door foder that follows the wall
+    "rebuild_door_foder": rebuild_door_foder,
 }
