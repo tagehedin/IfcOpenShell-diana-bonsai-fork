@@ -30,6 +30,16 @@ import bonsai.tool as tool
 from . import bcfstore, operator, topic_columns
 
 
+def _wrap_description(text: str, width: int = 45) -> list[str]:
+    """fork: split a topic description into display lines (keeps the user's own line breaks)."""
+    import textwrap
+
+    lines: list[str] = []
+    for paragraph in (text or "").splitlines():
+        lines.extend(textwrap.wrap(paragraph, width) or [""])
+    return lines
+
+
 def file_menu(self, context):
     """File menu entries for BCF Project 2, next to Bonsai's IFC ones."""
     layout = self.layout
@@ -152,10 +162,6 @@ class BIM_PT_bcf2(Panel):
             col.prop(topic, "is_editable", icon="CHECKMARK" if topic.is_editable else "GREASEPENCIL", icon_only=True)
 
             row = layout.row()
-            row.enabled = is_editable
-            row.prop(topic, "description", text="")
-
-            row = layout.row()
             row.prop(topic, "viewpoints")
             row.operator("bcf2.activate_bcf_viewpoint", icon="SCENE", text="")
             row.operator("bcf2.close_bcf_viewpoint", icon="LOOP_BACK", text="")
@@ -186,6 +192,22 @@ class BIM_PT_bcf2(Panel):
                 field_row("title").prop(topic, "title", text="Name")
             else:
                 draw_prop("title")
+
+            # fork 2026-12-18 (Martin): the topic Description sits under Name, labelled, instead of an unlabelled
+            # line above the viewpoints. Read-only, it is wrapped over several lines so long text (e.g. written in
+            # Dalux) can be read in full.
+            row = field_row("title")
+            if is_editable:
+                row.prop(topic, "description", text="Description")
+            else:
+                row.label(text="Description")
+                lines = _wrap_description(topic.description)
+                row.label(text=lines[0] if lines else "")
+                for line in lines[1:]:
+                    extra = col.row(align=True)
+                    extra.label(text="", icon="BLANK1")
+                    extra.label(text="")
+                    extra.label(text=line)
 
             # All fields are always listed, empty or not, so it's visible what can be filled in.
             for prop in topic_props:
