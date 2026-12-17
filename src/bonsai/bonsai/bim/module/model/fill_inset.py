@@ -28,6 +28,7 @@ The geometry is the truth. The value is mirrored into the element's IFC data (ps
 "Inset", project length unit) after every update and on save, so schedules can show it; editing that property
 directly does not move the element. To change it: the tool header's Inset field (Enter applies to every
 selected filling) or moving the filling with G perpendicular to the wall.
+In a model made in another program, only fillings the user moved in Bonsai get the pset (see sync_all_insets).
 """
 
 from __future__ import annotations
@@ -156,16 +157,32 @@ def _is_length(ifc_file, pset: dict) -> bool:
 
 
 def sync_all_insets() -> int:
-    """On save: mirror the Inset of every hosted filling (inside the save's IFC transaction)."""
+    """On save: mirror the Inset of every hosted filling (inside the save's IFC transaction).
+
+    A model made in another program (bip_pset.is_foreign_model) gets no new "Placement" pset on save: saving an
+    Archicad/Revit model must not add fork data to all its windows and doors (2026-12-17: 107 on the A-40).
+    Only fillings that already carry the fork's Inset there are kept up to date: they got it when the user moved
+    one of them in Bonsai (Inset field, G, schedule, re-hosting), and a stale number would lie about the model."""
+    from bonsai.bim.module.project import bip_pset
+
     ifc_file = tool.Ifc.get()
     if not ifc_file:
         return 0
+    foreign = bool(bip_pset.is_foreign_model(ifc_file))
     changed = 0
     for rel in ifc_file.by_type("IfcRelFillsElement"):
-        obj = tool.Ifc.get_object(rel.RelatedBuildingElement)
+        element = rel.RelatedBuildingElement
+        if foreign and not _has_own_inset(element):
+            continue
+        obj = tool.Ifc.get_object(element)
         if obj and write_inset_pset(obj):
             changed += 1
     return changed
+
+
+def _has_own_inset(element) -> bool:
+    pset = ifcopenshell.util.element.get_pset(element, PSET, should_inherit=False)
+    return bool(pset) and pset.get(PROP) is not None
 
 
 # ---------------------------------------------------------------------------------------------------------------------

@@ -314,21 +314,34 @@ def _has_foreign_props(pset: ifcopenshell.entity_instance) -> bool:
     return any(p.Name not in COMPUTED for p in (getattr(pset, "HasProperties", None) or []))
 
 
-def sync(ifc_file: ifcopenshell.file, dry_run: bool = False) -> dict[str, Any]:
-    """Write the BIP pset on every IfcElement occurrence and IfcSpace. Only changed psets are touched.
-    Models made in another program are left alone (see foreign_application)."""
-    stats = {"elements": 0, "changed": 0, "removed": 0}
+def is_foreign_model(ifc_file: Optional[ifcopenshell.file]) -> Optional[str]:
+    """Who made the model when it was made in another program (Archicad, Revit, MagiCAD, ...), else None.
+
+    Fork data computed on save or load (BIP values, the Inset mirror) must not be added to such a model: it is
+    another author's export, and Martin saves it in Bonsai to coordinate, not to take it over (2026-12-17: one
+    save of the Archicad A-40 model added a 'Placement' pset to 107 windows/doors).
+    Two signs, either one is enough:
+    - the IfcProject names an owning application that is not Bonsai/IfcOpenShell (survives a save in Bonsai);
+    - the IfcProject names none (e.g. MagiCAD) but at least half of the file's BIP psets hold properties the fork
+      never writes. Fewer such psets (a few elements pasted into a fork model) do not make the model foreign."""
+    if ifc_file is None:
+        return None
     if app := foreign_application(ifc_file):
-        stats["skipped_foreign"] = app
-        return stats
-    # Some programs (e.g. MagiCAD) name no application on the IfcProject. When at least half of the file's BIP
-    # psets hold properties the fork never writes, the file is another program's: leave all of it alone, also
-    # the elements it exported without BIP. Fewer foreign psets (a few pasted elements in a fork model) are only
-    # left alone one by one below.
+        return app
     bip_psets = [p for p in ifc_file.by_type("IfcPropertySet") if p.Name == PSET]
     foreign = sum(1 for p in bip_psets if _has_foreign_props(p))
     if bip_psets and foreign * 2 >= len(bip_psets):
-        stats["skipped_foreign"] = "another program (its BIP properties are not the fork's)"
+        return "another program (its BIP properties are not the fork's)"
+    return None
+
+
+def sync(ifc_file: ifcopenshell.file, dry_run: bool = False) -> dict[str, Any]:
+    """Write the BIP pset on every IfcElement occurrence and IfcSpace. Only changed psets are touched.
+    Models made in another program are left alone, also the elements it exported without BIP (is_foreign_model);
+    in a fork model, single elements with another program's BIP values are left alone one by one below."""
+    stats = {"elements": 0, "changed": 0, "removed": 0}
+    if who := is_foreign_model(ifc_file):
+        stats["skipped_foreign"] = who
         return stats
     # lengths to 0.1 mm in project units (1 decimal in mm, 4 in m)
     scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
