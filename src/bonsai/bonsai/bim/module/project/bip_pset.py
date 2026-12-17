@@ -290,12 +290,45 @@ def foreign_application(ifc_file: ifcopenshell.file) -> Optional[str]:
     return None
 
 
-def sync(ifc_file: ifcopenshell.file, dry_run: bool = False) -> dict[str, int]:
+# Every property the fork computes (compute()); any other name in a BIP pset means another program wrote it.
+COMPUTED = frozenset(
+    {
+        "TypeID",
+        "TypeDescription",
+        "BSABe",
+        "BSABwr",
+        "FireRating",
+        "Material",
+        "StoreyName",
+        "WallStoreyName",
+        "Width",
+        "Height",
+        "WallHeight",
+        "SpaceName",
+        "SpaceNumber",
+    }
+)
+
+
+def _has_foreign_props(pset: ifcopenshell.entity_instance) -> bool:
+    return any(p.Name not in COMPUTED for p in (getattr(pset, "HasProperties", None) or []))
+
+
+def sync(ifc_file: ifcopenshell.file, dry_run: bool = False) -> dict[str, Any]:
     """Write the BIP pset on every IfcElement occurrence and IfcSpace. Only changed psets are touched.
     Models made in another program are left alone (see foreign_application)."""
     stats = {"elements": 0, "changed": 0, "removed": 0}
-    if foreign_application(ifc_file):
-        stats["skipped_foreign"] = 1
+    if app := foreign_application(ifc_file):
+        stats["skipped_foreign"] = app
+        return stats
+    # Some programs (e.g. MagiCAD) name no application on the IfcProject. When at least half of the file's BIP
+    # psets hold properties the fork never writes, the file is another program's: leave all of it alone, also
+    # the elements it exported without BIP. Fewer foreign psets (a few pasted elements in a fork model) are only
+    # left alone one by one below.
+    bip_psets = [p for p in ifc_file.by_type("IfcPropertySet") if p.Name == PSET]
+    foreign = sum(1 for p in bip_psets if _has_foreign_props(p))
+    if bip_psets and foreign * 2 >= len(bip_psets):
+        stats["skipped_foreign"] = "another program (its BIP properties are not the fork's)"
         return stats
     # lengths to 0.1 mm in project units (1 decimal in mm, 4 in m)
     scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
@@ -319,6 +352,9 @@ def sync(ifc_file: ifcopenshell.file, dry_run: bool = False) -> dict[str, int]:
             else {}
         )
         if not wanted:
+            if pset is not None and _has_foreign_props(pset):
+                stats["foreign_psets"] = stats.get("foreign_psets", 0) + 1
+                continue
             if pset is not None and not dry_run:
                 ifcopenshell.api.pset.remove_pset(ifc_file, product=element, pset=pset)
                 stats["removed"] += 1
@@ -327,6 +363,11 @@ def sync(ifc_file: ifcopenshell.file, dry_run: bool = False) -> dict[str, int]:
         changes = {k: v for k, v in wanted.items() if current.get(k) != v}
         changes.update({k: None for k in current if k not in wanted})
         if not changes:
+            continue
+        if pset is not None and _has_foreign_props(pset):
+            # A BIP pset with properties the fork never writes was made by another program (e.g. MagiCAD's
+            # 'Running Index'), also in files whose IfcProject names no application: leave it as its author made it.
+            stats["foreign_psets"] = stats.get("foreign_psets", 0) + 1
             continue
         stats["changed"] += 1
         if dry_run:

@@ -2820,34 +2820,44 @@ class Geometry(bonsai.core.tool.Geometry):
 
     @classmethod
     def split_by_loose_parts(cls, obj: bpy.types.Object) -> list[bpy.types.Mesh]:
-        # Before .copy() since it also copies the selection.
-        selection = tool.Blender.get_objects_selection(bpy.context)
+        # fork (review 2026-12-17, F1): work on the real view-layer selection, not context.selected_objects (a
+        # caller's temp_override may replace that list, and hidden objects are not in it), and take as parts only
+        # the duplicate plus the objects mesh.separate creates. The old code collected every selected object and
+        # deleted user objects in hidden collections. Hidden objects are left alone: edit mode never pulls them in.
+        view_layer = bpy.context.view_layer
+        prev_active = view_layer.objects.active
+        prev_selected = [o for o in view_layer.objects if o.select_get() and o.visible_get()]
 
         dup_obj = obj.copy()
         dup_obj.data = obj.data.copy()
         bpy.context.scene.collection.objects.link(dup_obj)
+        for o in prev_selected:
+            o.select_set(False)
+        view_layer.objects.active = dup_obj
+        dup_obj.select_set(True)
 
-        tool.Blender.select_and_activate_single_object(bpy.context, dup_obj)
-
-        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True, properties=False)
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.mesh.separate(type="LOOSE")
-        bpy.ops.object.mode_set(mode="OBJECT")
-
-        # Read the separated parts from the view layer, not context.selected_objects:
-        # a caller's temp_override(selected_objects=...) would otherwise make us
-        # delete the caller's (source) object instead of the temporary parts.
-        parts = [o for o in bpy.context.view_layer.objects if o.select_get()]
-        results = []
-        for part in parts:
-            if part == obj:
-                continue  # Never delete the source object.
-            results.append(part.data)
-            bpy.data.objects.remove(part)
-
-        # Preserve original selection.
-        tool.Blender.set_objects_selection(*selection)
+        parts = [dup_obj]
+        try:
+            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True, properties=False)
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            before = set(bpy.data.objects)
+            bpy.ops.mesh.separate(type="LOOSE")
+            parts += [o for o in bpy.data.objects if o not in before]
+        finally:
+            if bpy.context.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            results = []
+            for part in parts:
+                if part == obj:
+                    continue  # Never delete the source object.
+                results.append(part.data)
+                bpy.data.objects.remove(part)
+            valid = set(view_layer.objects)
+            for o in prev_selected:
+                if o in valid:
+                    o.select_set(True)
+            view_layer.objects.active = prev_active if prev_active in valid else None
         return results
 
     @classmethod

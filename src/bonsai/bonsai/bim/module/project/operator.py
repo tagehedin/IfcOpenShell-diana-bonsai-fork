@@ -2910,12 +2910,20 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
         # Windows that no longer fit their type are listed by the Save Guard (Modellkontroll).
         # diana-bonsai-fork 2026-12-11: the BIP pset (A-Sidan's Revit export definition) is recomputed from the
         # model on every save. It must never stop a save: on error, report and save anyway.
+        bip_note = ""
         try:
             from bonsai.bim.module.project import bip_pset
 
             bip_stats = bip_pset.sync(tool.Ifc.get())
             if bip_stats["changed"] or bip_stats["removed"]:
                 print(f"BIP pset: {bip_stats['changed']} updated, {bip_stats['removed']} removed")
+            # fork: say when BIP is left alone, so a model that stops following type edits is not a mystery
+            if app := bip_stats.get("skipped_foreign"):
+                bip_note = f"BIP not updated: made in {app}"
+                print(f"BIP pset not updated: the model was made in {app}")
+            if n := bip_stats.get("foreign_psets"):
+                bip_note = f"BIP: {n} element(s) keep another program's values"
+                print(f"BIP pset: {n} element(s) keep the BIP values another program wrote")
         except Exception as error:
             self.report({"WARNING"}, f"BIP pset not updated: {error}")
         # Previews are session-transient — discard rather than commit. Sibling
@@ -2926,6 +2934,8 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
         # info isn't immediately overwritten by the success message in Blender's
         # status bar (only the latest self.report({"INFO"}, ...) sticks).
         commit_suffix = f" (auto-committed {committed} pending parametric edit(s))" if committed else ""
+        if bip_note:  # fork: shown in the status bar with the save message
+            commit_suffix += f" ({bip_note})"
         if failed_commits:
             names = ", ".join(o.name for o in failed_commits)
             msg = f"Auto-commit failed for {len(failed_commits)} object(s): {names}"

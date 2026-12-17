@@ -970,6 +970,8 @@ class Rotate90(bpy.types.Operator, tool.Ifc.Operator):
         layer2_objs = []
         for obj in context.selected_objects:
             element = tool.Ifc.get_entity(obj)
+            if element is None:  # fork: a non-IFC object in the selection is skipped, not a traceback
+                continue
             usage = tool.Model.get_usage_type(element)
             if usage == "PROFILE":
                 profile_objs.append(obj)
