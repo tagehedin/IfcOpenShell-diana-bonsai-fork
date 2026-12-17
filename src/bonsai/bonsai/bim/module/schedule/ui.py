@@ -149,6 +149,8 @@ class BIM_PT_tab_ifc_schedule(Panel):
             toggle=True,
         )
         layout.prop(template, "include_demolished")  # diana-bonsai-fork: renovation status
+        # diana-bonsai-fork batch 6 review: two separate Rivs switches; say which one this is
+        layout.label(text="Gäller bara denna förteckning (inte 'Ta med Rivs' i Status-panelen)", icon="INFO")
 
         # --- Page size ---
         row = layout.row(align=True)

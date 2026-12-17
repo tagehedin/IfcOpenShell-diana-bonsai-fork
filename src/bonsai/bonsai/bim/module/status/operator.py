@@ -22,7 +22,7 @@ from __future__ import annotations
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.status import defaults, phase
+from bonsai.bim.module.status import defaults, phase, quantities
 from bonsai.bim.module.status import status as st
 
 STATUS_ITEMS = [
@@ -150,7 +150,8 @@ class SetRenovationStatus(bpy.types.Operator, tool.Ifc.Operator):
         elements = [tool.Ifc.get_entity(o) for o in context.selected_objects]
         elements = [e for e in elements if e is not None]
         status = _status_arg(self.status)
-        report = st.set_status(ifc_file, elements, status)
+        with quantities.deferred(ifc_file):  # batch 6: cost items of Rivs elements, one check at the end
+            report = st.set_status(ifc_file, elements, status)
         label = st.LABELS.get(status, "no status") if status else "no status"
         parts = []
         n = len(report["changed"])
@@ -178,6 +179,12 @@ class SetRenovationStatus(bpy.types.Operator, tool.Ifc.Operator):
                 "demolished with it. Change the wall's status first"
             )
             level = {"WARNING"}
+        if quantities.last_report.get("changed") and (report["changed"] or report["fillings"] or report["parts"]):
+            n_items = len(quantities.last_report["changed"])
+            parts.append(
+                f"{n_items} cost item(s) updated (Rivs is {'counted' if quantities.include_demolished(ifc_file) else 'not counted'})"
+            )
+            quantities.last_report.clear()
         self.report(level, ". ".join(parts) + ".")
         _after_status_change(report["changed"] | report["fillings"] | report["parts"])
 
@@ -203,6 +210,74 @@ class SetDefaultRenovationStatus(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"INFO"}, f"New elements now get the status {st.LABELS[status]}.")
         else:
             self.report({"INFO"}, "New elements get no status.")
+
+
+class SetIncludeDemolishedQuantities(bpy.types.Operator, tool.Ifc.Operator):
+    """Batch 6: the project option "Ta med Rivs" (bim/module/status/quantities.py)."""
+
+    bl_idname = "bim.set_include_demolished_quantities"
+    bl_label = "Ta med Rivs i mängder och kalkyl"
+    bl_description = (
+        "Off (default): elements with the status Rivs are left out of cost schedule quantities and the quantity "
+        "calculator; their own quantities are still calculated. On: they are counted like everything else.\n"
+        "Stored in the IFC project, so it travels with the file"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+    include: bpy.props.BoolProperty(name="Ta med Rivs")
+
+    @classmethod
+    def poll(cls, context):
+        if tool.Ifc.get() is None:
+            cls.poll_message_set("Load an IFC project first")
+            return False
+        return True
+
+    def _execute(self, context):
+        report = quantities.set_include_demolished(tool.Ifc.get(), self.include)
+        n_items, n_elements = len(report["changed"]), len(report["left_out"])
+        if self.include:
+            text = "Rivs is now counted in quantities and cost schedules"
+        else:
+            text = "Rivs is now left out of quantities and cost schedules"
+            if n_elements:
+                text += f" ({n_elements} Rivs element(s) assigned to cost items)"
+        if n_items:
+            text += f". {n_items} cost item(s) updated"
+        self.report({"INFO"}, text + ".")
+
+
+class SyncDemolishedCostQuantities(bpy.types.Operator, tool.Ifc.Operator):
+    """Batch 6: re-check every cost item against the statuses of its elements."""
+
+    bl_idname = "bim.sync_demolished_cost_quantities"
+    bl_label = "Uppdatera"
+    bl_description = (
+        "Check every cost item again: Rivs elements out (or in, when Ta med Rivs is on), elements that are no longer "
+        "Rivs back in. Needed only if a status reached an element some other way than the status tools"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        if tool.Ifc.get() is None:
+            cls.poll_message_set("Load an IFC project first")
+            return False
+        return True
+
+    def _execute(self, context):
+        ifc_file = tool.Ifc.get()
+        # quantities of elements that are not Rivs come back only if they were taken out for being Rivs: every
+        # element whose status is not Rivs is offered, but only quantities of the item's own quantity name
+        products = {}
+        for cost_item in ifc_file.by_type("IfcCostItem"):
+            for product in quantities.controlled_products(cost_item):
+                products[product.id()] = product
+        report = quantities.sync(ifc_file, readd_ids=set(products), readd_all_demolished=True)
+        n_items, n_elements = len(report["changed"]), len(report["left_out"])
+        text = f"{n_items} cost item(s) updated" if n_items else "All cost items were up to date"
+        if n_elements:
+            text += f". {n_elements} Rivs element(s) not counted"
+        self.report({"INFO"}, text + ".")
 
 
 class ColourByRenovationStatus(bpy.types.Operator):
@@ -361,3 +436,4 @@ class SetDrawingPhase(bpy.types.Operator, tool.Ifc.Operator):
 @bpy.app.handlers.persistent
 def forget_defaults(*args) -> None:
     defaults.forget()
+    quantities.forget()  # batch 6: the Ta med Rivs option and the cost panel's count

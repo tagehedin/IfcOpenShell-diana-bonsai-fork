@@ -22,7 +22,7 @@ from __future__ import annotations
 from bpy.types import Panel
 
 import bonsai.tool as tool
-from bonsai.bim.module.status import defaults, phase
+from bonsai.bim.module.status import defaults, phase, quantities
 from bonsai.bim.module.status import status as st
 
 ICONS = {
@@ -84,6 +84,7 @@ class BIM_PT_renovation_status(Panel):
         row = layout.row(align=True)
         row.label(text="New elements:")
         row.operator_menu_enum("bim.set_default_renovation_status", "status", text=st.LABELS.get(default, "No Status"))
+        draw_include_demolished(layout, ifc_file)
 
         box = layout.box()
         row = box.row(align=True)
@@ -120,6 +121,59 @@ class BIM_PT_renovation_status(Panel):
                     col.label(text=line)
             else:
                 layout.label(text="All doors and windows fit their walls.", icon="CHECKMARK")
+
+
+def draw_include_demolished(layout, ifc_file) -> None:
+    """The "Ta med Rivs" option as a checkbox (it lives in the IFC project, so it is an operator, not a property)."""
+    include = quantities.include_demolished(ifc_file)
+    # IFC2X3 has no cost quantities: there the option reaches only the quantity calculator
+    text = "Ta med Rivs i mängder och kalkyl" if quantities.has_cost_quantities(ifc_file) else "Ta med Rivs i mängder"
+    row = layout.row(align=True)
+    op = row.operator(
+        "bim.set_include_demolished_quantities",
+        text=text,
+        icon="CHECKBOX_HLT" if include else "CHECKBOX_DEHLT",
+        emboss=False,
+    )
+    op.include = not include
+
+
+class BIM_PT_cost_demolished(Panel):
+    """Batch 6: Rivs in the active cost schedule (Costing tab, under the cost schedule)."""
+
+    bl_label = "Rivs (Status)"
+    bl_idname = "BIM_PT_cost_demolished"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "scene"
+    bl_parent_id = "BIM_PT_cost_schedules"
+
+    @classmethod
+    def poll(cls, context):
+        ifc_file = tool.Ifc.get()
+        if ifc_file is None or ifc_file.schema == "IFC2X3":
+            return False
+        return bool(tool.Cost.get_cost_props().active_cost_schedule_id)
+
+    def draw(self, context):
+        layout = self.layout
+        ifc_file = tool.Ifc.get()
+        draw_include_demolished(layout, ifc_file)
+        try:
+            schedule = tool.Cost.get_active_cost_schedule()
+        except RuntimeError:
+            schedule = None
+        col = layout.column(align=True)
+        if quantities.include_demolished(ifc_file):
+            col.label(text="Rivs elements are counted like all others.", icon="INFO")
+        elif schedule is not None:
+            n = quantities.schedule_left_out(ifc_file, schedule)
+            if n:
+                col.label(text=f"{n} Rivs element(s) assigned here are not counted.", icon="INFO")
+                col.label(text="They stay listed with quantity 0.")
+            else:
+                col.label(text="Rivs elements are left out of the totals.", icon="INFO")
+        layout.operator("bim.sync_demolished_cost_quantities", icon="FILE_REFRESH")
 
 
 class BIM_PT_drawing_phase(Panel):

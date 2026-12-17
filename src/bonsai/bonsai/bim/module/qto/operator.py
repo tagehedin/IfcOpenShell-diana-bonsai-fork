@@ -25,6 +25,17 @@ import bonsai.tool as tool
 from bonsai.bim.module.qto import helper
 
 
+def _counted_meshes(operator, context) -> list[bpy.types.Object]:
+    # fork: renovation status (batch 6) - elements with the status Rivs are left out of these totals unless the
+    # project option "Ta med Rivs i mängder och kalkyl" is on (bim/module/status/quantities.py)
+    from bonsai.bim.module.status import quantities
+
+    objects, left_out = quantities.counted_objects(o for o in context.selected_objects if o.type == "MESH")
+    if left_out:
+        operator.report({"INFO"}, f"{left_out} Rivs object(s) left out of the result (option: Ta med Rivs)")
+    return objects
+
+
 class CalculateCircleRadius(bpy.types.Operator):
     bl_idname = "bim.calculate_circle_radius"
     bl_label = "Calculate Circle Radius"
@@ -51,7 +62,7 @@ class CalculateEdgeLengths(bpy.types.Operator):
         return context.selected_objects and context.active_object
 
     def execute(self, context):
-        result = helper.calculate_edges_lengths([o for o in context.selected_objects if o.type == "MESH"], context)
+        result = helper.calculate_edges_lengths(_counted_meshes(self, context), context)  # fork: Rivs left out
         tool.Qto.set_qto_result(result)
         return {"FINISHED"}
 
@@ -67,7 +78,7 @@ class CalculateFaceAreas(bpy.types.Operator):
         return context.selected_objects and context.active_object
 
     def execute(self, context):
-        result = helper.calculate_faces_areas([o for o in context.selected_objects if o.type == "MESH"], context)
+        result = helper.calculate_faces_areas(_counted_meshes(self, context), context)  # fork: Rivs left out
         tool.Qto.set_qto_result(result)
         return {"FINISHED"}
 
@@ -83,7 +94,7 @@ class CalculateObjectVolumes(bpy.types.Operator):
         return context.selected_objects and context.active_object
 
     def execute(self, context):
-        result = helper.calculate_volumes([o for o in context.selected_objects if o.type == "MESH"], context)
+        result = helper.calculate_volumes(_counted_meshes(self, context), context)  # fork: Rivs left out
         tool.Qto.set_qto_result(result)
         return {"FINISHED"}
 
@@ -99,7 +110,7 @@ class CalculateFormworkArea(bpy.types.Operator):
         return context.selected_objects and context.active_object
 
     def execute(self, context):
-        result = helper.calculate_formwork_area([o for o in context.selected_objects if o.type == "MESH"], context)
+        result = helper.calculate_formwork_area(_counted_meshes(self, context), context)  # fork: Rivs left out
         tool.Qto.set_qto_result(result)
         return {"FINISHED"}
 
@@ -115,7 +126,7 @@ class CalculateSideFormworkArea(bpy.types.Operator):
         return context.selected_objects and context.active_object
 
     def execute(self, context):
-        result = helper.calculate_side_formwork_area([o for o in context.selected_objects if o.type == "MESH"], context)
+        result = helper.calculate_side_formwork_area(_counted_meshes(self, context), context)  # fork: Rivs left out
         tool.Qto.set_qto_result(result)
         return {"FINISHED"}
 
