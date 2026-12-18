@@ -714,6 +714,20 @@ class BIM_UL_filter_categories(UIList):
             )
 
 
+def _draw_link_name(row: bpy.types.UILayout, item) -> None:
+    """fork 2026-12-18 (Martin): a link reloading in the background gets a yellow marker and its stage until the
+    reload is done. Blender's Python UI can't colour a row's background (only red 'alert', used for stale links)."""
+    from bonsai.bim.module.project.link_jobs import LinkJobs
+
+    stage = LinkJobs.stage_of(item.filepath)
+    if stage:
+        # Stage first and the file name only: the full path would push the stage out of a narrow list.
+        name = item.filepath.replace("\\", "/").rsplit("/", 1)[-1]
+        row.label(text=f"{stage[0].upper()}{stage[1:]} {name}", icon="STRIP_COLOR_03")
+    else:
+        row.label(text=item.filepath)
+
+
 class BIM_UL_links(UIList):
     def draw_item(
         self,
@@ -750,7 +764,7 @@ class BIM_UL_links(UIList):
             if item.has_transformation:
                 row.label(text="", icon="OBJECT_ORIGIN")
 
-            row.label(text=item.filepath)
+            _draw_link_name(row, item)
             icon = "CHECKBOX_HLT" if item.generate_cut_fills else "CHECKBOX_DEHLT"
             op = row.operator("bim.toggle_link_generate_cut_fills", text="", icon=icon, emboss=False)
             op.link_index = index
@@ -780,7 +794,7 @@ class BIM_UL_links(UIList):
                 op.link_index = index
                 op.mode = "VISIBLE"
         else:
-            row.label(text=item.filepath)
+            _draw_link_name(row, item)
 
 
 class BIM_PT_purge(Panel):

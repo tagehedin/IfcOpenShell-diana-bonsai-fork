@@ -122,6 +122,17 @@ class LinkJobs:
         return any(j.filepath == filepath for j in cls.queued + cls.running + cls.ready)
 
     @classmethod
+    def stage_of(cls, filepath: str) -> Optional[str]:
+        """fork 2026-12-18: what the Links list shows for a link reloading in the background, or None."""
+        if any(j.filepath == filepath for j in cls.queued):
+            return "waiting"
+        if any(j.filepath == filepath for j in cls.running):
+            return "reloading..."
+        if any(j.filepath == filepath for j in cls.ready):
+            return "ready, swaps when idle"
+        return None
+
+    @classmethod
     def queue(cls, link_indices: list[int]) -> int:
         """Queue background reloads for these links. Returns how many were queued."""
         props = tool.Project.get_project_props()
