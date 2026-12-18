@@ -41,13 +41,11 @@ TICK = 0.1  # seconds
 SETTLE = 0.4  # seconds between opening a viewpoint and rendering it
 
 
-class RefreshBcf2Snapshots(bpy.types.Operator):
-    """Re-render every viewpoint's snapshot with the clash display currently shown. Only the images
-    change; cameras, clipping planes and visibility stay as stored. Esc stops; one undo restores"""
+class _SnapshotWalk:
+    """Shared step machine of Refresh All Snapshots and Add Consecutive Snapshots to All. A plain class: Blender
+    breaks a registered operator that another registered operator inherits from (its poll() goes missing)."""
 
-    bl_idname = "bcf2.refresh_all_snapshots"
-    bl_label = "Refresh All Snapshots with Current Clashes"
-    bl_options = {"REGISTER"}
+    done_word = "Refreshed"
 
     @classmethod
     def poll(cls, context):
@@ -59,14 +57,19 @@ class RefreshBcf2Snapshots(bpy.types.Operator):
             return False
         return True
 
-    def invoke(self, context, event):
+    def _collect_items(self) -> list[tuple[int, str, str]]:
+        """(topic index, topic guid, viewpoint key) to render: every viewpoint of every topic."""
         bcfxml = bcfstore.Bcf2Store.get_bcfxml()
-        props = tool.Bcf2.get_bcf_props()
-        self.items = []  # (topic index, topic guid, viewpoint key)
-        for index, row in enumerate(props.topics):
+        items = []
+        for index, row in enumerate(tool.Bcf2.get_bcf_props().topics):
             topic = bcfxml.topics.get(row.name)
             if topic is not None:
-                self.items += [(index, row.name, key) for key in tool.Bcf2.get_topic_viewpoint_names(topic)]
+                items += [(index, row.name, key) for key in tool.Bcf2.get_topic_viewpoint_names(topic)]
+        return items
+
+    def invoke(self, context, event):
+        props = tool.Bcf2.get_bcf_props()
+        self.items = self._collect_items()
         if not self.items:
             self.report({"INFO"}, "No viewpoints to refresh.")
             return {"CANCELLED"}
@@ -186,7 +189,7 @@ class RefreshBcf2Snapshots(bpy.types.Operator):
         if self.new:
             self._push_undo()
             bcfstore.Bcf2Store.dirty = True
-        what = "Stopped" if cancelled else "Refreshed"
+        what = "Stopped" if cancelled else self.done_word
         message = (
             f"{what}: {len(self.new)}/{len(self.items)} snapshot(s) in {time.time() - self.started:.0f}s"
             + (f", {self.failed} failed (see terminal)" if self.failed else "")
@@ -207,6 +210,15 @@ class RefreshBcf2Snapshots(bpy.types.Operator):
         # A modal operator's own undo push happens at the end - an explicit one gives Ctrl+Z a step
         # that matches last_transaction.
         bpy.ops.ed.undo_push(message="Refresh BCF Snapshots")
+
+
+class RefreshBcf2Snapshots(_SnapshotWalk, bpy.types.Operator):
+    """Re-render every viewpoint's snapshot with the clash display currently shown. Only the images
+    change; cameras, clipping planes and visibility stay as stored. Esc stops; one undo restores"""
+
+    bl_idname = "bcf2.refresh_all_snapshots"
+    bl_label = "Refresh All Snapshots with Current Clashes"
+    bl_options = {"REGISTER"}
 
 
 def _apply(snapshots: dict, missing: dict | None) -> None:
@@ -232,3 +244,134 @@ def _rollback(data) -> None:
 def _commit(data) -> None:
     _apply(data["new"], None)
     print(f"[BCF2 redo] Re-applied {len(data['new'])} refreshed snapshot(s)")
+
+
+class AddConsecutiveBcf2Snapshots(_SnapshotWalk, bpy.types.Operator):
+    """Add a new viewpoint to every topic: the topic's newest viewpoint opened as stored, re-rendered with the
+    clash view currently shown, and saved as the next viewpoint. The old viewpoints are kept as a history.
+    Esc stops; one undo removes the added viewpoints"""
+
+    # fork 2026-12-18 (Martin): Dalux keeps showing a viewpoint's first picture when a re-imported BCF replaces it
+    # (Refresh All Snapshots), but shows viewpoints that are new. So this adds one instead of replacing.
+    bl_idname = "bcf2.add_consecutive_snapshots"
+    bl_label = "Add Consecutive Snapshots to All"
+    bl_options = {"REGISTER"}
+    done_word = "Added"
+
+    def _collect_items(self) -> list[tuple[int, str, str]]:
+        """Only each topic's newest viewpoint (the last in its markup): one new viewpoint per topic."""
+        bcfxml = bcfstore.Bcf2Store.get_bcfxml()
+        items = []
+        for index, row in enumerate(tool.Bcf2.get_bcf_props().topics):
+            topic = bcfxml.topics.get(row.name)
+            names = tool.Bcf2.get_topic_viewpoint_names(topic) if topic is not None else []
+            if names:
+                items.append((index, row.name, names[-1]))
+        return items
+
+    def invoke(self, context, event):
+        self.added: list[tuple[str, str]] = []  # (topic guid, new viewpoint key)
+        self.handlers: dict[tuple[str, str], object] = {}
+        self.entries: dict[tuple[str, str], object] = {}
+        return _SnapshotWalk.invoke(self, context, event)
+
+    def _status(self, context) -> None:
+        text = f"Adding BCF snapshots: {self.position}/{len(self.items)} - Esc to stop"
+        if context.workspace:
+            context.workspace.status_text_set(text)
+
+    def _render(self, context, guid: str, key: str) -> None:
+        bcfxml = bcfstore.Bcf2Store.get_bcfxml()
+        topic = bcfxml.topics[guid]
+        try:
+            source = topic.viewpoints[key]
+            _window, _area, space, region = self.view
+            context.view_layer.update()
+            with context.temp_override(**self._override()):
+                view, projection, width, height, _source = viewpoint_capture.view_matrices(bpy.context, space, region)
+                snapshot = viewpoint_capture.snapshot_png(bpy.context, space, region, view, projection, width, height)
+            new_key, handler, entry = _append_copy(bcfxml, topic, source, snapshot)
+        except Exception as e:
+            self.failed += 1
+            print(f"[BCF2]   couldn't add a snapshot after {key} of topic {guid}: {e!r}")
+            return
+        self.added.append((guid, new_key))
+        self.handlers[(guid, new_key)] = handler
+        self.entries[(guid, new_key)] = entry
+        self.new[(guid, new_key)] = snapshot  # counted in the report, and marks the run as having changed something
+
+    def _finish(self, context, cancelled: bool):
+        result = _SnapshotWalk._finish(self, context, cancelled)
+        props = tool.Bcf2.get_bcf_props()
+        props.refresh_topic(context)  # the viewpoint list of the active topic shows the new ones
+        return result
+
+    def _push_undo(self) -> None:
+        data = {"added": list(self.added), "handlers": dict(self.handlers), "entries": dict(self.entries)}
+        key = Bcf2UndoStore.push(_remove_added, _readd, data)
+        tool.Bcf2.get_bcf_props().last_transaction = key
+        Bcf2UndoStore.last_transaction = key
+        bpy.ops.ed.undo_push(message="Add Consecutive BCF Snapshots")
+
+
+def _append_copy(bcfxml, topic, source, snapshot: bytes):
+    """Append a copy of viewpoint `source` (same camera, clipping planes, visibility) with a new GUID and this
+    snapshot to the topic. Returns (new key, handler, markup entry)."""
+    import copy
+    import uuid
+
+    import bcf.v2.model
+    import bcf.v2.visinfo
+    import bcf.v3.model
+    import bcf.v3.visinfo
+
+    bcf_v2 = (bcfxml.version.version_id or "").startswith("2")
+    mdl = bcf.v2.model if bcf_v2 else bcf.v3.model
+    guid = str(uuid.uuid4())
+    info = copy.deepcopy(source.visualization_info)
+    info.guid = guid
+    handler_module = bcf.v2.visinfo if bcf_v2 else bcf.v3.visinfo
+    handler = handler_module.VisualizationInfoHandler(
+        visualization_info=info,
+        snapshot=snapshot,
+        bitmaps=dict(getattr(source, "bitmaps", None) or {}),
+        xml_handler=None if bcf_v2 else viewpoint_capture.bcf3_xml_handler(),
+    )
+    new_key = guid + ".bcfv"
+    topic.viewpoints[new_key] = handler
+    viewpoints = tool.Bcf2.get_topic_viewpoints(topic)
+    entry = mdl.ViewPoint(viewpoint=new_key, guid=guid, snapshot=guid + ".png", index=len(viewpoints))
+    viewpoints.append(entry)
+    tool.Bcf2.set_topic_viewpoints(topic, viewpoints)
+    return new_key, handler, entry
+
+
+def _remove_added(data) -> None:
+    bcfxml = bcfstore.Bcf2Store.get_bcfxml()
+    if not bcfxml:
+        return
+    for guid, key in data["added"]:
+        topic = bcfxml.topics.get(guid)
+        if topic is None:
+            continue
+        topic.viewpoints.pop(key, None)
+        viewpoints = [vp for vp in tool.Bcf2.get_topic_viewpoints(topic) if vp.viewpoint != key]
+        tool.Bcf2.set_topic_viewpoints(topic, viewpoints)
+    tool.Bcf2.get_bcf_props().refresh_topic(bpy.context)
+    print(f"[BCF2 undo] Removed {len(data['added'])} added viewpoint(s)")
+
+
+def _readd(data) -> None:
+    bcfxml = bcfstore.Bcf2Store.get_bcfxml()
+    if not bcfxml:
+        return
+    for guid, key in data["added"]:
+        topic = bcfxml.topics.get(guid)
+        if topic is None or key in topic.viewpoints:
+            continue
+        topic.viewpoints[key] = data["handlers"][(guid, key)]
+        viewpoints = tool.Bcf2.get_topic_viewpoints(topic)
+        viewpoints.append(data["entries"][(guid, key)])
+        tool.Bcf2.set_topic_viewpoints(topic, viewpoints)
+    tool.Bcf2.get_bcf_props().refresh_topic(bpy.context)
+    print(f"[BCF2 redo] Re-added {len(data['added'])} viewpoint(s)")
