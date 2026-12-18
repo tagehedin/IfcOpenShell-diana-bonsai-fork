@@ -80,15 +80,51 @@ class Project(bonsai.core.tool.Project):
         return scene.MeasureToolSettings  # pyright: ignore[reportAttributeAccessIssue]
 
     @classmethod
+    def get_link_reference(cls, link: Link) -> ifcopenshell.entity_instance | None:
+        """The IfcDocumentReference of a link in the open IFC, or None.
+
+        fork 2026-12-18: the link list is stored in the .blend with each reference's step id, but the IFC is read
+        from disk. When the two are out of step (the IFC saved or changed apart from the .blend, or a link added
+        and only the .blend saved) the stored id points at nothing or at another entity, and every link tool
+        failed with 'Instance #92 not found'. Now a stale id is re-found by the link's file path and corrected."""
+        ifc = tool.Ifc.get()
+        if not ifc:
+            return None
+        want = (link.filepath or "").replace("\\", "/")
+        reference = None
+        if link.ifc_definition_id:
+            try:
+                reference = ifc.by_id(link.ifc_definition_id)
+            except RuntimeError:
+                reference = None
+        if reference is not None and reference.is_a("IfcDocumentReference"):
+            if not want or (reference.Location or "").replace("\\", "/") == want:
+                return reference
+        for candidate in ifc.by_type("IfcDocumentReference"):
+            if (candidate.Location or "").replace("\\", "/") == want:
+                if link.ifc_definition_id != candidate.id():
+                    print(
+                        f"[Links] {want}: IFC reference id #{link.ifc_definition_id} was stale, now #{candidate.id()}"
+                    )
+                    link.ifc_definition_id = candidate.id()
+                return candidate
+        return None
+
+    @classmethod
     def get_link_empty_handle(cls, link: Link) -> bpy.types.Object | None:
         if tool.Ifc.get():
-            return tool.Ifc.get_object(tool.Ifc.get().by_id(link.ifc_definition_id))
+            reference = cls.get_link_reference(link)
+            return tool.Ifc.get_object(reference) if reference is not None else None
         return link.empty_handle
 
     @classmethod
     def set_link_empty_handle(cls, link: Link, empty: bpy.types.Object) -> None:
         if tool.Ifc.get():
-            tool.Ifc.link(tool.Ifc.get().by_id(link.ifc_definition_id), empty)
+            reference = cls.get_link_reference(link)
+            if reference is not None:
+                tool.Ifc.link(reference, empty)
+            else:  # fork 2026-12-18: link missing from the IFC; keep the empty findable for this session
+                link.empty_handle = empty
         else:
             link.empty_handle = empty
 
@@ -121,7 +157,8 @@ class Project(bonsai.core.tool.Project):
         global_matrix[:, 3][:3] = [float(o) for o in metadata["model_origin_si"].split(",")]
 
         if tool.Ifc.get():
-            transformation = tool.Ifc.get().by_id(link.ifc_definition_id)[1]  # Identification
+            reference = cls.get_link_reference(link)  # fork 2026-12-18: tolerate a stale id
+            transformation = reference[1] if reference is not None else link.transformation  # Identification
         else:
             transformation = link.transformation
 

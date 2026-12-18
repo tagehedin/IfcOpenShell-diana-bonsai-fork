@@ -1729,8 +1729,7 @@ class UnlinkIfc(bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
         link = props.links[self.link_index]
         bpy.ops.bim.unload_link(link_index=self.link_index)
-        if tool.Ifc.get():
-            reference = tool.Ifc.get().by_id(link.ifc_definition_id)
+        if tool.Ifc.get() and (reference := tool.Project.get_link_reference(link)) is not None:  # fork: stale id
             document = tool.Document.get_reference_document(reference)
             ifcopenshell.api.document.remove_reference(tool.Ifc.get(), reference)
             if document and not tool.Document.get_document_references(document):
@@ -2124,7 +2123,9 @@ class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
         if not (crs_name := (ifcopenshell.util.geolocation.get_crs(tool.Ifc.get()) or {}).get("Name", "")):
             self.link.georeferenced = "NONE"
             return
-        reference = tool.Ifc.get().by_id(self.link.ifc_definition_id)
+        if (reference := tool.Project.get_link_reference(self.link)) is None:  # fork: stale id
+            self.link.georeferenced = "NONE"
+            return
         json_filepath = Path(reference.Location).with_suffix(".ifc.cache.json")
         if not json_filepath.exists():
             self.link.georeferenced = "NONE"
@@ -2337,13 +2338,13 @@ class RelinkIfc(bpy.types.Operator, ImportHelper):
             self.report({"ERROR"}, "Invalid link index")
             return {"CANCELLED"}
         link = props.links[self.link_index]
+        reference = tool.Project.get_link_reference(link)  # fork: found by the OLD path, before it changes
         new_filepath = self.filepath
         if tool.Ifc.get():
             new_filepath = tool.Ifc.get_uri(Path(new_filepath), use_relative_path=self.use_relative_path)
         link.filepath = new_filepath
         link.name = new_filepath
-        if tool.Ifc.get() and link.ifc_definition_id:
-            reference = tool.Ifc.get().by_id(link.ifc_definition_id)
+        if reference is not None:
             reference.Location = new_filepath.replace("\\", "/")
         if link.is_loaded:
             bpy.ops.bim.unload_link(link_index=self.link_index)
@@ -2703,8 +2704,7 @@ class EditLink(bpy.types.Operator, tool.Ifc.Operator):
             link.has_transformation = True
             transformation = ",".join(map(str, transformation.reshape(-1)))
 
-        if tool.Ifc.get():
-            reference = tool.Ifc.get().by_id(link.ifc_definition_id)
+        if tool.Ifc.get() and (reference := tool.Project.get_link_reference(link)) is not None:  # fork: stale id
             reference[1] = transformation
         else:
             link.transformation = transformation
