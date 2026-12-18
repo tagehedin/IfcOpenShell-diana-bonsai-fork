@@ -1389,9 +1389,38 @@ def _settle(context) -> None:
         _State.muted = False
 
 
+class BIM_PT_simplified_geometry(bpy.types.Panel):
+    """fork 2026-12-18 (Martin: "i need buttons"): the Simplify Links While Navigating settings, which otherwise
+    only exist in Preferences > Add-ons > Bonsai. Same preference values: a change here applies to every file."""
+
+    bl_label = "Simplified Geometry"
+    bl_idname = "BIM_PT_simplified_geometry"
+    bl_options = {"DEFAULT_CLOSED"}
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "scene"
+    bl_parent_id = "BIM_PT_tab_project_setup"
+
+    def draw(self, context):
+        layout = self.layout
+        prefs = tool.Blender.get_addon_preferences()
+        layout.prop(prefs, "nav_simplify_links", text="Simplify Links While Navigating")
+        col = layout.column(align=True)
+        col.active = prefs.nav_simplify_links
+        col.prop(prefs, "nav_simplify_threshold_ms", text="Slower Than (ms)")
+        col.prop(prefs, "nav_simplify_hold_s", text="Stay (s)")
+        col = layout.column(align=True)
+        col.scale_y = 0.8
+        col.label(text="Links: only walls, roofs, floors", icon="INFO")
+        col.label(text="while moving, if frames are slow.", icon="BLANK1")
+        col.label(text="Per link: icon in the Links list.", icon="BLANK1")
+        col.label(text="Applies to all files.", icon="BLANK1")
+
+
 def register() -> None:
     bpy.utils.register_class(BIM_OT_nav_simplify_listener)
     bpy.utils.register_class(BIM_OT_toggle_link_nav_shell)
+    bpy.utils.register_class(BIM_PT_simplified_geometry)  # fork 2026-12-18
     bpy.app.handlers.save_pre.insert(0, save_pre)  # before other save handlers read link visibility
     bpy.app.handlers.load_post.append(load_post)
     bpy.app.handlers.undo_post.append(undo_redo_post)
@@ -1427,7 +1456,7 @@ def unregister() -> None:
         bpy.app.timers.unregister(_watch)
     if depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(depsgraph_update_post)
-    for cls in (BIM_OT_toggle_link_nav_shell, BIM_OT_nav_simplify_listener):
+    for cls in (BIM_PT_simplified_geometry, BIM_OT_toggle_link_nav_shell, BIM_OT_nav_simplify_listener):
         try:
             bpy.utils.unregister_class(cls)
         except RuntimeError:
