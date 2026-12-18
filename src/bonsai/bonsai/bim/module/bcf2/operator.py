@@ -17,6 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 # This file was generated with the assistance of an AI coding tool.
+import contextlib
 import os
 import tempfile
 import time
@@ -163,61 +164,26 @@ class UnloadBcfProject(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class LoadBcf2Topics(bpy.types.Operator):
-    bl_idname = "bcf2.load_bcf_topics"
-    bl_label = "Load BCF Topics"
-    bl_options = {"REGISTER", "UNDO"}
+@contextlib.contextmanager
+def _loading():
+    """Mark panel fields being filled from the BCF (not user edits): their update callbacks then skip the Edit
+    operators, and nothing is marked unsaved (see prop._user_edit and _track_changes)."""
+    bcfstore.Bcf2Store.loading += 1
+    try:
+        yield
+    finally:
+        bcfstore.Bcf2Store.loading -= 1
 
-    def execute(self, context):
-        bcfxml = bcfstore.Bcf2Store.get_bcfxml()
-        assert bcfxml
+
+def _fill_topic_row(bcfxml, topic_guid: str, topic_index: int) -> None:
+    """Fill topic row topic_index of the panel from the BCF topic. fork 2026-12-18: a plain function, not a nested
+    operator: Blender evaluates the whole scene after every operator a script calls (~13 ms with 3 linked models),
+    so loading 30 topics through operators took 0.4 s, and Add Topic reloads them all."""
+    with _loading():
+        topic = bcfxml.topics[topic_guid]
+        bcfxml.get_header(topic_guid)
         props = tool.Bcf2.get_bcf_props()
-        props.topics.clear()
-        # workaround, one non standard topic would break reading entire bcf
-        # ignored these topics ATM
-        # happens on non standard nodes or on missing nodes in markup
-        topics2use = []
-        for topic_guid in bcfxml.topics.keys():
-            try:
-                topics2use.append(topic_guid)
-            except:
-                print("Problems on reading topic, thus ignored: {}".format(topic_guid))
-                continue
-
-        # fork 2026-12-18: BCF has no topic order, and Dalux writes its export sorted by GUID, so file order
-        # scrambles the list. Show topics in the order they were made (CreationDate); topics without a date keep
-        # their file order, after the dated ones.
-        def _created(item):
-            index, guid = item
-            try:
-                created = bcfxml.topics[guid].topic.creation_date
-            except Exception:
-                created = None
-            return (*_created_key(created), index)
-
-        topics2use = [guid for _, guid in sorted(enumerate(topics2use), key=_created)]
-        for index, topic_guid in enumerate(topics2use):
-            new = props.topics.add()
-            bpy.ops.bcf2.load_bcf_topic(topic_guid=topic_guid, topic_index=index)
-
-        props.refresh_topic(context)
-        return {"FINISHED"}
-
-
-class LoadBcf2Topic(bpy.types.Operator):
-    bl_idname = "bcf2.load_bcf_topic"
-    bl_label = "Load BCF Topics"
-    bl_options = {"REGISTER", "UNDO"}
-    topic_guid: bpy.props.StringProperty()
-    topic_index: bpy.props.IntProperty()
-
-    def execute(self, context):
-        bcfxml = bcfstore.Bcf2Store.get_bcfxml()
-        assert bcfxml
-        topic = bcfxml.topics[self.topic_guid]
-        bcfxml.get_header(self.topic_guid)
-        props = tool.Bcf2.get_bcf_props()
-        new = props.topics[self.topic_index]
+        new = props.topics[topic_index]
         data_map = {
             "name": topic.guid,
             "title": topic.topic.title,
@@ -285,24 +251,16 @@ class LoadBcf2Topic(bpy.types.Operator):
             new_related_topic = new.related_topics.add()
             new_related_topic.name = related_topic.guid
 
-        bpy.ops.bcf2.load_bcf_comments(topic_guid=topic.guid)
-        return {"FINISHED"}
+        _fill_comment_rows(bcfxml, topic.guid)
 
 
-class LoadBcf2Comments(bpy.types.Operator):
-    bl_idname = "bcf2.load_bcf_comments"
-    bl_label = "Load BCF Comments"
-    bl_options = {"REGISTER", "UNDO"}
-    topic_guid: bpy.props.StringProperty()
-
-    def execute(self, context):
-        bcfxml = bcfstore.Bcf2Store.get_bcfxml()
-        assert bcfxml
-
+def _fill_comment_rows(bcfxml, topic_guid: str) -> None:
+    """Fill a topic row's comments from the BCF (a plain function, see _fill_topic_row)."""
+    with _loading():
         props = tool.Bcf2.get_bcf_props()
-        blender_topic = props.topics.get(self.topic_guid)
+        blender_topic = props.topics.get(topic_guid)
         blender_topic.comments.clear()
-        for comment in bcfxml.topics[self.topic_guid].comments:
+        for comment in bcfxml.topics[topic_guid].comments:
             new = blender_topic.comments.add()
             data_map = {
                 "name": comment.guid,
@@ -316,6 +274,77 @@ class LoadBcf2Comments(bpy.types.Operator):
             for key, value in data_map.items():
                 if value is not None:
                     setattr(new, key, str(value))
+
+
+class LoadBcf2Topics(bpy.types.Operator):
+    bl_idname = "bcf2.load_bcf_topics"
+    bl_label = "Load BCF Topics"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        bcfxml = bcfstore.Bcf2Store.get_bcfxml()
+        assert bcfxml
+        props = tool.Bcf2.get_bcf_props()
+        props.topics.clear()
+        # workaround, one non standard topic would break reading entire bcf
+        # ignored these topics ATM
+        # happens on non standard nodes or on missing nodes in markup
+        topics2use = []
+        for topic_guid in bcfxml.topics.keys():
+            try:
+                topics2use.append(topic_guid)
+            except:
+                print("Problems on reading topic, thus ignored: {}".format(topic_guid))
+                continue
+
+        # fork 2026-12-18: BCF has no topic order, and Dalux writes its export sorted by GUID, so file order
+        # scrambles the list. Show topics in the order they were made (CreationDate); topics without a date keep
+        # their file order, after the dated ones.
+        def _created(item):
+            index, guid = item
+            try:
+                created = bcfxml.topics[guid].topic.creation_date
+            except Exception:
+                created = None
+            return (*_created_key(created), index)
+
+        topics2use = [guid for _, guid in sorted(enumerate(topics2use), key=_created)]
+        for index, topic_guid in enumerate(topics2use):
+            props.topics.add()
+            _fill_topic_row(bcfxml, topic_guid, index)
+
+        # Keep the selection inside the reloaded list before refreshing it (reading props.active_topic during the
+        # viewpoint refresh would otherwise move it there and list every viewpoint twice).
+        if props.active_topic_index >= len(props.topics):
+            props.active_topic_index = max(len(props.topics) - 1, 0)
+        props.refresh_topic(context)
+        return {"FINISHED"}
+
+
+class LoadBcf2Topic(bpy.types.Operator):
+    bl_idname = "bcf2.load_bcf_topic"
+    bl_label = "Load BCF Topics"
+    bl_options = {"REGISTER", "UNDO"}
+    topic_guid: bpy.props.StringProperty()
+    topic_index: bpy.props.IntProperty()
+
+    def execute(self, context):
+        bcfxml = bcfstore.Bcf2Store.get_bcfxml()
+        assert bcfxml
+        _fill_topic_row(bcfxml, self.topic_guid, self.topic_index)
+        return {"FINISHED"}
+
+
+class LoadBcf2Comments(bpy.types.Operator):
+    bl_idname = "bcf2.load_bcf_comments"
+    bl_label = "Load BCF Comments"
+    bl_options = {"REGISTER", "UNDO"}
+    topic_guid: bpy.props.StringProperty()
+
+    def execute(self, context):
+        bcfxml = bcfstore.Bcf2Store.get_bcfxml()
+        assert bcfxml
+        _fill_comment_rows(bcfxml, self.topic_guid)
         return {"FINISHED"}
 
 
@@ -719,7 +748,7 @@ class AddBcf2BimSnippet(bpy.types.Operator):
                 bim_snippet_bytes = f.read()
         tool.Bcf2.set_topic_bim_snippet(topic, bim_snippet, bim_snippet_bytes)
 
-        bpy.ops.bcf2.load_bcf_topic(topic_guid=topic.guid, topic_index=props.active_topic_index)
+        _fill_topic_row(bcfxml, topic.guid, props.active_topic_index)
         return {"FINISHED"}
 
 
@@ -749,7 +778,7 @@ class AddBcfRelatedTopic(bpy.types.Operator):
             related_topics.append(related_topic)
 
         tool.Bcf2.set_topic_related_topics(topic, related_topics)
-        bpy.ops.bcf2.load_bcf_topic(topic_guid=topic.guid, topic_index=props.active_topic_index)
+        _fill_topic_row(bcfxml, topic.guid, props.active_topic_index)
         return {"FINISHED"}
 
 
@@ -1202,7 +1231,7 @@ class AddBcf2ReferenceLink(bpy.types.Operator):
         reference_links = tool.Bcf2.get_topic_reference_links(topic)
         reference_links.append(props.reference_link)
         tool.Bcf2.set_topic_reference_links(topic, reference_links)
-        bpy.ops.bcf2.load_bcf_topic(topic_guid=topic.guid, topic_index=props.active_topic_index)
+        _fill_topic_row(bcfxml, topic.guid, props.active_topic_index)
         props.reference_link = ""
         return {"FINISHED"}
 
@@ -1281,7 +1310,7 @@ class AddBcf2DocumentReference(bpy.types.Operator):
             document_references.append(document_reference)
         tool.Bcf2.set_topic_document_references(topic, document_references)
 
-        bpy.ops.bcf2.load_bcf_topic(topic_guid=topic.guid, topic_index=props.active_topic_index)
+        _fill_topic_row(bcfxml, topic.guid, props.active_topic_index)
         props.document_reference = ""
         props.document_reference_description = ""
         return {"FINISHED"}
@@ -1304,12 +1333,12 @@ class AddBcf2Label(bpy.types.Operator):
         props = tool.Bcf2.get_bcf_props()
         blender_topic = props.active_topic
         topic = bcfxml.topics[blender_topic.name]
-        new = blender_topic.labels.add()
-        new.name = props.label
-
-        labels = tool.Bcf2.get_topic_labels(topic)
+        # fork 2026-12-18: write the label into the BCF once, then refill the row from it. Adding the row first
+        # ran the label's update callback, which already wrote it, so the append below stored it twice.
+        labels = list(tool.Bcf2.get_topic_labels(topic) or [])
         labels.append(props.label)
         tool.Bcf2.set_topic_labels(topic, labels)
+        _fill_topic_row(bcfxml, topic.guid, props.active_topic_index)
         props.label = ""
         return {"FINISHED"}
 
@@ -1469,7 +1498,7 @@ class RemoveBcf2DocumentReference(bpy.types.Operator):
         del document_references[topic_index]
         tool.Bcf2.set_topic_document_references(topic, document_references)
 
-        bpy.ops.bcf2.load_bcf_topic(topic_guid=topic.guid, topic_index=props.active_topic_index)
+        _fill_topic_row(bcfxml, topic.guid, props.active_topic_index)
         return {"FINISHED"}
 
 
@@ -1489,7 +1518,7 @@ class RemoveBcfRelatedTopic(bpy.types.Operator):
         related_topics = tool.Bcf2.get_topic_related_topics(topic)
         del related_topics[self.index]
         tool.Bcf2.set_topic_related_topics(topic, related_topics)
-        bpy.ops.bcf2.load_bcf_topic(topic_guid=topic.guid, topic_index=props.active_topic_index)
+        _fill_topic_row(bcfxml, topic.guid, props.active_topic_index)
         return {"FINISHED"}
 
 
@@ -1510,7 +1539,7 @@ class RemoveBcf2Comment(bpy.types.Operator):
         i = next(i for i, c in enumerate(comments) if c.guid == self.comment_guid)
         del comments[i]
         topic.coments = comments
-        bpy.ops.bcf2.load_bcf_comments(topic_guid=topic.guid)
+        _fill_comment_rows(bcfxml, topic.guid)
         return {"FINISHED"}
 
 
@@ -1533,7 +1562,7 @@ class EditBcf2Comment(bpy.types.Operator):
                 comment.comment = blender_comment.comment
                 comment.modified_date = _now()
                 comment.modified_author = props.author
-        bpy.ops.bcf2.load_bcf_comments(topic_guid=topic.guid)
+        _fill_comment_rows(bcfxml, topic.guid)
         return {"FINISHED"}
 
 
@@ -1607,7 +1636,7 @@ class AddBcf2Comment(bpy.types.Operator):
             assert isinstance(topic, bcf.v3.topic.TopicHandler)
             topic.comments = comments
 
-        bpy.ops.bcf2.load_bcf_comments(topic_guid=topic.guid)
+        _fill_comment_rows(bcfxml, topic.guid)
         props.comment = ""
         props.has_related_viewpoint = False
         return {"FINISHED"}

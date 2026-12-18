@@ -45,33 +45,41 @@ def purge():
     bcfviewpoints_enum = None
 
 
+def _user_edit() -> bool:
+    """fork 2026-12-18: True when a field was changed by the user, False while topics are being read into the
+    panel. Filling the panel used to run an Edit operator per field (one per topic title, label and link), each
+    followed by a full scene evaluation in Blender - ~13 ms each with 3 linked models, so reloading the topic list
+    (also done by Add Topic) took seconds on large projects. The values just read from the BCF need no writing back."""
+    return bool(bcfstore.Bcf2Store.get_bcfxml()) and not bcfstore.Bcf2Store.loading
+
+
 def updateBcf2ReferenceLink(self, context):
-    if bcfstore.Bcf2Store.get_bcfxml():
+    if _user_edit():
         bpy.ops.bcf2.edit_bcf_reference_links()
 
 
 def updateBcf2Label(self, context):
-    if bcfstore.Bcf2Store.get_bcfxml():
+    if _user_edit():
         bpy.ops.bcf2.edit_bcf_labels()
 
 
 def updateBcfProjectName(self, context):
-    if bcfstore.Bcf2Store.get_bcfxml():
+    if _user_edit():
         bpy.ops.bcf2.edit_bcf_project_name()
 
 
 def updateBcf2TopicName(self, context):
-    if bcfstore.Bcf2Store.get_bcfxml():
+    if _user_edit():
         bpy.ops.bcf2.edit_bcf_topic_name()
 
 
 def updateBcf2TopicIsEditable(self, context):
-    if bcfstore.Bcf2Store.get_bcfxml() and not self.is_editable:
+    if _user_edit() and not self.is_editable:
         bpy.ops.bcf2.edit_bcf_topic()
 
 
 def updateBcf2CommentIsEditable(self, context):
-    if bcfstore.Bcf2Store.get_bcfxml() and not self.is_editable:
+    if _user_edit() and not self.is_editable:
         bpy.ops.bcf2.edit_bcf_comment(comment_guid=self.name)
 
 
