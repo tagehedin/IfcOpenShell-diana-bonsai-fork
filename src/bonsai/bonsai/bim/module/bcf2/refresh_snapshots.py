@@ -42,7 +42,7 @@ SETTLE = 0.4  # seconds between opening a viewpoint and rendering it
 
 
 class _SnapshotWalk:
-    """Shared step machine of Refresh All Snapshots and Add Consecutive Snapshots to All. A plain class: Blender
+    """Shared step machine of Refresh All Snapshots and Add Snapshots. A plain class: Blender
     breaks a registered operator that another registered operator inherits from (its poll() goes missing)."""
 
     done_word = "Refreshed"
@@ -254,7 +254,7 @@ class AddConsecutiveBcf2Snapshots(_SnapshotWalk, bpy.types.Operator):
     # fork 2026-12-18 (Martin): Dalux keeps showing a viewpoint's first picture when a re-imported BCF replaces it
     # (Refresh All Snapshots), but shows viewpoints that are new. So this adds one instead of replacing.
     bl_idname = "bcf2.add_consecutive_snapshots"
-    bl_label = "Add Consecutive Snapshots to All"
+    bl_label = "Add Snapshots"
     bl_options = {"REGISTER"}
     done_word = "Added"
 
