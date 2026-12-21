@@ -855,13 +855,18 @@ class ViewBcf2Topic(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _capture_viewpoint(context, bcf_v2: bool, visinfo_guid: str):
+def _capture_viewpoint(context, bcf_v2: bool, visinfo_guid: str, matrices=None, selection_guids=None):
     """Capture what the 3D viewport shows as a BCF viewpoint (camera, snapshot incl. the clash display,
     clipping planes, element visibility and selection) - shared by Add and Update BCF Viewpoint.
-    Returns (VisualizationInfoHandler, summary text)."""
+    fork 7a-6: ``matrices`` = (view, projection, width, height, source) to capture another camera than the
+    viewport's (BCF topics from clash groups; the user's view is never moved); ``selection_guids`` replaces the
+    selection. Returns (VisualizationInfoHandler, summary text)."""
     mdl = bcf.v2.model if bcf_v2 else bcf.v3.model
     _window, _area, space, region = viewpoint_capture.find_view3d(context)
-    view, projection, width, height, source = viewpoint_capture.view_matrices(context, space, region)
+    if matrices is not None:
+        view, projection, width, height, source = matrices
+    else:
+        view, projection, width, height, source = viewpoint_capture.view_matrices(context, space, region)
     aspect = width / height
 
     # Camera - from the same matrices the snapshot is drawn with, so they always match.
@@ -887,7 +892,10 @@ def _capture_viewpoint(context, bcf_v2: bool, visinfo_guid: str):
     exceptions = sorted(hidden if default_visibility else visible)
     hints = mdl.ViewSetupHints(spaces_visible=spaces_visible, space_boundaries_visible=False, openings_visible=False)
     selection = mdl.ComponentSelection(
-        component=[mdl.Component(ifc_guid=g) for g in viewpoint_capture.selected_guids(context)]
+        component=[
+            mdl.Component(ifc_guid=g)
+            for g in (selection_guids if selection_guids is not None else viewpoint_capture.selected_guids(context))
+        ]
     )
     visibility_args = dict(
         default_visibility=default_visibility,

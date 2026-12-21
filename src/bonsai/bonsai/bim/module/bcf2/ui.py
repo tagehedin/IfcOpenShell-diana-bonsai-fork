@@ -111,6 +111,7 @@ class BIM_PT_bcf2(Panel):
         # fork 2026-12-18: same walk, but each picture becomes a new viewpoint (Dalux shows new viewpoints,
         # never replaced ones).
         layout.operator("bcf2.add_consecutive_snapshots", icon="ADD", text="Add Snapshots")
+        layout.operator("bcf2.topics_from_clashes", icon="AUTOMERGE_OFF")  # fork 7a-6
 
         col = layout.column(align=True)
         if props.bcf_file:

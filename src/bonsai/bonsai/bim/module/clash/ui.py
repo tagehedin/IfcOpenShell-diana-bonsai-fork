@@ -320,6 +320,10 @@ class BIM_PT_ifcclash(Panel):
         layout.template_list(
             "BIM_UL_smart_groups", "", clash_set, "smart_clash_groups", clash_set, "active_smart_group_index"
         )
+        # fork 7a-6: draft BCF topics (BCF Project 2) from these groups
+        row = layout.row(align=True)
+        row.operator("bcf2.topics_from_clashes", text="Make BCF Topics", icon="AUTOMERGE_OFF")
+        row.operator("bcf2.topics_from_clashes", text="", icon="RESTRICT_SELECT_OFF").only_active_group = True
 
         row = layout.row(align=True)
         row.prop(

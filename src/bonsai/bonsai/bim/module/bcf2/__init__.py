@@ -21,6 +21,7 @@ import bpy
 
 from . import (
     bcfstore,
+    from_clash,  # fork: topics from clash groups
     operator,
     prop,
     refresh_snapshots,
@@ -39,6 +40,7 @@ classes = (
     report.ExportBcf2PdfReport,
     refresh_snapshots.RefreshBcf2Snapshots,
     refresh_snapshots.AddConsecutiveBcf2Snapshots,
+    from_clash.Bcf2TopicsFromClashes,
     operator.ActivateBcfViewpoint,
     operator.AddBcf2BimSnippet,
     operator.AddBcf2Comment,
