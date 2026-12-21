@@ -1587,6 +1587,11 @@ class CreateDrawing(bpy.types.Operator):
                 classes.insert(0, "IfcWallExternal")
             elif is_loadbearing:
                 classes.insert(0, "IfcWallLoadBearing")
+        # diana-bonsai-fork 2026-12-21 (Martin): exterior doors and windows on layers of their own, like walls.
+        elif element.is_a("IfcDoor") or element.is_a("IfcWindow"):
+            pset_name = "Pset_DoorCommon" if element.is_a("IfcDoor") else "Pset_WindowCommon"
+            if ifcopenshell.util.element.get_pset(element, pset_name, "IsExternal") is True:
+                classes.insert(0, "IfcDoorExternal" if element.is_a("IfcDoor") else "IfcWindowExternal")
 
         # ─── Material ──────────────────────────────────────────────
         material = ifcopenshell.util.element.get_material(element, should_skip_usage=True)
@@ -5111,7 +5116,9 @@ _STANDARD_IFC_LAYER_CLASSES = [
     "IfcMember",
     "IfcPlate",
     # ── Openings & infill ─────────────────────────────────────────────────
+    "IfcDoorExternal",
     "IfcDoor",
+    "IfcWindowExternal",
     "IfcWindow",
     "IfcOpeningElement",
     # ── Circulation ───────────────────────────────────────────────────────

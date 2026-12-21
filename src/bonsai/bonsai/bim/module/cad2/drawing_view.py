@@ -28,7 +28,8 @@ layer list under Drawings > Layer Properties. So the viewport shows what the exp
 
 Layer names mirror the export exactly (drawing/operator.py get_svg_classes + tool/drawing.py
 convert_svg_to_dxf): "<IfcClass>-cut" / "<IfcClass>-projection", with walls split by Pset_WallCommon into IfcWallExternal,
-IfcWallLoadBearing and IfcWallExternalLoadBearing. A layer that is hidden in the list is not drawn
+IfcWallLoadBearing and IfcWallExternalLoadBearing, and exterior doors and windows (Pset_DoorCommon /
+Pset_WindowCommon IsExternal) on IfcDoorExternal and IfcWindowExternal. A layer that is hidden in the list is not drawn
 (the export drops it too). A layer missing from the list, or with colour 256 (ByLayer) or 0
 (ByBlock), shows as ACI 7, like a CAD program shows a layer without its own colour.
 
@@ -61,6 +62,14 @@ SKIP_CLASSES = frozenset(
     {"IfcSpace", "IfcOpeningElement", "IfcAnnotation", "IfcVirtualElement", "IfcGrid", "IfcGridAxis"}
 )
 WALL_CLASSES = frozenset({"IfcWall", "IfcWallStandardCase", "IfcWallElementedCase"})
+# diana-bonsai-fork 2026-12-21 (Martin): exterior doors and windows on layers of their own, like exterior walls.
+# Class -> (common property set, exterior layer stem).
+OPENING_FILL_CLASSES = {
+    "IfcDoor": ("Pset_DoorCommon", "IfcDoorExternal"),
+    "IfcDoorStandardCase": ("Pset_DoorCommon", "IfcDoorExternal"),
+    "IfcWindow": ("Pset_WindowCommon", "IfcWindowExternal"),
+    "IfcWindowStandardCase": ("Pset_WindowCommon", "IfcWindowExternal"),
+}
 
 # Drawing cameras have clip_start 2 mm (tool/drawing.py): the viewport hides everything closer.
 # Slice a little beyond that, so the lines are never clipped away by the camera's own near plane.
@@ -161,6 +170,12 @@ def _layer_of_entity(entity) -> str | None:
         sub = wall_layer_class(bool(pset.get("IsExternal", False)), bool(pset.get("LoadBearing", False)))
         if sub:
             cls = sub
+    elif cls in OPENING_FILL_CLASSES:
+        import ifcopenshell.util.element
+
+        pset_name, external = OPENING_FILL_CLASSES[cls]
+        if _truthy(ifcopenshell.util.element.get_pset(entity, pset_name, "IsExternal")):
+            cls = external
     return cls
 
 
@@ -173,12 +188,13 @@ def _link_layers(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connect
     marks = ",".join("?" * len(guids))
     rows = con.execute(f"SELECT global_id, id, ifc_class FROM elements WHERE global_id IN ({marks})", guids).fetchall()
     info = {g: (i, c) for g, i, c in rows}
-    wall_ids = [i for i, c in info.values() if c in WALL_CLASSES]
+    wall_ids = [i for i, c in info.values() if c in WALL_CLASSES or c in OPENING_FILL_CLASSES]
     flags: dict[int, dict[str, bool]] = {}
     if wall_ids:
         marks = ",".join("?" * len(wall_ids))
         for element_id, name, value in con.execute(
-            "SELECT element_id, name, value FROM properties WHERE set_name = 'Pset_WallCommon' "
+            "SELECT element_id, name, value FROM properties "
+            "WHERE set_name IN ('Pset_WallCommon', 'Pset_DoorCommon', 'Pset_WindowCommon') "
             f"AND name IN ('IsExternal', 'LoadBearing') AND element_id IN ({marks})",
             wall_ids,
         ):
@@ -192,6 +208,8 @@ def _link_layers(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connect
         if cls in WALL_CLASSES:
             f = flags.get(element_id, {})
             cls = wall_layer_class(f.get("IsExternal", False), f.get("LoadBearing", False)) or cls
+        elif cls in OPENING_FILL_CLASSES and flags.get(element_id, {}).get("IsExternal"):
+            cls = OPENING_FILL_CLASSES[cls][1]
         layers.append(cls)
     return layers
 
