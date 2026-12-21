@@ -104,6 +104,7 @@ modules = {
     "alignment": None,
     "clip_box": None,
     "rooms": None,  # fork: rooms follow walls, Rumsdata, room numbering/function (bim/module/rooms)
+    "revision": None,  # fork: Utgåvor - drawing issues and per-sheet revision letters (bim/module/revision)
     "generera": None,  # fork: Generera - every computed value up to date in one step (bim/module/generera)
     "health": None,  # fork: Save Guard + Modellkontroll (model check on save, on demand, IDS) (bim/module/health)
     "window_trim": None,  # fork: window trim in the window type, variants per wall (bim/module/window_trim)

@@ -260,6 +260,11 @@ def _date(value) -> str:
 
 
 def list_rows(infos: list[SheetInfo]) -> list[dict]:
+    # fork 7a-7: one column per issue (Utgåvor), the cell = the sheet's letter in that issue
+    from bonsai.bim.module.revision import core as revision
+
+    ifc_file = tool.Ifc.get()
+    issues = revision.issues(ifc_file) if revision.supported(ifc_file) else []
     rows = []
     for info in infos:
         stamp = info.stamp
@@ -275,6 +280,8 @@ def list_rows(infos: list[SheetInfo]) -> list[dict]:
                 "Fil": info.pdf.name if info.pdf else "",
             }
         )
+        for issue in issues:
+            rows[-1][revision.issue_label(issue)] = revision.sheet_letter_for_issue(info.sheet, issue) or ""
     return rows
 
 

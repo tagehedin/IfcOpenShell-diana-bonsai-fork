@@ -115,4 +115,9 @@ def collect(sheet: ifcopenshell.entity_instance) -> dict:
         if key in ("id", "type") or value in (None, "") or isinstance(value, ifcopenshell.entity_instance):
             continue
         data[key] = value
+    # fork 7a-7: the revision table (Rev1 = newest: Rev1, Rev1Datum, Rev1Text ... Rev5)
+    from bonsai.bim.module.revision import core as revision
+
+    if revision.supported(tool.Ifc.get()):
+        data.update(revision.titleblock_fields(sheet))
     return data
