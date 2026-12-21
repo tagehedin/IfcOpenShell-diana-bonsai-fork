@@ -50,8 +50,8 @@ macros (one line each in geometry/__init__.py) and the fork's R, S, Alt+G and Al
 writes one undo step after the Regen, and Bonsai's history holds both IFC transactions (the move's and the
 Regen's) under that one step, so one Ctrl+Z / Ctrl+Shift+Z restores Blender and IFC together.
 
-The timer remains as a fallback for moves that do not come from those keys (the Move tool's gizmo, a Tweak-tool
-drag, menu entries, typing in the N panel). Known limits there: the Regen is its own undo step (the first
+A Tweak-tool drag of the selection runs ``DragMoveMacro`` the same way (7a-8).
+The timer remains as a fallback for moves that do not come from those (the Move tool, its gizmo arrows, menu entries, typing in the N panel). Known limits there: the Regen is its own undo step (the first
 Ctrl+Z restores the old hole with the window still moved, Bonsai's ordinary "moved, not yet regenerated"
 state, the second restores the window); a move made without any operator (N panel) is regenerated at the
 user's next action, and so is a redo (regenerating inside a redo would clear the rest of the redo stack).
@@ -570,6 +570,17 @@ class ClearLocationMacro(bpy.types.Macro):
     bl_options = {"REGISTER", "UNDO"}
 
 
+class DragMoveMacro(bpy.types.Macro):
+    """7a-8: a mouse drag that moves the selection (Tweak tool)."""
+
+    bl_idname = "bim.fork_drag_move_macro"
+    bl_label = "Move"
+    bl_description = (
+        "Move selected items by dragging; moved windows and doors get their openings updated in the same undo step"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+
 class ClearRotationMacro(bpy.types.Macro):
     bl_idname = "bim.fork_clear_rotation_macro"
     bl_label = "Clear Rotation"
@@ -587,15 +598,28 @@ _MACROS = (
 _keymaps: list = []
 
 
+def _select_mouse(wm) -> str:
+    prefs = getattr(wm.keyconfigs.active, "preferences", None)
+    return "RIGHTMOUSE" if getattr(prefs, "select_mouse", "LEFT") == "RIGHT" else "LEFTMOUSE"
+
+
 def _install_macros() -> None:
     for macro, wrapped, _key, _alt in _MACROS:
         macro.define(wrapped)
         macro.define(AFTER_TRANSFORM_STEP)
+    # Drag: like Bonsai's G (select the aggregate's parts, move), confirmed on mouse release, then the Regen.
+    DragMoveMacro.define("BIM_OT_override_move_select")
+    DragMoveMacro.define("TRANSFORM_OT_translate").properties.release_confirm = True
+    DragMoveMacro.define(AFTER_TRANSFORM_STEP)
     wm = bpy.context.window_manager
     if wm.keyconfigs.addon:
         km = wm.keyconfigs.addon.keymaps.new(name="Object Mode", space_type="EMPTY")
         for macro, _wrapped, key, alt in _MACROS:
             _keymaps.append((km, km.keymap_items.new(macro.bl_idname, key, "PRESS", alt=alt)))
+        # Tweak tool: its drag falls through to Object Mode's select-mouse CLICK_DRAG item (Blender 5.2 keymap).
+        _keymaps.append((km, km.keymap_items.new(DragMoveMacro.bl_idname, _select_mouse(wm), "CLICK_DRAG")))
+        # The Move tool (its drag-anywhere item and gizmo arrows) is left to the timer: its drag could not be
+        # tested with simulated events (2026-12-22), so it is not taken over blind. 7b.
 
 
 def _uninstall_macros() -> None:
