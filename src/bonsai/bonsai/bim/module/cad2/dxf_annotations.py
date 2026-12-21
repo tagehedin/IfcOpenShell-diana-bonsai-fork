@@ -339,8 +339,50 @@ class AnnotationWriter:
             for child in marker:
                 self._walk(child, m @ local, kind if kind else "OTHER", None, in_marker=True)
 
+    def _text_lines(self, el) -> list[tuple[float, list[str], float]]:
+        """The SVG text as lines: (dy in em, segments, cap height mm). A tspan with ``dy`` starts a line; tspans
+        without it (rich text, links) continue the line before. Sorted top to bottom (plain text written with
+        multiline_to_bottom=False comes reversed)."""
+        lines: list[tuple[float, list[str], float]] = []
+        default_height = self.heights.get("", DEFAULT_TEXT_HEIGHT)
+
+        def height_of(span) -> float:
+            classes = (span.get("class", "") + " " + el.get("class", "")).split()
+            return next((self.heights[c] for c in classes if c in self.heights), None) or default_height
+
+        def add(text: str | None) -> None:
+            text = (text or "").strip()
+            if text:
+                if not lines:
+                    lines.append((0.0, [], height_of(el)))
+                lines[-1][1].append(text)
+
+        def collect(node) -> None:
+            # document order: a tspan with dy opens a line; everything else (nested tspans, links) continues it
+            if node.tag == f"{SVG}tspan":
+                dy = re.fullmatch(r"(" + _NUMBER + r")em", (node.get("dy") or "").strip())
+                if dy:
+                    lines.append((float(dy.group(1)), [], height_of(node)))
+            add(node.text)
+            for child in node:
+                if child.tag in (f"{SVG}tspan", f"{SVG}a"):
+                    collect(child)
+                else:
+                    add("".join(child.itertext()))
+                add(child.tail)
+
+        collect(el)
+        lines.sort(key=lambda line: line[0])
+        while lines and not any(lines[-1][1]):
+            lines.pop()
+        while lines and not any(lines[0][1]):
+            lines.pop(0)
+        return lines
+
     def _text(self, el, m: np.ndarray, kind: str, layer: str) -> None:
-        from ezdxf.enums import TextEntityAlignment
+        """diana-bonsai-fork 2026-12-21 (batch 7a-2): one MTEXT per SVG text, all its lines in it, as Martin's
+        Revit DXF has them (648 MTEXT, no TEXT): consultants edit a room tag as one text."""
+        from ezdxf.enums import MTextEntityAlignment
 
         anchor = el.get("text-anchor", "start")
         baseline = el.get("dominant-baseline", "auto")
@@ -358,30 +400,59 @@ class AnnotationWriter:
             "text-after-edge": "BOTTOM",
             "ideographic": "BOTTOM",
         }.get(baseline, "BASELINE")
-        align = h_part if v_part == "BASELINE" else f"{v_part}_{h_part}"
-        alignment = getattr(TextEntityAlignment, align, TextEntityAlignment.LEFT)
+        lines = self._text_lines(el)
+        if not lines:
+            return
         base_x, base_y = float(el.get("x", 0) or 0), float(el.get("y", 0) or 0)
         # Rotation of the text on paper (SVG y down -> DXF y up: angles change sign).
         ux = m @ (1.0, 0.0, 0.0)
         rotation = -math.degrees(math.atan2(ux[1], ux[0]))
         scale = math.hypot(ux[0], ux[1]) or 1.0
-        lines = list(el.findall(f"{SVG}tspan")) or [el]
-        dy_em = 0.0
-        for span in lines:
-            content = "".join(span.itertext()).strip() if span is not el else (el.text or "").strip()
-            classes = (span.get("class", "") + " " + el.get("class", "")).split()
-            height = next((self.heights[c] for c in classes if c in self.heights), None)
-            height = height or self.heights.get("", DEFAULT_TEXT_HEIGHT)
-            dy = re.fullmatch(r"(" + _NUMBER + r")em", (span.get("dy") or "").strip())
-            if span is not el and dy:
-                dy_em = float(dy.group(1))  # svgwriter gives each line its own dy from the text origin
-            if not content:
-                continue
-            font = height / CAP_PER_EM
-            (p,) = _apply(m, [(base_x, base_y + dy_em * font)])
-            text = self.msp.add_text(content, height=height * scale, rotation=rotation, dxfattribs={"layer": layer})
-            text.set_placement(p, align=alignment)
-            self.count += 1
+        height = lines[0][2]
+        font = height / CAP_PER_EM
+        first_y = base_y + lines[0][0] * font
+        last_y = base_y + lines[-1][0] * font
+        if v_part == "BASELINE":  # top of the first line's capitals; MTEXT has no baseline attachment
+            v_part, anchor_y = "TOP", first_y - height
+        elif v_part == "TOP":
+            anchor_y = first_y
+        elif v_part == "BOTTOM":
+            anchor_y = last_y
+        else:
+            anchor_y = (first_y + last_y) / 2
+        (p,) = _apply(m, [(base_x, anchor_y)])
+        content = []
+        for _, segments, line_height in lines:
+            line = mtext_escape(" ".join(seg for seg in segments if seg))
+            if line and abs(line_height - height) > 1e-6:
+                line = f"{{\\H{line_height / height:.4g}x;{line}}}"
+            content.append(line)
+        steps = [b[0] - a[0] for a, b in zip(lines, lines[1:]) if b[0] > a[0]]
+        step_em = sum(steps) / len(steps) if steps else 1.0
+        text = self.msp.add_mtext("\\P".join(content), dxfattribs={"layer": layer, "style": text_style(self.doc)})
+        text.dxf.char_height = height * scale
+        text.dxf.insert = p
+        text.dxf.rotation = rotation
+        text.dxf.attachment_point = getattr(MTextEntityAlignment, f"{v_part}_{h_part}")
+        # AutoCAD's line spacing is 5/3 x the text height at factor 1; ours is the SVG's line step.
+        text.dxf.line_spacing_factor = max(0.25, min(4.0, step_em * font / height / (5.0 / 3.0)))
+        self.count += 1
+
+
+def mtext_escape(text: str) -> str:
+    """Plain text for MTEXT content: backslash and braces are control characters there."""
+    return text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+
+
+TEXT_STYLE = "A-SIDAN"
+TEXT_FONT = "OpenGost Type B TT.ttf"
+
+
+def text_style(doc) -> str:
+    """The office text style (the drawing font), made once per DXF; MTEXT and the dimension style use it."""
+    if TEXT_STYLE not in doc.styles:
+        doc.styles.new(TEXT_STYLE, dxfattribs={"font": TEXT_FONT})
+    return TEXT_STYLE
 
 
 # --- layers -----------------------------------------------------------------------------------------------
@@ -464,6 +535,7 @@ def add_dimensions(doc, msp, scale: float, to_model=None) -> int:
             "dimlunit": 2,
             "dimzin": 8,
             "dimscale": scale,
+            "dimtxsty": text_style(doc),
         }.items():
             style.dxf.set(key, value)
     n = 0
