@@ -34,6 +34,7 @@ from . import (
     query_overlay,
     snap_warmup,  # fork: fills snapping caches while idle (first-G hitch)
     ui,
+    visibility_why,  # fork: Why Can't I See It? / Show Hidden
     work_area,  # fork: Link Speed panel (Lean links, Work Area)
     workspace,
 )
@@ -161,7 +162,8 @@ classes = (
     + query_overlay.classes
     + link_check.classes
     + work_area.classes
-)  # fork: link_check, work_area
+    + visibility_why.classes
+)  # fork: link_check, work_area, visibility_why
 
 addon_keymaps = []
 
@@ -236,6 +238,7 @@ def unregister():
     link_jobs.unregister()
     link_check.unregister()  # fork
     work_area.unregister()  # fork
+    visibility_why.unregister()  # fork
     nav_proxy.unregister()
     snap_warmup.unregister()  # fork
     del bpy.types.Scene.BIMProjectProperties

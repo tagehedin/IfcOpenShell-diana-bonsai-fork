@@ -499,6 +499,9 @@ def _commit(context, spec: Spec, label: str) -> dict:
         + (f", {stats['unmaskable']} chunk(s) share a mesh and can't be partly hidden" if stats["unmaskable"] else "")
     )
     _schedule_verify(spec)
+    from bonsai.bim.module.project import visibility_why  # fork: the Show Hidden outlines follow
+
+    visibility_why.invalidate()
     return stats
 
 

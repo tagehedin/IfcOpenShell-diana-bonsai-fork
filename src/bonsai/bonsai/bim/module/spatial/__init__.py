@@ -71,6 +71,9 @@ def _get_storey_is_visible(self):
 
 def _set_storey_is_visible(self, value):
     self.hide_viewport = not value
+    from bonsai.bim.module.project import visibility_why  # fork: the Show Hidden outlines follow
+
+    visibility_why.invalidate()
 
 
 @persistent

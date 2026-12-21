@@ -656,6 +656,10 @@ class BIMProjectProperties(PropertyGroup):
     queried_obj: bpy.props.PointerProperty(type=bpy.types.Object)
     queried_obj_root: bpy.props.PointerProperty(type=bpy.types.Object)
     queried_guid: bpy.props.StringProperty()
+    # fork: 'Why Can't I See It?' (visibility_why.py)
+    why_hidden_guid: bpy.props.StringProperty(
+        name="GlobalId", description="GlobalId of the element to look for; empty = the queried element or active object"
+    )
     # Undo bridge for linked-element visibility - plain tracked string, see link_visibility.py.
     link_visibility_token: bpy.props.StringProperty()
     # fork: Work Area (work_area.py): how far around the selected objects linked models stay shown.
@@ -784,6 +788,7 @@ class BIMProjectProperties(PropertyGroup):
         queried_obj: Union[bpy.types.Object, None]
         queried_obj_root: Union[bpy.types.Object, None]
         queried_guid: str
+        why_hidden_guid: str
         link_visibility_token: str
         work_area_margin: float
         clipping_planes: bpy.types.bpy_prop_collection_idprop[ObjProperty]
