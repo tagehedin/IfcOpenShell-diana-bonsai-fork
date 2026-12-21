@@ -614,7 +614,18 @@ class RecalculateFill(bpy.types.Operator, tool.Ifc.Operator):
         # N selected fillings × M voided host parts would fire N×M host recuts
         # without batching. Coalesce per host.
         with tool.Geometry.batch_host_recut():
-            return self._recalculate_fills(context)
+            from bonsai.bim.module.model import fill_noshape  # fork: a type without 3D shape keeps its hole
+
+            shaped = fill_noshape.handle(self, list(context.selected_objects))  # fork: (fill_noshape.py)
+            if len(shaped) == len(context.selected_objects):  # fork
+                return self._recalculate_fills(context)
+            if not shaped:  # fork
+                DecoratorData.cut_cache.clear()  # fork
+                DecoratorData.fill_cache.clear()  # fork
+                DecoratorData.slice_cache.clear()  # fork
+                return {"FINISHED"}  # fork
+            with context.temp_override(selected_objects=shaped, active_object=shaped[0], object=shaped[0]):  # fork
+                return self._recalculate_fills(bpy.context)  # fork
 
     def _recalculate_fills(self, context):
         # Refresh each selected filling's mapped opening source before
