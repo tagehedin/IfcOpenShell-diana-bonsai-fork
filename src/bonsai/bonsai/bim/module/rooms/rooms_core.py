@@ -765,6 +765,54 @@ def compute_room_data(
     return data
 
 
+def room_data_values(ifc_file: ifcopenshell.file, data: dict) -> tuple[dict, dict]:
+    """The Rumsdata values as written (rounded in project units): (quantities, AS_Rumsdata properties); a None
+    property is removed."""
+    scale = unit_scale(ifc_file)
+    area_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "AREAUNIT")
+    mm_digits = max(0, round(-math.log10(0.001 / scale)))
+    m2_digits = max(0, round(-math.log10(0.01 / area_scale)))
+
+    def length(m):
+        return round(m / scale, mm_digits)
+
+    def area(m2):
+        return round(m2 / area_scale, m2_digits)
+
+    qto = {"NetFloorArea": area(data["area"]), "NetPerimeter": length(data["perimeter"])}
+    pset = {
+        "Nettoomkrets": length(data["perimeter"]),
+        "Sockellängd": length(data["skirting"]),
+        "Dörrarea": area(data["door_area"]),
+        "Fönsterarea": area(data["window_area"]),
+        "Höjdgräns": length(data["limit"]),
+        "Rumshöjd": data["height_flag"],
+        "Fri rumshöjd": length(data["height_median"]) if data["height_median"] is not None else None,
+        "Fri rumshöjd min": length(data["height_min"]) if data["height_min"] is not None else None,
+    }
+    return qto, pset
+
+
+def room_data_differs(ifc_file: ifcopenshell.file, space, data: dict) -> bool:
+    """True when writing ``data`` would change the room's quantities or AS_Rumsdata (Generera's check)."""
+    qto, pset = room_data_values(ifc_file, data)
+    current_qto = ifcopenshell.util.element.get_pset(space, QTO) or {}
+    current = ifcopenshell.util.element.get_pset(space, PSET_DATA) or {}
+    if any(current_qto.get(k) is None or abs(current_qto[k] - v) > 1e-9 for k, v in qto.items()):
+        return True
+    for key, value in pset.items():
+        old = current.get(key)
+        if value is None:
+            if old is not None:
+                return True
+        elif isinstance(value, float):
+            if not isinstance(old, (int, float)) or abs(old - value) > 1e-9:
+                return True
+        elif old != value:
+            return True
+    return False
+
+
 def write_room_data(ifc_file: ifcopenshell.file, space, data: dict) -> None:
     """Write Rumsdata to the IFC: standard quantities plus the AS_Rumsdata property set."""
     scale = unit_scale(ifc_file)
@@ -976,8 +1024,10 @@ def assign_numbers(
     points: dict,
     renumber_all: bool = False,
     only: Optional[list] = None,
+    dry_run: bool = False,
 ) -> dict:
     """Plan room numbers on a storey with the project's numbering rule and remember the highest one.
+    ``dry_run``: only return the changes (Generera's check), write nothing.
 
     Writes IfcSpace.Name for the rooms that change and AS_Våning."Högsta rumsnummer" on the storey.
     Renumber all starts the series again from 01 (also when numbers are retired): it is an explicit
@@ -990,6 +1040,8 @@ def assign_numbers(
         after = previous or 0
     locked = {s for s in spaces if is_number_locked(s)}
     changes = plan_numbers(spaces, code, points, renumber_all, only=only, after=after, locked=locked)
+    if dry_run:
+        return changes
     for space, number in changes.items():
         space.Name = number
     pattern = number_pattern(code)

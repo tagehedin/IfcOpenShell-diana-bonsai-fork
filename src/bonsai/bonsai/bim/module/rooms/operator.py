@@ -372,6 +372,44 @@ class CheckRooms(bpy.types.Operator, tool.Ifc.Operator):
         )
 
 
+def update_storey_rooms(
+    geometry: StoreyGeometry, spaces=None, write: bool = True, reshape: bool = True, data: bool = True
+) -> dict:
+    """Update Rooms on one storey: reshape rooms whose walls moved (if they follow walls) and write their room data.
+    ``write=False`` only counts what would change (Generera's check). Returns counts, problems, result rows and
+    the rooms whose Blender mesh must be reloaded (refresh_space_objects, once, after all edits)."""
+    result = {"reshaped": 0, "data_written": 0, "data_changed": 0, "problems": [], "rows": [], "to_refresh": []}
+    for space in spaces if spaces is not None else geometry.spaces:
+        match = geometry.match(space)
+        outline, base = geometry.footprints[space]
+        if reshape and match.status == rc.RoomMatch.MOVED and rc.follows_walls(space):
+            error = reshape_room(geometry, space, match) if write else None
+            if error:
+                result["problems"].append(f"{room_label(space)}: {error}")
+                result["rows"].append((space, "ERROR", error))
+            else:
+                result["reshaped"] += 1
+                if write and rc.get_body_extrusion(space) is not None:
+                    result["to_refresh"].append(space)
+                outline = match.new
+                text = "Reshaped to its walls; room data recalculated." if write else "Will be reshaped to its walls."
+                result["rows"].append((space, "UPDATED", text))
+        elif match.status in (rc.RoomMatch.OPEN, rc.RoomMatch.MERGE, rc.RoomMatch.SPLIT):
+            result["problems"].append(f"{room_label(space)}: {STATUS_TEXT[match.status]}")
+            result["rows"].append((space, match.status, describe(space, match)))
+        else:
+            result["rows"].append((space, match.status, describe(space, match)))
+        if outline is None or not data:
+            continue
+        values = geometry.room_data(space, outline, base)
+        if rc.room_data_differs(geometry.ifc_file, space, values):
+            result["data_changed"] += 1
+        if write:
+            rc.write_room_data(geometry.ifc_file, space, values)
+            result["data_written"] += 1
+    return result
+
+
 class UpdateRooms(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.rooms_update"
     bl_label = "Update Rooms"
@@ -425,31 +463,12 @@ class UpdateRooms(bpy.types.Operator, tool.Ifc.Operator):
         reshaped, data_written, problems, to_refresh = 0, 0, [], []
         rows_storey, rows = None, []
         for storey, spaces in storeys.items():
-            geometry = StoreyGeometry(storey)
-            for space in spaces if spaces is not None else geometry.spaces:
-                match = geometry.match(space)
-                outline, base = geometry.footprints[space]
-                if match.status == rc.RoomMatch.MOVED and rc.follows_walls(space):
-                    error = reshape_room(geometry, space, match)
-                    if error:
-                        problems.append(f"{room_label(space)}: {error}")
-                        rows.append((space, "ERROR", error))
-                    else:
-                        reshaped += 1
-                        if rc.get_body_extrusion(space) is not None:
-                            to_refresh.append(space)
-                        outline = match.new
-                        rows.append((space, "UPDATED", "Reshaped to its walls; room data recalculated."))
-                elif match.status in (rc.RoomMatch.OPEN, rc.RoomMatch.MERGE, rc.RoomMatch.SPLIT):
-                    problems.append(f"{room_label(space)}: {STATUS_TEXT[match.status]}")
-                    rows.append((space, match.status, describe(space, match)))
-                else:
-                    rows.append((space, match.status, describe(space, match)))
-                if outline is None:
-                    continue
-                data = geometry.room_data(space, outline, base)
-                rc.write_room_data(geometry.ifc_file, space, data)
-                data_written += 1
+            result = update_storey_rooms(StoreyGeometry(storey), spaces)
+            reshaped += result["reshaped"]
+            data_written += result["data_written"]
+            problems += result["problems"]
+            to_refresh += result["to_refresh"]
+            rows += result["rows"]
             rows_storey = storey
         refresh_space_objects(to_refresh)
         if rows_storey is not None:
