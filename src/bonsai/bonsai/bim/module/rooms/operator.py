@@ -190,18 +190,39 @@ class StoreyGeometry:
         return rc.compute_room_data(space, outline, base_z, self.openings, triangles)
 
     def reading_points(self) -> dict:
-        points = {}
-        for space in self.spaces:
-            outline, base = self.footprints[space]
-            if outline is None:
-                points[space] = (0.0, 0.0, 0.0, 0.0)
-                continue
-            p = outline.representative_point()
-            x, y, _ = ifc_to_blender(p.x, p.y, base)
-            _, y0, _ = ifc_to_blender(p.x, outline.bounds[1], base)
-            _, y1, _ = ifc_to_blender(p.x, outline.bounds[3], base)
-            points[space] = (x, y, min(y0, y1), max(y0, y1))
-        return points
+        return reading_points(self.spaces, self.footprints)
+
+
+def reading_points(spaces, footprints) -> dict:
+    points = {}
+    for space in spaces:
+        outline, base = footprints[space]
+        if outline is None:
+            points[space] = (0.0, 0.0, 0.0, 0.0)
+            continue
+        p = outline.representative_point()
+        x, y, _ = ifc_to_blender(p.x, p.y, base)
+        _, y0, _ = ifc_to_blender(p.x, outline.bounds[1], base)
+        _, y1, _ = ifc_to_blender(p.x, outline.bounds[3], base)
+        points[space] = (x, y, min(y0, y1), max(y0, y1))
+    return points
+
+
+def storey_rooms(storey) -> tuple[list, dict]:
+    """The rooms of a storey and their reading points, without the wall analysis (numbering only needs where
+    each room lies). Moved rooms are written to the IFC first."""
+    ifc_file = tool.Ifc.get()
+    spaces = rc.storey_spaces(storey)
+    for space in spaces:
+        obj = tool.Ifc.get_object(space)
+        if obj is not None and tool.Ifc.is_moved(obj):
+            tool.Geometry.commit_placement_if_moved(obj)
+    shapes = rc.build_shapes(ifc_file, spaces)
+    footprints = {}
+    for space in spaces:
+        shape = shapes.get(space.id())
+        footprints[space] = rc.footprint(shape) if shape else (None, rc.storey_z(ifc_file, storey))
+    return spaces, reading_points(spaces, footprints)
 
 
 STATUS_TEXT = {
@@ -632,6 +653,103 @@ class NumberRooms(bpy.types.Operator, tool.Ifc.Operator):
         )
         rename_space_objects(changes)
         self.report({"INFO"}, f"{len(changes)} of {len(geometry.spaces)} rooms on {storey.Name} got a new number.")
+
+
+def storeys_with_rooms(ifc_file) -> list:
+    from bonsai.bim.module.spatial import storey_order
+
+    return [s for s in storey_order.sorted_storeys(ifc_file) if rc.storey_spaces(s)]
+
+
+class NumberRoomsAllStoreys(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.rooms_number_all"
+    bl_label = "Number Rooms on All Storeys"
+    bl_description = (
+        "Number the rooms on every storey in one go, lowest storey first, each with its own storey code. "
+        "Existing numbers and locked numbers are kept unless you choose to renumber all (locked ones are always kept)"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    renumber_all: bpy.props.BoolProperty(
+        name="Renumber All Rooms",
+        description="Also give new numbers to rooms that already have a correct number (locked numbers are kept)",
+        default=False,
+    )
+
+    if TYPE_CHECKING:
+        renumber_all: bool
+
+    @classmethod
+    def poll(cls, context):
+        ifc_file = tool.Ifc.get()
+        if not ifc_file:
+            cls.poll_message_set("Open or start an IFC project first.")
+            return False
+        if not any(rc.storey_spaces(s) for s in ifc_file.by_type("IfcBuildingStorey")):
+            cls.poll_message_set("No storey has rooms yet. Place rooms first.")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=320)
+
+    def draw(self, context):
+        ifc_file = tool.Ifc.get()
+        storeys = ifc_file.by_type("IfcBuildingStorey")
+        col = self.layout.column(align=True)
+        for storey in storeys_with_rooms(ifc_file):
+            row = col.row()
+            row.label(text=storey.Name or "Storey")
+            row.label(text=f"{rc.storey_code(ifc_file, storey, storeys)}..  ({len(rc.storey_spaces(storey))} rooms)")
+        self.layout.prop(self, "renumber_all")
+        self.layout.label(text="Storey codes: change one with Number Rooms on that storey.", icon="INFO")
+
+    def _execute(self, context):
+        ifc_file = tool.Ifc.get()
+        storeys = ifc_file.by_type("IfcBuildingStorey")
+        report, total = [], 0
+        for storey in storeys_with_rooms(ifc_file):
+            code = rc.storey_code(ifc_file, storey, storeys)
+            if ifcopenshell.util.element.get_pset(storey, rc.PSET_STOREY, "Våningskod") != code:
+                rc.set_storey_code(ifc_file, storey, code)
+            spaces, points = storey_rooms(storey)
+            changes = rc.assign_numbers(ifc_file, storey, spaces, code, points, renumber_all=self.renumber_all)
+            rename_space_objects(changes)
+            total += len(changes)
+            report.append(f"{storey.Name}: {len(changes)} new")
+        self.report({"INFO"}, f"{total} rooms got a new number. " + ", ".join(report))
+
+
+class SetRoomNumberLocked(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.rooms_set_number_locked"
+    bl_label = "Lock Room Number"
+    bl_description = (
+        "A locked room keeps its number when rooms are numbered, also with Renumber All. "
+        "Saved in the IFC (AS_Rum, Låst nummer)"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    locked: bpy.props.BoolProperty(name="Locked", default=True)
+
+    if TYPE_CHECKING:
+        locked: bool
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Ifc.get():
+            cls.poll_message_set("Open or start an IFC project first.")
+            return False
+        if not selected_spaces(context):
+            cls.poll_message_set("Select one or more rooms first.")
+            return False
+        return True
+
+    def _execute(self, context):
+        spaces = selected_spaces(context)
+        for space in spaces:
+            rc.set_number_locked(tool.Ifc.get(), space, self.locked)
+        text = "keep their numbers" if self.locked else "can be renumbered again"
+        self.report({"INFO"}, f"{len(spaces)} rooms now {text}.")
 
 
 class SetRetireRoomNumbers(bpy.types.Operator, tool.Ifc.Operator):

@@ -29,6 +29,8 @@ classes = (
     operator.PlaceRooms,
     operator.NumberRooms,
     operator.SetRetireRoomNumbers,
+    operator.NumberRoomsAllStoreys,
+    operator.SetRoomNumberLocked,
     operator.SetRoomFunction,
     operator.SetRoomFollowsWalls,
     operator.SelectRoom,

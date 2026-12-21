@@ -28,6 +28,7 @@ Where things are stored in the IFC:
 - Room name: IfcSpace.LongName (e.g. "SOVRUM"), set from the function unless the user typed his own.
 - Room function: pset AS_Rum, property "Rumsfunktion".
 - "Keep this room's own shape": pset AS_Rum, property "Följer väggar" = False.
+- Locked room number: pset AS_Rum, property "Låst nummer" = True (Number Rooms never changes it).
 - Storey code used for numbering: pset AS_Våning, property "Våningskod" on the storey.
 - Highest room number the storey has given out: AS_Våning, "Högsta rumsnummer" (for retired numbers).
 - Room numbering rule of the project: IfcProject, pset AS_Rumsnumrering, "Spärra borttagna nummer".
@@ -866,6 +867,7 @@ def plan_numbers(
     renumber_all: bool,
     only: Optional[list] = None,
     after: Optional[int] = None,
+    locked: Optional[set] = None,
 ) -> dict:
     """New Name for each space that needs one.
 
@@ -875,12 +877,18 @@ def plan_numbers(
     - after is None: the lowest free numbers, so the gaps left by deleted rooms are used again;
     - after = n (numbers are retired): numbers above n and above every number in use, never a gap.
     :param only: number only these spaces; all others keep their names (their numbers count as taken).
+    :param locked: rooms whose number is locked (AS_Rum "Låst nummer"): never renumbered, also not by
+        renumber_all, also when their number has another storey's code; their serial counts as taken.
     :return: space -> new number (only for spaces whose number changes).
     """
     pattern = number_pattern(code)
     order = reading_order({s: points[s] for s in spaces})
     targets = set(only) if only is not None else None
+    locked = set(locked or ())
     kept = {}
+    for space in order:
+        if space in locked and (m := pattern.match(space.Name or "")):
+            kept[space] = int(m.group(1))
     if not renumber_all:
         # Rooms that are not ours to change keep their numbers, even duplicates.
         for space in order:
@@ -895,7 +903,7 @@ def plan_numbers(
     serial = 1 if after is None else max([after, *used]) + 1
     changes = {}
     for space in order:
-        if space in kept or (targets is not None and space not in targets):
+        if space in kept or space in locked or (targets is not None and space not in targets):
             continue
         while serial in used:
             serial += 1
@@ -980,7 +988,8 @@ def assign_numbers(
     after = None
     if retire_numbers(ifc_file) and not renumber_all:
         after = previous or 0
-    changes = plan_numbers(spaces, code, points, renumber_all, only=only, after=after)
+    locked = {s for s in spaces if is_number_locked(s)}
+    changes = plan_numbers(spaces, code, points, renumber_all, only=only, after=after, locked=locked)
     for space, number in changes.items():
         space.Name = number
     pattern = number_pattern(code)
@@ -1012,6 +1021,30 @@ def set_function(ifc_file: ifcopenshell.file, space, function: str) -> None:
     # The room name follows the function unless the user typed his own name.
     if not space.LongName or (old and space.LongName == old.upper()):
         space.LongName = function.upper()
+
+
+LOCK_PROPERTY = "Låst nummer"
+
+
+def is_number_locked(space) -> bool:
+    return ifcopenshell.util.element.get_pset(space, PSET_ROOM, LOCK_PROPERTY) is True
+
+
+def set_number_locked(ifc_file: ifcopenshell.file, space, value: bool) -> None:
+    """AS_Rum "Låst nummer": a locked room keeps its number when the storey is numbered (batch 7a-3)."""
+    pset = ifcopenshell.util.element.get_pset(space, PSET_ROOM)
+    if not value:
+        if pset and LOCK_PROPERTY in pset:
+            pset_entity = ifc_file.by_id(pset["id"])
+            if len(pset_entity.HasProperties or ()) <= 1:
+                ifcopenshell.api.pset.remove_pset(ifc_file, product=space, pset=pset_entity)  # never an empty pset
+            else:
+                ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset_entity, properties={LOCK_PROPERTY: None})
+        return
+    pset_entity = (
+        ifc_file.by_id(pset["id"]) if pset else ifcopenshell.api.pset.add_pset(ifc_file, product=space, name=PSET_ROOM)
+    )
+    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset_entity, properties={LOCK_PROPERTY: True})
 
 
 def set_follows_walls(ifc_file: ifcopenshell.file, space, value: bool) -> None:

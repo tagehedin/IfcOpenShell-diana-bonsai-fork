@@ -71,7 +71,9 @@ class BIM_PT_rooms(Panel):
         row.operator("bim.rooms_check", icon="VIEWZOOM")
         op = row.operator("bim.rooms_update", icon="FILE_REFRESH")
         op.scope = "STOREY"
-        col.operator("bim.rooms_number", icon="LINENUMBERS_ON")
+        row = col.row(align=True)
+        row.operator("bim.rooms_number", icon="LINENUMBERS_ON")
+        row.operator("bim.rooms_number_all", text="All Storeys")
         retire = rc.retire_numbers(tool.Ifc.get())
         op = col.operator(
             "bim.rooms_set_retire_numbers",
@@ -106,6 +108,14 @@ class BIM_PT_rooms(Panel):
             op.follows = not follows
             op = row.operator("bim.rooms_update", text="", icon="FILE_REFRESH")
             op.scope = "SELECTED"
+            locked = rc.is_number_locked(space)
+            op = box.operator(
+                "bim.rooms_set_number_locked",
+                text="Number Locked" if locked else "Lock Number",
+                icon="LOCKED" if locked else "UNLOCKED",
+                depress=locked,
+            )
+            op.locked = not locked
             data = ifcopenshell.util.element.get_pset(space, rc.PSET_DATA) if len(spaces) == 1 else None
             if data:
                 self.draw_room_data(box, space, data)
