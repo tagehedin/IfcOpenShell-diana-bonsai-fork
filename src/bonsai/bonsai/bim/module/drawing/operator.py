@@ -1792,7 +1792,7 @@ class CreateDrawing(bpy.types.Operator):
         """Apply per-layer SVG styles (color, stroke-width) from DocProperties.layer_styles."""
         SVG = "{http://www.w3.org/2000/svg}"
         props = tool.Drawing.get_document_props()
-        # diana-bonsai-fork 2026-12-11: no early return without layer styles - the SB11 office pens below (colour
+        # diana-bonsai-fork 2026-12-11: no early return without layer styles - the office pens below (colour
         # and line weight per layer) must apply also in a project that never defined any (all lines printed at
         # the CSS default 0.35 mm, cut and projection alike, in the Plan 11 test).
         styles = {ls.name: ls for ls in props.layer_styles}
@@ -1818,7 +1818,7 @@ class CreateDrawing(bpy.types.Operator):
             ls = styles.get(layer_name)
             # diana-bonsai-fork 2026-12-09: a link's print colour (CAD2 sets data-aci) wins over the layer's.
             link_color = int(g.get("data-aci") or 0)
-            # diana-bonsai-fork 2026-12-10: an SB11 layer of the office standard brings its own colour.
+            # diana-bonsai-fork 2026-12-10: a layer of its own (data-layer-aci, e.g. fire lines) brings its own colour.
             layer_color = int(g.get("data-layer-aci") or 0)
             if ls is None and not link_color and not layer_color:
                 continue
@@ -5177,8 +5177,8 @@ def _is_element_class(name: str) -> bool:
     return False
 
 
-# diana-bonsai-fork 2026-12-10: dash patterns on paper (mm) for the SB11 office linetypes
-# (demolished "R" layers are dashed, beams dash-dotted in A-Sidan's standard).
+# diana-bonsai-fork 2026-12-10: dash patterns on paper (mm) for the CAD2 linetypes
+# (demolished elements dashed, lines above the cut dash-dotted).
 _SVG_DASHES = {"DASHED": "2,1", "CENTER": "6,1,1,1"}
 
 # Cut-only layers (no projection variant makes sense)
@@ -5188,7 +5188,7 @@ _CUT_ONLY_LAYERS = {"IfcMaterialLayer", "IfcOpeningElement"}
 # full layer-name keys override for specific layers.
 _LAYER_DEFAULTS: dict[str, dict] = {
     # diana-bonsai-fork 2026-12-09: colours picked so the office pen (cad2/plot_styles.py) prints the
-    # intended weight: 3 = 0.35, 4 = 0.13, 1 = 0.25, 7 = 0.53. Placeholder until the SB11 layer list.
+    # intended weight: 3 = 0.35, 4 = 0.13, 1 = 0.25, 7 = 0.53.
     "-cut": {"dxf_color": 3, "line_weight": 0.35, "svg_color": "#000000"},
     "-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#888888"},
     # ── Exceptions ────────────────────────────────────────────────────────

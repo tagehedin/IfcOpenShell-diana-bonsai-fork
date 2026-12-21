@@ -23,9 +23,7 @@ annotation writer (drawing/svgwriter.py) puts after it - texts, dimensions with 
 grids, section marks, symbols - was dropped. This walks those SVG elements, applies their transforms and
 writes DXF lines, polylines, circles and texts in paper millimetres, like the linework.
 
-Layers: with the SB11 layer standard each annotation type gets its SB11 presentation code on the office's
-layers (dimensions A-------D-N, free text A-------V3N, text of a door A-43CC-CT2N, ...); with IFC Classes it
-is IfcAnnotation-<TYPE>, e.g. IfcAnnotation-DIMENSION.
+Layers: IfcAnnotation-<TYPE>, e.g. IfcAnnotation-DIMENSION, IfcAnnotation-TEXT.
 
 Known limits (judgment calls, 2026-12-10): fills are not hatched (an arrowhead is its outline), curves in paths
 (arcs of angle dimensions) become straight lines between their end points, and marker-mid (break lines) is
@@ -46,27 +44,6 @@ IFC = "{http://www.ifcopenshell.org/ns}"
 DEFAULT_TEXT_HEIGHT = 2.5  # mm on paper (Bonsai's default text, CSS "text, tspan { /* 2.5mm */ }")
 CAP_PER_EM = 0.605  # cap height per font size, used when the CSS has no "/* 2.5mm */" comment
 STROKE_WIDTH = 0.25  # mm: .IfcAnnotation stroke-width, the scale of Bonsai's markers (markerUnits=strokeWidth)
-
-# SB11 presentation code per annotation type (PredefinedType, as svgwriter canonicalises it), office layers
-# from sb11.dws: D- dimensions, D3 levels, T2 text of an element (littera), V3 explanatory text, Y3 grid,
-# J1 section lines, J2 section/elevation arrows, H2 hatch/fill, K- revisions, O- other graphics.
-SB11_PRESENTATION = {
-    "DIMENSION": "D-",
-    "ANGLE": "D-",
-    "RADIUS": "D-",
-    "DIAMETER": "D-",
-    "PLANLEVEL": "D3",
-    "SECTIONLEVEL": "D3",
-    "GRID": "Y3",
-    "SECTION": "J1",
-    "ELEVATION": "J2",
-    "FILLAREA": "H2",
-    "REVISIONCLOUD": "K-",
-    "TEXT": "V3",
-    "TEXTLEADER": "V3",
-}
-SB11_OTHER = "O-"
-ELEMENT_TEXT = "T2"  # text that belongs to an element (door number, room name)
 
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 
@@ -411,66 +388,15 @@ class AnnotationWriter:
 
 
 def make_layer_for(doc, ensure_layer: Callable[[str, int, str], None]) -> Callable[[str, str | None], str]:
-    """Layer name per (annotation type, GlobalId of the annotation), from the project's DXF layer choice."""
-    standard, part = "IFC", "A-"
-    try:
-        import bpy
-
-        props = bpy.context.scene.BIMCad2Properties
-        standard, part = props.layer_standard, props.sb11_part
-    except Exception:
-        pass
-
-    from bonsai.bim.module.cad2 import layer_standard
-
-    cache: dict[tuple[str, str | None], str] = {}
-
-    def element_code(guid: str | None) -> str | None:
-        """BSAB code of the element an annotation is assigned to (a door's number, a room's name)."""
-        if not guid:
-            return None
-        try:
-            from bonsai import tool
-
-            ifc = tool.Ifc.get()
-            annotation = ifc.by_guid(guid)
-            product = tool.Drawing.get_assigned_product(annotation)
-            if product is None:
-                return None
-            from bonsai.bim.module.cad2 import drawing_view
-
-            ext = drawing_view._entity_tag(product)[1]
-            stem = product.is_a()
-            if stem == "IfcSpace":
-                return "U-----"
-            code = layer_standard.element_code(stem)
-            if stem in layer_standard.EXTERIOR_CODES:
-                outside, inside = layer_standard.EXTERIOR_CODES[stem]
-                code = outside if ext == "X" else inside if ext == "I" else code
-            return code if code != layer_standard.NO_CODE else None
-        except Exception:
-            return None
+    """Layer name per (annotation type, GlobalId of the annotation): IfcAnnotation-<TYPE>."""
+    cache: dict[str, str] = {}
 
     def layer_for(kind: str, guid: str | None) -> str:
-        key = (kind, guid if kind in ("TEXT", "TEXTLEADER") else None)
-        if key in cache:
-            return cache[key]
-        if standard == "SB11":
-            presentation = SB11_PRESENTATION.get(kind, SB11_OTHER)
-            code = layer_standard.NO_CODE
-            if kind in ("TEXT", "TEXTLEADER"):
-                product_code = element_code(guid)
-                if product_code:
-                    code, presentation = product_code, ELEMENT_TEXT
-            name = f"{part}{code}{presentation}{layer_standard.DEFAULT_STATUS}"
-            style = layer_standard.office_style(name)
-            aci, linetype = style if style else (7, "")
-        else:
+        if kind not in cache:
             name = f"IfcAnnotation-{kind}"
-            aci, linetype = 7, ""
-        ensure_layer(name, aci, linetype)
-        cache[key] = name
-        return name
+            ensure_layer(name, 7, "")
+            cache[kind] = name
+        return cache[kind]
 
     return layer_for
 

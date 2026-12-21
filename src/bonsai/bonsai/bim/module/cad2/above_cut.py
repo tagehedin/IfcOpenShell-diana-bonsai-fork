@@ -1,9 +1,8 @@
 # Bonsai fork: CAD2 lines of what lies above the cut plane.
 #
 # A plan shows some things above the cut as a dashed-dotted outline: wall cabinets, beams, suspended ceilings
-# (Plan 11 test 2026-12-11; Martin's Revit DXF A-40-P-08-11 puts them on SB11 presentation "EL" with the line type
-# "Punktstreckad"). CAD2 skipped everything above the cut. These elements now give the outline of their shape
-# laid flat in the drawing plane, on the "<stem>-above" layer (layer_standard: presentation EL, CENTER linetype).
+# (Plan 11 test 2026-12-11; Martin's Revit DXF A-40-P-08-11 draws them with the line type "Punktstreckad"). CAD2 skipped everything above the cut. These elements now give the outline of their shape
+# laid flat in the drawing plane, on the "<stem>-above" layer (CENTER linetype).
 from __future__ import annotations
 
 import numpy as np

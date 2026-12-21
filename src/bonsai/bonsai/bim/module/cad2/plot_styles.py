@@ -25,7 +25,7 @@ Its sibling "A-sidan Halvskala.ctb" is the same table at about half the weights,
 sheets on A3 from AutoCAD (which does not scale line weights); a PDF scales its lines with the paper,
 so one table is enough.
 
-The layer decides the ACI colour (and DXF/BSAB layer name, linetype); the pen of that colour decides
+The layer decides the ACI colour (and DXF layer name, linetype); the pen of that colour decides
 the printed colour and weight. A pen without its own weight uses the layer's weight, a pen without
 its own colour prints in the ACI colour itself (both as in AutoCAD). The viewport shows ACI colours
 (like model space) with the pen weights.

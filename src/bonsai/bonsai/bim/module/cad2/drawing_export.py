@@ -44,7 +44,7 @@ from lxml import etree
 from mathutils import Matrix
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import drawing_view, fire_lines, layer_standard, plot_styles
+from bonsai.bim.module.cad2 import drawing_view, fire_lines, layer_keys, plot_styles
 
 if TYPE_CHECKING:
     pass
@@ -685,31 +685,30 @@ def _layer_group(group, key: str, stem: str, kind: str, link_color) -> etree._El
     g.set("class", f"{stem} material-null {kind}")
     if link_color:
         g.set("data-aci", str(link_color))  # a link's print colour (read by the styling and the DXF)
-    sb11 = drawing_view.sb11_layer(key)
-    if sb11:
-        # Martin 2026-12-10: SB11 DXF layer name, plus the office colour/linetype of that layer.
-        g.set("data-layer", sb11[0])
-        if sb11[1]:
-            g.set("data-layer-aci", str(sb11[1][0]))
-            if sb11[1][1]:
-                g.set("data-layer-linetype", sb11[1][1])
+    fixed = drawing_view.fixed_layer(key)
+    if fixed:
+        # a layer of its own (fire compartment boundaries), with its colour and linetype
+        g.set("data-layer", fixed[0])
+        g.set("data-layer-aci", str(fixed[1][0]))
+        if fixed[1][1]:
+            g.set("data-layer-linetype", fixed[1][1])
     # diana-bonsai-fork 2026-12-15: renovation status (bim/module/status): a class for the stylesheet, and demolished
-    # lines dashed on a layer of their own also without the SB11 standard (its R layers bring their own dashes).
-    status_letter = drawing_view.layer_tag(key)[1] if layer_standard.TAG in key else ""
+    # lines dashed on a layer of their own.
+    status_letter = drawing_view.layer_status(key) if layer_keys.TAG in key else ""
     status_class = STATUS_CLASSES.get(status_letter)
     if status_class:
         g.set("class", f"{g.get('class')} {status_class}")
-    if status_letter == layer_standard.STATUS_CODES["DEMOLISH"] and not sb11 and kind in ("cut", "projection"):
+    if status_letter == layer_keys.STATUS_CODES["DEMOLISH"] and not fixed and kind in ("cut", "projection"):
         g.set("data-layer", f"{stem}-{kind}-DEMOLISH")
         g.set("data-layer-aci", str(_layer_aci(f"{stem}-{kind}")))
         g.set("data-layer-linetype", "DASHED")
-    if kind == fire_lines.KIND and sb11 and sb11[1]:
+    if kind == fire_lines.KIND and fixed:
         # printed in its own colour (not the office pen of that ACI), 0.70 mm, the Revit pattern
         g.set("data-layer-weight", f"{fire_lines.WEIGHT:.2f}")
         g.set(
             "style",
-            f"stroke:{plot_styles.aci_hex(sb11[1][0])};stroke-width:{fire_lines.WEIGHT:.2f};"
-            f"stroke-dasharray:{fire_lines.SVG_DASHES.get(sb11[1][1], '')};fill:none",
+            f"stroke:{plot_styles.aci_hex(fixed[1][0])};stroke-width:{fire_lines.WEIGHT:.2f};"
+            f"stroke-dasharray:{fire_lines.SVG_DASHES.get(fixed[1][1], '')};fill:none",
         )
     return g
 

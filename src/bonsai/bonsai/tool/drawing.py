@@ -3163,11 +3163,11 @@ class Drawing(bonsai.core.tool.Drawing):
                 suffix = ""
             layer_name = (ifc_class + suffix) if ifc_class else "0"
             ls = layer_styles.get(layer_name)
-            # diana-bonsai-fork 2026-12-10: a CAD2 group carries its SB11 layer name (data-layer) and, for
+            # diana-bonsai-fork 2026-12-10: a CAD2 group can carry a layer name of its own (data-layer) and, for
             # a layer of the office standard, its colour and linetype. A DXF name typed into the layer
             # list still wins (the user's explicit choice).
-            sb11_layer = element_g.get("data-layer")
-            dxf_layer = (ls.dxf_layer_name if (ls and ls.dxf_layer_name) else None) or sb11_layer or layer_name
+            own_layer = element_g.get("data-layer")
+            dxf_layer = (ls.dxf_layer_name if (ls and ls.dxf_layer_name) else None) or own_layer or layer_name
             if dxf_layer != "0" and dxf_layer not in doc.layers:
                 layer = doc.layers.add(dxf_layer)
                 office_aci = int(element_g.get("data-layer-aci") or 0)

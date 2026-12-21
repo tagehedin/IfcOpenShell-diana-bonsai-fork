@@ -53,7 +53,7 @@ import numpy as np
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_standard, plot_styles, wall_layers
+from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_keys, plot_styles, wall_layers
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 
 # Never shown as cut lines (spaces are drawn by the export as room polygons, not as cut elements).
@@ -101,14 +101,14 @@ def _truthy(value) -> bool:
 
 def _is_clearance_zone(entity) -> bool:
     """diana-bonsai-fork 2026-12-11: a betjäningsarea / friyta (SS 91 42 21) is a proxy whose ObjectType (or its
-    type's ElementType) says so. It gets its own dashed layer (SB11 presentation E2), so it can be switched off."""
+    type's ElementType) says so. It gets its own dashed layer, so it can be switched off."""
     import ifcopenshell.util.element
 
     names = [getattr(entity, "ObjectType", None)]
     element_type = ifcopenshell.util.element.get_type(entity)
     if element_type is not None:
         names.append(getattr(element_type, "ElementType", None))
-    return any(str(n or "").strip().lower() in layer_standard.CLEARANCE_OBJECT_TYPES for n in names)
+    return any(str(n or "").strip().lower() in layer_keys.CLEARANCE_OBJECT_TYPES for n in names)
 
 
 class _HiddenInstance:
@@ -146,14 +146,14 @@ def _layer_of_entity(entity) -> str | None:
     if cls in SKIP_CLASSES or not entity.is_a("IfcProduct"):
         return None
     if entity.is_a("IfcBuildingElementProxy") and _is_clearance_zone(entity):
-        return layer_standard.CLEARANCE_STEM
+        return layer_keys.CLEARANCE_STEM
     if entity.is_a("IfcFurnishingElement") and not entity.is_a("IfcSystemFurnitureElement"):
-        # diana-bonsai-fork 2026-12-11: built-in furniture (kitchen units, wardrobes) is "Fast inredning" 46B--B,
-        # loose furniture "Lös inredning" 46B--C, as in Martin's Revit DXF; IFC says which: IsBuiltIn.
+        # diana-bonsai-fork 2026-12-11: built-in furniture (kitchen units, wardrobes) on a layer apart from loose
+        # furniture, as in Martin's Revit DXF; IFC says which: IsBuiltIn.
         import ifcopenshell.util.element
 
         if ifcopenshell.util.element.get_pset(entity, "Pset_FurnitureTypeCommon", "IsBuiltIn") is True:
-            return layer_standard.BUILT_IN_FURNITURE_STEM
+            return layer_keys.BUILT_IN_FURNITURE_STEM
     if entity.is_a("IfcWall"):
         import ifcopenshell.util.element
 
@@ -314,82 +314,53 @@ def replace_with_boxes(
 
 
 def split_layer_key(name: str) -> tuple[str, int | None]:
-    """ "IfcFlowSegment~V-N-projection@8" -> ("IfcFlowSegment-projection", 8): a link's print colour override
-    rides along in the layer key; the lines stay on their normal layer. The SB11 tag "~V-N" (Part +
-    Status, see layer_standard.TAG) is dropped here: read it with layer_tag()."""
+    """ "IfcFlowSegment~R-projection@8" -> ("IfcFlowSegment-projection", 8): a link's print colour override
+    rides along in the layer key; the lines stay on their normal layer. The status tag "~R" (see
+    layer_keys.TAG) is dropped here: read it with layer_status()."""
     base, _, aci = name.partition("@")
-    i = base.find(layer_standard.TAG)
+    i = base.find(layer_keys.TAG)
     if i >= 0:
-        base = base[:i] + base[i + 1 + layer_standard.TAG_LEN :]
+        base = base[:i] + base[i + 1 + layer_keys.TAG_LEN :]
     return base, (int(aci) if aci else None)
 
 
-def layer_tag(name: str) -> tuple[str, str, str]:
-    """SB11 (Part, Status, exterior flag) of a layer key; ("A-", "N", "-") for a key without a tag."""
-    i = name.find(layer_standard.TAG)
-    if i < 0:
-        return "A-", layer_standard.DEFAULT_STATUS, "-"
-    return name[i + 1 : i + 3], name[i + 3], name[i + 4]
+def layer_status(name: str) -> str:
+    """Status letter of a layer key ("N" for a key without a tag)."""
+    i = name.find(layer_keys.TAG)
+    return name[i + 1] if i >= 0 else layer_keys.DEFAULT_STATUS
 
 
-def sb11_layer(key: str) -> tuple[str, tuple[int, str] | None] | None:
-    """(SB11 layer name, office (ACI, linetype) or None) of a layer key; None when the project does not
-    use SB11 layers or the key is neither cut nor projection."""
+def fixed_layer(key: str) -> tuple[str, tuple[int, str]] | None:
+    """(DXF layer name, (ACI, linetype)) of a layer key with a fixed layer of its own (fire compartment
+    boundaries), None for the IFC class layers."""
     name, _ = split_layer_key(key)
     ei = fire_lines.ei_of_key(name)
-    if ei:  # fire compartment boundaries: their own layers, in any layer standard
+    if ei:
         layer, aci, linetype = fire_lines.style(ei)
         return layer, (aci, linetype)
-    props = getattr(bpy.context.scene, "BIMCad2Properties", None)
-    if props is None or props.layer_standard != "SB11":
-        return None
-    for kind in ("cut", "projection", "above"):
-        if name.endswith(f"-{kind}"):
-            part, status, exterior = layer_tag(key)
-            sb11 = layer_standard.layer_name(name[: -len(kind) - 1], kind, part, status, exterior)
-            return sb11, layer_standard.office_style(sb11)
     return None
 
 
-def _link_parts() -> dict[str, str]:
-    """IFC path of each loaded link -> its SB11 Part (its own setting, or guessed from the file name)."""
-    parts: dict[str, str] = {}
-    try:
-        for link in tool.Project.get_project_props().get_loaded_links():
-            part = getattr(link, "sb11_part", "AUTO")
-            if part not in layer_standard.PARTS:
-                part = layer_standard.guess_part(link.filepath)
-            parts[os.path.normcase(os.path.abspath(link.filepath))] = part
-    except Exception:
-        pass
-    return parts
-
-
-def _link_tags(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connection]) -> list[tuple[str, str]]:
-    """SB11 (status letter, exterior flag) per GUID of a linked-model chunk, from Pset_*Common.Status and
-    IsExternal (doors and windows) in the link cache."""
+def _link_tags(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connection]) -> list[str]:
+    """Status letter per GUID of a linked-model chunk, from Pset_*Common.Status in the link cache."""
     con = cons[db_path]  # opened by _link_layers
     marks = ",".join("?" * len(guids))
     # fork review 2026-12-16: Status also from EPset_Status (where IFC2X3 models and classes without a Common
     # Status keep it, bim/module/status), read the same way as _link_statuses, so the layer letter and the
     # phase filter agree
     rows = con.execute(
-        f"SELECT e.global_id, p.name, p.value FROM elements e JOIN properties p ON p.element_id = e.id "
-        f"WHERE e.global_id IN ({marks}) AND p.name IN ('Status', 'IsExternal') "
-        "AND (p.set_name LIKE 'Pset\\_%Common' ESCAPE '\\' OR (p.set_name = 'EPset_Status' AND p.name = 'Status'))",
+        f"SELECT e.global_id, p.value FROM elements e JOIN properties p ON p.element_id = e.id "
+        f"WHERE e.global_id IN ({marks}) AND p.name = 'Status' "
+        "AND (p.set_name LIKE 'Pset\\_%Common' ESCAPE '\\' OR p.set_name = 'EPset_Status')",
         guids,
     ).fetchall()
     from bonsai.bim.module.status import status as st
 
     statuses: dict[str, list[str]] = {}
-    exterior: dict[str, str] = {}
-    for guid, name, value in rows:
-        if name == "Status":
-            if found := st.parse_value(value):
-                statuses.setdefault(guid, []).append(found)
-        else:
-            exterior[guid] = "X" if _truthy(value) else "I"
-    return [(layer_standard.status_code(st.pick(statuses.get(g))), exterior.get(g, "-")) for g in guids]
+    for guid, value in rows:
+        if found := st.parse_value(value):
+            statuses.setdefault(guid, []).append(found)
+    return [layer_keys.status_code(st.pick(statuses.get(g))) for g in guids]
 
 
 # diana-bonsai-fork 2026-12-15: the active drawing's renovation phase (bim/module/status/phase.py), set by
@@ -416,7 +387,7 @@ def _is_left_out(entity) -> bool:
 
 
 def _phase_letter(letter: str) -> str:
-    return "E" if _phase["existing"] and letter == layer_standard.STATUS_CODES["DEMOLISH"] else letter
+    return "E" if _phase["existing"] and letter == layer_keys.STATUS_CODES["DEMOLISH"] else letter
 
 
 def _link_statuses(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connection]) -> list[str | None]:
@@ -435,10 +406,9 @@ def _link_statuses(guids: list[str], db_path: str, cons: dict[str, sqlite3.Conne
     return [found.get(g) for g in guids]
 
 
-def _entity_tag(entity) -> tuple[str, str]:
-    """SB11 (status letter, exterior flag) of a native element, from its Pset_*Common Status and
-    IsExternal (occurrence property sets only)."""
-    status, exterior = layer_standard.DEFAULT_STATUS, "-"
+def _entity_tag(entity) -> str:
+    """Status letter of a native element, from its Pset_*Common Status (occurrence property sets)."""
+    status = layer_keys.DEFAULT_STATUS
     for rel in getattr(entity, "IsDefinedBy", None) or ():
         if not rel.is_a("IfcRelDefinesByProperties"):
             continue
@@ -449,19 +419,17 @@ def _entity_tag(entity) -> tuple[str, str]:
         for prop in pset.HasProperties or ():
             if prop.Name == "Status" and prop.is_a("IfcPropertyEnumeratedValue"):
                 values = prop.EnumerationValues or ()
-                status = layer_standard.status_code(values[0].wrappedValue if values else None)
-            elif prop.Name == "IsExternal" and prop.is_a("IfcPropertySingleValue") and prop.NominalValue:
-                exterior = "X" if _truthy(prop.NominalValue.wrappedValue) else "I"
+                status = layer_keys.status_code(values[0].wrappedValue if values else None)
     # diana-bonsai-fork 2026-12-15: the effective status (also a door in a demolished wall, a type's status)
     try:
         from bonsai.bim.module.status import status as st
 
         effective = st.effective_status(entity, _phase["cache"])
         if effective:
-            status = layer_standard.status_code(effective)
+            status = layer_keys.status_code(effective)
     except Exception:
         pass
-    return _phase_letter(status), exterior
+    return _phase_letter(status)
 
 
 def _link_drawing_settings() -> dict[str, int | None]:
@@ -1166,8 +1134,6 @@ def compute_drawing_lines(
     n_unmapped = 0
     link_settings = _link_drawing_settings()
     silhouette_links = _link_silhouettes()
-    link_parts = _link_parts()
-    own_part = bpy.context.scene.BIMCad2Properties.sb11_part
     n_silhouette = 0
     all_triangles: list[np.ndarray] = []  # for the visibility image of the silhouettes
     radiators_as_boxes = bpy.context.scene.BIMCad2Properties.radiators_as_boxes
@@ -1214,7 +1180,7 @@ def compute_drawing_lines(
                     stem = None
                 if stem:
                     suffix = ""
-                    tag = layer_standard.tag(own_part, *_entity_tag(entity))
+                    tag = layer_keys.tag(_entity_tag(entity))
                     if len(obj.data.polygons):
                         co, tris, _ = _mesh_arrays(obj.data)
                         wco = co @ matrix[:3, :3].T + matrix[:3, 3]
@@ -1245,12 +1211,9 @@ def compute_drawing_lines(
                     continue
                 if not any(stems):
                     continue
-                # SB11 Part + Status ride along in the layer stem ("IfcWall~K-N").
-                part = link_parts.get(link_path) or layer_standard.guess_part(link_path)
+                # the status letter rides along in the layer stem ("IfcWall~R")
                 tags = _link_tags(list(obj["guids"]), obj["db"], cons)
-                stems = [
-                    f"{s}{layer_standard.tag(part, _phase_letter(t[0]), t[1])}" if s else s for s, t in zip(stems, tags)
-                ]
+                stems = [f"{s}{layer_keys.tag(_phase_letter(t))}" if s else s for s, t in zip(stems, tags)]
                 if _phase["hidden"]:
                     # the drawing's phase leaves these out: an empty stem drops the element's faces below
                     link_statuses = _link_statuses(list(obj["guids"]), obj["db"], cons)
@@ -1279,7 +1242,7 @@ def compute_drawing_lines(
                 stem = _layer_of_entity(entity) if entity else None
                 if not stem or _is_left_out(entity):
                     continue
-                stems = [f"{stem}{layer_standard.tag(own_part, *_entity_tag(entity))}"]
+                stems = [f"{stem}{layer_keys.tag(_entity_tag(entity))}"]
                 boxed = [radiators_as_boxes and _is_boxed_entity(entity)]
             mesh = obj.data
             if not mesh:
@@ -1522,8 +1485,8 @@ def _fill_canvases(show_weights: bool, styles: dict) -> None:
         ls = styles.get(name)
         if ls is not None and not ls.visible:
             continue
-        sb11 = sb11_layer(key)
-        office_aci = sb11[1][0] if sb11 and sb11[1] else 0
+        fixed = fixed_layer(key)
+        office_aci = fixed[1][0] if fixed else 0
         aci = link_color or office_aci or (ls.dxf_color if ls is not None else 256)
         color = aci_rgba(aci, dark)
         # Printed weight from the office pen of this colour (plot_styles), so screen = paper.
@@ -1547,8 +1510,6 @@ def _geom_key(scene: bpy.types.Scene, camera: bpy.types.Object) -> tuple:
         # A link's print colour or drawing eye changes which layer keys its lines get.
         tuple(sorted(_link_drawing_settings().items())),
         tuple(sorted(_link_silhouettes().items())),
-        scene.BIMCad2Properties.sb11_part,
-        tuple(sorted(_link_parts().items())),
     )
 
 
@@ -1611,9 +1572,7 @@ def draw_callback() -> None:
         # A Bonsai decorator was (re)installed after us: move on top (not from inside a draw callback).
         bpy.app.timers.register(_move_to_top, first_interval=0.0)
     styles = _layer_styles()
-    if _canvas.needs_rebuild(
-        (_state["version"], _styles_fingerprint(styles), props.show_line_weights, props.layer_standard)
-    ):
+    if _canvas.needs_rebuild((_state["version"], _styles_fingerprint(styles), props.show_line_weights)):
         _fill_canvases(props.show_line_weights, styles)
     gpu.state.blend_set("ALPHA")
     # Projection lines: always depth tested, so edges behind other elements stay hidden.
