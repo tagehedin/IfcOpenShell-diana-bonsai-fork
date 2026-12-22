@@ -3099,6 +3099,13 @@ class Drawing(bonsai.core.tool.Drawing):
                 if "d" not in path.attrib:
                     continue
                 is_polyline = path.get("data-polyline") == "1"
+                # diana-bonsai-fork 2026-12-22: a Färgschema room fill (colour_scheme/fills.py) -> solid HATCH.
+                if path.get("data-fill"):
+                    from bonsai.bim.module.cad2 import dxf_annotations
+
+                    rings = [[(x, -y) for x, y in pts] for pts, _c in dxf_annotations.parse_path(path.attrib["d"])]
+                    dxf_annotations.add_hatch(target, rings, path.get("data-fill"), entity_attribs)
+                    continue
                 path = path.attrib["d"]
 
                 # diana-bonsai-fork 2026-12-10 (Martin): a CAD2 silhouette profile -> one LWPOLYLINE.

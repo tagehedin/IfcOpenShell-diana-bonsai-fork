@@ -34,6 +34,7 @@ Groups:
 - content: EPset_Drawing HasUnderlay/HasLinework/HasAnnotation
 - phase: EPset_Renovation.Phase (status/phase.py)
 - trim: AS_Ritning.VisaFönstertillbehör (cad2/drawing_trim.py)
+- colours: AS_Ritning.Färgschema (colour_scheme module)
 - exclude: one part of EPset_Drawing.Exclude owned by the template (parts are joined with " + ")
 Not in a template (names a limit): camera depth and the drawing's extent (they belong to each view's geometry),
 and link print settings (they are per link, not per drawing).
@@ -52,13 +53,14 @@ DRAWING_PSET = "AS_Ritning"
 TEMPLATE_PROP = "Vymall"
 EXCLUDE_PROP = "VymallUtesluter"
 
-GROUPS = ("scale", "styles", "content", "phase", "trim", "exclude")
+GROUPS = ("scale", "styles", "content", "phase", "trim", "colours", "exclude")
 GROUP_LABELS = {
     "scale": "Skala",
     "styles": "Stilar",
     "content": "Innehåll",
     "phase": "Skede",
     "trim": "Fönstertillbehör",
+    "colours": "Färgschema",
     "exclude": "Utesluter",
 }
 EPSET = "EPset_Drawing"
@@ -156,6 +158,9 @@ def capture(drawing) -> dict[str, dict]:
     values = {group: {k: pset.get(k) for k in keys if pset.get(k) is not None} for group, keys in EPSET_KEYS.items()}
     values["phase"] = {"Phase": phase.get_phase(drawing)}
     values["trim"] = {"Shown": bool(drawing_trim.is_shown(drawing))}
+    from bonsai.bim.module.colour_scheme import core as colour_scheme
+
+    values["colours"] = {"Scheme": colour_scheme.scheme_of(drawing)}
     own = ifcopenshell.util.element.get_pset(drawing, DRAWING_PSET, EXCLUDE_PROP) or ""
     values["exclude"] = {"Part": own}
     return values
@@ -185,6 +190,12 @@ def apply(ifc_file, drawing, name: str, data: dict) -> list[str]:
     if "trim" in controls and "Shown" in values.get("trim", {}):
         if drawing_trim.is_plan(drawing) and bool(drawing_trim.is_shown(drawing)) != bool(values["trim"]["Shown"]):
             drawing_trim.set_shown(drawing, bool(values["trim"]["Shown"]))
+    if "colours" in controls and "Scheme" in values.get("colours", {}):
+        from bonsai.bim.module.colour_scheme import core as colour_scheme
+
+        wanted = values["colours"]["Scheme"]
+        if colour_scheme.scheme_of(drawing) != wanted:
+            colour_scheme.save_scheme(ifc_file, drawing, wanted)
     new_own = None
     if "exclude" in controls:
         part = (values.get("exclude", {}).get("Part") or "").strip()

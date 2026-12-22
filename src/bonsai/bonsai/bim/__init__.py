@@ -104,6 +104,7 @@ modules = {
     "alignment": None,
     "clip_box": None,
     "rooms": None,  # fork: rooms follow walls, Rumsdata, room numbering/function (bim/module/rooms)
+    "colour_scheme": None,  # fork: Färgschema - rooms coloured by a property on drawings (bim/module/colour_scheme)
     "drawing_template": None,  # fork: Vymallar - view templates for drawings (bim/module/drawing_template)
     "revision": None,  # fork: Utgåvor - drawing issues and per-sheet revision letters (bim/module/revision)
     "generera": None,  # fork: Generera - every computed value up to date in one step (bim/module/generera)

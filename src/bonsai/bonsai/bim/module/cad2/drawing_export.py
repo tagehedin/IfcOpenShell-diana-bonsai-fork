@@ -643,6 +643,19 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
 
     n_blocks, n_inserts = _write_blocks(group, blocks, to_paper, svg_scale, operator.drawing_name)
 
+    # fork 7b-19: Färgschema - rooms filled by a property under the lines, plus a legend (colour_scheme/fills.py)
+    try:
+        from bonsai.bim.module.colour_scheme import fills
+
+        n_fills = fills.write(operator, root, group, to_paper, svg_scale, width_mm, height_mm)
+        if n_fills:
+            print(f"[CAD2] colour scheme: {n_fills} room fills", flush=True)
+    except Exception as e:  # a colour scheme must never stop a drawing
+        import traceback
+
+        traceback.print_exc()
+        print(f"[CAD2] colour scheme skipped: {e!r}", flush=True)
+
     operator.apply_layer_styles_to_svg(root)
     with open(svg_path, "wb") as f:
         # combine_svgs() splices files line by line (skips the first line = <svg ...> and any line

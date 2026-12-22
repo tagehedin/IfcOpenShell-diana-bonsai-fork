@@ -154,6 +154,7 @@ class EditTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
     content: bpy.props.BoolProperty(name=core.GROUP_LABELS["content"])
     phase: bpy.props.BoolProperty(name=core.GROUP_LABELS["phase"])
     trim: bpy.props.BoolProperty(name=core.GROUP_LABELS["trim"])
+    colours: bpy.props.BoolProperty(name=core.GROUP_LABELS["colours"])
     exclude: bpy.props.BoolProperty(name=core.GROUP_LABELS["exclude"])
     exclude_part: bpy.props.StringProperty(
         name="Utesluter",

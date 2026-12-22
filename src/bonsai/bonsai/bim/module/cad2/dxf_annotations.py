@@ -280,6 +280,10 @@ class AnnotationWriter:
             if not in_marker:
                 self._markers(kind, m, p, layer)
         elif tag == "path":
+            if el.get("data-fill"):  # fork 7b-19: a legend swatch -> solid hatch under its outline
+                rings = [_apply(m, pts) for pts, _closed in parse_path(el.get("d", ""))]
+                if add_hatch(self.msp, rings, el.get("data-fill"), {"layer": layer}):
+                    self.count += 1
             for pts, closed in parse_path(el.get("d", "")):
                 self._polyline(_apply(m, pts), closed, layer)
                 if not in_marker:
@@ -437,6 +441,23 @@ class AnnotationWriter:
         # AutoCAD's line spacing is 5/3 x the text height at factor 1; ours is the SVG's line step.
         text.dxf.line_spacing_factor = max(0.25, min(4.0, step_em * font / height / (5.0 / 3.0)))
         self.count += 1
+
+
+def add_hatch(msp, rings: list[list[tuple[float, float]]], colour: str, dxfattribs: dict) -> bool:
+    """A solid HATCH in the colour (#rrggbb) over closed rings (fork 7b-19: Färgschema room fills)."""
+    rings = [r for r in rings if len(r) >= 3]
+    if not rings:
+        return False
+    try:
+        c = colour.lstrip("#")
+        rgb = (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16))
+    except (ValueError, IndexError):
+        return False
+    hatch = msp.add_hatch(dxfattribs=dxfattribs)
+    hatch.set_solid_fill(rgb=rgb)
+    for ring in rings:
+        hatch.paths.add_polyline_path(ring, is_closed=True)
+    return True
 
 
 def mtext_escape(text: str) -> str:
