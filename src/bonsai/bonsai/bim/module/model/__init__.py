@@ -110,6 +110,7 @@ classes = (
     offset_live.ApplyWallOffsetAndRegen,
     fill_autoregen.UpdateMovedFillings,
     fill_autoregen.UpdateFillingsAfterTransform,
+    fill_autoregen.ReplayTransform,
     fill_autoregen.RotateMacro,
     fill_autoregen.ResizeMacro,
     fill_autoregen.ClearLocationMacro,

@@ -51,10 +51,16 @@ writes one undo step after the Regen, and Bonsai's history holds both IFC transa
 Regen's) under that one step, so one Ctrl+Z / Ctrl+Shift+Z restores Blender and IFC together.
 
 A Tweak-tool drag of the selection runs ``DragMoveMacro`` the same way (7a-8).
-The timer remains as a fallback for moves that do not come from those (the Move tool, its gizmo arrows, menu entries, typing in the N panel). Known limits there: the Regen is its own undo step (the first
-Ctrl+Z restores the old hole with the window still moved, Bonsai's ordinary "moved, not yet regenerated"
-state, the second restores the window); a move made without any operator (N panel) is regenerated at the
-user's next action, and so is a redo (regenerating inside a redo would clear the rest of the redo stack).
+The timer remains as a fallback for moves that do not come from those (the Move tool, its gizmo arrows, menu
+entries, typing in the N panel). Moves by a plain Blender transform operator (``REPLAY_OPS``: the Move/Rotate/Scale
+tools and their gizmos, the Transform menu) are replayed into one undo step (7b, 2026-12-22): the timer undoes the
+move's step, checks that this put the moved windows back (else it redoes it and does the old two-step Regen), and
+runs ``ReplayTransform``, which sets the same transforms again and regenerates in one operator, so one Ctrl+Z /
+Ctrl+Shift+Z covers both. Remaining limits: other moves get the Regen as its own undo step (the first Ctrl+Z
+restores the old hole with the window still moved, Bonsai's ordinary "moved, not yet regenerated" state, the
+second restores the window); a move made without any operator (N panel) is regenerated at the user's next action,
+and so is a redo (regenerating inside a redo would clear the rest of the redo stack); "Adjust Last Operation" (F9)
+after a replayed move shows the replay, which has nothing to adjust.
 """
 
 from __future__ import annotations
@@ -73,6 +79,18 @@ from bonsai.bim.module.window_trim import karm_box  # the box without a window t
 POLL_S = 0.1
 
 _pending: set[str] = set()
+# Every object whose transform changed while a Regen is pending (the replay restores all of them, not only windows).
+_moved_all: set[str] = set()
+_replay: dict[str, tuple] = {}
+# Plain Blender transform operators whose undo step only moves objects: safe to undo and replay.
+REPLAY_OPS = {
+    "TRANSFORM_OT_translate",
+    "TRANSFORM_OT_rotate",
+    "TRANSFORM_OT_resize",
+    "TRANSFORM_OT_transform",
+    "TRANSFORM_OT_mirror",
+    "TRANSFORM_OT_trackball",
+}
 _baseline: tuple[int, int] | None = None
 _running = False
 
@@ -117,6 +135,8 @@ def on_depsgraph_update(scene, depsgraph) -> None:
         _not_filling.clear()
         _not_filling_key = key
     found = False
+    if not bpy.app.timers.is_registered(_poll):
+        _moved_all.clear()
     for update in depsgraph.updates:
         if not update.is_updated_transform or not isinstance(update.id, bpy.types.Object):
             continue
@@ -125,6 +145,7 @@ def on_depsgraph_update(scene, depsgraph) -> None:
             if obj.library:  # linked-library objects are never elements of this IFC
                 continue
             name = obj.name
+            _moved_all.add(name)
             if name in _pending:
                 continue
             cache_key = (name, obj.as_pointer())
@@ -161,6 +182,8 @@ def on_undo_redo(*args) -> None:
 def reset() -> None:
     global _baseline, _not_filling_key
     _pending.clear()
+    _moved_all.clear()
+    _replay.clear()
     _not_filling.clear()
     _not_filling_key = None
     _baseline = None
@@ -187,8 +210,66 @@ def _finalize() -> None:
     if not tool.Ifc.get():
         return
     objs = moved_fillings(bpy.data.objects.get(n) for n in names)
-    if objs:
+    moved = list(_moved_all)
+    _moved_all.clear()
+    if objs and not _replay_move(objs, moved):
         _run_update(objs)
+
+
+def _override() -> dict:
+    override = {}
+    window = bpy.context.window or next(iter(bpy.context.window_manager.windows), None)
+    if window:
+        override["window"] = window
+        override["screen"] = window.screen
+        area = next((a for a in window.screen.areas if a.type == "VIEW_3D"), None)
+        if area:
+            override["area"] = area
+            override["region"] = next((r for r in area.regions if r.type == "WINDOW"), None)
+    return override
+
+
+def _basis(obj) -> tuple:
+    return tuple(v for row in obj.matrix_basis for v in row)
+
+
+def _replay_move(objs: list, moved_names: list) -> bool:
+    """Undo the move's own step and redo it with the Regen as one step. True when done; False leaves everything
+    as it was (the caller then runs the Regen as its own step)."""
+    global _running
+    if bpy.app.background:  # no undo stack without a window
+        return False
+    ops = bpy.context.window_manager.operators
+    if not len(ops) or ops[-1].bl_idname not in REPLAY_OPS:
+        return False
+    after = {}
+    for name in dict.fromkeys(moved_names + [o.name for o in objs]):
+        obj = bpy.data.objects.get(name)
+        if obj is not None and not obj.library:
+            after[name] = _basis(obj)
+    fillings = [o.name for o in objs]
+    override = _override()
+    if "window" not in override:
+        return False
+    _running = True
+    try:
+        with bpy.context.temp_override(**override):
+            bpy.ops.ed.undo()
+            back = {n for n, m in after.items() if (o := bpy.data.objects.get(n)) is not None and _basis(o) != m}
+            if not any(n in back for n in fillings):
+                # The step undone was not this move (or did not move the windows): put it back, no replay.
+                bpy.ops.ed.redo()
+                return False
+            _replay.clear()
+            _replay.update({n: after[n] for n in back})
+            bpy.ops.bim.fork_replay_transform("EXEC_DEFAULT", True)
+        return True
+    except Exception as e:  # never let the replay break the session; the caller's plain Regen still runs
+        print(f"Moved fillings: one-step replay failed: {e!r}")
+        return False
+    finally:
+        _running = False
+        _replay.clear()
 
 
 def moved_fillings(candidates: Iterable[bpy.types.Object | None]) -> list[bpy.types.Object]:
@@ -212,15 +293,7 @@ def all_moved_fillings() -> list[bpy.types.Object]:
 
 def _run_update(objs: list[bpy.types.Object]) -> None:
     global _running
-    override = {}
-    window = bpy.context.window or next(iter(bpy.context.window_manager.windows), None)
-    if window:
-        override["window"] = window
-        override["screen"] = window.screen
-        area = next((a for a in window.screen.areas if a.type == "VIEW_3D"), None)
-        if area:
-            override["area"] = area
-            override["region"] = next((r for r in area.regions if r.type == "WINDOW"), None)
+    override = _override()
     _running = True
     try:
         with bpy.context.temp_override(**override):
@@ -482,6 +555,33 @@ class UpdateMovedFillings(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
+class ReplayTransform(bpy.types.Operator, tool.Ifc.Operator):
+    """The Move/Rotate/Scale tool's move again, with the moved windows' openings regenerated, as one undo step.
+    Run only by the timer, right after it undid the move (_replay holds the transforms to set)."""
+
+    bl_idname = "bim.fork_replay_transform"
+    bl_label = "Transform"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    def _execute(self, context):
+        for name, values in _replay.items():
+            obj = bpy.data.objects.get(name)
+            if obj is not None:
+                obj.matrix_basis = Matrix([values[0:4], values[4:8], values[8:12], values[12:16]])
+        context.view_layer.update()
+        objs = moved_fillings(bpy.data.objects.get(n) for n in _replay)
+        if objs:
+            stats = update_fillings(objs)
+            parts = [f"{v} {k}" for k, v in stats.items() if v]
+            if parts:
+                self.report({"INFO"}, "Moved fillings: " + ", ".join(parts))
+            from bonsai.bim.module.model import fill_rehost
+
+            for message in fill_rehost.messages:
+                self.report({"INFO"} if " moved into " in message else {"WARNING"}, message)
+        return {"FINISHED"}
+
+
 class UpdateFillingsAfterTransform(bpy.types.Operator, tool.Ifc.Operator):
     """Last step of the move/rotate/scale macros: regenerate moved fillings before Blender writes the undo step.
 
@@ -618,8 +718,8 @@ def _install_macros() -> None:
             _keymaps.append((km, km.keymap_items.new(macro.bl_idname, key, "PRESS", alt=alt)))
         # Tweak tool: its drag falls through to Object Mode's select-mouse CLICK_DRAG item (Blender 5.2 keymap).
         _keymaps.append((km, km.keymap_items.new(DragMoveMacro.bl_idname, _select_mouse(wm), "CLICK_DRAG")))
-        # The Move tool (its drag-anywhere item and gizmo arrows) is left to the timer: its drag could not be
-        # tested with simulated events (2026-12-22), so it is not taken over blind. 7b.
+        # The Move tool (its drag-anywhere item and gizmo arrows) and the Transform menu are left to the timer,
+        # which replays their move as one undo step (_replay_move); their keys are not taken over.
 
 
 def _uninstall_macros() -> None:
