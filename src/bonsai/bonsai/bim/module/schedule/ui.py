@@ -163,6 +163,9 @@ class BIM_PT_tab_ifc_schedule(Panel):
         row = layout.row(align=True)
         row.operator("bim.refresh_schedule", icon="FILE_REFRESH", text="Refresh")
         row.operator("bim.update_all_schedule_rows", icon="CHECKMARK", text="Update All")
+        row = layout.row(align=True)
+        row.operator("bim.schedule_export", icon="EXPORT", text="Excel").on_sheet = False
+        row.operator("bim.schedule_export", icon="DOCUMENTS", text="Excel + ark").on_sheet = True
 
         if not props.is_loaded:
             # Rows are a snapshot of the model and are read again after opening a file (operator._on_load_post).

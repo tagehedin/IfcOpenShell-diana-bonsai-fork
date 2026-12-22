@@ -1,6 +1,6 @@
 import bpy
 
-from . import operator, prop, ui
+from . import export, operator, prop, ui
 
 classes = (
     prop.BIMScheduleSortRule,
@@ -11,6 +11,7 @@ classes = (
     prop.BIMScheduleTemplate,
     prop.BIMScheduleProperties,
     operator.RefreshSchedule,
+    export.ExportSchedule,  # fork 2026-12-22: Excel + sheets
     operator.UpdateScheduleRow,
     operator.UpdateAllScheduleRows,
     operator.AddScheduleTemplate,
