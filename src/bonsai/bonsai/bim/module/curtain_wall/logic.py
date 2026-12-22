@@ -37,11 +37,12 @@ import math
 import re
 from dataclasses import dataclass, field
 
-KINDS = ("GLASS", "SOLID", "WINDOW", "DOOR", "DOUBLE_DOOR", "OPEN")
-DOORS = ("DOOR", "DOUBLE_DOOR")
+KINDS = ("GLASS", "BLOCKS", "SOLID", "WINDOW", "DOOR", "SOLID_DOOR", "DOUBLE_DOOR", "OPEN")
+DOORS = ("DOOR", "SOLID_DOOR", "DOUBLE_DOOR")
+MAX_BLOCKS = 4000  # glass blocks in one panel; more is a typing mistake
 MIN_CLEAR = 50.0  # smallest clear width/height of a cell
 MAX_LINES = 400  # grid lines per segment; more is a typing mistake
-MIN_DOOR = {"DOOR": (500.0, 1500.0), "DOUBLE_DOOR": (900.0, 1500.0)}
+MIN_DOOR = {"DOOR": (500.0, 1500.0), "SOLID_DOOR": (500.0, 1500.0), "DOUBLE_DOOR": (900.0, 1500.0)}
 EPS = 0.01
 
 DEFAULTS = {
@@ -57,7 +58,26 @@ DEFAULTS = {
     "row_max": 1200.0,
     "row_list": "2100",
     "is_external": True,
+    "frame_material": "Aluminium",
+    "block_size": 200.0,  # glass blocks: centre to centre of the joints
+    "block_joint": 10.0,
 }
+
+
+def block_grid(width: float, height: float, size: float, joint: float) -> list[tuple]:
+    """Glass blocks filling a panel: (x0, z0, x1, z1) each. The panel's own frame stands for the joint around it, so
+    blocks start at its edge. Whole blocks only: their size gives way a little so they always fit."""
+    nx, nz = (max(1, round((v + joint) / size)) for v in (width, height))
+    if nx * nz > MAX_BLOCKS:
+        raise LayoutError(f"{nx * nz} glass blocks in one panel; at most {MAX_BLOCKS} are drawn. Use larger blocks.")
+    w, h = (width - (nx - 1) * joint) / nx, (height - (nz - 1) * joint) / nz
+    if min(w, h) < 20:
+        raise LayoutError("The joints leave no room for the glass blocks.")
+    return [
+        (i * (w + joint), k * (h + joint), i * (w + joint) + w, k * (h + joint) + h)
+        for k in range(nz)
+        for i in range(nx)
+    ]
 
 
 class LayoutError(ValueError):
@@ -236,6 +256,8 @@ class Layout:
             raise LayoutError("The wall is too low for its frame.")
         if s["glass_thickness"] > self.d:
             raise LayoutError("The glass is thicker than the frame is deep.")
+        if s["block_size"] < 50 or not 0 < s["block_joint"] < s["block_size"] / 2:
+            raise LayoutError("Glass blocks: at least 50 mm, with a joint thinner than half a block.")
         pts, self.closed = clean_path(path, closed)
         shift = {"LEFT": -self.d / 2, "RIGHT": self.d / 2}.get(s["line"], 0.0)
         self.pts = offset_path(pts, self.closed, shift)
@@ -254,6 +276,9 @@ class Layout:
         self.dropped: list[str] = []
         self._place(cells)
         self.parts = self._posts() + self._rails() + self._cells()
+        for p in self.parts:  # too many blocks is told before anything is changed
+            if p.kind == "BLOCKS":
+                block_grid(p.s1 - p.s0, p.z1 - p.z0, s["block_size"], s["block_joint"])
 
     # ---- geometry helpers -------------------------------------------------------------------------------------
 
@@ -510,7 +535,7 @@ class Layout:
             c0, c1, r0, r1 = p.span
             for c in range(c0, c1):
                 for r in range(r0, r1):
-                    if p.kind in ("GLASS", "SOLID", "OPEN") or (c, r) == (c0, r0):
+                    if p.kind in ("GLASS", "BLOCKS", "SOLID", "OPEN") or (c, r) == (c0, r0):
                         grid = (self.cols[p.seg][c], self.cols[p.seg][c + 1], self.rows[r], self.rows[r + 1])
                         cell = p.cell or {}
                         hand, side = cell.get("hand", "H"), cell.get("side", "RIGHT")

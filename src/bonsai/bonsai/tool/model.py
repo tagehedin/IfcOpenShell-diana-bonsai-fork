@@ -193,14 +193,19 @@ class Model(bonsai.core.tool.Model):
     @classmethod
     def convert_data_to_project_units(cls, data: dict[str, Any], non_si_props: Sequence[str] = ()) -> dict[str, Any]:
         si_conversion = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+
+        def convert(value: float) -> float:
+            # Blender keeps 32-bit metres, so 900 mm came out as 899.99998 in the IFC. 0.001 mm is kept.
+            return round(round(value, 6) / si_conversion, 6)
+
         for prop_name in data:
             if prop_name in non_si_props:
                 continue
             prop_value = data[prop_name]
-            if isinstance(prop_value, collections.abc.Iterable):
-                data[prop_name] = [v / si_conversion for v in prop_value]
-            else:
-                data[prop_name] = prop_value / si_conversion
+            if isinstance(prop_value, (int, float)):
+                data[prop_name] = convert(prop_value)
+            else:  # a list or a Blender vector (which is not a collections.abc.Iterable)
+                data[prop_name] = [convert(v) for v in prop_value]
         return data
 
     @classmethod

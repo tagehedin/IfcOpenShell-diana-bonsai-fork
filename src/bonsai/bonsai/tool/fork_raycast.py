@@ -28,17 +28,20 @@ tool.Raycast.visible_ray_cast etc. as if they were defined there.
 """
 
 import math
+import time
 from typing import Union
 
 import bpy
 import ifcopenshell.util.unit
 import mathutils
+import numpy as np
 from mathutils import Vector
 
 import bonsai.tool as tool
 
 # Module-level (not class attributes): fork_overrides installs only the listed methods onto tool.Raycast.
 _LINK_OFFSET_CACHE: dict = {}  # .ifc.cache.json path -> (mtime, has_offset, rotation 3x3)
+_SHOWN_BOXES: dict = {}  # "boxes" -> (when, view, names, lowest corners, highest corners), see _shown_face_at
 _VERTEX_MEAN_CACHE: dict = {}  # (mesh name, guid) -> local vertex mean
 
 # diana-bonsai-fork audit 2026-12-15: the viewport draws a Project clipping plane's cut 0.01 m further toward
@@ -103,6 +106,65 @@ class ForkRaycast:
         return t_enter
 
     @classmethod
+    def _shown_face_at(cls, context, depsgraph, point: Vector, direction: Vector, reach: float = 0.0005):
+        """A face of a shown object exactly where the ray meets a hidden one, as a scene.ray_cast result, or None.
+        A hidden slab lies on the tops of the walls below it: the scene ray only reports one of the two faces, and
+        going on from there would start inside the wall."""
+        view, now = context.space_data.as_pointer(), time.monotonic()
+        when, of_view, names, low, high = _SHOWN_BOXES.get("boxes", (0.0, None, [], None, None))
+        if of_view != view or not 0 <= now - when < 0.5:  # the boxes are the slow part, and used by every mouse move
+            objects = [o for o in context.visible_objects if o.type == "MESH"]
+            corners = np.array([[o.matrix_world @ Vector(c) for c in o.bound_box] for o in objects]).reshape(-1, 8, 3)
+            names, low, high = [o.name for o in objects], corners.min(axis=1), corners.max(axis=1)
+            _SHOWN_BOXES["boxes"] = (now, view, names, low, high)
+        if not names:
+            return None
+        at = np.array(point)
+        for i in np.flatnonzero(((low <= at + 0.001) & (high >= at - 0.001)).all(axis=1)):
+            obj = context.view_layer.objects.get(names[i])
+            if obj is None or obj.type != "MESH":
+                continue
+            inverse = obj.matrix_world.inverted_safe()
+            local = inverse.to_3x3() @ direction
+            hit, place, normal, index = obj.ray_cast(
+                inverse @ (point - direction * reach),
+                local.normalized(),
+                distance=2 * reach * local.length,
+                depsgraph=depsgraph,
+            )
+            if hit:
+                normal = (inverse.to_3x3().transposed() @ normal).normalized()
+                return True, obj.matrix_world @ place, normal, index, obj, obj.matrix_world.copy()
+        return None
+
+    @classmethod
+    def _cast_in_view(cls, context, depsgraph, origin: Vector, direction: Vector):
+        """``scene.ray_cast`` that also passes through objects this viewport doesn't show. The scene ray only
+        knows what is hidden everywhere: in local view it hit the walls that were isolated away."""
+        scene, space = context.scene, context.space_data
+        hit = scene.ray_cast(depsgraph, origin, direction)
+        if not hit[0] or not isinstance(space, bpy.types.SpaceView3D):
+            return hit
+        if not (space.local_view or space.use_local_collections):
+            return hit
+        shown: dict[str, bool] = {}
+        step = Vector(direction).normalized() * 0.0005
+        for _ in range(500):  # each object in the way costs about two hits
+            obj = hit[4].original
+            if (visible := shown.get(obj.name_full)) is None:
+                # An object inside a linked collection isn't in the view layer itself: keep hitting it as before.
+                in_layer = context.view_layer.objects.get(obj.name) == obj
+                visible = shown[obj.name_full] = not in_layer or obj.visible_in_viewport_get(space)
+            if visible:
+                return hit
+            if touching := cls._shown_face_at(context, depsgraph, hit[1], Vector(direction).normalized()):
+                return touching
+            hit = scene.ray_cast(depsgraph, hit[1] + step, direction)
+            if not hit[0]:
+                return hit
+        return False, Vector(), Vector(), -1, None, mathutils.Matrix.Identity(4)
+
+    @classmethod
     def visible_ray_cast(
         cls,
         context: bpy.types.Context,
@@ -128,10 +190,9 @@ class ForkRaycast:
         raycasting at all), and the actual scene is only hit once, from
         there onward.
         """
-        scene = context.scene
         planes = cls._get_combined_clip_planes()
         if not planes:
-            return scene.ray_cast(depsgraph, origin, direction)
+            return cls._cast_in_view(context, depsgraph, origin, direction)
 
         t_enter = cls._ray_clip_entry_t(origin, direction, planes)
         if t_enter is None:
@@ -141,7 +202,7 @@ class ForkRaycast:
         dir_n = direction.normalized()
         start = t_enter * direction.length - _CLIP_RAY_EPS
         cast_origin = origin if start <= 0 else origin + dir_n * start
-        hit, location, normal, face_index, obj, matrix = scene.ray_cast(depsgraph, cast_origin, direction)
+        hit, location, normal, face_index, obj, matrix = cls._cast_in_view(context, depsgraph, cast_origin, direction)
         if hit and not cls.point_is_visible_in_clipping_plane(location):
             return False, Vector(), Vector(), -1, None, mathutils.Matrix.Identity(4)
         return hit, location, normal, face_index, obj, matrix
@@ -419,6 +480,8 @@ ADDITIONS = {
     for name in [
         "_get_combined_clip_planes",
         "_ray_clip_entry_t",
+        "_shown_face_at",
+        "_cast_in_view",
         "visible_ray_cast",
         "get_pipe_center_radius",
         "get_duct_center_dims",

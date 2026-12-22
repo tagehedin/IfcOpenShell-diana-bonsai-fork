@@ -1,0 +1,179 @@
+"""Furniture: operators and settings (fork, 2026-12-22)."""
+
+from __future__ import annotations
+
+import math
+
+import bpy
+from mathutils import Vector
+
+import bonsai.tool as tool
+from bonsai.bim.module.cabinets import operator as cabinets
+from bonsai.bim.module.furniture import builder, logic
+
+
+def _usual(self, context):
+    _, _, _, _, (self.width, self.depth, self.height), materials = logic.KINDS[self.kind]
+    self.main, self.legs = materials["main"], materials.get("legs", "")
+    self.above_floor = 1500 if self.kind == "PENDANT" else 0
+    self.spacing = self.width + 150
+    self.pot = logic.usually_potted(self.kind)
+
+
+class ForkFurnitureProperties(bpy.types.PropertyGroup):
+    kind: bpy.props.EnumProperty(
+        name="Piece", items=[(key, value[0], "") for key, value in logic.KINDS.items()], update=_usual
+    )
+    width: bpy.props.FloatProperty(name="Width (mm)", default=2200, min=100, max=10000, precision=0)
+    depth: bpy.props.FloatProperty(name="Depth (mm)", default=850, min=100, max=10000, precision=0)
+    height: bpy.props.FloatProperty(name="Height (mm)", default=780, min=5, max=30000, precision=0)
+    above_floor: bpy.props.FloatProperty(
+        name="Above Floor (mm)", description="A pendant lamp: the underside of its shade", min=0, max=8000, precision=0
+    )
+    count: bpy.props.IntProperty(name="Number in a Row", default=1, min=1, max=50)
+    spacing: bpy.props.FloatProperty(
+        name="Spacing (mm)", description="From middle to middle", default=2350, min=100, max=20000, precision=0
+    )
+    pot: bpy.props.BoolProperty(
+        name="In a Pot",
+        description="Off: it grows in the ground and becomes landscape in the IFC file instead of furniture. "
+        "Decided when it is placed",
+        default=True,
+    )
+    main: bpy.props.StringProperty(name="Main", default="Grå textil")
+    legs: bpy.props.StringProperty(name="Legs", default="Svart stål")
+
+    def to_settings(self, kind: str) -> dict:
+        usual = logic.KINDS[kind][5]
+        materials = dict(usual, main=self.main.strip() or usual["main"])
+        if "legs" in usual:
+            materials["legs"] = self.legs.strip() or usual["legs"]
+        return {
+            "size": (round(self.width, 1), round(self.depth, 1), round(self.height, 1)),
+            "above_floor": self.above_floor,
+            "count": self.count,
+            "spacing": self.spacing,
+            "cord": 0.0,
+            "pot": self.pot,
+            "materials": materials,
+        }
+
+
+AGAINST_WALL = 0.05  # metres: clicked this close to a wall, the back goes exactly on it
+LOOSE = (*logic.CENTRED, "RUG", "STOOL")  # never pulled to a wall
+
+
+def walls_near(context, point: Vector) -> list[tuple[float, float, float]]:
+    """Directions out of the walls within 100 mm of a point, and how far in front of each the point is. Looked for at
+    two heights: under a window and beside a low wall."""
+    out = []
+    for up in (1.2, 0.3):
+        at = point + Vector((0.0, 0.0, up))
+        objects = cabinets._surfaces(context, cabinets.WALLS, *cabinets._around([at], 0.1))
+        for i in range(24):
+            way = Vector((math.cos(i * math.pi / 12), math.sin(i * math.pi / 12), 0.0))
+            found = cabinets._cast(objects, at - way * 0.03, way, 0.13)
+            if found and found[1].dot(way) < -0.5 and abs(found[1].z) < 0.1:
+                out.append((found[1].x, found[1].y, (at - found[0]).dot(found[1])))
+    return out
+
+
+def ceiling_over(context, point: Vector) -> float | None:
+    """Hidden slabs count too: the one above is often hidden or isolated away to see into the room."""
+    top = point + Vector((0.0, 0.0, 8.0))
+    objects = cabinets._surfaces(context, cabinets.FLOORS, *cabinets._around([point, top], 0.0), hidden=True)
+    found = cabinets._cast(objects, point, Vector((0.0, 0.0, 1.0)), 8.0)
+    return found[0].z if found else None
+
+
+class PlaceFurniture(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
+    prompts = ("Click the Middle of the Back", "Click Where It Faces")
+    bl_idname = "bim.fork_furniture_place"
+    bl_label = "Place Furniture"
+    bl_description = (
+        "Click where the middle of the piece's back goes (plants and lamps: its middle), then the way it faces. Close to a wall it squares "
+        "itself and stands against the wall. Hold Ctrl to snap"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    def __init__(self, *args, **kwargs):
+        bpy.types.Operator.__init__(self, *args, **kwargs)
+        cabinets.PolylineOperator.__init__(self)
+
+    def _invoke(self, context, event):
+        if context.window_manager.fork_furniture.kind in logic.CENTRED:
+            self.prompts = ("Click the Middle", "Click Where It Faces")
+        return super()._invoke(context, event)
+
+    def build(self, context, back, towards):
+        props = context.window_manager.fork_furniture
+        settings = props.to_settings(props.kind)
+        back.z = tool.Root.get_default_container_elevation()
+        direction = towards - back
+        if Vector((direction.x, direction.y)).length < 0.01:
+            self.report({"ERROR"}, "Click two different places: the middle of the back, then the way it faces")
+            return {"CANCELLED"}
+        # looked for a little out in the room: the point itself may lie on the edge of the floor
+        floor = cabinets.floor_under(context, back + Vector((direction.x, direction.y, 0.0)).normalized() * 0.1)
+        if floor is not None:
+            back.z = floor
+        walls = walls_near(context, back)
+        front = Vector((*logic.facing((direction.x, direction.y), [w[:2] for w in walls]), 0.0))
+        if props.kind not in LOOSE:
+            gaps = [w[2] for w in walls if front.x * w[0] + front.y * w[1] > 0.999 and abs(w[2]) <= AGAINST_WALL]
+            if gaps:
+                back -= front * min(gaps)
+        if props.kind == "PENDANT":  # here the point is the middle of the lamp, and the cord goes to the ceiling
+            shade_top = back.z + (settings["above_floor"] + settings["size"][2]) / 1000
+            ceiling = ceiling_over(context, Vector((back.x, back.y, shade_top)))
+            settings["cord"] = round((ceiling - shade_top) * 1000, 1) if ceiling is not None else 500.0
+        if props.kind in logic.CENTRED:
+            back = back - front * (settings["size"][1] / 2000)
+        try:
+            elements = builder.place(props.kind, back, front, settings)
+        except logic.FurnitureError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        for element in elements:
+            obj = tool.Ifc.get_object(element)
+            if obj is not None and context.view_layer.objects.get(obj.name):
+                obj.select_set(True)
+                context.view_layer.objects.active = obj
+        return {"FINISHED"}
+
+
+class ChangeFurniture(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_furniture_change"
+    bl_label = "Apply to Selected"
+    bl_description = (
+        "Give the selected pieces of this kind the size and materials above. Pendant cords reach the ceiling again"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    def _execute(self, context):
+        props, changed = context.window_manager.fork_furniture, 0
+        for obj in context.selected_objects:
+            element = tool.Ifc.get_entity(obj)
+            if element is None or element.is_a("IfcTypeObject"):
+                continue
+            data = builder.data_of(element)
+            if data and data["kind"] == props.kind:
+                settings = dict(props.to_settings(props.kind), cord=data.get("cord", 0.0))
+                if props.kind == "PENDANT":  # the shade stays where it is, the cord reaches the ceiling again
+                    height = settings["size"][2]
+                    shade_top = obj.matrix_world @ Vector((0.0, -data["depth"] / 2000, height / 1000))
+                    ceiling = ceiling_over(context, shade_top)
+                    if ceiling is not None:
+                        settings["cord"] = round((ceiling - shade_top.z) * 1000, 1)
+                try:
+                    changed += builder.change(element, settings)
+                except logic.FurnitureError as error:
+                    self.report({"ERROR"}, str(error))
+                    return {"CANCELLED"}
+        if not changed:
+            self.report({"INFO"}, f"Nothing to change: no other selected {logic.KINDS[props.kind][0].lower()}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Changed {changed}")
+        return {"FINISHED"}

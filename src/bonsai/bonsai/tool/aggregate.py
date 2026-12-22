@@ -142,6 +142,8 @@ class Aggregate(bonsai.core.tool.Aggregate):
     def is_copied_with_parts(cls, element: ifcopenshell.entity_instance) -> bool:
         """fork: Shift+D on these takes the parts along (upstream: assemblies only; a curtain wall is nothing
         without its posts and glass)."""
+        if element.is_a("IfcStair"):  # only the fork's own turning stairs; others copy as they always did
+            return bool(ifcopenshell.util.element.get_pset(element, "AS_Trappa"))
         return element.is_a("IfcElementAssembly") or element.is_a("IfcCurtainWall")
 
     @classmethod

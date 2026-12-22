@@ -1,0 +1,356 @@
+"""Low poly trees and plants with wide leaves (fork, 2026-12-22).
+
+Pure Python, millimetres, in the same frame as logic.py: X along the back, Y from 0 at the back to -depth, Z up. A plant
+is a list of (part, points, triangles, uvs). Every leaf is a bent, folded card of its own with uvs that fill a leaf
+picture: U across the leaf, V from its stalk to its tip. Stalks lie on one spot in the middle of the picture, so they
+stay solid when the picture is transparent round the leaf. The same size always gives the same plant, so the uvs need
+not be in the IFC file: they are worked out again from the type's settings."""
+
+from __future__ import annotations
+
+import math
+import random
+
+SHAPE = 3  # raise when the shapes change: types drawn the old way are then not mixed with new ones
+MIDDLE = (0.5, 0.5)
+
+
+class Mesh:
+    def __init__(self):
+        self.points, self.triangles, self.uvs = [], [], []
+
+    def add(self, points, triangles, uvs=None):
+        first = len(self.points)
+        self.points += points
+        self.uvs += uvs or [MIDDLE] * len(points)
+        self.triangles += [tuple(first + i for i in t) for t in triangles]
+
+
+def _direction(turn: float, pitch: float) -> tuple[float, float, float]:
+    return math.cos(turn) * math.cos(pitch), math.sin(turn) * math.cos(pitch), math.sin(pitch)
+
+
+def _along(point, direction, length):
+    return tuple(p + d * length for p, d in zip(point, direction))
+
+
+def leaf(mesh: Mesh, base, turn: float, pitch: float, length: float, width: float, droop: float, profile, fold=0.18):
+    """turn: compass direction, pitch: how steeply it starts upwards, droop: how much it bends down on its way (radians).
+    profile: ((part of the length, part of the full width), ...) between the stalk and the tip."""
+    side = (-math.sin(turn), math.cos(turn), 0.0)
+    rows, at, before = [], tuple(base), 0.0
+    for t, wide in ((0.0, 0.0), *profile, (1.0, 0.0)):
+        bend = pitch - droop * (before + t) / 2
+        at = _along(at, _direction(turn, bend), length * (t - before))
+        rows.append((t, wide, at, _direction(turn, bend + math.pi / 2)))
+        before = t
+    points, uvs, triangles = [rows[0][2]], [(0.5, 0.0)], []
+    for t, wide, middle, up in rows[1:-1]:
+        half = width / 2 * wide
+        for sign in (-1, 0, 1):  # the edges stand up from the middle vein
+            edge = _along(_along(middle, side, sign * half), up, abs(sign) * half * 2 * fold)
+            points.append(edge)
+            uvs.append((0.5 + sign * wide / 2, t))
+    points.append(rows[-1][2])
+    uvs.append((0.5, 1.0))
+    triangles += [(0, 2, 1), (0, 3, 2)]
+    for row in range(len(rows) - 3):
+        a, b = 1 + row * 3, 4 + row * 3
+        for i in (0, 1):
+            triangles += [(a + i, a + i + 1, b + i + 1), (a + i, b + i + 1, b + i)]
+    a, tip = 1 + (len(rows) - 3) * 3, len(points) - 1
+    triangles += [(a, a + 1, tip), (a + 1, a + 2, tip)]
+    mesh.add(points, triangles, uvs)
+
+
+def tube(mesh: Mesh, path, sides: int):
+    """path: ((point, radius), ...). Flat rings, closed at both ends."""
+    points, triangles = [], []
+    for (x, y, z), radius in path:
+        points += [(x + radius * math.cos(2 * math.pi * i / sides), y + radius * math.sin(2 * math.pi * i / sides), z)
+                   for i in range(sides)]  # fmt: skip
+    for ring in range(len(path) - 1):
+        for i in range(sides):
+            a, b = ring * sides + i, ring * sides + (i + 1) % sides
+            triangles += [(a, b, b + sides), (a, b + sides, a + sides)]
+    last = (len(path) - 1) * sides
+    triangles += [(0, i + 1, i) for i in range(1, sides - 1)]
+    triangles += [(last, last + i, last + i + 1) for i in range(1, sides - 1)]
+    mesh.add(points, triangles)
+
+
+def _pot(mesh: Mesh, radius: float, height: float, sides: int = 14) -> None:
+    """An open pot: outside, rim, inside down to the soil."""
+    rings = ((0.8, 0.0), (1.0, 1.0), (0.88, 1.0), (0.86, 0.86))
+    points = [(radius * f * math.cos(2 * math.pi * i / sides), radius * f * math.sin(2 * math.pi * i / sides), z * height)
+              for f, z in rings for i in range(sides)]  # fmt: skip
+    triangles = [(0, i + 1, i) for i in range(1, sides - 1)]
+    for ring in range(len(rings) - 1):
+        for i in range(sides):
+            a, b = ring * sides + i, ring * sides + (i + 1) % sides
+            triangles += [(a, b, b + sides), (a, b + sides, a + sides)]
+    mesh.add(points, triangles)
+
+
+def _fit(meshes: list[Mesh], width: float, depth: float, low: float, height: float) -> None:
+    """Stretch what grows above `low` to the wanted size. The middle stays where it is."""
+    points = [p for m in meshes for p in m.points]
+    reach = [(max(1.0, -min(p[i] for p in points)), max(1.0, max(p[i] for p in points))) for i in (0, 1)]
+    top = max(p[2] for p in points)
+    for m in meshes:
+        m.points = [
+            (
+                *(p[i] * half / reach[i][p[i] > 0] for i, half in ((0, width / 2), (1, depth / 2))),
+                low + (p[2] - low) * (height - low) / (top - low) if p[2] > low else p[2],
+            )
+            for p in m.points
+        ]
+
+
+def _tree(w: float, h: float, dice: random.Random):
+    leaves, wood = Mesh(), Mesh()
+    r, fork, middle = w / 2, h * 0.42, h * 0.68
+    lean = w * 0.05
+    thick = max(18.0, min(w, h) * 0.035)
+    path = (((0, 0, 0), thick * 1.35), ((-lean, 0, fork * 0.35), thick), ((-lean * 0.6, lean * 0.4, fork * 0.7), thick * 0.9),
+            ((lean * 0.3, 0, fork), thick * 0.85))  # fmt: skip
+    tube(wood, path, 7)
+    start, ends = path[-1][0], []
+    for i in range(6):
+        turn = i * math.pi / 3 + dice.uniform(-0.25, 0.25)
+        far = r * dice.uniform(0.45, 0.62)
+        end = (far * math.cos(turn), far * math.sin(turn), middle + (h - middle) * dice.uniform(-0.2, 0.35))
+        bend = tuple(a + (b - a) * f for a, b, f in zip(start, end, (0.55, 0.55, 0.4)))
+        tube(wood, ((start, thick * 0.6), (bend, thick * 0.42), (end, thick * 0.15)), 5)
+        ends.append(end)
+    size, count = 0.115 * (w + h * 0.5), 230
+    for i in range(count):  # spread evenly over a rounded crown, some further in, lying like scales on it
+        z = 1 - 1.6 * (i + 0.5) / count
+        turn = i * math.pi * (3 - math.sqrt(5)) + dice.uniform(-0.2, 0.2)
+        flat, inside = math.sqrt(max(0.0, 1 - z * z)), dice.choice((1.0, 0.92, 0.78, 0.6))
+        base = (r * 0.8 * flat * inside * math.cos(turn), r * 0.8 * flat * inside * math.sin(turn),
+                middle + (h - middle) * z * inside)  # fmt: skip
+        long = size * dice.uniform(0.75, 1.15)
+        turn, pitch = turn + dice.uniform(-0.9, 0.9), -0.75 * (1 - z) + dice.uniform(-0.25, 0.5)
+        base = _along(base, _direction(turn, pitch), -long / 2)  # its middle on the crown, so the top is covered too
+        leaf(leaves, base, turn, pitch, long, long * 0.66,
+             0.5, ((0.3, 0.86), (0.62, 0.9)), 0.12)  # fmt: skip
+    return leaves, wood
+
+
+def _broad(w: float, h: float, low: float, dice: random.Random):
+    """Stalks from the pot, each with one broad leaf (like a calathea)."""
+    leaves, count = Mesh(), 15
+    for i in range(count):
+        out = (i + 0.5) / count  # the inner leaves stand up, the outer ones lie down
+        turn = i * math.pi * (3 - math.sqrt(5)) + dice.uniform(-0.2, 0.2)
+        long = w * 0.42 * dice.uniform(0.85, 1.1)
+        up = low + (h - low) * (0.62 - 0.42 * out) * dice.uniform(0.9, 1.1)
+        reach = w * (0.03 + 0.12 * out)
+        top = (reach * math.cos(turn), reach * math.sin(turn), up)
+        foot = (reach * 0.2 * math.cos(turn), reach * 0.2 * math.sin(turn), low * 0.86)
+        thin = max(4.0, w * 0.008)
+        tube(leaves, ((foot, thin * 1.3), (top, thin)), 3)
+        leaf(
+            leaves,
+            top,
+            turn,
+            1.15 - 0.95 * out,
+            long,
+            long * 0.52,
+            0.55 + 0.75 * out,
+            ((0.25, 0.82), (0.58, 1.0), (0.84, 0.6)),
+        )
+    return leaves
+
+
+def _long(w: float, h: float, low: float, dice: random.Random):
+    """A rosette of long arching leaves (like a young banana or bird's nest fern)."""
+    leaves, count = Mesh(), 13
+    for i in range(count):
+        out = (i + 0.5) / count
+        turn = i * math.pi * (3 - math.sqrt(5)) + dice.uniform(-0.2, 0.2)
+        long = ((h - low) * (1 - out) + w * 0.72 * out) * dice.uniform(0.85, 1.05)
+        foot = (w * 0.015 * math.cos(turn), w * 0.015 * math.sin(turn), low * 0.86)
+        leaf(leaves, foot, turn, 1.5 - 0.45 * out, long, min(long * 0.27, w * 0.24), 0.35 + 1.75 * out,
+             ((0.16, 0.22), (0.38, 0.8), (0.62, 1.0), (0.84, 0.72)), 0.2)  # fmt: skip
+    return leaves
+
+
+def _slim(w: float, h: float, dice: random.Random):
+    """A tall thin tree for a stairwell: small leaves in loose clusters on short twigs, nearly all the way down."""
+    leaves, wood, r, thick = Mesh(), Mesh(), w / 2, max(14.0, h * 0.006)
+    path = [((w * 0.03 * math.sin(i * 2.1), w * 0.03 * math.cos(i * 1.7), h * 0.93 * i / 6), thick * (1 - 0.11 * i))
+            for i in range(7)]  # fmt: skip
+    tube(wood, path, 6)
+    twigs, golden = 26, math.pi * (3 - math.sqrt(5))
+    for i in range(twigs):
+        t = (i + 0.5) / twigs
+        up, turn = h * (0.12 + 0.78 * t), i * golden + dice.uniform(-0.3, 0.3)
+        far = r * (0.45 + 0.5 * math.sin(math.pi * min(1.0, t * 0.8 + 0.2))) * dice.uniform(0.6, 1.0)
+        step = min(5, int(up / (h * 0.93 / 6)))
+        (x0, y0, z0), (x1, y1, z1) = path[step][0], path[step + 1][0]
+        f = (up - z0) / (z1 - z0)
+        start = (x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, up)
+        end = (far * math.cos(turn), far * math.sin(turn), up + far * dice.uniform(0.15, 0.6))
+        tube(wood, ((start, thick * 0.35), (end, thick * 0.12)), 3)
+        for _ in range(26):
+            along, spread = dice.uniform(0.35, 1.08), w * 0.13
+            base = tuple(a + (b - a) * along + dice.uniform(-spread, spread) for a, b in zip(start, end))
+            long = min(w * 0.13, 260.0) * dice.uniform(0.75, 1.2)
+            leaf(
+                leaves,
+                base,
+                turn + dice.uniform(-1.6, 1.6),
+                dice.uniform(-1.1, 0.35),
+                long,
+                long * 0.5,
+                0.4,
+                ((0.45, 1.0),),
+                0.14,
+            )
+    return leaves, wood
+
+
+def _banana(w: float, h: float, low: float, dice: random.Random):
+    """A thick stem with few very large leaves that arch over."""
+    leaves, count, tall = Mesh(), 9, h - low
+    stem = low + tall * 0.3
+    tube(leaves, (((0, 0, low * 0.86), w * 0.05), ((0, 0, stem), w * 0.032)), 7)
+    for i in range(count):
+        out = (i + 0.5) / count
+        turn = i * math.pi * (3 - math.sqrt(5)) + dice.uniform(-0.2, 0.2)
+        reach = w * (0.03 + 0.09 * out)
+        top = (reach * math.cos(turn), reach * math.sin(turn), stem + tall * 0.2 * (1 - out))
+        tube(leaves, (((0, 0, stem - tall * 0.08), w * 0.016), (top, w * 0.01)), 4)
+        long = w * 0.62 * dice.uniform(0.85, 1.1)
+        leaf(leaves, top, turn, 1.4 - 0.9 * out, long, long * 0.36, 0.7 + 0.9 * out,
+             ((0.07, 0.6), (0.25, 0.95), (0.5, 1.0), (0.76, 0.86), (0.93, 0.45)), 0.16)  # fmt: skip
+    return leaves
+
+
+def _upright(w: float, h: float, low: float, dice: random.Random):
+    """Stiff pointed leaves up along a short stem (like a croton)."""
+    leaves, count, tall = Mesh(), 20, h - low
+    tube(leaves, (((0, 0, low * 0.86), w * 0.02), ((0, 0, low + tall * 0.5), w * 0.012)), 5)
+    for i in range(count):
+        up = (i + 0.5) / count  # the lowest leaves point outwards, the top ones up
+        turn = i * math.pi * (3 - math.sqrt(5)) + dice.uniform(-0.2, 0.2)
+        long = (w * 0.5 * (1 - up) + tall * 0.5 * up) * dice.uniform(0.85, 1.1)
+        leaf(leaves, (0.0, 0.0, low + tall * (0.06 + 0.44 * up)), turn, 0.45 + 0.95 * up, long, long * 0.27, 0.45,
+             ((0.3, 0.85), (0.6, 1.0)), 0.25)  # fmt: skip
+    return leaves
+
+
+def _low(w: float, h: float, low: float, dice: random.Random):
+    """Large round leaves close to the ground."""
+    leaves, count, tall = Mesh(), 14, h - low
+    for i in range(count):
+        out = (i + 0.5) / count
+        turn = i * math.pi * (3 - math.sqrt(5)) + dice.uniform(-0.2, 0.2)
+        reach, long = w * (0.02 + 0.2 * out), w * 0.36 * dice.uniform(0.85, 1.1)
+        top = (reach * math.cos(turn), reach * math.sin(turn), low + tall * (0.6 - 0.35 * out))
+        tube(leaves, (((0, 0, low * 0.86), w * 0.008), (top, w * 0.006)), 3)
+        leaf(
+            leaves, top, turn, 0.85 - 0.6 * out, long, long * 0.72, 0.6, ((0.16, 0.7), (0.45, 1.0), (0.78, 0.78)), 0.12
+        )
+    return leaves
+
+
+def _fern(w: float, h: float, low: float, dice: random.Random):
+    """Arching fronds with leaflets on both sides. One leaf picture covers a whole frond."""
+    leaves, count, pairs = Mesh(), 15, 11
+    for i in range(count):
+        out = (i + 0.5) / count
+        turn = i * math.pi * (3 - math.sqrt(5)) + dice.uniform(-0.2, 0.2)
+        long = w * 0.62 * dice.uniform(0.85, 1.1)
+        pitch, droop, wide = 1.45 - 0.75 * out, 1.0 + 0.9 * out, long * 0.32
+        side = (-math.sin(turn), math.cos(turn), 0.0)
+        spine, at = [], (0.0, 0.0, low * 0.86)
+        for k in range(pairs + 2):
+            spine.append(at)
+            at = _along(at, _direction(turn, pitch - droop * k / (pairs + 1)), long / (pairs + 1))
+        points, uvs, triangles = [], [], []
+        for k in range(1, pairs + 1):
+            t, step = k / (pairs + 1), 1 / (pairs + 1)
+            half = 0.5 * math.sin(math.pi * min(1.0, 0.18 + 0.85 * t)) ** 0.7
+            for sign in (-1, 1):
+                n = len(points)
+                tip = _along(
+                    _along(spine[k], side, sign * wide * half), _direction(turn, pitch - droop * t), long * step * 0.8
+                )
+                points += [spine[k], spine[k + 1], tip]
+                uvs += [(0.5, t), (0.5, t + step), (0.5 + sign * half, min(1.0, t + step * 0.8))]
+                triangles.append((n, n + 1, n + 2) if sign < 0 else (n + 1, n, n + 2))
+        leaves.add(points, triangles, uvs)
+        tube(leaves, tuple((spine[k], w * r) for k, r in ((0, 0.006), (pairs // 2, 0.004), (pairs + 1, 0.001))), 3)
+    return leaves
+
+
+def _fan(w: float, h: float, low: float, dice: random.Random):
+    """A fan palm: every leaf is a ring of narrow blades. One leaf picture covers a whole fan."""
+    leaves, count, blades, tall = Mesh(), 9, 13, h - low
+    for i in range(count):
+        out = (i + 0.5) / count
+        turn = i * math.pi * (3 - math.sqrt(5)) + dice.uniform(-0.2, 0.2)
+        reach, size = w * (0.05 + 0.22 * out), w * 0.27 * dice.uniform(0.9, 1.1)
+        hub = (reach * math.cos(turn), reach * math.sin(turn), low + tall * (0.72 - 0.45 * out))
+        tube(leaves, (((0, 0, low * 0.86), w * 0.009), (hub, w * 0.006)), 3)
+        pitch = 1.1 - 0.9 * out
+        ahead, side = _direction(turn, pitch), (-math.sin(turn), math.cos(turn), 0.0)
+        up = _direction(turn, pitch + math.pi / 2)
+        points, uvs, triangles = [hub], [MIDDLE], []
+        for b in range(blades):
+            a = math.radians(-135 + 270 * b / (blades - 1))
+            n = len(points)
+            for turned, far, lift in ((-0.13, 0.55, 0.05), (0.0, 0.55, 0.0), (0.13, 0.55, 0.05), (0.0, 1.0, -0.12)):
+                x, y = far * math.sin(a + turned), far * math.cos(a + turned)
+                points.append(_along(_along(_along(hub, side, size * x), ahead, size * y), up, size * lift))
+                uvs.append((0.5 + x / 2, 0.5 + y / 2))
+            triangles += [(0, n + 1, n), (0, n + 2, n + 1), (n, n + 1, n + 3), (n + 1, n + 2, n + 3)]
+        leaves.add(points, triangles, uvs)
+    return leaves
+
+
+TREES = {"TREE": _tree, "SLIM_TREE": _slim}
+PLANTS = {
+    "PLANT": _broad,
+    "LONG_LEAF": _long,
+    "BANANA": _banana,
+    "FAN_PALM": _fan,
+    "FERN": _fern,
+    "UPRIGHT": _upright,
+    "LOW_PLANT": _low,
+}
+KINDS = (*TREES, *PLANTS)
+
+
+def meshes(kind: str, w: float, d: float, h: float, pot: bool) -> list[tuple[str, list, list, list]]:
+    """pot: in a pot with soil. Otherwise it grows out of the ground at height 0."""
+    dice, vessel, soil = random.Random(f"{kind} {w:.0f} {d:.0f} {h:.0f}"), Mesh(), Mesh()
+    low = 0.0
+    if pot:
+        tree = kind in TREES
+        low, radius = min(600.0 if tree else 400.0, h * (0.15 if tree else 0.28)), min(350.0, min(w, d) * 0.24)
+        _pot(vessel, radius, low)
+        tube(soil, (((0, 0, low * 0.8), radius * 0.84), ((0, 0, low * 0.88), radius * 0.84)), 14)
+    if kind in TREES:
+        leaves, wood = TREES[kind](w, h - low, dice)
+        for m in (leaves, wood):
+            m.points = [(x, y, z + low * 0.86) for x, y, z in m.points]
+        _fit([leaves, wood], w, d, low, h)
+        soil.add(wood.points, wood.triangles, wood.uvs)  # the same material
+    else:
+        leaves = PLANTS[kind](w, h, low, dice)
+        lowest = min(p[2] for p in leaves.points)
+        if lowest < 0:  # a hanging tip must not go through the floor
+            leaves.points = [
+                (x, y, z if z >= low else low * (z - lowest) / (low - lowest)) for x, y, z in leaves.points
+            ]
+        _fit([leaves], w, d, low, h)
+    # whole tenths of a millimetre, so builder.add_uvs finds every corner again
+    return [
+        (part, [(round(x, 1), round(y - d / 2, 1), round(z, 1)) for x, y, z in m.points], m.triangles, m.uvs)
+        for part, m in (("main", leaves), ("legs", soil), ("pot", vessel))
+        if m.triangles
+    ]

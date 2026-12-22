@@ -87,7 +87,7 @@ class Unit(bonsai.core.tool.Unit):
         - Formula mode: values starting with "="
 
         :param input_string: The string to parse (e.g., "5m", "10ft", "10'6\"", "3.5cm", "12in")
-        :param use_project_unit: If True, uses project unit scale; if False, uses Blender unit scale
+        :param use_project_unit: Unit of a number typed without one: the project's length unit if True, Blender's if False
         :return: Tuple (is_valid, value_in_meters) where is_valid indicates successful parsing
                  and value_in_meters is the converted value in meters
 
@@ -162,6 +162,13 @@ class Unit(bonsai.core.tool.Unit):
         %ignore " "
         """
 
+        class PlainNumber(float):
+            """A number typed without a unit."""
+
+        def to_metres(value: float) -> float:
+            # fork: "3500" in a millimetre project is 3500 mm, as the list and the gizmos show it, not 3500 m.
+            return float(value) * unit_scale if isinstance(value, PlainNumber) else value
+
         class InputTransform(Transformer):
             def NUMBER(self, n):
                 return float(n)
@@ -223,6 +230,8 @@ class Unit(bonsai.core.tool.Unit):
             def metric(self, args):
                 # args[0] is the NUMBER, args[1] if present is the unit
                 value = args[0]
+                if len(args) == 1:
+                    return PlainNumber(value)
                 if len(args) > 1:
                     unit = str(args[1])
                     # Convert to meters based on unit
@@ -236,7 +245,6 @@ class Unit(bonsai.core.tool.Unit):
                         value = value  # already in meters
                     elif unit == "°":
                         value = value  # degrees, pass through
-                # If no unit specified, assume it's already in the project's unit system
                 return value
 
             def dim(self, args):
@@ -246,9 +254,9 @@ class Unit(bonsai.core.tool.Unit):
                 op = args[0]
                 value = float(args[1])
                 if op == "+":
-                    return lambda x: x + value
+                    return lambda x: x + to_metres(args[1])
                 elif op == "-":
-                    return lambda x: x - value
+                    return lambda x: x - to_metres(args[1])
                 elif op == "*":
                     return lambda x: x * value
                 elif op == "/":
@@ -264,7 +272,7 @@ class Unit(bonsai.core.tool.Unit):
                 else:
                     if len(args) > 1:
                         raise ValueError("Invalid input.")
-                dimension = args[i]
+                dimension = to_metres(args[i])
                 if len(args) > i + 1:
                     expression = args[i + 1]
                     return expression(dimension)

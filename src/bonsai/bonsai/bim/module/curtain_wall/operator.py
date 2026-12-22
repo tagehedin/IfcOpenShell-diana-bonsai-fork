@@ -31,9 +31,11 @@ from bonsai.bim.module.model.polyline import PolylineOperator
 
 KIND_ITEMS = [
     ("GLASS", "Glass", "A fixed pane of glass"),
+    ("BLOCKS", "Glass Blocks", "The panel is laid with glass blocks (size under Edit Size and Grid)"),
     ("SOLID", "Solid Panel", "An opaque panel"),
     ("WINDOW", "Window", "An opening window that fills the opening"),
     ("DOOR", "Door", "A glazed door in the bottom row; the sill rail is left out under it"),
+    ("SOLID_DOOR", "Solid Door", "A door without glass in the bottom row"),
     ("DOUBLE_DOOR", "Double Door", "A pair of glazed doors in the bottom row"),
     ("OPEN", "Open", "Nothing: an open hole. 'Close Open Panels' puts the glass back"),
 ]
@@ -81,6 +83,15 @@ class CurtainWallSettings:
         ],
     )
     is_external: bpy.props.BoolProperty(name="Exterior", default=True)
+    frame_material: bpy.props.StringProperty(
+        name="Frame Material",
+        default="Aluminium",
+        description="IFC material of posts, rails and door frames; made if the project doesn't have it",
+    )
+    block_size: bpy.props.FloatProperty(
+        name="Glass Block (mm)", default=200, min=50, max=1000, precision=0, description="Block and one joint"
+    )
+    block_joint: bpy.props.FloatProperty(name="Block Joint (mm)", default=10, min=1, max=100, precision=0)
 
     def to_dict(self) -> dict:
         out = {}
@@ -112,6 +123,10 @@ class CurtainWallSettings:
         col.prop(self, "frame_width")
         col.prop(self, "frame_depth")
         col.prop(self, "glass_thickness")
+        layout.prop(self, "frame_material")
+        col = layout.column(align=True)
+        col.prop(self, "block_size")
+        col.prop(self, "block_joint")
         layout.prop(self, "line")
         layout.prop(self, "is_external")
 

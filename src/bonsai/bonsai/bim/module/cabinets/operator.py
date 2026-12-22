@@ -1,0 +1,269 @@
+"""Cabinets: operators and settings (fork, 2026-12-22)."""
+
+from __future__ import annotations
+
+import math
+
+import bpy
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+import bonsai.tool as tool
+from bonsai.bim.ifc import IfcStore
+from bonsai.bim.module.cabinets import builder, logic
+from bonsai.bim.module.model.decorator import PolylineDecorator
+from bonsai.bim.module.model.polyline import PolylineOperator
+
+WALLS = ("IfcWall", "IfcPlate", "IfcMember", "IfcColumn", "IfcCovering")  # what a cabinet can stand against
+FLOORS = ("IfcSlab", "IfcCovering", "IfcRoof")
+
+
+def _usual_sizes(self, context):
+    _, _, self.height, self.depth, _ = logic.RUNS[self.run]
+
+
+class ForkCabinetProperties(bpy.types.PropertyGroup):
+    run: bpy.props.EnumProperty(
+        name="Cabinets",
+        items=[(key, value[0], f"{value[0]} cabinets") for key, value in logic.RUNS.items()],
+        update=_usual_sizes,
+    )
+    depth: bpy.props.FloatProperty(name="Depth (mm)", default=600, min=200, max=1200, precision=0)
+    height: bpy.props.FloatProperty(name="Height (mm)", default=870, min=300, max=3500, precision=0)
+    worktop: bpy.props.BoolProperty(name="Worktop", default=True)
+    filler_at_start: bpy.props.BoolProperty(
+        name="Filler at the Start",
+        description="What is left of the run goes where you begin to draw. Otherwise where you end",
+    )
+    front: bpy.props.StringProperty(name="Fronts", default="Vit lucka")
+    carcass: bpy.props.StringProperty(name="Cabinet", default="Vit lucka")
+    plinth: bpy.props.StringProperty(name="Plinth", default="Vit lucka")
+    top: bpy.props.StringProperty(name="Worktop", default="Rostfritt stål")
+
+    def to_settings(self) -> dict:
+        names = {"front": self.front, "carcass": self.carcass, "plinth": self.plinth, "worktop": self.top}
+        return {
+            "depth": round(self.depth, 1),
+            "height": round(self.height, 1),
+            "worktop": self.worktop,
+            "filler_at_start": self.filler_at_start,
+            "materials": {part: name.strip() or "Vit lucka" for part, name in names.items()},
+        }
+
+
+def _surfaces(context, classes: tuple[str, ...], lo: Vector, hi: Vector, hidden: bool = False) -> list:
+    """Shown objects of these IFC classes that reach into a box in the model (metres). hidden: the others too."""
+    out = []
+    for ifc_class in classes:
+        for element in tool.Ifc.get().by_type(ifc_class):
+            obj = tool.Ifc.get_object(element)
+            if not isinstance(obj, bpy.types.Object) or obj.type != "MESH" or not (hidden or obj.visible_get()):
+                continue
+            corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+            if all(min(c[i] for c in corners) <= hi[i] and max(c[i] for c in corners) >= lo[i] for i in range(3)):
+                out.append(obj)
+    return out
+
+
+def _cast(objects: list, start: Vector, direction: Vector, distance: float):
+    """(place, normal) of the nearest hit among these objects, or None. Asked one by one: a ray through the whole
+    model stops at cabinets that are already there, and their backs and undersides lie exactly on wall and floor."""
+    best = None
+    for obj in objects:
+        inverse = obj.matrix_world.inverted()
+        local = inverse.to_3x3() @ direction
+        if obj.visible_get():
+            hit, place, normal, _ = obj.ray_cast(inverse @ start, local.normalized(), distance=distance * local.length)
+        else:  # Blender keeps no evaluated mesh for a hidden object, and ray_cast would raise an error
+            tree = BVHTree.FromPolygons([v.co for v in obj.data.vertices], [p.vertices for p in obj.data.polygons])
+            place, normal, _, _ = tree.ray_cast(inverse @ start, local.normalized(), distance * local.length)
+            hit = place is not None
+        if hit:
+            place = obj.matrix_world @ place
+            if best is None or (place - start).length < (best[0] - start).length:
+                best = place, (inverse.transposed().to_3x3() @ normal).normalized()
+    return best
+
+
+def _around(points, margin: float) -> tuple[Vector, Vector]:
+    reach = Vector((margin, margin, margin))
+    return (
+        Vector([min(p[i] for p in points) for i in range(3)]) - reach,
+        Vector([max(p[i] for p in points) for i in range(3)]) + reach,
+    )
+
+
+def wall_beside(context, start: Vector, finish: Vector) -> tuple[bool, Vector, float] | None:
+    """(is the room on the right of the drawn line, the wall's direction into the room, how far in front of the wall
+    the start is), or None when it isn't clear which side the wall is on."""
+    along = (finish - start).normalized()
+    left = Vector((-along.y, along.x, 0.0))
+    points = [start.lerp(finish, part) + Vector((0.0, 0.0, 1.2)) for part in (0.15, 0.5, 0.85)]
+    objects = _surfaces(context, WALLS, *_around(points, 0.1))
+    walls = {True: [], False: []}  # wall on the left?
+    for point in points:
+        for on_left, side in ((True, left), (False, -left)):
+            found = _cast(objects, point - side * 0.03, side, 0.08)
+            if found and found[1].dot(side) < -0.5:  # its face is turned towards the line
+                walls[on_left].append(found)
+    if len(walls[True]) == len(walls[False]):
+        return None
+    on_left = len(walls[True]) > len(walls[False])
+    place, normal = walls[on_left][0]
+    normal = Vector((normal.x, normal.y, 0.0)).normalized()
+    return on_left, normal, (start - place).dot(normal)
+
+
+def along_wall(start: Vector, finish: Vector, normal: Vector, gap: float) -> tuple[Vector, Vector]:
+    """The drawn line laid exactly on the wall, when it was meant to be: within 3 degrees and 50 mm. Same length."""
+    line = finish - start
+    if abs(line.normalized().dot(normal)) > math.sin(math.radians(3)) or abs(gap) > 0.05:
+        return start, finish
+    direction = Vector((-normal.y, normal.x, 0.0))
+    if direction.dot(line) < 0:
+        direction.negate()
+    start = start - normal * gap
+    return start, start + direction * line.length
+
+
+def floor_under(context, point: Vector) -> float | None:
+    """Height of the floor at a point given at the storey's level: floors a step up or down count too."""
+    top = point + Vector((0.0, 0.0, 0.8))
+    objects = _surfaces(context, FLOORS, *_around([top, point - Vector((0.0, 0.0, 0.8))], 0.0))
+    found = _cast(objects, top, Vector((0.0, 0.0, -1.0)), 1.6)
+    return round(found[0].z, 5) if found and found[1].z > 0.99 else None  # without the ray's own noise
+
+
+def selected_cabinets(context) -> list:
+    out = [tool.Ifc.get_entity(obj) for obj in context.selected_objects]
+    return [e for e in out if e is not None and not e.is_a("IfcTypeObject") and builder.data_of(e)]
+
+
+class TwoClicks(PolylineOperator):
+    """Click two points with Bonsai's snapping, then build(). Also used by the Furniture tool.
+
+    An operator using this needs its own __init__ (see DrawCabinets): Blender's comes first and doesn't call ours."""
+
+    prompts = ("Click the Start", "Click the End")
+
+    @classmethod
+    def poll(cls, context):
+        if tool.Ifc.get() is None:
+            cls.poll_message_set("Open an IFC project first.")
+            return False
+        return context.space_data is not None and context.space_data.type == "VIEW_3D"
+
+    def _points(self):
+        data = tool.Model.get_polyline_props().insertion_polyline
+        return [Vector((p.x, p.y, 0.0)) for p in data[0].polyline_points] if data else []
+
+    def modal(self, context, event):
+        return IfcStore.execute_ifc_operator(self, context, event, method="MODAL")
+
+    def _modal(self, context, event):
+        if self._handle_snap_timer(context, event):
+            return {"RUNNING_MODAL"}
+        PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
+        tool.Blender.update_viewport()
+        self.handle_lock_axis(context, event)  # before any PASS_THROUGH
+        if event.type == "MIDDLEMOUSE":
+            self._is_navigating = event.value == "PRESS"
+            self.handle_mouse_move(context, event)
+            return {"PASS_THROUGH"}
+        if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
+            self.handle_mouse_move(context, event)
+            return {"PASS_THROUGH"}
+        what = self.prompts[1 if self._points() else 0]
+        self.handle_instructions(context, {what: {"icons": True, "keys": ["MOUSE_LMB"]}}, [])
+        self.handle_mouse_move(context, event, should_round=True)
+        self.choose_axis(event)
+        self.handle_snap_selection(context, event)
+        self.handle_keyboard_input(context, event)
+        before, typed = len(self._points()), self.tool_state.is_input_on
+        free = self.snapping_points[0]["type"] == "Plane"
+        self.handle_inserting_polyline(context, event)
+        points = self._points()
+        if len(points) > before and free and not typed:
+            # clicked in the open, on nothing: whole 10 mm. In the polyline itself, so typed lengths start from there
+            last = tool.Model.get_polyline_props().insertion_polyline[0].polyline_points[-1]
+            last.x, last.y = round(last.x, 2), round(last.y, 2)
+            points = self._points()
+        if len(points) >= 2:
+            self.tool_state.plane_method = None
+            self.cleanup(context)
+            return self.build(context, points[0], points[1])
+        cancel = self.handle_cancelation(context, event)
+        return cancel if cancel is not None else {"RUNNING_MODAL"}
+
+    def invoke(self, context, event):
+        return IfcStore.execute_ifc_operator(self, context, event, method="INVOKE")
+
+    def _invoke(self, context, event):
+        PolylineOperator.invoke(self, context, event)
+        self.tool_state.use_default_container = True
+        self.set_initial_plane_method(context, event, "XY")
+        return {"RUNNING_MODAL"}
+
+
+class DrawCabinets(bpy.types.Operator, TwoClicks, tool.Ifc.Operator):
+    prompts = ("Click the Start of the Run", "Click the End of the Run")
+    bl_idname = "bim.fork_cabinets_draw"
+    bl_label = "Draw Cabinets"
+    bl_description = (
+        "Click where the run starts and ends along the wall. It is filled with 600 modules, then 400, and what is left "
+        "becomes a filler. The backs go against the wall. Hold Ctrl to snap, type lengths with D"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    def __init__(self, *args, **kwargs):
+        bpy.types.Operator.__init__(self, *args, **kwargs)
+        PolylineOperator.__init__(self)
+
+    def build(self, context, start, finish):
+        props = context.window_manager.fork_cabinets
+        start.z = finish.z = tool.Root.get_default_container_elevation()
+        wall = wall_beside(context, start, finish)
+        unclear, on_right = wall is None, True
+        if wall:
+            on_right, normal, gap = wall
+            start, finish = along_wall(start, finish, normal, gap)
+        along = (finish - start).normalized()
+        room = Vector((along.y, -along.x, 0.0)) * (0.3 if on_right else -0.3)
+        floor = floor_under(context, start.lerp(finish, 0.5) + room)
+        if floor is not None:
+            start.z = finish.z = floor
+        try:
+            elements = builder.make_run(props.run, start, finish, on_right, props.to_settings())
+        except logic.CabinetError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        for element in elements:
+            obj = tool.Ifc.get_object(element)
+            if obj is not None and context.view_layer.objects.get(obj.name):
+                obj.select_set(True)
+                context.view_layer.objects.active = obj
+        text = logic.text((finish - start).length * 1000)
+        if unclear:
+            self.report({"WARNING"}, f"{text}. No wall found: the fronts face the right side of your line")
+        else:
+            self.report({"INFO"}, text)
+        return {"FINISHED"}
+
+
+class ChangeCabinet(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_cabinets_change"
+    bl_label = "Change Cabinet"
+    bl_description = "Change the selected cabinets to this kind. Size and materials stay"
+    bl_options = {"REGISTER", "UNDO"}
+
+    kind: bpy.props.EnumProperty(items=[(key, value[1], "") for key, value in logic.KINDS.items()])
+
+    def _execute(self, context):
+        changed = sum(builder.change(element, self.kind) for element in selected_cabinets(context))
+        if not changed:
+            self.report({"INFO"}, "Nothing to change among the selected cabinets")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Changed {changed} cabinet{'s' if changed > 1 else ''}")
+        return {"FINISHED"}

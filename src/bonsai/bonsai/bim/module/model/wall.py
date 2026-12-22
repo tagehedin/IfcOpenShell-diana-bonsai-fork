@@ -1322,6 +1322,9 @@ class DrawPolylineWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             tool.Model.recalculate_walls([wall["obj"]])
 
         if walls:
+            # fork: else the wall type stays active and the header shows its tools and a wrong length
+            if context.view_layer.objects.get(walls[-1]["obj"].name):  # not when its collection is switched off
+                tool.Blender.set_active_object(walls[-1]["obj"])
             if is_polyline_closed:
                 for wall1, wall2 in zip(walls, walls[1:] + [walls[0]]):
                     DumbWallJoiner().connect(wall2["obj"], wall1["obj"])

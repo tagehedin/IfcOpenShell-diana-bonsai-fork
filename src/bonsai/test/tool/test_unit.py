@@ -46,6 +46,19 @@ class TestParseDistanceString(NewFile):
         assert subject.parse_distance_string("-5'6\"") == (True, -1.6764)
         assert subject.parse_distance_string("invalid") == (False, 0.0)
 
+    def test_a_number_without_a_unit_is_in_the_project_unit(self):
+        ifc = ifcopenshell.file(schema="IFC4")
+        tool.Ifc.set(ifc)
+        ifcopenshell.api.root.create_entity(ifc, ifc_class="IfcProject")
+        unit = ifcopenshell.api.unit.add_si_unit(ifc, unit_type="LENGTHUNIT", prefix="MILLI")
+        ifcopenshell.api.unit.assign_unit(ifc, units=[unit])
+        assert subject.parse_distance_string("3500") == (True, 3.5)
+        assert subject.parse_distance_string("-190") == (True, -0.19)
+        assert subject.parse_distance_string("3.5m") == (True, 3.5)
+        assert subject.parse_distance_string("=3000 + 500") == (True, 3.5)
+        assert subject.parse_distance_string("=1750 * 2") == (True, 3.5)
+        assert subject.parse_distance_string("=3m + 500") == (True, 3.5)
+
 
 class TestAddDerivedUnit(NewFile):
     def setup_project(self, *units):

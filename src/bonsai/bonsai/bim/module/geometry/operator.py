@@ -1131,6 +1131,9 @@ class OverrideDelete(bpy.types.Operator):
         from bonsai.bim.module.curtain_wall import builder as curtain_wall
 
         objects_to_remove = curtain_wall.with_parts(objects_to_remove)
+        from bonsai.bim.module.turning_stair import builder as turning_stair
+
+        objects_to_remove = turning_stair.with_parts(objects_to_remove)
 
         # fork: never delete a container on its own if that would leave its elements uncontained.
         if blocked := container_delete.blocking_containers(objects_to_remove, skip_locked=True):

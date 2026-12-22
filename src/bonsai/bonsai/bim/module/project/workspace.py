@@ -189,7 +189,10 @@ class ExploreHotkey(bpy.types.Operator):
         bpy.ops.bim.create_clipping_plane("INVOKE_DEFAULT")
 
     def hotkey_S_F(self):
-        bpy.ops.bim.flip_clipping_plane("INVOKE_DEFAULT")
+        if bpy.ops.bim.flip_clipping_plane.poll():
+            bpy.ops.bim.flip_clipping_plane("INVOKE_DEFAULT")
+        else:
+            self.report({"WARNING"}, "There is no clipping plane to flip")
 
     def hotkey_A_C(self):
         if LinksData.enable_culling:

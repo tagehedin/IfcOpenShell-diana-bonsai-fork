@@ -22,7 +22,7 @@ import bpy
 import bonsai.tool as tool
 
 from . import builder as builder
-from . import operator
+from . import follow, operator
 
 
 class BIM_PT_fork_curtain_wall(bpy.types.Panel):
@@ -100,7 +100,9 @@ classes = (
 
 def register():
     bpy.types.WindowManager.fork_curtain_wall = bpy.props.PointerProperty(type=operator.ForkCurtainWallProperties)
+    follow.register()
 
 
 def unregister():
+    follow.unregister()
     del bpy.types.WindowManager.fork_curtain_wall

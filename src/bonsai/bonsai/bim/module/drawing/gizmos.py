@@ -1041,18 +1041,15 @@ class NumericInputState:
             return
 
         input_str = self.get_input_string()
-        is_valid, value = tool.Unit.parse_distance_string(input_str)
-
-        if is_valid:
-            self.parsed_value = value
-            self.is_valid = True
-        else:
-            try:
-                self.parsed_value = float(input_str)
-                self.is_valid = True
-            except ValueError:
-                self.parsed_value = 0.0
-                self.is_valid = False
+        # fork: the parser knows no leading "+", and what it could not read was taken as metres ("+500" = 500 m)
+        number = input_str.removeprefix("+")
+        try:
+            number = str(float(number))  # such as "5." while typing
+        except ValueError:
+            pass  # has a unit or a formula
+        is_valid, value = tool.Unit.parse_distance_string(number)
+        self.is_valid = is_valid
+        self.parsed_value = value if is_valid else 0.0
 
 
 @runtime_checkable

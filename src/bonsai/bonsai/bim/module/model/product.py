@@ -47,6 +47,7 @@ from bonsai.bim.helper import get_enum_items
 from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.model.data import AuthoringData
 from bonsai.bim.module.model.decorator import PolylineDecorator, ProductDecorator
+from bonsai.bim.module.model.fill_rehost import wall_frame
 from bonsai.bim.module.model.polyline import PolylineOperator
 
 from . import mep, profile, slab, wall
@@ -160,6 +161,9 @@ class AddDefaultType(bpy.types.Operator, tool.Ifc.Operator):
         bpy.ops.bim.add_element()
 
 
+DOORS_AND_WINDOWS = ("IfcDoorType", "IfcWindowType", "IfcDoorStyle", "IfcWindowStyle")  # the last two: IFC2X3
+
+
 class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
     bl_idname = "bim.draw_occurrence"
     bl_label = "Draw Occurrence"
@@ -173,9 +177,75 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         bpy.types.Operator.__init__(self, *args, **kwargs)
         PolylineOperator.__init__(self)
 
+    # fork: a door or window goes into the wall under the mouse, without holding Ctrl. Before, the click went through
+    # the wall to the floor plane behind it and left a loose door there, without a word.
+    def _needs_wall(self) -> bool:
+        return bool(self.relating_type and self.relating_type.is_a() in DOORS_AND_WINDOWS)
+
+    def _aim_at_wall(self, context, event) -> None:
+        """Remember the wall under the mouse and let the preview stand in it."""
+        self.wall_hit = None
+        PolylineDecorator.wall_text = ()
+        points = tool.Model.get_polyline_props().snap_mouse_point
+        if not self._needs_wall() or not points:
+            return
+        if event.ctrl and self.snapping_points[0]["type"] != "Face":  # snapped to a corner, midpoint or edge
+            return
+        mouse = (event.mouse_region_x, event.mouse_region_y)
+        origin, _, direction = tool.Raycast.get_viewport_ray_data(context, mouse)
+        hit, location, _, _, obj, _ = tool.Raycast.visible_ray_cast(
+            context, context.evaluated_depsgraph_get(), Vector(origin), Vector(direction)
+        )
+        obj = obj.original if hit and obj is not None else None
+        element = tool.Ifc.get_entity(obj) if obj is not None else None
+        if element is None or not element.is_a("IfcWall"):
+            return
+        local = obj.matrix_world.inverted() @ location
+        local.x = round(local.x, 2)  # 10 mm steps from the start of the wall
+        location = obj.matrix_world @ local
+        self.wall_hit = (obj.name, location)
+        points[0].x, points[0].y, points[0].z = location
+        points[0].snap_object = obj.name
+        PolylineDecorator.wall_text = self._wall_distances(obj, local)
+
+    def _wall_distances(self, wall_obj, local) -> tuple[str, ...]:
+        """How far the door or window will stand from both ends of the wall, for the label at the mouse."""
+        frame, type_obj = wall_frame(wall_obj), tool.Ifc.get_object(self.relating_type)
+        if frame is None or type_obj is None:
+            return ()
+        width = type_obj.dimensions.x
+        # Pointing at the far side turns the element round, so it extends towards the wall's start (as when placed).
+        x = local.x if abs(local.y - frame.base_y) <= abs(local.y - frame.side_y) else local.x - width
+        gaps = (x - frame.x0, frame.x1 - x - width)
+        text = [f"{end}: {tool.Polyline.format_input_ui_units(gap)}" for end, gap in zip(("To start", "To end"), gaps)]
+        return (*text, "Outside the wall") if min(gaps) < -0.001 else tuple(text)
+
+    def cleanup(self, context) -> None:
+        PolylineDecorator.wall_text = ()
+        super().cleanup(context)
+
+    def _create_in_wall(self, context) -> None:
+        name, location = self.wall_hit
+        if (obj := bpy.data.objects.get(name)) is None:
+            return
+        tool.Blender.select_and_activate_single_object(context, obj)
+        context.scene.cursor.location = location
+        tool.Polyline.clear_polyline()
+        bpy.ops.bim.add_occurrence("INVOKE_DEFAULT")
+        obj.select_set(False)
+
     def create_occurrence(self, context, event):
         if not self.relating_type:
             return {"FINISHED"}
+
+        if self._needs_wall():
+            self._aim_at_wall(context, event)
+            if self.wall_hit:
+                self._create_in_wall(context)
+                return
+            if not event.ctrl:
+                self.report({"WARNING"}, "Point at a wall. Hold Ctrl to place it loose, outside a wall")
+                return
 
         result = tool.Polyline.insert_polyline_point(self.input_ui, self.tool_state)
         if result:
@@ -211,6 +281,8 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
     def _modal(self, context, event):
         if self._handle_snap_timer(context, event):
+            if event.type == "TIMER" and hasattr(self, "relating_type"):
+                self._aim_at_wall(context, event)  # the timer has just put the preview back on the floor plane
             return {"RUNNING_MODAL"}
 
         # Ensure state of BIM tool props is valid
@@ -239,6 +311,8 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
         self.handle_instructions(context)
         self.handle_mouse_move(context, event)
+        if event.type == "MOUSEMOVE":
+            self._aim_at_wall(context, event)
         self.choose_axis(event)
         self.handle_snap_selection(context, event)
 

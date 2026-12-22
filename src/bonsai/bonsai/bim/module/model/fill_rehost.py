@@ -465,7 +465,7 @@ def glue_candidates(context) -> list[bpy.types.Object]:
 
 def glue(obj: bpy.types.Object, target_obj: bpy.types.Object) -> str | None:
     """Superglue: put obj (hosted elsewhere, or free-standing) into target_obj at the nearest place."""
-    from bonsai.bim.module.model import fill_autoregen
+    from bonsai.bim.module.model import fill_autoregen, opening
 
     element = tool.Ifc.get_entity(obj)
     host_obj = fill_autoregen.get_host_obj(element) if element and element.FillsVoids else None
@@ -489,9 +489,10 @@ def glue(obj: bpy.types.Object, target_obj: bpy.types.Object) -> str | None:
     height = obj.dimensions.z
     if local.z + height < frame.z0 or local.z > frame.z1:
         props = tool.Model.get_model_props()
-        local.z = frame.z0 + (props.rl1 if element.is_a("IfcDoor") else props.rl2)
+        relative_level = props.rl1 if element.is_a("IfcDoor") else props.rl2
         matrix = matrix.copy()
         matrix.translation = frame.matrix @ local
+        matrix.translation.z = opening.get_filling_z(target_obj, relative_level)
     return rehost(obj, target_obj, matrix)
 
 

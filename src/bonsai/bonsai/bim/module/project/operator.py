@@ -3026,7 +3026,9 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
             except Exception as e:
                 self.report({"ERROR"}, f"Failed to save blend metadata file: {e}")
         else:
-            save_blend_file = bool(bpy.data.is_saved and bpy.data.is_dirty and bpy.data.filepath)
+            # fork: also when Blender sees no change. The IFC just got a new time stamp, and a .blend that still holds the
+            # old one is met with a false "Your IFC Has Changed Since Last Save" the next time it is opened.
+            save_blend_file = bool(bpy.data.is_saved and bpy.data.filepath)
             if save_blend_file:
                 bpy.ops.wm.save_mainfile(filepath=bpy.data.filepath)
             self.report(
@@ -4502,14 +4504,19 @@ class FlipClippingPlane(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        obj = context.active_object
-        if not obj or obj not in tool.Project.get_project_props().clipping_planes_objs:
-            cls.poll_message_set("Select a Clipping Plane object before flipping.")
+        if not tool.Project.get_project_props().clipping_planes_objs:
+            cls.poll_message_set("There is no clipping plane to flip.")
             return False
         return True
 
     def execute(self, context):
-        obj = context.active_object
+        # fork: the only plane needs no selecting, and Shift+F with something else active is no longer a Python error
+        planes, obj = tool.Project.get_project_props().clipping_planes_objs, context.active_object
+        if obj not in planes:
+            if len(planes) != 1:
+                self.report({"WARNING"}, "Select the clipping plane to flip")
+                return {"CANCELLED"}
+            obj = planes[0]
         obj.rotation_euler[0] += radians(180)
         obj.rotation_euler[0] %= radians(360)
         context.view_layer.update()

@@ -1,0 +1,247 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2026 diana-bonsai-fork
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+"""Turning stair: from the geometry (logic.py) to IFC and Blender (fork, 2026-12-22).
+
+One IfcStair without a body of its own, made of an IfcStairFlight (treads, risers), IfcRailing for the guards and an
+IfcMember for the centre post. The settings are kept in the stair's pset AS_Trappa (JSON, millimetres), so it can be
+edited; on an edit the parts that remain keep their GlobalId."""
+
+from __future__ import annotations
+
+import json
+
+import bpy
+import ifcopenshell.api.aggregate
+import ifcopenshell.api.material
+import ifcopenshell.api.root
+import ifcopenshell.api.spatial
+import ifcopenshell.util.element
+import ifcopenshell.util.representation
+from mathutils import Matrix, Vector
+
+import bonsai.core.geometry
+import bonsai.tool as tool
+from bonsai.bim.module.curtain_wall import builder as shared
+from bonsai.bim.module.turning_stair import logic
+
+PSET = "AS_Trappa"
+PART_PSET = "AS_TrappaDel"
+CLASSES = {
+    "flight": ("IfcStairFlight", "WINDER", "Trapplöp"),
+    "outer": ("IfcRailing", "BALUSTRADE", "Räcke utsida"),
+    "inner": ("IfcRailing", "BALUSTRADE", "Räcke insida"),
+    "post": ("IfcMember", "POST", "Spindel"),
+}
+
+
+def data_of(stair) -> dict | None:
+    text = ifcopenshell.util.element.get_pset(stair, PSET, "Data")
+    try:
+        data = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) and "risers" in data else None
+
+
+def stair_of(element):
+    """The turning stair (made by this tool) this element is, or is part of."""
+    if element is None or not element.is_a("IfcElement"):
+        return None
+    if not element.is_a("IfcStair"):
+        element = ifcopenshell.util.element.get_aggregate(element)
+        if element is None or not element.is_a("IfcStair"):
+            return None
+    return element if data_of(element) else None
+
+
+def parts_of(stair) -> dict:
+    out = {}
+    for part in sorted(ifcopenshell.util.element.get_parts(stair), key=lambda e: e.id()):
+        if key := ifcopenshell.util.element.get_pset(part, PART_PSET, "Nyckel"):
+            out.setdefault(key, part)
+    return out
+
+
+def _items(shapes, geometry, key):
+    mm = shapes.mm
+    if key == "flight":
+        plates = geometry.tread_plates() + geometry.riser_plates()
+        return [
+            shapes.builder.extrude(
+                shapes.builder.profile(shapes._curve(outline)), (z1 - z0) * mm, position=(0.0, 0.0, z0 * mm)
+            )
+            for outline, z0, z1 in plates
+        ]
+    if key == "post":
+        (x, y), radius, height = geometry.post()
+        circle = shapes.builder.circle((x * mm, y * mm), radius * mm)
+        return [shapes.builder.extrude(shapes.builder.profile(circle), height * mm)]
+    points, faces = geometry.guard(key)
+    return [shapes.builder.mesh([[c * mm for c in p] for p in points], faces)]
+
+
+def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
+    """Make the parts match the settings (raises StairError before touching anything when it can't be built)."""
+    ifc_file = tool.Ifc.get()
+    geometry = logic.Stair(logic.solve(settings))
+    wanted = ["flight"]
+    wanted += [k for k in ("outer", "inner") if geometry.guard(k) is not None]
+    wanted += ["post"] if geometry.post() else []
+    body = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
+    if body is None:
+        raise logic.StairError("The project has no Model/Body/MODEL_VIEW context.")
+    materials = shared.Materials(ifc_file, body)
+    shapes = shared.Shapes(ifc_file, materials, body)
+    name = geometry.s["material"].strip() or logic.DEFAULTS["material"]
+    material, style = materials.get(name)
+
+    stair_obj, existing = tool.Ifc.get_object(stair), parts_of(stair)
+    if stair_obj is None or any(tool.Ifc.get_object(e) is None for e in existing.values()):
+        raise logic.StairError("Some parts of this stair are not loaded in Blender. Load the whole model first.")
+    before = data_of(stair)
+    if (
+        keep_start and geometry.drawn and before and (old := logic.Stair(before)).drawn
+    ):  # the start stays where it was clicked
+        (x0, y0), (x1, y1) = old.start(), geometry.start()
+        shift = stair_obj.matrix_world.to_3x3() @ Vector(((x0 - x1) / 1000, (y0 - y1) / 1000, 0.0))
+        stair_obj.matrix_world = Matrix.Translation(shift) @ stair_obj.matrix_world
+    if tool.Ifc.is_moved(stair_obj):
+        bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=stair_obj)
+    for key in [k for k in existing if k not in wanted]:
+        shared._remove(ifc_file, existing.pop(key))
+    new = []
+    for key in wanted:
+        if key in existing:
+            continue
+        ifc_class, predefined, part_name = CLASSES[key]
+        element = ifcopenshell.api.root.create_entity(ifc_file, ifc_class=ifc_class, name=part_name)
+        if hasattr(element, "PredefinedType"):
+            element.PredefinedType = predefined
+        obj = bpy.data.objects.new(part_name, bpy.data.meshes.new(part_name))
+        tool.Ifc.link(element, obj)
+        tool.Root.set_object_name(obj, element)
+        existing[key] = element
+        new.append(element)
+    if new:
+        ifcopenshell.api.aggregate.assign_object(ifc_file, products=new, relating_object=stair)
+    for key in wanted:
+        element = existing[key]
+        obj = tool.Ifc.get_object(element)
+        obj.matrix_world = stair_obj.matrix_world.copy()
+        bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+        if element in new:
+            tool.Collector.assign(obj, should_clean_users_collection=True)
+            shared._set_pset(ifc_file, element, PART_PSET, {"Nyckel": key})
+        ifcopenshell.api.material.assign_material(ifc_file, products=[element], material=material)
+        items = _items(shapes, geometry, key)
+        for item in items:
+            ifcopenshell.api.style.assign_item_style(ifc_file, item=item, style=style)
+        tool.Model.replace_object_ifc_representation(body, obj, shapes.builder.get_representation(body, items))
+    _describe(ifc_file, shapes.mm, geometry, stair, existing)
+
+
+def _describe(ifc_file, mm, geometry, stair, parts):
+    attribute = "PredefinedType" if hasattr(stair, "PredefinedType") else "ShapeType"  # the latter: IFC2X3
+    if hasattr(stair, attribute):
+        kinds = {0.0: "STRAIGHT_RUN_STAIR", 90.0: "QUARTER_WINDING_STAIR", 180.0: "HALF_WINDING_STAIR"}
+        setattr(stair, attribute, kinds.get(float(geometry.s["angle"]), "CURVED_RUN_STAIR"))
+    flight = parts["flight"]
+    if hasattr(flight, "PredefinedType"):
+        flight.PredefinedType = "WINDER" if geometry.angle > 0 else "STRAIGHT"
+    for attribute, value in (
+        ("NumberOfRisers", geometry.n),
+        ("NumberOfRiser", geometry.n),  # IFC2X3
+        ("NumberOfTreads", geometry.treads),
+        ("RiserHeight", geometry.riser * mm),
+        ("TreadLength", geometry.going * mm),
+    ):
+        if hasattr(flight, attribute):
+            setattr(flight, attribute, value)
+    ifc2x3 = ifc_file.schema == "IFC2X3"
+    values = {
+        "NumberOfRiser": geometry.n,
+        "NumberOfTreads": geometry.treads,
+        "RiserHeight": geometry.riser * mm,
+        "TreadLength": geometry.going * mm,
+        "TreadLengthAtInnerSide": (
+            geometry.ri * geometry.angle / geometry.winders if geometry.angle > 0 else geometry.going
+        )
+        * mm,
+    }
+    shared._set_pset(ifc_file, flight, "Pset_StairFlightCommon", values)
+    if not ifc2x3:
+        values.pop("TreadLengthAtInnerSide")
+    shared._set_pset(ifc_file, stair, "Pset_StairCommon", {k: values[k] for k in list(values)[:4]})
+    for key, setting in (("outer", "outer_guard"), ("inner", "inner_guard")):
+        if key in parts:
+            shared._set_pset(ifc_file, parts[key], "Pset_RailingCommon", {"Height": geometry.s[setting] * mm})
+    shared._set_pset(ifc_file, stair, PSET, {"Data": ifc_file.createIfcText(json.dumps(geometry.s))})
+
+
+def create(matrix, name: str, settings: dict, container=None):
+    """A stair at a place and direction in the model (Blender matrix, metres)."""
+    ifc_file = tool.Ifc.get()
+    logic.Stair(logic.solve(settings)).guard("inner")  # raises before anything is made
+    stair = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcStair", name=name or "Trappa")
+    obj = bpy.data.objects.new("IfcStair", None)
+    obj.matrix_world = matrix
+    tool.Ifc.link(stair, obj)
+    tool.Root.set_object_name(obj, stair)
+    container = container or tool.Root.get_default_container()
+    if container is not None:
+        ifcopenshell.api.spatial.assign_container(ifc_file, products=[stair], relating_structure=container)
+    bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+    tool.Collector.assign(obj, should_clean_users_collection=True)
+    rebuild(stair, settings)
+    return stair
+
+
+def ends_of(stair) -> tuple | None:
+    """(start, finish) of a drawn stair in the model, mm."""
+    data, obj = data_of(stair), tool.Ifc.get_object(stair)
+    if data is None or obj is None or not (geometry := logic.Stair(data)).drawn:
+        return None
+    x, y = geometry.start()
+    dx, dy = data["span"]
+    ends = [obj.matrix_world @ Vector((a / 1000, b / 1000, 0.0)) for a, b in ((x, y), (x + dx, y + dy))]
+    return tuple((p.x * 1000, p.y * 1000) for p in ends)
+
+
+def matrix_between(settings: dict, start, finish, flip: bool, z: float) -> tuple[Matrix, dict]:
+    """Place and settings of a stair from start to finish (mm in the model, `z` in metres)."""
+    direction, span = logic.span_between(settings["shape"], start, finish, flip)
+    solved = logic.solve(dict(settings, span=[round(v, 3) for v in span]))
+    x, y = logic.Stair(solved).start()
+    turn = Matrix.Rotation(direction, 4, "Z")
+    place = Matrix.Translation((start[0] / 1000, start[1] / 1000, z))
+    return place @ turn @ Matrix.Translation((-x / 1000, -y / 1000, 0.0)), solved
+
+
+def with_parts(objects) -> list:
+    """The objects, plus every part of the turning stairs among them. For Bonsai's Delete."""
+    out, seen = list(objects), {o.name for o in objects}
+    for obj in objects:
+        element = tool.Ifc.get_entity(obj)
+        if element is None or not element.is_a("IfcStair") or data_of(element) is None:
+            continue
+        for part in ifcopenshell.util.element.get_parts(element):
+            part_obj = tool.Ifc.get_object(part)
+            if part_obj is not None and part_obj.name not in seen:
+                seen.add(part_obj.name)
+                out.append(part_obj)
+    return out

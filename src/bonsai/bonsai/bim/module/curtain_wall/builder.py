@@ -46,6 +46,7 @@ from mathutils import Matrix
 import bonsai.core.geometry
 import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import logic
+from bonsai.bim.module.material.material_styles import link_style
 
 PSET = "AS_Glasparti"
 PART_PSET = "AS_GlaspartiDel"
@@ -54,9 +55,11 @@ CLASSES = {
     "POST": ("IfcMember", "MULLION", "Post"),
     "RAIL": ("IfcMember", "MULLION", "Regel"),
     "GLASS": ("IfcPlate", "CURTAIN_PANEL", "Glas"),
+    "BLOCKS": ("IfcPlate", "CURTAIN_PANEL", "Glasblock"),
     "SOLID": ("IfcPlate", "CURTAIN_PANEL", "Fyllning"),
     "WINDOW": ("IfcWindow", "WINDOW", "Fönster"),
     "DOOR": ("IfcDoor", "DOOR", "Dörr"),
+    "SOLID_DOOR": ("IfcDoor", "DOOR", "Tät dörr"),
     "DOUBLE_DOOR": ("IfcDoor", "DOOR", "Pardörr"),
 }
 # name: (colour, transparency); the names are the project's (Swedish), an existing material of that name is used
@@ -64,8 +67,34 @@ MATERIALS = {
     "Aluminium": ((0.42, 0.44, 0.46), 0.0),
     "Glas": ((0.55, 0.75, 0.80), 0.65),
     "Fyllning": ((0.70, 0.70, 0.68), 0.0),
+    "Glasblock": ((0.62, 0.78, 0.76), 0.45),
+    "Fog": ((0.72, 0.73, 0.72), 0.0),
+    "Vit lucka": ((0.88, 0.87, 0.84), 0.0),  # cabinets (bim/module/cabinets)
+    "Rostfritt stål": ((0.60, 0.60, 0.60), 0.0),
+    "Svart glas": ((0.03, 0.03, 0.04), 0.0),
+    "Grå textil": ((0.42, 0.42, 0.42), 0.0),  # furniture (bim/module/furniture)
+    "Vit textil": ((0.85, 0.84, 0.80), 0.0),
+    "Röd matta": ((0.45, 0.10, 0.09), 0.0),
+    "Ek": ((0.60, 0.43, 0.26), 0.0),
+    "Björk": ((0.78, 0.65, 0.46), 0.0),
+    "Svart stål": ((0.06, 0.06, 0.06), 0.0),
+    "Vitt porslin": ((0.90, 0.90, 0.89), 0.0),
+    "Bladverk": ((0.20, 0.35, 0.14), 0.0),
+    "Bark": ((0.28, 0.20, 0.14), 0.0),
 }
-MATERIAL_OF = {"GLASS": "Glas", "SOLID": "Fyllning"}
+OTHER_MATERIAL = ((0.55, 0.55, 0.54), 0.0)  # a frame material the project doesn't have yet
+FRAME = "Aluminium"  # stands for the wall's own frame material (setting frame_material)
+LEAF = "<leaf>"  # frames and leaves of doors and windows: the wall's frame material, unless that is mortar
+MORTAR = "Fog"
+MATERIALS_OF = {
+    "GLASS": ("Glas",),
+    "SOLID": ("Fyllning",),
+    "BLOCKS": ("Glasblock", "Fog"),
+    "WINDOW": (LEAF, "Glas"),
+    "DOOR": (LEAF, "Glas"),
+    "SOLID_DOOR": (LEAF,),
+    "DOUBLE_DOOR": (LEAF, "Glas"),
+}
 COMMON_PSET = {
     "IfcMember": "Pset_MemberCommon",
     "IfcPlate": "Pset_PlateCommon",
@@ -156,12 +185,12 @@ class Materials:
             style = _style_of(material)
             if style is None:
                 style = self._add_style(material, name)
-            self._link(style)
+            link_style(style)
             self.cache[name] = material, style
         return self.cache[name]
 
     def _add_style(self, material, name):
-        (r, g, b), transparency = MATERIALS[name]
+        (r, g, b), transparency = MATERIALS.get(name, OTHER_MATERIAL)
         style = ifcopenshell.api.style.add_style(self.file, name=name)
         ifc2x3 = self.file.schema == "IFC2X3"  # shading has no transparency there
         attributes = {"SurfaceColour": {"Name": None, "Red": r, "Green": g, "Blue": b}, "Transparency": transparency}
@@ -176,20 +205,6 @@ class Materials:
         ifcopenshell.api.style.assign_material_style(self.file, material=material, style=style, context=self.body)
         return style
 
-    @staticmethod
-    def _link(style):
-        """Bonsai colours a mesh with the style's Blender material; a style made just now has none yet."""
-        if tool.Ifc.get_object(style) is not None:
-            return
-        blender_material = bpy.data.materials.new(style.Name or "Unnamed")
-        blender_material.use_fake_user = True
-        tool.Ifc.link(style, blender_material)
-        for surface_style in style.Styles or ():
-            if surface_style.is_a("IfcSurfaceStyleRendering"):
-                tool.Loader.create_surface_style_rendering(blender_material, surface_style)
-            elif surface_style.is_a("IfcSurfaceStyleShading"):
-                tool.Loader.create_surface_style_shading(blender_material, surface_style)
-
 
 # ---------------------------------------------------------------- shapes
 
@@ -197,11 +212,19 @@ class Materials:
 class Shapes:
     """Representations of the parts, in the part's own frame. Lengths come in as mm."""
 
-    def __init__(self, ifc_file, materials, body):
+    def __init__(self, ifc_file, materials, body, settings=None):
         self.file, self.materials, self.body = ifc_file, materials, body
+        self.settings = dict(logic.DEFAULTS, **(settings or {}))
         self.mm = 0.001 / ifcopenshell.util.unit.calculate_unit_scale(ifc_file)  # project units per mm
         self.builder = ShapeBuilder(ifc_file)
         self.plan = ifcopenshell.util.representation.get_context(ifc_file, "Plan", "Body", "PLAN_VIEW")
+
+    def material_name(self, name):
+        if name not in (FRAME, LEAF):
+            return name
+        frame = self.settings["frame_material"].strip() or FRAME
+        # a glass block wall has mortar joints as its frame; nobody builds a window frame of that
+        return FRAME if name == LEAF and frame == MORTAR else frame
 
     def _curve(self, points):
         return self.builder.polyline([(x * self.mm, y * self.mm) for x, y in points], closed=True)
@@ -223,11 +246,34 @@ class Shapes:
     def _represent(self, items):
         """Items as (item, material name)"""
         for item, name in items:
-            ifcopenshell.api.style.assign_item_style(self.file, item=item, style=self.materials.get(name)[1])
+            style = self.materials.get(self.material_name(name))[1]
+            ifcopenshell.api.style.assign_item_style(self.file, item=item, style=style)
         return self.builder.get_representation(self.body, [item for item, _ in items])
 
     def simple(self, outlines, height, material):
         return self._represent([(self.prism(o, height), material) for o in outlines])
+
+    def blocks(self, w, h, d):
+        """Glass blocks in one plate: the joints as one grid with holes, and a glass body in every hole."""
+
+        def box(b):
+            return self._curve([(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])])
+
+        joint = self.settings["block_joint"]
+        grid = logic.block_grid(w, h, self.settings["block_size"], joint)
+        kwargs = self.builder.extrude_kwargs("Y")
+        items = []
+        if len(grid) > 1:
+            # the joints are drawn 5 mm behind the glass on both sides, as strips that never overlap
+            xs, zs = sorted({b[0] for b in grid}), sorted({b[1] for b in grid})
+            bw, bh = grid[0][2] - grid[0][0], grid[0][3] - grid[0][1]
+            y0, y1 = min(5.0, d / 4), d - min(5.0, d / 4)
+            items += [(self.front((0, z + bh, w, z + bh + joint), y0, y1), "Fog") for z in zs[:-1]]
+            items += [(self.front((x + bw, z, x + bw + joint, z + bh), y0, y1), "Fog") for x in xs[:-1] for z in zs]
+        for b in grid:
+            profile = self.builder.profile(box(b))
+            items.append((self.builder.extrude(profile, d * self.mm, **kwargs), "Glasblock"))
+        return self._represent(items)
 
     def _leaf(self, x0, z0, x1, z1, y0, y1, frame, bottom):
         bottom = min(bottom, (z1 - z0) / 4)
@@ -235,20 +281,23 @@ class Shapes:
         hole = (x0 + frame, z0 + bottom, x1 - frame, z1 - frame)
         mid, half = (y0 + y1) / 2, min(LEAF_GLASS, y1 - y0) / 2
         return [
-            (self.front((x0, z0, x1, z1), y0, y1, hole), "Aluminium"),
+            (self.front((x0, z0, x1, z1), y0, y1, hole), LEAF),
             (self.front(hole, mid - half, mid + half), "Glas"),
         ]
 
-    def door(self, w, h, d, double):
+    def door(self, w, h, d, double, solid=False):
         lining = min(LINING, w / 6)
         leaf = min(LEAF_DEPTH, d)
         items = [
-            (self.front((0, 0, lining, h), 0, d), "Aluminium"),
-            (self.front((w - lining, 0, w, h), 0, d), "Aluminium"),
-            (self.front((lining, h - lining, w - lining, h), 0, d), "Aluminium"),
+            (self.front((0, 0, lining, h), 0, d), LEAF),
+            (self.front((w - lining, 0, w, h), 0, d), LEAF),
+            (self.front((lining, h - lining, w - lining, h), 0, d), LEAF),
         ]
         edges = [lining, w / 2, w - lining] if double else [lining, w - lining]
         for x0, x1 in zip(edges, edges[1:]):  # the leaf sits flush with the side it opens to (+Y)
+            if solid:
+                items.append((self.front((x0, FLOOR_GAP, x1, h - lining), d - leaf, d), LEAF))
+                continue
             items += self._leaf(x0, FLOOR_GAP, x1, h - lining, d - leaf, d, LEAF_FRAME, LEAF_BOTTOM)
         return self._represent(items)
 
@@ -288,7 +337,7 @@ class Shapes:
     def window(self, w, h, d):
         lining = min(LINING, w / 6, h / 6)
         sash = min(LEAF_DEPTH, d)
-        items = [(self.front((0, 0, w, h), 0, d, (lining, lining, w - lining, h - lining)), "Aluminium")]
+        items = [(self.front((0, 0, w, h), 0, d, (lining, lining, w - lining, h - lining)), LEAF)]
         frame = min(SASH, (h - 2 * lining) / 4)
         items += self._leaf(lining, lining, w - lining, h - lining, d - sash, d, frame, frame)
         return self._represent(items)
@@ -309,7 +358,7 @@ def _frame(layout, part) -> Matrix:
     opens to the right of the line is turned half a turn, so its +Y is the side it opens to."""
     dx, dy = layout.dirs[part.seg]
     x, y = part.outlines[0][0]
-    if part.kind in ("DOOR", "DOUBLE_DOOR", "WINDOW") and part.cell.get("side", "RIGHT") == "RIGHT":
+    if part.kind in (*logic.DOORS, "WINDOW") and part.cell.get("side", "RIGHT") == "RIGHT":
         x, y = part.outlines[0][2]
         dx, dy = -dx, -dy
     angle = math.atan2(dy, dx)
@@ -327,11 +376,14 @@ def _representations(shapes, layout, part, frame):
     height, w, d = part.z1 - part.z0, part.s1 - part.s0, layout.d
     if part.kind in logic.DOORS:
         double = part.kind == "DOUBLE_DOOR"
-        return shapes.door(w, height, d, double), shapes.door_plan(w, height, d, operation_type(part))
+        solid = part.kind == "SOLID_DOOR"
+        return shapes.door(w, height, d, double, solid), shapes.door_plan(w, height, d, operation_type(part))
     if part.kind == "WINDOW":
         return shapes.window(w, height, d), None
+    if part.kind == "BLOCKS":
+        return shapes.blocks(w, height, d), None
     outlines = [_local(o, frame) for o in part.outlines]
-    return shapes.simple(outlines, height, MATERIAL_OF.get(part.kind, "Aluminium")), None
+    return shapes.simple(outlines, height, MATERIALS_OF.get(part.kind, (FRAME,))[0]), None
 
 
 def _set_pset(ifc_file, element, name, properties, qto=False):
@@ -359,17 +411,58 @@ def _describe(ifc_file, shapes, layout, part, element, new: bool):
         _set_pset(
             ifc_file, element, qto, {"Width": w * mm, "Height": h * mm, "Area": round(w * h / 1e6 / area, 4)}, qto=True
         )
-    elif part.kind in ("GLASS", "SOLID"):
+    elif part.kind in ("GLASS", "SOLID", "BLOCKS"):
+        depth = layout.d if part.kind == "BLOCKS" else layout.settings["glass_thickness"]
         values = {
-            "Width": layout.settings["glass_thickness"] * mm,  # Width is a plate's thickness in IFC
+            "Width": depth * mm,  # Width is a plate's thickness in IFC
             "GrossArea": round(w * h / 1e6 / area, 4),
             "NetArea": round(w * h / 1e6 / area, 4),
         }
         _set_pset(ifc_file, element, "Qto_PlateBaseQuantities", values, qto=True)
     if new:
         _set_pset(ifc_file, element, PART_PSET, {"Nyckel": part.key})
-        name = "Aluminium" if part.kind not in MATERIAL_OF else MATERIAL_OF[part.kind]
-        ifcopenshell.api.material.assign_material(ifc_file, products=[element], material=shapes.materials.get(name)[0])
+        _assign_materials(ifc_file, shapes, part.kind, element)
+
+
+def constituent_set(ifc_file, names, materials):
+    """The set of these materials, made if the project has none. One of the user's with the same name but other
+    contents is left alone."""
+    title, wanted = " + ".join(names), {m.id() for m in materials}
+    for found in ifc_file.by_type("IfcMaterialConstituentSet"):
+        if found.Name == title and {c.Material.id() for c in found.MaterialConstituents or ()} == wanted:
+            return found
+    container = ifcopenshell.api.material.add_material_set(ifc_file, name=title, set_type="IfcMaterialConstituentSet")
+    for name, material in zip(names, materials):
+        ifcopenshell.api.material.add_constituent(ifc_file, constituent_set=container, material=material, name=name)
+    return container
+
+
+def free_name(ifc_file, ifc_class: str, title: str) -> str:
+    """The title, with a number when another type of the class already has it."""
+    taken, name, number = {t.Name for t in ifc_file.by_type(ifc_class)}, title, 2
+    while name in taken:
+        name, number = f"{title} ({number})", number + 1
+    return name
+
+
+def _assign_materials(ifc_file, shapes, kind, element):
+    """One material, or a constituent set (IFC2X3: a list) for a part made of several, such as a glazed door."""
+    names = [shapes.material_name(n) for n in MATERIALS_OF.get(kind, (FRAME,))]
+    materials = [shapes.materials.get(n)[0] for n in names]
+    if len(materials) == 1:
+        ifcopenshell.api.material.assign_material(ifc_file, products=[element], material=materials[0])
+        return
+    ifc2x3 = ifc_file.schema == "IFC2X3"
+    if ifc2x3:
+        container = ifc_file.create_entity("IfcMaterialList", Materials=materials)
+        ifcopenshell.api.material.assign_material(
+            ifc_file, products=[element], type="IfcMaterialList", material=container
+        )
+        return
+    container = constituent_set(ifc_file, names, materials)
+    ifcopenshell.api.material.assign_material(
+        ifc_file, products=[element], type="IfcMaterialConstituentSet", material=container
+    )
 
 
 def _remove(ifc_file, element):
@@ -418,7 +511,11 @@ def rebuild(wall, data: dict, force: bool = False) -> list[str]:
     if body is None:
         raise logic.LayoutError("The project has no Model/Body/MODEL_VIEW context.")
     materials = Materials(ifc_file, body)
-    shapes = Shapes(ifc_file, materials, body)
+    shapes = Shapes(ifc_file, materials, body, layout.settings)
+    # settings that change parts without moving them
+    old_settings = dict(logic.DEFAULTS, **((old or {}).get("settings") or {}))
+    new_frame = old_settings["frame_material"] != layout.settings["frame_material"]
+    new_blocks = any(old_settings[k] != layout.settings[k] for k in ("block_size", "block_joint"))
     wall_obj = tool.Ifc.get_object(wall)
     base = wall_obj.matrix_world.copy()
     if tool.Ifc.is_moved(wall_obj):  # moved in the viewport, not yet written by Bonsai
@@ -466,7 +563,8 @@ def rebuild(wall, data: dict, force: bool = False) -> list[str]:
             tool.Collector.assign(obj, should_clean_users_collection=True)
         if is_new or external != was_external:
             _set_pset(ifc_file, element, COMMON_PSET[element.is_a()], {"IsExternal": external})
-        if not is_new and before.get(key) == part.signature() + (_flat(frame),):
+        remade = new_frame and part.kind not in ("GLASS", "SOLID", "BLOCKS") or new_blocks and part.kind == "BLOCKS"
+        if not is_new and not remade and before.get(key) == part.signature() + (_flat(frame),):
             continue
         _describe(ifc_file, shapes, layout, part, element, is_new)
         if not is_new and part.kind != "WINDOW":
@@ -474,8 +572,9 @@ def rebuild(wall, data: dict, force: bool = False) -> list[str]:
             if element.Name in default and element.Name != CLASSES[part.kind][2]:  # glass <-> solid, door <-> double
                 element.Name = CLASSES[part.kind][2]
                 tool.Root.set_object_name(obj, element)
-                name = MATERIAL_OF.get(part.kind, "Aluminium")
-                ifcopenshell.api.material.assign_material(ifc_file, products=[element], material=materials.get(name)[0])
+        kind_before = before[key][0] if key in before else None
+        if not is_new and (new_frame and remade or kind_before != part.kind):
+            _assign_materials(ifc_file, shapes, part.kind, element)
         body_rep, plan_rep = _representations(shapes, layout, part, frame)
         tool.Model.replace_object_ifc_representation(body, obj, body_rep)
         if plan_rep is not None:  # after the body: programs that take the first shape must get the 3D one

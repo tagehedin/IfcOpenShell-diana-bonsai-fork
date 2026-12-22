@@ -994,6 +994,8 @@ class DrawPolylineSlab(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         slab = DumbSlabGenerator(self.relating_type).generate("POLYLINE")
         if not slab:
             return
+        if context.view_layer.objects.get(slab.name):  # not when its collection is switched off
+            tool.Blender.set_active_object(slab)  # fork: else the header keeps showing the previous object's tools
 
         model_props = tool.Model.get_model_props()
         direction_sense = model_props.direction_sense

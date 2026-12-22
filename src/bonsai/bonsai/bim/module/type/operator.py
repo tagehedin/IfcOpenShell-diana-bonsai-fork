@@ -612,16 +612,26 @@ class DuplicateType(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.duplicate_type"
     bl_label = "Duplicate Type"
     bl_options = {"REGISTER", "UNDO"}
-    element: bpy.props.IntProperty()
-    name: bpy.props.StringProperty(name="Name")
-    description: bpy.props.StringProperty(name="Description")
-    assign_selected_objects: bpy.props.BoolProperty(default=False)
+    # fork: SKIP_SAVE, else a run without the dialog reuses the last copy's name and assigns the selected objects
+    element: bpy.props.IntProperty(options={"SKIP_SAVE"})
+    name: bpy.props.StringProperty(name="Name", options={"SKIP_SAVE"})
+    description: bpy.props.StringProperty(name="Description", options={"SKIP_SAVE"})
+    assign_selected_objects: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
 
     if TYPE_CHECKING:
         element: int
         name: str
         description: str  # ty: ignore[incompatible-attribute-override]
         assign_selected_objects: bool
+
+    @staticmethod
+    def _copy_name(element: ifcopenshell.entity_instance) -> str:
+        base = (element.Name or "Unnamed") + " Copy"
+        taken = {t.Name for t in tool.Ifc.get().by_type(element.is_a())}
+        name, number = base, 2
+        while name in taken:
+            name, number = f"{base} {number}", number + 1
+        return name
 
     def _execute(self, context):
         element = tool.Ifc.get().by_id(self.element)
@@ -634,7 +644,8 @@ class DuplicateType(bpy.types.Operator, tool.Ifc.Operator):
         new = bonsai.core.root.copy_class(tool.Ifc, tool.Collector, tool.Geometry, tool.Root, obj=new_obj)
 
         # Apply the name and description from the dialog
-        new.Name = self.name
+        # (fork: run from the Type Manager's menu there is no dialog, which gave a type without a name)
+        new.Name = self.name or self._copy_name(element)
         if self.description:
             new.Description = self.description
 
@@ -664,10 +675,9 @@ class DuplicateType(bpy.types.Operator, tool.Ifc.Operator):
                     f"Skipped {', '.join(sorted(skipped_classes))}: not a valid occurrence for {new.is_a()}.",
                 )
 
-        if obj in context.selectable_objects:
+        if obj in context.selectable_objects:  # types are normally hidden: then there is nothing to select
             tool.Blender.select_and_activate_single_object(context, new_obj)
-        else:
-            self.report({"INFO"}, "Type object can't be selected : It may be hidden or in an excluded collection.")
+        self.report({"INFO"}, f"Made {new.Name}")
 
         props = tool.Model.get_model_props()
 
@@ -680,7 +690,7 @@ class DuplicateType(bpy.types.Operator, tool.Ifc.Operator):
 
     def invoke(self, context, event):
         element = tool.Ifc.get().by_id(self.element)
-        self.name = (element.Name or "Unnamed") + " Copy"
+        self.name = self._copy_name(element)
         self.description = element.Description or ""
         return context.window_manager.invoke_props_dialog(self)
 

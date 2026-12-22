@@ -63,6 +63,8 @@ class Polyline(bonsai.core.tool.Polyline):
             context = bpy.context
             if value is None:
                 return None
+            if value == "":  # nothing typed yet, or the field was just emptied by pressing D
+                return ""
             if attribute_name == "A":
                 value = float(self.get_text_value(attribute_name))
                 return f"{value:.2f}°"
@@ -284,6 +286,9 @@ class Polyline(bonsai.core.tool.Polyline):
                 mouse_vector = Vector(
                     (input_ui.get_number_value("X"), input_ui.get_number_value("Y"), default_container_elevation)
                 )
+                # fork: snapped to something higher or lower, a typed length ran along a tilted line: too short in plan
+                # (measured from the last point: Extend Wall starts at the wall's own base, not at the storey)
+                snap_vector.z = last_point.z if len(polyline_points) else default_container_elevation
             else:
                 mouse_vector = Vector(
                     (input_ui.get_number_value("X"), input_ui.get_number_value("Y"), input_ui.get_number_value("Z"))

@@ -87,6 +87,7 @@ class PolylineOperator(ForkPolylineSnap):
         ]
         self.unit_scale = 1.0
         self.instructions = {
+            "Hold to Snap to Objects": {"icons": True, "keys": ["EVENT_CTRL"]},  # fork: Snap Setup 2 needs Ctrl
             "Cycle Input": {"icons": True, "keys": ["EVENT_TAB"]},
             "Distance Input": {"icons": True, "keys": ["EVENT_D"]},
             "Angle Lock": {"icons": True, "keys": ["EVENT_A"]},
@@ -415,6 +416,7 @@ class PolylineOperator(ForkPolylineSnap):
                 tool.Snap.clear_snapping_ref()
             else:
                 self.mousemove_count = 0
+                self._snap_at_click(context, event, should_round)  # fork
 
             # Guard: skip the first few MOUSEMOVE events after a click or key press.
             # Removing this causes noticeable slowdown on heavy files — do not remove.

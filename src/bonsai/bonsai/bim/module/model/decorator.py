@@ -388,6 +388,7 @@ class PolylineDecorator(tool.Blender.ViewportDecorator):
     relating_type = None
     polyline_points = None
     mouse_pos = None
+    wall_text: tuple[str, ...] = ()  # fork: shown instead of the input fields while a door/window is aimed at a wall
 
     @classmethod
     def install(cls, context, ui_only=False):
@@ -518,6 +519,14 @@ class PolylineDecorator(tool.Blender.ViewportDecorator):
         color = self.addon_prefs.decorations_colour
         color_highlight = self.addon_prefs.decorator_color_special
         new_line = 0
+        for text in self.wall_text:
+            new_line += line_height
+            blf.color(self.font_id, *color)
+            blf.position(self.font_id, mouse_pos[0] + offset, mouse_pos[1] - new_line, 0)
+            blf.draw(self.font_id, text)
+        if self.wall_text:
+            blf.disable(self.font_id, blf.SHADOW)
+            return
         for i, (key, field_name) in enumerate(texts.items()):
             formatted_value = None
             if self.input_ui:

@@ -22,7 +22,8 @@ measure...), kept out of upstream's polyline.py so merges never conflict. Polyli
 these methods.
 
 Object snapping (CTRL) uses one clip-aware scene ray (tool.Raycast.visible_ray_cast) and checks the
-hit face's vertices, midpoints, perpendicular feet and edges in screen space. Upstream's
+hit face's vertices, midpoints, perpendicular feet and edges in screen space. When no corner is right under
+the pointer, a ring of rays around it finds corners of neighbouring objects and outlines just missed. Upstream's
 tool.Snap.detect_snapping_points is only asked for planes, axes, polylines and measure points (an
 empty object list).
 """
@@ -65,6 +66,13 @@ def _guard_modal(modal_step):
 
     guarded._fork_guarded = True
     return guarded
+
+
+RING_RADIUS = 12  # px, how far beside the pointer other objects are looked for
+RING = [Vector((math.cos(math.radians(a)), math.sin(math.radians(a)))) * RING_RADIUS for a in range(0, 360, 45)]
+ON_A_CORNER = 6  # px: this close to a corner nothing better is looked for
+MOST_CORNERS = 4  # how many corners are checked for being hidden behind something, each costs a ray
+CLEARLY_CLOSER = 2  # px a neighbour's corner has to win by, so coinciding corners don't flicker
 
 
 class ForkPolylineSnap:
@@ -111,7 +119,14 @@ class ForkPolylineSnap:
         if event.type != "TIMER":
             return False
         if event.ctrl and not self._is_navigating and not self._use_gpu_snapping():
+            self._snapped_with_ctrl = True
+            self._snapped_at = self._aim(context, event)  # so letting go of Ctrl before the click keeps this snap
             self._run_scene_ray_snap(context, event)
+        elif not self._is_navigating and not self.tool_state.is_input_on and not getattr(self, "_snap_picked", False):
+            # the last move was one of the skipped ones (see _snap_at_click): the marker and label catch up here
+            last = getattr(self, "_snapped_at", None)
+            if last and last != self._aim(context, event):
+                self._do_snap(context, event)
         return True
 
     # Plane + axis intersection only — no object raycasting.
@@ -121,6 +136,56 @@ class ForkPolylineSnap:
         self._update_distance_and_angle(context)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
+
+    def _ring_hits(self, context, depsgraph, cursor_2d: Vector) -> list[tuple]:
+        """(pixels from the pointer, hit) for each different face around the pointer, nearest first."""
+        out, seen = [], set()
+        for offset in RING:
+            origin, _, direction = tool.Raycast.get_viewport_ray_data(context, tuple(cursor_2d + offset))
+            hit = tool.Raycast.visible_ray_cast(context, depsgraph, Vector(origin), Vector(direction))
+            if not hit[0]:
+                continue
+            key = (hit[4].name_full, hit[3], tuple(round(v, 4) for v in hit[5].translation))
+            if key not in seen:
+                seen.add(key)
+                out.append((offset.length, hit))
+        return out
+
+    @staticmethod
+    def _is_in_view(context, depsgraph, point: Vector, screen: Vector) -> bool:
+        """Nothing stands in front of the point (a neighbour's corner may be hidden behind the object pointed at)."""
+        origin, _, direction = tool.Raycast.get_viewport_ray_data(context, tuple(screen))
+        origin = Vector(origin)
+        hit = tool.Raycast.visible_ray_cast(context, depsgraph, origin, Vector(direction))
+        if not hit[0]:
+            return tool.Raycast.point_is_visible_in_clipping_plane(point)
+        distance = (point - origin).length
+        return (hit[1] - origin).length >= distance - max(0.005, distance * 0.001)
+
+    def _closer_corner(self, context, depsgraph, hits: list[tuple], cursor_2d: Vector, limit: float):
+        """The corner nearest the pointer among the faces hit around it: (px, point, hit), or None."""
+        found = []
+        for _, hit in hits:
+            _, _, _, face_index, obj, matrix = hit
+            mesh = obj.evaluated_get(depsgraph).data
+            if not isinstance(mesh, bpy.types.Mesh) or not (0 <= face_index < len(mesh.polygons)):
+                continue
+            for vi in mesh.polygons[face_index].vertices:
+                point = matrix @ mesh.vertices[vi].co
+                screen = bpy_extras.view3d_utils.location_3d_to_region_2d(context.region, context.region_data, point)
+                if screen and (d := (screen - cursor_2d).length) < limit:
+                    found.append((d, point, hit, screen))
+        tried = set()  # neighbouring faces share corners; every check costs a ray, so only the nearest few
+        for d, point, hit, screen in sorted(found, key=lambda f: f[0]):
+            place = tuple(round(v, 4) for v in point)
+            if place in tried:
+                continue
+            if len(tried) == MOST_CORNERS:
+                break
+            tried.add(place)
+            if self._is_in_view(context, depsgraph, point, screen):
+                return d, point, hit
+        return None
 
     # Object snap via Blender's C-level scene BVH (context.scene.ray_cast).
     # One ray gives the hit face; we check the face's vertices, midpoints, and
@@ -134,14 +199,24 @@ class ForkPolylineSnap:
             context, depsgraph, origin, direction
         )
 
-        if not hit:
-            self._run_plane_snap(context, event)
-            return
+        cursor_2d = Vector((event.mouse_region_x, event.mouse_region_y))
+        ring = None
+        just_outside = not hit
+        if just_outside:  # beside an outline: use the face next to the pointer
+            ring = self._ring_hits(context, depsgraph, cursor_2d)
+            if not ring:
+                self._run_plane_snap(context, event)
+                return
+            nearest = self._closer_corner(context, depsgraph, ring, cursor_2d, 30)
+            hit, location, face_normal, face_index, obj, matrix = nearest[2] if nearest else ring[0][1]
 
         # diana-bonsai-fork audit 2026-12-15: the scene ray also hits text and filled/extruded curves
         # (DXF underlays, labels); their evaluated data has no polygons. Snap to the hit point on them.
         eval_mesh = obj.evaluated_get(depsgraph).data
         if not isinstance(eval_mesh, bpy.types.Mesh) or not (0 <= face_index < len(eval_mesh.polygons)):
+            if just_outside:
+                self._run_plane_snap(context, event)
+                return
             self._finish_object_snap(context, event, obj, location, "Face", 9, face_index, face_normal.normalized())
             return
         face = eval_mesh.polygons[face_index]
@@ -151,7 +226,6 @@ class ForkPolylineSnap:
 
         region = context.region
         rv3d = context.region_data
-        cursor_2d = Vector((event.mouse_region_x, event.mouse_region_y))
         n = len(world_verts)
         # Snap Target toggles (snap menu): skip a phase that is switched off, so the next one can still
         # snap on this face instead of the whole object snap being filtered away afterwards.
@@ -169,6 +243,15 @@ class ForkPolylineSnap:
             v2d = bpy_extras.view3d_utils.location_3d_to_region_2d(region, rv3d, v)
             if v2d and (d := (v2d - cursor_2d).length) < best_v_dist:
                 best_v_dist, best_3d, best_type, best_dist = d, v.copy(), "Vertex", d
+
+        # A corner of the object next to this one can be closer to the pointer than this face's own.
+        if targets.vertex and best_v_dist > ON_A_CORNER:
+            if ring is None:
+                ring = self._ring_hits(context, depsgraph, cursor_2d)
+            closer = self._closer_corner(context, depsgraph, ring, cursor_2d, best_v_dist - CLEARLY_CLOSER)
+            if closer:
+                best_dist, best_3d, (_, _, face_normal_world, face_index, obj, _) = closer
+                best_type = "Vertex"
 
         # Phase 2 — midpoints: only if no vertex found. Labelled "Edge Center" (Snap Target toggle,
         # midpoint marker); select_snapping_points still weights them like vertices.
@@ -271,6 +354,10 @@ class ForkPolylineSnap:
                     best_e_dist, best_3d, best_type, best_dist = d, v1.lerp(v2, t), "Edge", d
                     best_edge_verts = (v1.copy(), v2.copy())
 
+        if just_outside and best_3d is None:
+            self._run_plane_snap(context, event)
+            return
+
         self._finish_object_snap(
             context,
             event,
@@ -318,10 +405,42 @@ class ForkPolylineSnap:
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
 
+    @staticmethod
+    def _aim(context: bpy.types.Context, event: bpy.types.Event) -> tuple:
+        """What a snap depends on: the pointer's place and the view."""
+        region_data = context.region_data
+        view = tuple(value for row in region_data.perspective_matrix for value in row) if region_data else ()
+        return event.mouse_region_x, event.mouse_region_y, view
+
+    def _snap_at_click(self, context: bpy.types.Context, event: bpy.types.Event, should_round: bool) -> None:
+        """Called for everything but mouse moves. A press of the left button snaps again when the pointer or the view
+        has changed since the last snap (2026-12-22): the first three moves after a click or key are skipped
+        (mousemove_count), and a busy Blender merges a quick move into one or two events, so the point used to land
+        where the pointer was before. Nothing is done when the snap is up to date."""
+        if event.value not in {"PRESS", "DOUBLE_CLICK"}:
+            return
+        if event.type == "M":  # the user picks another snap point: a small slip of the hand must not undo that
+            self._snap_picked = True
+        if event.type != "LEFTMOUSE":
+            return
+        now, last = self._aim(context, event), getattr(self, "_snapped_at", None)
+        picked = getattr(self, "_snap_picked", False)
+        # Ctrl pressed just before the click, too quick for the timer: snap to the object after all
+        ctrl_is_new = event.ctrl and not picked and not getattr(self, "_snapped_with_ctrl", False)
+        if now == last and not ctrl_is_new:
+            return
+        if last and picked and now[2] == last[2]:
+            if math.hypot(now[0] - last[0], now[1] - last[1]) <= RING_RADIUS:
+                return
+        self._requested_should_round = should_round
+        self._is_navigating = False
+        self._do_snap(context, event)
+
     # Snap on MOUSEMOVE: plane/axis always, object snap (CTRL) via scene.ray_cast.
     # MOUSEMOVE keeps it immediate and zero-cost when idle; the 100ms timer
     # (_handle_snap_timer) covers the stationary-mouse case.
     def _do_snap(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
+        """Snap where the pointer is now, unless the view is being turned."""
         if self._is_navigating:
             current_vm = context.region_data.view_matrix.copy()
             if current_vm != self._last_navigating_vm:
@@ -329,6 +448,9 @@ class ForkPolylineSnap:
                 return
             self._is_navigating = False
 
+        self._snapped_at = self._aim(context, event)
+        self._snapped_with_ctrl = event.ctrl
+        self._snap_picked = False
         if self._use_gpu_snapping():
             self._run_gpu_snap(context, event)
             return

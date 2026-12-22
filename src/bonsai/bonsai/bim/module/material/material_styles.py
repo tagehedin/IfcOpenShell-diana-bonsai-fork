@@ -49,6 +49,21 @@ def has_style(material: ifcopenshell.entity_instance) -> bool:
     )
 
 
+def link_style(style: ifcopenshell.entity_instance) -> None:
+    """The style's Blender material, which Bonsai otherwise only makes when a file is opened. Without it the style
+    can't be edited in the list and elements that use it stay grey."""
+    if tool.Ifc.get_object(style) is not None:
+        return
+    blender_material = bpy.data.materials.new(style.Name or "Unnamed")
+    blender_material.use_fake_user = True
+    tool.Ifc.link(style, blender_material)
+    for surface_style in style.Styles or ():
+        if surface_style.is_a("IfcSurfaceStyleRendering"):
+            tool.Loader.create_surface_style_rendering(blender_material, surface_style)
+        elif surface_style.is_a("IfcSurfaceStyleShading"):
+            tool.Loader.create_surface_style_shading(blender_material, surface_style)
+
+
 def ensure_style(ifc_file: ifcopenshell.file, material: ifcopenshell.entity_instance) -> bool:
     """Give a material without a surface style one of its own. True if one was made."""
     if has_style(material):
@@ -56,14 +71,21 @@ def ensure_style(ifc_file: ifcopenshell.file, material: ifcopenshell.entity_inst
     context = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
     if context is None:
         return False
-    style = ifcopenshell.api.style.add_style(ifc_file, name=material.Name)
-    colour = {"Name": None, "Red": DEFAULT_RGB[0], "Green": DEFAULT_RGB[1], "Blue": DEFAULT_RGB[2]}
-    ifcopenshell.api.style.add_surface_style(
-        ifc_file,
-        style=style,
-        ifc_class="IfcSurfaceStyleRendering",
-        attributes={"SurfaceColour": colour, "DiffuseColour": dict(colour), "ReflectanceMethod": "NOTDEFINED"},
+    # a style of that name nobody uses yet was made for this material, so no second one of the same name
+    style = next(
+        (s for s in ifc_file.by_type("IfcSurfaceStyle") if s.Name == material.Name and not ifc_file.get_inverse(s)),
+        None,
     )
+    if style is None:
+        style = ifcopenshell.api.style.add_style(ifc_file, name=material.Name)
+        colour = {"Name": None, "Red": DEFAULT_RGB[0], "Green": DEFAULT_RGB[1], "Blue": DEFAULT_RGB[2]}
+        ifcopenshell.api.style.add_surface_style(
+            ifc_file,
+            style=style,
+            ifc_class="IfcSurfaceStyleRendering",
+            attributes={"SurfaceColour": colour, "DiffuseColour": dict(colour), "ReflectanceMethod": "NOTDEFINED"},
+        )
+    link_style(style)
     ifcopenshell.api.style.assign_material_style(ifc_file, material=material, style=style, context=context)
     return True
 
