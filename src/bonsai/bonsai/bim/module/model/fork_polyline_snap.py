@@ -30,6 +30,7 @@ empty object list).
 
 import functools
 import math
+import time
 import traceback
 
 import bpy
@@ -70,6 +71,7 @@ def _guard_modal(modal_step):
 
 RING_RADIUS = 12  # px, how far beside the pointer other objects are looked for
 RING = [Vector((math.cos(math.radians(a)), math.sin(math.radians(a)))) * RING_RADIUS for a in range(0, 360, 45)]
+SLOW_RAY = 0.0015  # s
 ON_A_CORNER = 6  # px: this close to a corner nothing better is looked for
 MOST_CORNERS = 4  # how many corners are checked for being hidden behind something, each costs a ray
 CLEARLY_CLOSER = 2  # px a neighbour's corner has to win by, so coinciding corners don't flicker
@@ -119,8 +121,11 @@ class ForkPolylineSnap:
         if event.type != "TIMER":
             return False
         if event.ctrl and not self._is_navigating and not self._use_gpu_snapping():
+            aim = self._aim(context, event)
+            if getattr(self, "_ring_done_at", None) == aim and getattr(self, "_rays_are_slow", False):
+                return True  # everything has been looked at from here, and looking again costs too much
             self._snapped_with_ctrl = True
-            self._snapped_at = self._aim(context, event)  # so letting go of Ctrl before the click keeps this snap
+            self._snapped_at = aim  # so letting go of Ctrl before the click keeps this snap
             self._run_scene_ray_snap(context, event)
         elif not self._is_navigating and not self.tool_state.is_input_on and not getattr(self, "_snap_picked", False):
             # the last move was one of the skipped ones (see _snap_at_click): the marker and label catch up here
@@ -195,15 +200,21 @@ class ForkPolylineSnap:
     def _run_scene_ray_snap(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
         origin, _, direction = tool.Raycast.get_viewport_ray_data(context, (event.mouse_region_x, event.mouse_region_y))
         depsgraph = context.evaluated_depsgraph_get()
+        started = time.perf_counter()
         hit, location, face_normal, face_index, obj, matrix = tool.Raycast.visible_ray_cast(
             context, depsgraph, origin, direction
         )
+        # In a very large model one ray takes milliseconds. The rays around the pointer then wait until it rests
+        # (the timer) or clicks, or the marker would lag behind the mouse.
+        self._rays_are_slow = time.perf_counter() - started > SLOW_RAY
+        may_look_around = not self._rays_are_slow or event.type not in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}
+        self._ring_done_at = self._aim(context, event) if may_look_around else None
 
         cursor_2d = Vector((event.mouse_region_x, event.mouse_region_y))
         ring = None
         just_outside = not hit
         if just_outside:  # beside an outline: use the face next to the pointer
-            ring = self._ring_hits(context, depsgraph, cursor_2d)
+            ring = self._ring_hits(context, depsgraph, cursor_2d) if may_look_around else []
             if not ring:
                 self._run_plane_snap(context, event)
                 return
@@ -245,7 +256,7 @@ class ForkPolylineSnap:
                 best_v_dist, best_3d, best_type, best_dist = d, v.copy(), "Vertex", d
 
         # A corner of the object next to this one can be closer to the pointer than this face's own.
-        if targets.vertex and best_v_dist > ON_A_CORNER:
+        if may_look_around and targets.vertex and best_v_dist > ON_A_CORNER:
             if ring is None:
                 ring = self._ring_hits(context, depsgraph, cursor_2d)
             closer = self._closer_corner(context, depsgraph, ring, cursor_2d, best_v_dist - CLEARLY_CLOSER)

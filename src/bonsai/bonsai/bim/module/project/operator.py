@@ -3030,7 +3030,11 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
             # old one is met with a false "Your IFC Has Changed Since Last Save" the next time it is opened.
             save_blend_file = bool(bpy.data.is_saved and bpy.data.filepath)
             if save_blend_file:
-                bpy.ops.wm.save_mainfile(filepath=bpy.data.filepath)
+                try:
+                    bpy.ops.wm.save_mainfile(filepath=bpy.data.filepath)
+                except RuntimeError as error:  # read-only, or its folder is gone. The IFC is already saved
+                    save_blend_file = False
+                    self.report({"WARNING"}, f"The IFC is saved, but the .blend file is not: {error}")
             self.report(
                 {"INFO"},
                 f'IFC Project "{os.path.basename(output_file)}" {"" if not save_blend_file else "And Current Blend File Are"} Saved{commit_suffix}',

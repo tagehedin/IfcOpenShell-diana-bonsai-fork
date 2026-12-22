@@ -321,6 +321,10 @@ def _read_headers_into_props(obj, element):
         props.x_angle = x_angle
 
     elif AuthoringData.data["active_material_usage"] == "PROFILE":
+        if abs(obj.matrix_world.col[2].z) < 0.5:  # fork: a beam's length must not become the next wall's height
+            from bonsai.bim.module.model import type_memory
+
+            type_memory.remember_height(extrusion.Depth * si_conversion)
         props.extrusion_depth = extrusion.Depth * si_conversion
 
 

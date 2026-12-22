@@ -48,9 +48,17 @@ def get_subelement_class(
     return SpatialDecompositionData.data["subelement_class"]
 
 
+_is_formatting_elevation = False
+
+
 def update_elevation(self: "BIMContainer", context: bpy.types.Context) -> None:
+    global _is_formatting_elevation
+    if _is_formatting_elevation:
+        return
     # Try to parse the input string with unit support first
-    is_valid, parsed_elevation = tool.Unit.parse_distance_string(self.elevation, use_project_unit=True)
+    # fork: "+500" was read as 500 metres
+    typed = self.elevation.strip().removeprefix("+").strip()
+    is_valid, parsed_elevation = tool.Unit.parse_distance_string(typed, use_project_unit=True)
 
     if is_valid:
         elevation = parsed_elevation
@@ -73,12 +81,16 @@ def update_elevation(self: "BIMContainer", context: bpy.types.Context) -> None:
         if needs_formatting:
             formatted = tool.Unit.format_distance(elevation)
             if self.elevation != formatted:
-                self.elevation = formatted
-                return
+                # fork: only the text. It was read back, which rounded 2712.5 to 2712 and lost the minus in inches
+                _is_formatting_elevation = True
+                try:
+                    self.elevation = formatted
+                finally:
+                    _is_formatting_elevation = False
     else:
         # Fall back to direct float conversion for backward compatibility
         try:
-            elevation = float(self.elevation)
+            elevation = float(typed) * ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
         except Exception as e:
             print(f"Elevation parsing failed for '{self.elevation}': {e}")
             # Restore the field to the elevation stored in IFC and leave the placement untouched. See #8545.

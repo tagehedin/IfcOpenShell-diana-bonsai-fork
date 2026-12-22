@@ -177,6 +177,8 @@ class AddDefaultType(bpy.types.Operator, tool.Ifc.Operator):
                 props.ifc_predefined_type = "VEGETATION"
             props.representation_template = "MESH"
 
+        if props.representation_template == "PROFILESET":
+            props.profile = "-"  # fork: a profile of its own, not the one last chosen in the Create New dialog
         bpy.ops.bim.add_element()
         if suggested:
             props.name = ""  # or the next dialog suggests "New Column" for something else
@@ -362,6 +364,9 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         return IfcStore.execute_ifc_operator(self, context, event, method="INVOKE")
 
     def _invoke(self, context, event):
+        from bonsai.bim.module.model import type_memory
+
+        type_memory.restore_height()  # fork: a beam may still be selected
         super().invoke(context, event)
         ProductDecorator.install(context)
         self.tool_state.use_default_container = True
@@ -776,6 +781,11 @@ class MirrorElements(bpy.types.Operator, tool.Ifc.Operator):
 
         bpy.ops.bim.override_object_duplicate_move(is_interactive=False)
 
+        from bonsai.bim.module.curtain_wall import mirrored  # fork
+
+        plane = Matrix.LocRotScale(mirror.matrix_world.to_translation(), mirror.matrix_world.to_quaternion(), None)
+        assemblies = mirrored.places([o for o in context.selected_objects if o != mirror])
+
         for obj in context.selected_objects:
             if obj == mirror:
                 continue
@@ -793,6 +803,8 @@ class MirrorElements(bpy.types.Operator, tool.Ifc.Operator):
             newmat.translation = Vector(newmat.translation) - (newmat.to_quaternion() @ centroid)
 
             obj.matrix_world = newmat
+
+        mirrored.mirror(assemblies, plane @ reflection @ plane.inverted())  # fork: built again from mirrored settings
 
 
 def generate_box(usecase_path: str, ifc_file: ifcopenshell.file, settings: dict[str, Any]) -> None:

@@ -612,7 +612,9 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
         for ifc_classes in ((element.is_a(),), ("IfcWallType", "IfcSlabType")):
             used = Counter()
             for other in {t for c in ifc_classes for t in ifc_file.by_type(c)} - {element}:
-                used.update(m.id() for m in ifcopenshell.util.element.get_materials(other))
+                used.update(
+                    m.id() for m in ifcopenshell.util.element.get_materials(other) if m
+                )  # a layer may have none
             if used:
                 return ifc_file.by_id(max(used, key=lambda i: (used[i], -i)))
         if materials := ifc_file.by_type("IfcMaterial"):

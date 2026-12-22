@@ -1178,7 +1178,8 @@ class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operato
         if profiles:
             # fork: the drawn one becomes the active object. It stayed on what was active before, so the header showed
             # (and could change) the length of a wall while the new beam was the selected one
-            context.view_layer.objects.active = profiles[-1]["obj"]
+            if context.view_layer.objects.get(profiles[-1]["obj"].name):  # not when its collection is switched off
+                context.view_layer.objects.active = profiles[-1]["obj"]
             if is_polyline_closed:
                 for profile1, profile2 in zip(profiles, profiles[1:] + [profiles[0]]):
                     DumbProfileJoiner().join_V(profile2["obj"], profile1["obj"])

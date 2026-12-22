@@ -27,6 +27,7 @@ so they are put where they belong instead of guessed from how far it moved."""
 import traceback
 
 import bpy
+import numpy as np
 from bpy.app.handlers import persistent
 
 import bonsai.tool as tool
@@ -48,12 +49,26 @@ def reseat(obj) -> int:
         frames, parts = None, stair_builder.parts_of(element)
     else:
         return 0
-    base, moved = obj.matrix_world.copy(), 0
+    base = obj.matrix_world.copy()
+    places = []
     for key, part in parts.items():
         part_obj = tool.Ifc.get_object(part)
-        if part_obj is None or (frames is not None and key not in frames):
-            continue
-        moved += builder._place(part_obj, base @ frames[key] if frames is not None else base)
+        if part_obj is not None and (frames is None or key in frames):
+            places.append((part_obj, base @ frames[key] if frames is not None else base))
+    if not places:
+        return 0
+    # The move that brings most parts to their places. A part the user has moved by hand makes the same move, and
+    # nothing moves when most are in place already (undoing something else, with the assembly selected).
+    moves = [place @ part_obj.matrix_world.inverted_safe() for part_obj, place in places]
+    flat = np.array([[v for row in m for v in row] for m in moves])
+    votes = [(np.abs(flat - row).max(axis=1) < 1e-3).sum() for row in flat[:: max(1, len(flat) // 25)]]
+    best = int(np.argmax(votes)) * max(1, len(flat) // 25)
+    move, together = moves[best], np.abs(flat - flat[best]).max(axis=1) < 1e-3
+    if np.abs(flat[best] - np.eye(4).ravel()).max() < 1e-5:
+        return 0
+    moved = 0
+    for (part_obj, place), belongs in zip(places, together):
+        moved += builder._place(part_obj, place if belongs else move @ part_obj.matrix_world)
     return moved
 
 

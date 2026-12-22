@@ -545,6 +545,9 @@ def mirror_members(anchor: bpy.types.Object, axis: str, regenerate_walls: bool =
                 plans.append((opening, host, SY @ np.linalg.inv(_placement(host)) @ opening_m @ SY, True))
 
     reflection = _reflection(anchor, axis)
+    from bonsai.bim.module.curtain_wall import mirrored
+
+    assemblies = mirrored.places(members)
     for obj in members:
         kind = kinds[obj]
         element = elements[obj]
@@ -565,6 +568,9 @@ def mirror_members(anchor: bpy.types.Object, axis: str, regenerate_walls: bool =
         counts[kind] += 1
 
     view_layer.update()
+    mirrored.mirror(assemblies, reflection)
+    if assemblies:
+        view_layer.update()
     for obj in members:
         obj["bim_block_offset"] = list(obj.matrix_local.translation)
     block_members.write_placements(members)

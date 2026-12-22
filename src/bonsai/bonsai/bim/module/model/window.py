@@ -542,6 +542,21 @@ class FinishEditingWindow(_WindowEditMixin, bpy.types.Operator, tool.Ifc.Operato
     bl_options = {"REGISTER", "UNDO"}
 
     def _execute(self, context: bpy.types.Context) -> set[str]:
+        # fork: the trim is made for straight windows. An arch took it away without a word, while the type's
+        # properties and quantities still listed it.
+        obj = context.active_object
+        element = tool.Ifc.get_entity(obj) if obj else None
+        if element and tool.Model.get_window_props(obj).arch_rise > 0:
+            from bonsai.bim.module.window_trim import logic as window_trim
+
+            window_type = ifcopenshell.util.element.get_type(element) or element
+            if window_trim.has_trim(window_type) and window_trim.trim_parts_present(window_type):
+                self.report(
+                    {"ERROR"},
+                    "This window type has trim (sill, reveals or casing), which can't follow an arched top yet. "
+                    "Set Arch Rise to 0, or turn off all the trim parts of the type first",
+                )
+                return {"CANCELLED"}
         return self._finish_targets(context)
 
 

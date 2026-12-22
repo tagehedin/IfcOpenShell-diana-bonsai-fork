@@ -106,10 +106,8 @@ class ForkRaycast:
         return t_enter
 
     @classmethod
-    def _shown_face_at(cls, context, depsgraph, point: Vector, direction: Vector, reach: float = 0.0005):
-        """A face of a shown object exactly where the ray meets a hidden one, as a scene.ray_cast result, or None.
-        A hidden slab lies on the tops of the walls below it: the scene ray only reports one of the two faces, and
-        going on from there would start inside the wall."""
+    def _shown_boxes(cls, context):
+        """Names and world boxes of the meshes this viewport shows, kept for half a second."""
         view, now = context.space_data.as_pointer(), time.monotonic()
         when, of_view, names, low, high = _SHOWN_BOXES.get("boxes", (0.0, None, [], None, None))
         if of_view != view or not 0 <= now - when < 0.5:  # the boxes are the slow part, and used by every mouse move
@@ -117,6 +115,44 @@ class ForkRaycast:
             corners = np.array([[o.matrix_world @ Vector(c) for c in o.bound_box] for o in objects]).reshape(-1, 8, 3)
             names, low, high = [o.name for o in objects], corners.min(axis=1), corners.max(axis=1)
             _SHOWN_BOXES["boxes"] = (now, view, names, low, high)
+        return names, low, high
+
+    @classmethod
+    def _nearest_shown(cls, context, depsgraph, origin: Vector, direction: Vector):
+        """The first shown mesh along the ray, as a scene.ray_cast result, asking only the shown objects."""
+        nothing = (False, Vector(), Vector(), -1, None, mathutils.Matrix.Identity(4))
+        names, low, high = cls._shown_boxes(context)
+        if not names:
+            return nothing
+        ray = direction.normalized()
+        start, along = np.array(origin), np.array(ray)
+        along = np.where(np.abs(along) < 1e-12, 1e-12, along)
+        one, two = (low - 0.001 - start) / along, (high + 0.001 - start) / along
+        enter, leave = np.minimum(one, two).max(axis=1), np.maximum(one, two).min(axis=1)
+        reached = np.flatnonzero((leave >= 0) & (enter <= leave))
+        best, best_at = nothing, math.inf
+        for i in reached[np.argsort(enter[reached])]:
+            if enter[i] > best_at:
+                break
+            obj = context.view_layer.objects.get(names[i])
+            if obj is None or obj.type != "MESH":
+                continue
+            inverse = obj.matrix_world.inverted_safe()
+            hit, place, normal, index = obj.ray_cast(
+                inverse @ origin, (inverse.to_3x3() @ ray).normalized(), depsgraph=depsgraph
+            )
+            if hit and (at := (obj.matrix_world @ place - origin).dot(ray)) < best_at:
+                normal = (inverse.to_3x3().transposed() @ normal).normalized()
+                best = (True, obj.matrix_world @ place, normal, index, obj, obj.matrix_world.copy())
+                best_at = at
+        return best
+
+    @classmethod
+    def _shown_face_at(cls, context, depsgraph, point: Vector, direction: Vector, reach: float = 0.0005):
+        """A face of a shown object exactly where the ray meets a hidden one, as a scene.ray_cast result, or None.
+        A hidden slab lies on the tops of the walls below it: the scene ray only reports one of the two faces, and
+        going on from there would start inside the wall."""
+        names, low, high = cls._shown_boxes(context)
         if not names:
             return None
         at = np.array(point)
@@ -149,7 +185,11 @@ class ForkRaycast:
             return hit
         shown: dict[str, bool] = {}
         step = Vector(direction).normalized() * 0.0005
-        for _ in range(500):  # each object in the way costs about two hits
+        for tries in range(500):  # each object in the way costs about two hits
+            # In a large model every hit costs milliseconds: after a few, ask the shown objects instead. Not with
+            # linked models in view, whose objects only the scene ray can hit.
+            if tries == 6 and all(o.type != "EMPTY" or not o.instance_collection for o in context.visible_objects):
+                return cls._nearest_shown(context, depsgraph, origin, Vector(direction))
             obj = hit[4].original
             if (visible := shown.get(obj.name_full)) is None:
                 # An object inside a linked collection isn't in the view layer itself: keep hitting it as before.
@@ -480,6 +520,8 @@ ADDITIONS = {
     for name in [
         "_get_combined_clip_planes",
         "_ray_clip_entry_t",
+        "_shown_boxes",
+        "_nearest_shown",
         "_shown_face_at",
         "_cast_in_view",
         "visible_ray_cast",

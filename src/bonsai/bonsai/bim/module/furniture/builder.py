@@ -146,7 +146,10 @@ def place(kind: str, back: Vector, front: Vector, settings: dict) -> list:
 
 
 def _untouched(element_type) -> bool:
-    """Made by this tool and nothing added since: no other name, description or properties. Anything else is the user's."""
+    """Made by this tool and nothing added since: no other name, description, properties, classification or document.
+    Anything else is the user's."""
+    if any(not rel.is_a("IfcRelAssociatesMaterial") for rel in getattr(element_type, "HasAssociations", None) or ()):
+        return False
     title = (data_of(element_type) or {}).get("title")
     psets = set(ifcopenshell.util.element.get_psets(element_type, should_inherit=False))
     return bool(title) and element_type.Name == title and not element_type.Description and psets == {PSET}

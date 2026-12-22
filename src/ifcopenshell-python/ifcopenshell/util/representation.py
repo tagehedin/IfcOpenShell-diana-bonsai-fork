@@ -510,7 +510,8 @@ def get_reference_line(wall: ifcopenshell.entity_instance, fallback_length: floa
             if len(points) > 2:  # fork: extra points on one straight line must not shorten the wall
                 p = np.array([tuple(q)[:2] for q in points], dtype=float)
                 d, r = p[-1] - p[0], p - p[0]
-                if np.abs(d[0] * r[:, 1] - d[1] * r[:, 0]).max() <= 1e-6 * max(float(d @ d), 1e-12):
+                # (not for a closed axis, whose ends are the same point)
+                if d @ d > 1e-12 and np.abs(d[0] * r[:, 1] - d[1] * r[:, 0]).max() <= 1e-6 * float(d @ d):
                     points = [points[0], points[-1]]
             if points[0][0] < points[1][0]:  # An axis always goes in the +X direction
                 return [np.array(points[0]), np.array(points[1])]

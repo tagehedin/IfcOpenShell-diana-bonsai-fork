@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 
 import bpy
+import ifcopenshell.util.element
 
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
@@ -168,15 +169,41 @@ def active_wall(context):
 def selected_panels(context) -> dict:
     """wall id -> (wall, keys of its selected panels)"""
     out: dict = {}
+    for wall, key in _panels(context):
+        out.setdefault(wall.id(), (wall, []))[1].append(key)
+    return out
+
+
+def _any_panel(context) -> bool:
+    """For the buttons, which ask on every redraw: the walls' settings are not read."""
+    for obj in context.selected_objects:
+        element = tool.Ifc.get_entity(obj)
+        if element is None or not element.is_a("IfcElement") or element.is_a("IfcMember"):
+            continue
+        parent = ifcopenshell.util.element.get_aggregate(element)
+        if parent is not None and parent.is_a("IfcCurtainWall"):
+            if (builder.key_of(element) or "").startswith("cell:"):
+                return True
+    return False
+
+
+def _panels(context):
+    """(wall, key) of each selected panel. Drawn with every redraw, so each wall's settings are read only once."""
+    walls: dict = {}
     for obj in context.selected_objects:
         element = tool.Ifc.get_entity(obj)
         if element is None or not element.is_a("IfcElement"):
             continue
-        wall = builder.wall_of(element)
-        key = builder.key_of(element) if wall is not None and wall != element else None
+        parent = ifcopenshell.util.element.get_aggregate(element)
+        if parent is None or not parent.is_a("IfcCurtainWall"):
+            continue
+        if parent.id() not in walls:
+            walls[parent.id()] = builder.wall_of(parent)
+        if walls[parent.id()] is None:
+            continue
+        key = builder.key_of(element)
         if key and key.startswith("cell:"):
-            out.setdefault(wall.id(), (wall, []))[1].append(key)
-    return out
+            yield parent, key
 
 
 def _select(context, wall, keys=None) -> None:
@@ -381,7 +408,7 @@ class _PanelOperator(tool.Ifc.Operator):
 
     @classmethod
     def poll(cls, context):
-        if tool.Ifc.get() is None or not selected_panels(context):
+        if tool.Ifc.get() is None or not _any_panel(context):
             cls.poll_message_set("Select one or more panels of a curtain wall.")
             return False
         return True

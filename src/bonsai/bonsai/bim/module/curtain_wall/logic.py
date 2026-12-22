@@ -522,7 +522,11 @@ class Layout:
     def with_kind(self, keys, kind, hand="H", side="RIGHT") -> list[dict]:
         """Stored cells after the chosen cells become `kind`."""
         parts = [p for key in keys if (p := self.cell_part(key))]
-        new = [self._store(p.seg, p.grid, self._n(p.span), kind, hand, side) for p in parts]
+        new = []
+        for p in parts:
+            cell = p.cell if p.kind in (*DOORS, "WINDOW") and p.cell else {}  # it opens as it did
+            hands = cell.get("hand", hand), cell.get("side", side)
+            new.append(self._store(p.seg, p.grid, self._n(p.span), kind, *hands))
         return self._others(parts) + new
 
     def merged(self, keys) -> list[dict]:

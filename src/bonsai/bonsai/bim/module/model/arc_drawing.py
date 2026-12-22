@@ -255,7 +255,13 @@ def bend_drawn_walls(walls: list[dict]) -> None:
     for index, arc in arcs.items():
         if index < len(walls) and walls[index]:
             obj = walls[index]["obj"]
-            curved_wall.set_axis(tool.Ifc.get_entity(obj), _to_local(arc, obj))
+            element = tool.Ifc.get_entity(obj)
+            curved_wall.set_axis(element, _to_local(arc, obj))
+            slope = tool.Wall.get_x_angle(element) or 0.0
+            if abs(slope) > 1e-4:  # curved walls stand upright; a slanted wall's body is longer than the wall is high
+                extrusion = tool.Model.get_extrusion(tool.Geometry.get_body_representation(element))
+                extrusion.Depth *= math.cos(slope)
+                curved_wall.warn(obj, "Curved walls can't lean: this one was made upright.")
 
 
 class CurveWall(bpy.types.Operator, tool.Ifc.Operator):

@@ -1522,7 +1522,7 @@ class OverrideDuplicateMove(bpy.types.Operator):
 
         for obj in expanded_objects:
             element = tool.Ifc.get_entity(obj)
-            if element and element.is_a("IfcElementAssembly"):
+            if element and tool.Aggregate.is_copied_with_parts(element):  # fork: curtain walls and stairs too
                 parent_aggregate = ifcopenshell.util.element.get_aggregate(element)
                 if parent_aggregate:
                     parent_aggregates[element] = parent_aggregate

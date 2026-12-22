@@ -1438,8 +1438,12 @@ class DrawPolylineWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         return IfcStore.execute_ifc_operator(self, context, event, method="INVOKE")
 
     def _invoke(self, context, event):
-        from bonsai.bim.module.model import arc_drawing  # fork
+        from bonsai.bim.module.model import (
+            arc_drawing,  # fork
+            type_memory,
+        )
 
+        type_memory.restore_height()  # fork: a beam may still be selected
         arc_drawing.start(self)
         super().invoke(context, event)
         ProductDecorator.install(context)
@@ -2216,7 +2220,8 @@ class DumbWallJoiner:
         from bonsai.bim.module.model import curved_wall  # fork
 
         if curved_wall.is_curved(wall1) or curved_wall.is_curved(wall2):
-            curved_wall.connect(self, obj1, obj2)
+            if not curved_wall.connect(self, obj1, obj2):
+                curved_wall.warn(obj1, "The ends of the walls are too far apart to be joined.")
             return
         ifcopenshell.api.geometry.connect_wall(tool.Ifc.get(), wall1=wall1, wall2=wall2)
         tool.Model.recreate_wall(wall1, obj1)
@@ -3488,27 +3493,26 @@ def regenerate_fillet_corner_wall(element: ifcopenshell.entity_instance, obj: bp
         if rel.is_a("IfcRelConnectsPathElements"):
             wall_b = rel.RelatedElement
             break
-    if wall_a is None or wall_b is None:
-        return
-    wall_a_obj = tool.Ifc.get_object(wall_a)
-    wall_b_obj = tool.Ifc.get_object(wall_b)
+    from bonsai.bim.module.model import curved_wall  # fork
+
+    wall_a_obj = tool.Ifc.get_object(wall_a) if wall_a else None
+    wall_b_obj = tool.Ifc.get_object(wall_b) if wall_b else None
     if wall_a_obj is None or wall_b_obj is None:
+        # fork: a copied corner, or one whose neighbour is gone, still follows its own layers and height
+        if curved_wall.is_curved(element):
+            curved_wall.regenerate(element, obj)
         return
 
     geom = tool.Wall.compute_wall_fillet_geometry(wall_a_obj, wall_b_obj, float(radius_si))
     if geom is None or not geom["valid"]:
         return
     if _fillet_corner_radii(geom, wall_a_obj) is None:
-        from bonsai.bim.module.model import curved_wall
-
         curved_wall.warn(obj, "The rounded corner could not be redrawn: its walls are too thick for the radius.")
         return
 
     # Re-anchors the corner's ObjectPlacement at the new tangent_a and rebuilds
     # the banana body. If a neighbour moved, the new placement follows; if
     # neither moved, the new matrix equals the old within floating-point noise.
-    from bonsai.bim.module.model import curved_wall  # fork
-
     with curved_wall.KeepFillings(element, obj):  # fork: doors and windows follow the curve
         _apply_fillet_corner_geometry(ifc_file, obj, geom, wall_a_obj)
     if element.HasOpenings:

@@ -707,7 +707,12 @@ class CreateBlock(bpy.types.Operator, tool.Ifc.Operator):
 
         ifc_objects = []
         skipped = []
-        for obj in context.selected_objects:
+        from bonsai.bim.module.curtain_wall import builder as curtain_wall
+        from bonsai.bim.module.turning_stair import builder as turning_stair
+
+        # A curtain wall or turning stair is nothing without its parts
+        own = [o for o in context.selected_objects if not o.library]
+        for obj in turning_stair.with_parts(curtain_wall.with_parts(own)):
             if obj.library:
                 continue  # an element of a linked model, not of this IFC
             element = tool.Ifc.get_entity(obj)

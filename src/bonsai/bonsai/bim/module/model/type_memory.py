@@ -16,6 +16,26 @@ _last: dict[tuple, int] = {}  # (file, IFC class of the types) -> id of the type
 _waiting = False
 _tool: str | None = None  # the class of types of the tool that was drawn last
 _tool_changed = False
+_drawing = False
+_height: tuple[float, float] | None = None  # (length of the beam last selected, the height before it)
+STANDING = ("IfcWallType", "IfcColumnType", "IfcPileType")
+
+
+def remember_height(length: float) -> None:
+    """Called when a beam becomes active: its length goes into the same setting as the height of new walls."""
+    global _height
+    now = tool.Model.get_model_props().extrusion_depth
+    before = _height[1] if _height and abs(now - _height[0]) < 1e-5 else now
+    _height = (length, before)
+
+
+def restore_height() -> None:
+    """The height from before the beam, unless the user has typed another one since."""
+    global _height
+    props = tool.Model.get_model_props()
+    if _height and abs(props.extrusion_depth - _height[0]) < 1e-5:
+        props.extrusion_depth = _height[1]
+    _height = None
 
 
 def remember(type_id: str) -> None:
@@ -48,16 +68,21 @@ def _wanted() -> str | None:
 def _choose() -> None:
     global _waiting, _tool_changed
     _waiting = False
+    if _drawing and _tool in STANDING:
+        restore_height()
     if (wanted := _wanted()) is not None:
         tool.Model.get_model_props().relating_type_id = wanted
     _tool_changed = False
 
 
-def check(ifc_element_type: str | None) -> None:
-    """Called when a tool header is drawn. Blender lets nobody change a setting there, so it is done right after."""
-    global _waiting, _tool, _tool_changed
+def check(ifc_element_type: str | None, drawing: bool = False) -> None:
+    """Called when a tool header is drawn. Blender lets nobody change a setting there, so it is done right after.
+    drawing: the header shows the settings of new elements, not those of a selected one."""
+    global _waiting, _tool, _tool_changed, _drawing
+    _drawing = drawing
     if ifc_element_type != _tool:
         _tool, _tool_changed = ifc_element_type, True
-    if not _waiting and _wanted() is not None:
+    height = drawing and _height is not None and ifc_element_type in STANDING
+    if not _waiting and (height or _wanted() is not None):
         _waiting = True
         bpy.app.timers.register(_choose, first_interval=0.0)

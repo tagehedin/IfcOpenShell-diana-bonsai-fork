@@ -31,7 +31,7 @@ class BIM_PT_fork_turning_stair(bpy.types.Panel):
             operator.draw_facts(self.layout, data)
             if result := operator.headroom.known(stair):
                 text, bad = operator.headroom.text(result)
-                self.layout.label(text=text, icon=operator.ICONS[bad])
+                self.layout.label(text=f"Last check: {text}", icon=operator.ICONS[bad])
             self.layout.operator("bim.fork_turning_stair_check", icon="FILE_REFRESH")
             return
         props = context.window_manager.fork_turning_stair

@@ -28,6 +28,7 @@ import json
 import bpy
 import ifcopenshell.api.aggregate
 import ifcopenshell.api.material
+import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.api.spatial
 import ifcopenshell.util.element
@@ -111,6 +112,7 @@ def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
     material, style = materials.get(name)
 
     stair_obj, existing = tool.Ifc.get_object(stair), parts_of(stair)
+    ours = {e.id() for e in existing.values()}
     if stair_obj is None or any(tool.Ifc.get_object(e) is None for e in existing.values()):
         raise logic.StairError("Some parts of this stair are not loaded in Blender. Load the whole model first.")
     before = data_of(stair)
@@ -122,6 +124,10 @@ def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
         stair_obj.matrix_world = Matrix.Translation(shift) @ stair_obj.matrix_world
     if tool.Ifc.is_moved(stair_obj):
         bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=stair_obj)
+    for extra in ifcopenshell.util.element.get_parts(stair):  # a part copied by hand is the user's own
+        if extra.id() not in ours and (pset := ifcopenshell.util.element.get_pset(extra, PART_PSET)):
+            ifcopenshell.api.pset.remove_pset(ifc_file, product=extra, pset=ifc_file.by_id(pset["id"]))
+    material_before = str((before or {}).get("material") or "").strip() or logic.DEFAULTS["material"]
     for key in [k for k in existing if k not in wanted]:
         shared._remove(ifc_file, existing.pop(key))
     new = []
@@ -147,10 +153,13 @@ def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
         if element in new:
             tool.Collector.assign(obj, should_clean_users_collection=True)
             shared._set_pset(ifc_file, element, PART_PSET, {"Nyckel": key})
-        ifcopenshell.api.material.assign_material(ifc_file, products=[element], material=material)
+        if element in new or material_before != name:  # or a material the user has chosen would be lost
+            ifcopenshell.api.material.assign_material(ifc_file, products=[element], material=material)
         items = _items(shapes, geometry, key)
-        for item in items:
-            ifcopenshell.api.style.assign_item_style(ifc_file, item=item, style=style)
+        if ifcopenshell.util.element.get_material(element) == material:
+            for item in items:
+                ifcopenshell.api.style.assign_item_style(ifc_file, item=item, style=style)
+        shared.own_shape(element)
         tool.Model.replace_object_ifc_representation(body, obj, shapes.builder.get_representation(body, items))
     _describe(ifc_file, shapes.mm, geometry, stair, existing)
 

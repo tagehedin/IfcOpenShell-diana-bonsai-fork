@@ -516,18 +516,74 @@ def _is_plan_open(ifc_file) -> bool:
     return drawing.is_a("IfcAnnotation") and tool.Drawing.get_drawing_target_view(drawing) == "PLAN_VIEW"
 
 
+def own_shape(element) -> None:
+    """A part that got a type shares the type's shape: changing it would change every other object of the type."""
+    for rep in getattr(element.Representation, "Representations", None) or ():
+        if rep.RepresentationType == "MappedRepresentation":
+            shared = element.Representation
+            tool.Geometry.detach_representation(element)
+            if not tool.Ifc.get().get_total_inverses(shared):
+                ifcopenshell.util.element.remove_deep2(tool.Ifc.get(), shared)
+            for own in element.Representation.Representations:  # the shape itself, not a copy of the type's map
+                if own.RepresentationType == "MappedRepresentation":
+                    resolved = tool.Geometry.resolve_mapped_representation(own)
+                    ifcopenshell.util.element.replace_attribute(element.Representation, own, resolved)
+                    ifcopenshell.util.element.remove_deep2(tool.Ifc.get(), own)
+            return
+
+
+def _follow_doors(ifc_file, existing: dict, before: dict, old_parts: dict, wanted: dict) -> None:
+    """Parts are known by their column number, and doors and windows by their place. When the number of a door's column
+    changes, the door goes along to its new number: it is the same door, with its name, data, type and room."""
+    openings = (*logic.DOORS, "WINDOW")
+    pairs = []
+    for key, element in existing.items():
+        old = old_parts.get(key)
+        if old is None or old.kind not in openings:
+            continue
+        for new_key, part in wanted.items():
+            if part.kind not in openings or part.seg != old.seg or CLASSES[part.kind][0] != element.is_a():
+                continue
+            across = min(old.s1, part.s1) - max(old.s0, part.s0)
+            up = min(old.z1, part.z1) - max(old.z0, part.z0)
+            if across > 0 and up > 0:
+                pairs.append((across * up, key == new_key, key, new_key))
+    moved: dict = {}
+    for _, _, key, new_key in sorted(pairs, reverse=True):
+        if key not in moved and new_key not in moved.values():
+            moved[key] = new_key
+    moved = {k: n for k, n in moved.items() if k != n}
+    elements = {n: existing.pop(k) for k, n in moved.items()}
+    signatures = {n: before.pop(k, None) for k, n in moved.items()}
+    for new_key, element in elements.items():
+        if new_key in existing:  # a plain pane stood there, or a door that is gone
+            _remove(ifc_file, existing.pop(new_key))
+        existing[new_key] = element
+        before.pop(new_key, None)
+        if signatures[new_key] is not None:
+            before[new_key] = signatures[new_key]
+        _set_pset(ifc_file, element, PART_PSET, {"Nyckel": new_key})
+
+
 def rebuild(wall, data: dict, force: bool = False) -> list[str]:
     """Make the wall's parts match `data` (raises LayoutError before touching anything when it can't be built).
     Returns what was dropped, for the user."""
     ifc_file = tool.Ifc.get()
     layout = layout_of(data)
-    before = {}
+    before, old_parts = {}, {}
     old = data_of(wall)
-    if old is not None and not force:
+    if old is not None:
         try:
-            before = {p.key: p.signature() + (_flat(_frame(l, p)),) for l in [layout_of(old)] for p in l.parts}
+            old_layout = layout_of(old)
+            old_parts = {p.key: p for p in old_layout.parts}
+            if not force:
+                before = {k: p.signature() + (_flat(_frame(old_layout, p)),) for k, p in old_parts.items()}
         except (logic.LayoutError, KeyError, TypeError):
-            before = {}
+            before, old_parts = {}, {}
+    if any(tool.Ifc.get_object(e) is None for e in parts_of(wall).values()):
+        raise logic.LayoutError(
+            "Some parts of this curtain wall are not loaded in Blender. Load the whole model before changing it."
+        )
     data = dict(data, cells=layout.stored_cells())
     body = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
     if body is None:
@@ -549,6 +605,8 @@ def rebuild(wall, data: dict, force: bool = False) -> list[str]:
         if extra.id() not in ours and (pset := ifcopenshell.util.element.get_pset(extra, PART_PSET)):
             ifcopenshell.api.pset.remove_pset(ifc_file, product=extra, pset=ifc_file.by_id(pset["id"]))
     wanted = {p.key: p for p in layout.parts if p.kind != "OPEN"}
+    kinds_before = {e.id(): old_parts[k].kind for k, e in existing.items() if k in old_parts}
+    _follow_doors(ifc_file, existing, before, old_parts, wanted)
     for key, element in list(existing.items()):
         if key not in wanted or element.is_a() != CLASSES[wanted[key].kind][0]:
             _remove(ifc_file, element)
@@ -594,10 +652,11 @@ def rebuild(wall, data: dict, force: bool = False) -> list[str]:
             if element.Name in default and element.Name != CLASSES[part.kind][2]:  # glass <-> solid, door <-> double
                 element.Name = CLASSES[part.kind][2]
                 tool.Root.set_object_name(obj, element)
-        kind_before = before[key][0] if key in before else None
+        kind_before = kinds_before.get(element.id())
         if not is_new and (new_frame and remade or kind_before != part.kind):
             _assign_materials(ifc_file, shapes, part.kind, element)
         body_rep, plan_rep = _representations(shapes, layout, part, frame)
+        own_shape(element)
         tool.Model.replace_object_ifc_representation(body, obj, body_rep)
         if plan_rep is not None:  # after the body: programs that take the first shape must get the 3D one
             _replace(ifc_file, element, shapes.plan, plan_rep)

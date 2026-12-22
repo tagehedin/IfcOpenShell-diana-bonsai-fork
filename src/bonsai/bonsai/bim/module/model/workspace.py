@@ -487,7 +487,7 @@ class CreateObjectUI:
             AuthoringData.load(ifc_element_type)
         elif AuthoringData.data["ifc_element_type"] != ifc_element_type:
             AuthoringData.load(ifc_element_type)
-        type_memory.check(ifc_element_type)  # fork
+        type_memory.check(ifc_element_type, drawing=True)  # fork
 
         if context.region.type == "TOOL_HEADER":
             tool_name = (
