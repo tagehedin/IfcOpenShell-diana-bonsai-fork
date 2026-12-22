@@ -643,6 +643,18 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
 
     n_blocks, n_inserts = _write_blocks(group, blocks, to_paper, svg_scale, operator.drawing_name)
 
+    # fork: stair break line + walking line on flights the plan cuts (cad2/stair_symbols.py)
+    try:
+        from bonsai.bim.module.cad2 import stair_symbols
+
+        n_stairs = stair_symbols.write(operator, root, group, to_paper, svg_scale)
+        if n_stairs:
+            print(f"[CAD2] stair symbols: {n_stairs} flights", flush=True)
+    except Exception:  # a symbol must never stop a drawing
+        import traceback
+
+        traceback.print_exc()
+
     # fork: Areor - area plan fills, labels and sums under the lines (areor/fills.py)
     try:
         from bonsai.bim.module.areor import fills as area_fills
