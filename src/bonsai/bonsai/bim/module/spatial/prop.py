@@ -36,6 +36,7 @@ from bpy.types import PropertyGroup
 import bonsai.bim.handler
 import bonsai.core.geometry
 import bonsai.tool as tool
+from bonsai.bim.module.spatial import storey_field  # fork
 from bonsai.bim.module.spatial.data import SpatialDecompositionData
 from bonsai.bim.prop import ObjProperty
 
@@ -71,7 +72,7 @@ def update_elevation(self: "BIMContainer", context: bpy.types.Context) -> None:
 
         # Check if input needs formatting (has feet/inch symbols or is plain number)
         needs_formatting = (
-            input_str.replace(".", "").replace("-", "").replace(" ", "").replace("/", "").isdigit()  # Plain number
+            typed.replace(".", "").replace("-", "").replace(" ", "").replace("/", "").isdigit()  # Plain number
             or "'" in input_str  # Has feet symbol
             or '"' in input_str  # Has inch symbol
             or " " in input_str.replace(" - ", "")  # Has spaces (but not the formatted " - ")
@@ -79,7 +80,7 @@ def update_elevation(self: "BIMContainer", context: bpy.types.Context) -> None:
 
         # Only format if the current string doesn't match our standard format
         if needs_formatting:
-            formatted = tool.Unit.format_distance(elevation)
+            formatted = storey_field.format_height(elevation)
             if self.elevation != formatted:
                 # fork: only the text. It was read back, which rounded 2712.5 to 2712 and lost the minus in inches
                 _is_formatting_elevation = True
@@ -99,7 +100,7 @@ def update_elevation(self: "BIMContainer", context: bpy.types.Context) -> None:
                 if hasattr(entity, "ObjectPlacement"):
                     elevation = ifcopenshell.util.placement.get_storey_elevation(entity)
                     unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
-                    self["elevation"] = tool.Unit.format_distance(elevation * unit_scale)
+                    self["elevation"] = storey_field.format_height(elevation * unit_scale)
             return
 
     # Update the object's position in the 3D scene
@@ -108,15 +109,19 @@ def update_elevation(self: "BIMContainer", context: bpy.types.Context) -> None:
         if obj := tool.Ifc.get_object(entity):
             # elevation is already in meters, set it directly
             obj.matrix_world[2][3] = elevation
+            storey_field.height_typed(entity)  # fork: for Ctrl+Z
             bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj)
 
 
 def update_name(self: "BIMContainer", context: bpy.types.Context) -> None:
     if ifc_definition_id := self.ifc_definition_id:
         element = tool.Ifc.get().by_id(ifc_definition_id)
+        old_name = element.Name  # fork: for Ctrl+Z
         tool.Spatial.edit_container_name(element, self.name)
         if obj := tool.Ifc.get_object(element):
+            old_object_name = obj.name
             tool.Root.set_object_name(obj, element)
+            storey_field.renamed(element, obj, old_object_name, old_name)
             tool.Collector.assign(obj)
         bonsai.bim.handler.refresh_ui_data()
 

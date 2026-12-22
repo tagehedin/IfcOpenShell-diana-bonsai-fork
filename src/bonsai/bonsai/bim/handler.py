@@ -526,6 +526,9 @@ def undo_post(scene: bpy.types.Scene) -> None:
         IfcStore.undo(until_key=props.last_transaction)
         refresh_ui_data()
     tool.Ifc.rebuild_element_maps()
+    from bonsai.bim.module.spatial import storey_field
+
+    storey_field.sync_after_undo()  # fork: heights typed in the spatial panel
     if rename_undo.sync_after_undo():  # fork: batch 6 - plain renames are Blender-only steps; bring the IFC along
         refresh_ui_data()
     _refresh_headers_after_undo()
@@ -539,6 +542,9 @@ def redo_post(scene: bpy.types.Scene) -> None:
         IfcStore.redo(until_key=props.last_transaction)
         refresh_ui_data()
     tool.Ifc.rebuild_element_maps()
+    from bonsai.bim.module.spatial import storey_field
+
+    storey_field.sync_after_undo()  # fork: heights typed in the spatial panel
     if rename_undo.sync_after_undo():  # fork: batch 6 - plain renames are Blender-only steps; bring the IFC along
         refresh_ui_data()
     _refresh_headers_after_undo()
