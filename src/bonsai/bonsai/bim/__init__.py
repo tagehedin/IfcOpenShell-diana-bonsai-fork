@@ -108,7 +108,8 @@ modules = {
     "littera": None,
     "storey_height": None,
     "type_legend": None,
-    "callout": None,  # fork: Utsnitt, detail callouts from plans (bim/module/callout)  # fork: Teckenförklaring, type legends on sheets (bim/module/type_legend)  # fork: Ändra våningshöjd (bim/module/storey_height)  # fork: littera wizard for door/window types (bim/module/littera)  # fork: Lägenheter - apartments as IfcZone, Lantmäteriet numbers (bim/module/apartment)
+    "callout": None,
+    "sheet_series": None,  # fork: Planark i serie (bim/module/sheet_series)  # fork: Utsnitt, detail callouts from plans (bim/module/callout)  # fork: Teckenförklaring, type legends on sheets (bim/module/type_legend)  # fork: Ändra våningshöjd (bim/module/storey_height)  # fork: littera wizard for door/window types (bim/module/littera)  # fork: Lägenheter - apartments as IfcZone, Lantmäteriet numbers (bim/module/apartment)
     "colour_scheme": None,  # fork: Färgschema - rooms coloured by a property on drawings (bim/module/colour_scheme)
     "drawing_template": None,  # fork: Vymallar - view templates for drawings (bim/module/drawing_template)
     "revision": None,  # fork: Utgåvor - drawing issues and per-sheet revision letters (bim/module/revision)
