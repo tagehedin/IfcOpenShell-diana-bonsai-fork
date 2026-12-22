@@ -37,4 +37,8 @@ class BIM_PT_type_legends(bpy.types.Panel):
         col = self.layout.column(align=True)
         col.operator("bim.type_legend_place", text="Väggtyper", icon="MOD_SOLIDIFY").kind = "WALLS"
         col.operator("bim.type_legend_place", text="Dörrar och fönster", icon="MESH_PLANE").kind = "OPENINGS"
+        col = self.layout.column(align=True)
+        col.label(text="Uppställning")
+        col.operator("bim.fork_uppstallning_place", text="Dörrar", icon="MESH_PLANE").kind = "DOORS"
+        col.operator("bim.fork_uppstallning_place", text="Fönster och partier", icon="MESH_GRID").kind = "WINDOWS"
         self.layout.label(text="Kör igen för att uppdatera.", icon="INFO")

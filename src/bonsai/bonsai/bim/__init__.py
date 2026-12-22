@@ -104,15 +104,16 @@ modules = {
     "alignment": None,
     "clip_box": None,
     "rooms": None,  # fork: rooms follow walls, Rumsdata, room numbering/function (bim/module/rooms)
-    "apartment": None,
-    "littera": None,
-    "storey_height": None,
-    "type_legend": None,
-    "callout": None,
-    "sheet_series": None,
-    "dim_chain": None,
-    "room_finish": None,
-    "provision": None,  # fork: Håltagning, provisions for voids from MEP crossings (bim/module/provision)  # fork: Ytskikt i rum, IfcCovering per room side (bim/module/room_finish)  # fork: Måttkedja, automatic dimension chains (bim/module/dim_chain)  # fork: Planark i serie (bim/module/sheet_series)  # fork: Utsnitt, detail callouts from plans (bim/module/callout)  # fork: Teckenförklaring, type legends on sheets (bim/module/type_legend)  # fork: Ändra våningshöjd (bim/module/storey_height)  # fork: littera wizard for door/window types (bim/module/littera)  # fork: Lägenheter - apartments as IfcZone, Lantmäteriet numbers (bim/module/apartment)
+    "apartment": None,  # fork: Lägenheter - apartments as IfcZone, Lantmäteriet numbers (bim/module/apartment)
+    "littera": None,  # fork: littera wizard for door/window types (bim/module/littera)
+    "storey_height": None,  # fork: Ändra våningshöjd (bim/module/storey_height)
+    "type_legend": None,  # fork: Teckenförklaring, type legends on sheets (bim/module/type_legend)
+    "callout": None,  # fork: Utsnitt, detail callouts from plans (bim/module/callout)
+    "sheet_series": None,  # fork: Planark i serie (bim/module/sheet_series)
+    "dim_chain": None,  # fork: Måttkedja, automatic dimension chains (bim/module/dim_chain)
+    "room_finish": None,  # fork: Ytskikt i rum, IfcCovering per room side (bim/module/room_finish)
+    "provision": None,  # fork: Håltagning, provisions for voids from MEP crossings (bim/module/provision)
+    "uppstallning": None,  # fork: Uppställningar, door/window schedules with elevations (bim/module/uppstallning)
     "colour_scheme": None,  # fork: Färgschema - rooms coloured by a property on drawings (bim/module/colour_scheme)
     "drawing_template": None,  # fork: Vymallar - view templates for drawings (bim/module/drawing_template)
     "revision": None,  # fork: Utgåvor - drawing issues and per-sheet revision letters (bim/module/revision)
