@@ -643,6 +643,18 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
 
     n_blocks, n_inserts = _write_blocks(group, blocks, to_paper, svg_scale, operator.drawing_name)
 
+    # fork: Underlägg - DXF underlays of this plan's storey as grey lines under the linework (underlag/draw.py)
+    try:
+        from bonsai.bim.module.underlag import draw as underlay_draw
+
+        n_under = underlay_draw.write(operator, group, to_paper, width_mm, height_mm)
+        if n_under:
+            print(f"[CAD2] underlays: {n_under} lines", flush=True)
+    except Exception:  # an underlay must never stop a drawing
+        import traceback
+
+        traceback.print_exc()
+
     # fork: stair break line + walking line on flights the plan cuts (cad2/stair_symbols.py)
     try:
         from bonsai.bim.module.cad2 import stair_symbols
