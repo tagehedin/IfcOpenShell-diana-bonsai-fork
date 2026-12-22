@@ -128,6 +128,103 @@ def remember_own_file(path: str) -> None:
         tool.Bcf2.get_bcf_props().own_bcf_files.add().name = path
 
 
+_lazy_classes: dict = {}
+
+
+def _lazy_viewpoint_class(base):
+    """fork 2026-12-22 (BCF save speed): a viewpoint kept as the bytes it had in the file. It is parsed only when
+    something reads it (opening the viewpoint, comparing); a viewpoint nobody touched is written back byte for byte
+    instead of being parsed and serialised again (a Dalux viewpoint lists ~14,000 elements: that took seconds)."""
+    if base in _lazy_classes:
+        return _lazy_classes[base]
+    import sys
+
+    model = sys.modules[base.__module__].mdl
+
+    class LazyViewpoint(base):
+        def __init__(self, raw: bytes, snapshot, xml_handler) -> None:
+            self._raw = raw
+            self._parsed = None
+            self.snapshot = snapshot
+            self.bitmaps = {}
+            from bcf.xml_parser import XmlParserSerializer
+
+            self._xml_handler = xml_handler or XmlParserSerializer()
+
+        @property
+        def visualization_info(self):
+            if self._parsed is None:
+                self._parsed = self._xml_handler.parse(self._raw, model.VisualizationInfo)
+            return self._parsed
+
+        @visualization_info.setter
+        def visualization_info(self, value) -> None:
+            self._parsed = value
+            self._raw = None
+
+        def _save_bitmaps(self, bcf_zip, topic_dir: str) -> None:
+            if self._raw is not None and self._parsed is None:
+                for name, data in self.bitmaps.items():
+                    bcf_zip.writestr(f"{topic_dir}/{name}", data)
+            else:
+                super()._save_bitmaps(bcf_zip, topic_dir)
+
+        def _save_visinfo(self, bcf_zip, topic_dir: str, vp_name: str) -> None:
+            if self._raw is not None and self._parsed is None:
+                bcf_zip.writestr(f"{topic_dir}/{vp_name}", self._raw)
+            else:  # read (and maybe changed) since loading: written from the parsed form, as before
+                super()._save_visinfo(bcf_zip, topic_dir, vp_name)
+
+    _lazy_classes[base] = LazyViewpoint
+    return LazyViewpoint
+
+
+def _viewpoint_refs(topic) -> list:
+    """The topic's ViewPoint entries (BCF 2.1: markup.viewpoints, 3.0: topic.viewpoints.view_point)."""
+    markup = getattr(topic, "markup", None)
+    refs = getattr(markup, "viewpoints", None) if markup is not None else None
+    if isinstance(refs, list):
+        return refs
+    inner = getattr(markup, "topic", None) if markup is not None else None
+    vps = getattr(inner, "viewpoints", None) if inner is not None else None
+    return list(getattr(vps, "view_point", None) or [])
+
+
+def _load_viewpoints_raw(topic, xml_handler) -> bool:
+    """Load a topic's viewpoints as raw bytes (see LazyViewpoint). False when this topic can't be done that way:
+    then it is read the normal way."""
+    import re
+    import sys
+
+    topic_dir = getattr(topic, "_topic_dir", None)
+    if topic_dir is None or getattr(topic, "_viewpoints", None) is not None:
+        return False
+    base = getattr(sys.modules.get(type(topic).__module__), "VisualizationInfoHandler", None)
+    if base is None:
+        return False
+    lazy = _lazy_viewpoint_class(base)
+    loaded = {}
+    for vpt in _viewpoint_refs(topic):
+        if not vpt.viewpoint:
+            continue
+        path = topic_dir.joinpath(vpt.viewpoint)
+        if not path.exists():
+            continue
+        raw = path.read_bytes()
+        bitmaps = {}
+        for ref in re.findall(rb"<Reference>\s*([^<]+?)\s*</Reference>", raw):  # only bitmaps have <Reference>
+            name = ref.decode("utf-8", "replace")
+            if topic_dir.joinpath(name).exists():
+                bitmaps[name] = topic_dir.joinpath(name).read_bytes()
+        snapshot = None
+        if vpt.snapshot and topic_dir.joinpath(vpt.snapshot).exists():
+            snapshot = topic_dir.joinpath(vpt.snapshot).read_bytes()
+        loaded[vpt.viewpoint] = vp = lazy(raw, snapshot, xml_handler)
+        vp.bitmaps = bitmaps
+    topic._viewpoints = loaded
+    return True
+
+
 def _read_all_parts(bcfxml) -> None:
     """Read every part the bcf library loads lazily into memory. The library copies parts it never
     read straight from the zip handle it opened at load; once the file is rewritten, that handle's
@@ -140,7 +237,13 @@ def _read_all_parts(bcfxml) -> None:
             getattr(bcfxml, attr, None)
         except Exception:
             pass
+    handler = getattr(bcfxml, "_xml_handler", None)
     for topic in bcfxml.topics.values():
+        try:
+            getattr(topic, "markup", None)
+            _load_viewpoints_raw(topic, handler)  # fork: unread viewpoints as bytes, not parsed (save speed)
+        except Exception:
+            pass
         for attr in ("markup", "viewpoints", "bim_snippet", "reference_files", "document_references"):
             try:
                 getattr(topic, attr, None)
