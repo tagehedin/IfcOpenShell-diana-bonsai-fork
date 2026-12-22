@@ -20,6 +20,7 @@ import bpy
 import bonsai.tool as tool
 from bonsai.bim.module.colour_scheme import core
 from bonsai.bim.module.colour_scheme.operator import active_drawing
+from bonsai.bim.module.drawing_template.ui import draw_template_warning
 
 
 class BIM_PT_colour_scheme(bpy.types.Panel):
@@ -41,8 +42,9 @@ class BIM_PT_colour_scheme(bpy.types.Panel):
         if drawing is None:
             layout.label(text="Activate a drawing to colour its rooms.", icon="INFO")
             return
+        draw_template_warning(layout, tool.Ifc.get(), drawing, "colours")  # fork review 12-22
         props = context.scene.BIMColourSchemeProperties
-        if props.drawing_id != drawing.id():
+        if props.drawing_guid != drawing.GlobalId:
             has = core.scheme_of(drawing) is not None
             layout.label(text=f"{drawing.Name}: " + ("has a colour scheme" if has else "no colour scheme"))
             layout.operator("bim.colour_scheme_read", text="Show" if has else "New Colour Scheme", icon="COLOR")

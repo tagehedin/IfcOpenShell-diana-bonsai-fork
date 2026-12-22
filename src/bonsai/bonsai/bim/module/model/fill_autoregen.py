@@ -213,7 +213,10 @@ def _finalize() -> None:
     moved = list(_moved_all)
     _moved_all.clear()
     if objs and not _replay_move(objs, moved):
-        _run_update(objs)
+        # fork review 12-22: an undo inside the replay frees Object references: look them up again by name
+        objs = moved_fillings(bpy.data.objects.get(n) for n in names)
+        if objs:
+            _run_update(objs)
 
 
 def _override() -> dict:
@@ -252,9 +255,11 @@ def _replay_move(objs: list, moved_names: list) -> bool:
     if "window" not in override:
         return False
     _running = True
+    undone = False
     try:
         with bpy.context.temp_override(**override):
             bpy.ops.ed.undo()
+            undone = True
             back = {n for n, m in after.items() if (o := bpy.data.objects.get(n)) is not None and _basis(o) != m}
             if not any(n in back for n in fillings):
                 # The step undone was not this move (or did not move the windows): put it back, no replay.
@@ -266,6 +271,12 @@ def _replay_move(objs: list, moved_names: list) -> bool:
         return True
     except Exception as e:  # never let the replay break the session; the caller's plain Regen still runs
         print(f"Moved fillings: one-step replay failed: {e!r}")
+        if undone:  # fork review 12-22: give the user's move back before the plain Regen runs
+            try:
+                with bpy.context.temp_override(**override):
+                    bpy.ops.ed.redo()
+            except Exception as e2:
+                print(f"Moved fillings: redo after a failed replay failed too: {e2!r}")
         return False
     finally:
         _running = False

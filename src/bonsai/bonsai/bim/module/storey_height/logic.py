@@ -90,11 +90,15 @@ def _extrusion_top(ifc_file, element) -> tuple | None:
     rep = ifcopenshell.util.representation.get_representation(element, "Model", "Body", "MODEL_VIEW")
     if rep is None:
         return None
+    mapped = any(i.is_a("IfcMappedItem") for i in rep.Items)
     rep = ifcopenshell.util.representation.resolve_representation(rep)
     items = [i for i in rep.Items if i.is_a("IfcExtrudedAreaSolid")]
     if len(items) != 1:
         return None
     ex = items[0]
+    # fork review 12-22: a type's mapped body or an extrusion used by more than one shape is shared: changing its
+    # Depth would change every element using it (all storeys), so such walls are listed, never stretched.
+    shared = mapped or sum(1 for r in ifc_file.get_inverse(ex) if r.is_a("IfcRepresentation")) > 1
     d = np.array(ex.ExtrudedDirection.DirectionRatios, dtype=float)
     m = ifcopenshell.util.placement.get_local_placement(element.ObjectPlacement)
     pos = np.eye(4)
@@ -105,7 +109,7 @@ def _extrusion_top(ifc_file, element) -> tuple | None:
         return None
     base = (m @ pos)[2, 3]
     rise = float(world_dir[2] / np.linalg.norm(world_dir))
-    return ex, float(base + rise * ex.Depth), rise
+    return ex, float(base + rise * ex.Depth), rise, shared
 
 
 def plan(ifc_file, storey, new_height: float) -> dict:
@@ -129,10 +133,22 @@ def plan(ifc_file, storey, new_height: float) -> dict:
         top = _extrusion_top(ifc_file, e)
         if top is None or abs(top[1] - old_top) > touch:
             continue
-        (walls if e.is_a("IfcWall") else listed).append(e)
+        stretch = e.is_a("IfcWall") and not top[3] and float(top[0].Depth) + delta / top[2] > 0
+        (walls if stretch else listed).append(e)
+    # fork review 12-22: plan drawings (cameras, not spatially contained) of the moved storeys move with them,
+    # so their cut stays at the same height above the floor
+    drawings = []
+    for a in ifc_file.by_type("IfcAnnotation"):
+        if a.ObjectType != "DRAWING" or not a.ObjectPlacement:
+            continue
+        view = (ifcopenshell.util.element.get_pset(a, "EPset_Drawing", "TargetView") or "").upper()
+        if view not in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW"):
+            continue
+        if ifcopenshell.util.placement.get_local_placement(a.ObjectPlacement)[2, 3] >= old_top - touch:
+            drawings.append(a)
     return {
         "delta": delta,
-        "moved": list(moved.values()),
+        "moved": list(moved.values()) + [d for d in drawings if d.id() not in moved],
         "walls": walls,
         "listed": listed,
         "storeys": storeys[i + 1 :],
@@ -150,5 +166,5 @@ def apply(ifc_file, p: dict) -> None:
         if s.Elevation is not None:
             s.Elevation = float(s.Elevation) + delta
     for wall in p["walls"]:
-        ex, _top, rise = _extrusion_top(ifc_file, wall)
+        ex, _top, rise, _shared = _extrusion_top(ifc_file, wall)
         ex.Depth = float(ex.Depth) + delta / rise

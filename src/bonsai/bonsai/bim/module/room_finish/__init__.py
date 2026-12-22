@@ -18,6 +18,7 @@
 """Ytskikt i rum: room finishes as IfcCovering + Rumsbeskrivning (fork)."""
 
 import bpy
+import ifcopenshell.util.unit
 
 import bonsai.tool as tool
 
@@ -43,11 +44,11 @@ class BIM_PT_room_finish(bpy.types.Panel):
         obj = context.active_object
         space = tool.Ifc.get_entity(obj) if obj else None
         if space is not None and space.is_a("IfcSpace"):
-            for row in operator.room_rows(tool.Ifc.get()):
-                if row[0] == (space.Name or ""):
-                    for label, value in zip(("Floor", "Walls", "Ceiling"), row[2:]):
-                        if value:
-                            self.layout.label(text=f"{label}: {value}")
+            # fork review 12-22: the active room only (this runs on every redraw), not a scan of all rooms.
+            area_unit = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get(), "AREAUNIT")
+            for label, value in zip(("Floor", "Walls", "Ceiling"), operator.room_cells(space, area_unit)[2:]):
+                if value:
+                    self.layout.label(text=f"{label}: {value}")
 
 
 classes = (operator.ApplyRoomFinish, operator.RoomFinishSchedule, BIM_PT_room_finish)

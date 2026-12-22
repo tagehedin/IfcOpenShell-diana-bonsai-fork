@@ -130,6 +130,13 @@ def template_of(drawing) -> str:
     return ifcopenshell.util.element.get_pset(drawing, DRAWING_PSET, TEMPLATE_PROP) or ""
 
 
+def controlling_template(ifc_file, drawing, group: str) -> str | None:
+    """fork review 12-22: the name of the template the drawing follows when that template controls `group`."""
+    name = template_of(drawing)
+    data = templates(ifc_file).get(name) if name else None
+    return name if data is not None and group in data.get("controls", ()) else None
+
+
 def drawings_using(ifc_file, name: str) -> list:
     return [d for d in drawings(ifc_file) if template_of(d) == name]
 
@@ -215,9 +222,11 @@ def apply(ifc_file, drawing, name: str, data: dict) -> list[str]:
             parts = split_exclude(drawing_trim.exclude_of(drawing))
             old_parts = split_exclude(old_own)
             parts = [p for p in parts if p not in old_parts]
+            appended = []
             for p in split_exclude(part):
                 if p not in parts:
                     parts.append(p)
+                    appended.append(p)
             pset = ifcopenshell.util.element.get_pset(drawing, EPSET)
             pset = (
                 ifc_file.by_id(pset["id"])
@@ -225,7 +234,9 @@ def apply(ifc_file, drawing, name: str, data: dict) -> list[str]:
                 else ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=EPSET)
             )
             ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={"Exclude": " + ".join(parts) or None})
-            new_own = part or None
+            # fork review 12-22: only the parts this template added are its own; a part the user already had
+            # stays the user's when the template changes or is detached
+            new_own = " + ".join(appended) or None
     props = {TEMPLATE_PROP: name}
     if "exclude" in controls:
         props[EXCLUDE_PROP] = new_own

@@ -262,7 +262,7 @@ class ComputeAreas(bpy.types.Operator, tool.Ifc.Operator):
                     "Atemp": round(atemp, 2),
                     "OvanMark": above,
                     "Uppvarmd": heated,
-                    "Polygoner": json.dumps(polys, separators=(",", ":")),
+                    "Polygoner": ifc_file.createIfcText(json.dumps(polys, separators=(",", ":"))),
                 },
             )
             if not sums["BTA"]:
@@ -294,7 +294,9 @@ class ComputeAreas(bpy.types.Operator, tool.Ifc.Operator):
                     "OPA": round(totals["OPA"], 2),
                     "BYA": round(bya_m2, 2),
                     "Atemp": round(totals["Atemp"], 2),
-                    "Polygoner": json.dumps({"BYA": logic.to_json(to_project(bya, off))}, separators=(",", ":")),
+                    "Polygoner": ifc_file.createIfcText(
+                        json.dumps({"BYA": logic.to_json(to_project(bya, off))}, separators=(",", ":"))
+                    ),
                 },
             )
         rows.append(
@@ -311,12 +313,24 @@ class ComputeAreas(bpy.types.Operator, tool.Ifc.Operator):
             folder = os.path.join(os.path.dirname(tool.Ifc.get_path()), "schedules")
             os.makedirs(folder, exist_ok=True)
             path = os.path.join(folder, "Areor.xlsx")
-            write_xlsx(
-                path,
-                "Areor (SS 21054)",
-                ["Plan", "Ovan mark", "Uppvärmd", "BTA", "BRA", "BOA", "BIA", "OPA", "A_temp"],
-                rows,
-            )
+            tmp = os.path.join(folder, "Areor.tmp.xlsx")
+            try:  # fork review 12-22: temp file + replace; Excel holding the file open is a warning, not a traceback
+                write_xlsx(
+                    tmp,
+                    "Areor (SS 21054)",
+                    ["Plan", "Ovan mark", "Uppvärmd", "BTA", "BRA", "BOA", "BIA", "OPA", "A_temp"],
+                    rows,
+                )
+                os.replace(tmp, path)
+            except OSError as e:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+                if isinstance(e, PermissionError):
+                    msg = f"{os.path.basename(path)} is open in another program; close it and run again."
+                else:
+                    msg = f"Could not write {os.path.basename(path)}: {e.strerror or e}"
+                self.report({"WARNING"}, msg)
+                path = None
         self.report(
             {"INFO"},
             f"BTA {logic.fmt(totals['BTA'])}, BRA {logic.fmt(totals['BRA'])}, BOA {logic.fmt(totals['BOA'])}, "
@@ -387,8 +401,7 @@ class MakeAreaPlans(bpy.types.Operator, tool.Ifc.Operator):
         return context.window_manager.invoke_props_dialog(self)
 
     def _execute(self, context):
-        import bonsai.core.drawing as drawing_core
-        from bonsai.bim.module.rumsuppstallning.operator import _model_plan, _new_drawing, _rename
+        from bonsai.bim.module.rumsuppstallning.operator import _model_plan, _new_drawing, _rename, duplicate_model_plan
 
         ifc_file = tool.Ifc.get()
         existing = area_plans(ifc_file)
@@ -411,14 +424,7 @@ class MakeAreaPlans(bpy.types.Operator, tool.Ifc.Operator):
                 continue
             model = _model_plan(ifc_file, storey)
             if model is not None:
-                plan = drawing_core.duplicate_drawing(
-                    tool.Ifc,
-                    tool.Blender,
-                    tool.Drawing,
-                    tool.Geometry,
-                    drawing=model,
-                    should_duplicate_annotations=False,
-                )
+                plan = duplicate_model_plan(ifc_file, model)  # fork review 12-22: without the source's fork psets
             else:
                 plan = _new_drawing(ifc_file, "PLAN_VIEW", storey.id())
             label = self.area_type.replace("_", " + ")

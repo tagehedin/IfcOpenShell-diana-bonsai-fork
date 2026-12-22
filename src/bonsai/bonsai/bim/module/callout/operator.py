@@ -51,7 +51,10 @@ def _active_plan(context):
     element = tool.Ifc.get_entity(camera) if camera else None
     if element is None or element.ObjectType != "DRAWING":
         return None
-    if ifcopenshell.util.element.get_pset(element, "EPset_Drawing", "TargetView") not in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW"):
+    if ifcopenshell.util.element.get_pset(element, "EPset_Drawing", "TargetView") not in (
+        "PLAN_VIEW",
+        "REFLECTED_PLAN_VIEW",
+    ):
         return None
     return element
 
@@ -81,7 +84,7 @@ class CalloutCreate(bpy.types.Operator, tool.Ifc.Operator):
     """Step 1: the detail drawing (duplicate of the plan) and the callout in the plan, in IFC."""
 
     bl_idname = "bim.fork_callout_create"
-    bl_label = "Utsnitt (create)"
+    bl_label = "Callout (create)"
     bl_options = {"INTERNAL"}
 
     def _execute(self, context):
@@ -110,18 +113,24 @@ class CalloutCreate(bpy.types.Operator, tool.Ifc.Operator):
     def _callout(self, ifc_file, parent, detail):
         x0, y0, x1, y1, z = _job["box"]
         unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
-        context = tool.Drawing.get_annotation_context("PLAN_VIEW", "LINEWORK") or tool.Drawing.create_annotation_context(
+        context = tool.Drawing.get_annotation_context(
             "PLAN_VIEW", "LINEWORK"
-        )
+        ) or tool.Drawing.create_annotation_context("PLAN_VIEW", "LINEWORK")
         builder = ifcopenshell.util.shape_builder.ShapeBuilder(ifc_file)
         group = tool.Drawing.get_drawing_group(parent)
-        m = np.eye(4)
-        m[2, 3] = z / unit
+        # fork review 12-22: the box is in Blender coordinates; the placement goes through the false origin (offset and
+        # rotation) to project coordinates, the shapes stay relative to it (was: world coordinates written as is).
+        from bonsai.bim.module.provision.operator import _to_project
+
+        world = np.eye(4)
+        world[:3, 3] = (x0, y0, z)
+        m = np.array(_to_project(world), dtype=float)
+        m[:3, 3] /= unit
 
         line = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcAnnotation", predefined_type="LINEWORK")
         line.Name = f"{detail.Name} ram"
         corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-        curve = builder.polyline([(x / unit, y / unit) for x, y in corners], closed=True)
+        curve = builder.polyline([((x - x0) / unit, (y - y0) / unit) for x, y in corners], closed=True)
         rep = builder.get_representation(context, [curve])
         ifcopenshell.api.geometry.assign_representation(ifc_file, product=line, representation=rep)
         ifcopenshell.api.geometry.edit_object_placement(ifc_file, product=line, matrix=m, is_si=False)
@@ -130,7 +139,7 @@ class CalloutCreate(bpy.types.Operator, tool.Ifc.Operator):
         text.Name = f"{detail.Name} etikett"
         literal = ifc_file.createIfcTextLiteralWithExtent(
             "{{Name}} 1:20",
-            ifc_file.createIfcAxis2Placement3D(ifc_file.createIfcCartesianPoint((x0 / unit, (y1 + 0.1) / unit, 0.0))),
+            ifc_file.createIfcAxis2Placement3D(ifc_file.createIfcCartesianPoint((0.0, (y1 - y0 + 0.1) / unit, 0.0))),
             "RIGHT",
             ifc_file.createIfcPlanarExtent(0.0, 0.0),
             "bottom-left",
@@ -147,7 +156,7 @@ class CalloutFrame(bpy.types.Operator, tool.Ifc.Operator):
     """Step 2, with the detail drawing active: frame its camera on the area."""
 
     bl_idname = "bim.fork_callout_frame"
-    bl_label = "Utsnitt (frame)"
+    bl_label = "Callout (frame)"
     bl_options = {"INTERNAL"}
 
     def _execute(self, context):
@@ -165,7 +174,7 @@ class CalloutFrame(bpy.types.Operator, tool.Ifc.Operator):
 
 class Callout(bpy.types.Operator):
     bl_idname = "bim.fork_callout"
-    bl_label = "Utsnitt"
+    bl_label = "Callout"
     bl_description = (
         "Make a 1:20 detail drawing of the selected objects' area from the active plan, with a callout frame and "
         "label in the plan"

@@ -211,16 +211,14 @@ def _load_viewpoints_raw(topic, xml_handler) -> bool:
         if not path.exists():
             continue
         raw = path.read_bytes()
-        bitmaps = {}
-        for ref in re.findall(rb"<Reference>\s*([^<]+?)\s*</Reference>", raw):  # only bitmaps have <Reference>
-            name = ref.decode("utf-8", "replace")
-            if topic_dir.joinpath(name).exists():
-                bitmaps[name] = topic_dir.joinpath(name).read_bytes()
+        if re.search(rb"<(\w+:)?Reference\b", raw):
+            # fork review 12-22: a viewpoint with bitmap files is read the normal way, so their names are read by the
+            # XML parser (escaped names, prefixes), never guessed from the bytes
+            return False
         snapshot = None
         if vpt.snapshot and topic_dir.joinpath(vpt.snapshot).exists():
             snapshot = topic_dir.joinpath(vpt.snapshot).read_bytes()
-        loaded[vpt.viewpoint] = vp = lazy(raw, snapshot, xml_handler)
-        vp.bitmaps = bitmaps
+        loaded[vpt.viewpoint] = lazy(raw, snapshot, xml_handler)
     topic._viewpoints = loaded
     return True
 

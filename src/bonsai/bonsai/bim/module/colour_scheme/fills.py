@@ -25,7 +25,6 @@ Legend: a group beside the linework (so the DXF writes it with the annotations):
 
 from __future__ import annotations
 
-import bpy
 import numpy as np
 from lxml import etree
 
@@ -39,14 +38,25 @@ ROW_MM = 6.0
 
 
 def _polygons(obj, camera, to_paper):
-    import shapely
-
     verts, edges = tool.Drawing.bisect_mesh(obj, camera)
     if not len(edges):
         return []
     pts = to_paper(np.array([tuple(v) for v in verts], dtype=float))
-    lines = [shapely.LineString([pts[a], pts[b]]) for a, b in edges if a != b]
-    return [p for p in shapely.polygonize(lines).geoms if p.area > 1e-6]
+    return areas_from_segments([(pts[a], pts[b]) for a, b in edges if a != b])
+
+
+def areas_from_segments(segments) -> list:
+    """fork review 12-22: the closed areas the segments enclose, holes kept as holes. polygonize alone returns an
+    inner loop (a shaft, a courtyard) as one more polygon, which was then filled and counted in the area too;
+    build_area pairs each inner loop with its outer one."""
+    import shapely
+
+    if not segments:
+        return []
+    # build_area on the linework itself: fed polygonize's polygons, it took a hole's ring twice (100 - 4 - 4)
+    area = shapely.build_area(shapely.MultiLineString([[tuple(a), tuple(b)] for a, b in segments]))
+    parts = getattr(area, "geoms", [area])
+    return [p for p in parts if p.geom_type == "Polygon" and p.area > 1e-6]
 
 
 def _d(polygon) -> str:
@@ -81,7 +91,8 @@ def write(operator, root, group, to_paper, svg_scale: float, width_mm: float, he
         for polygon in _polygons(obj, camera, to_paper):
             path = etree.SubElement(fill_group, f"{{{SVG_NS}}}path")
             path.set("d", _d(polygon))
-            path.set("style", f"fill: {colour}; fill-opacity: 1; stroke: none")
+            # fork review 12-22: evenodd, so a hole stays empty whichever way its ring runs
+            path.set("style", f"fill: {colour}; fill-opacity: 1; fill-rule: evenodd; stroke: none")
             path.set("data-fill", colour)
             areas[value] = areas.get(value, 0.0) + polygon.area / (svg_scale * svg_scale)
             n += 1

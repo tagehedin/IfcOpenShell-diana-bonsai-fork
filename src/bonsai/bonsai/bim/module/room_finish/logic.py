@@ -73,7 +73,11 @@ def wall_parts(a, b, walls: dict) -> list[tuple]:
         if free.is_empty:
             break
         hit = free.intersection(zone)
-        pieces = [hit] if hit.geom_type == "LineString" else [g for g in getattr(hit, "geoms", []) if g.geom_type == "LineString"]
+        pieces = (
+            [hit]
+            if hit.geom_type == "LineString"
+            else [g for g in getattr(hit, "geoms", []) if g.geom_type == "LineString"]
+        )
         for piece in pieces:
             if piece.length < MIN_EDGE:
                 continue
@@ -110,18 +114,25 @@ def strip(a, b, room, thickness: float) -> Polygon:
 
 
 def opening_area_on_edge(a, b, boxes: list, z0: float, z1: float) -> float:
-    """Sum of fillings' (axis-aligned Blender bound boxes: (xmin, ymin, zmin, xmax, ymax, zmax)) width along the
-    edge x their height within the room, for those lying on the edge."""
+    """Sum of fillings' width along the edge x their height within the room, for those lying on the edge.
+
+    boxes: each filling's bound box as its 8 world corners ((8, 3), the box in the filling's own frame, so a door in
+    a wall at an angle measures its own width); an axis-aligned (xmin, ymin, zmin, xmax, ymax, zmax) is accepted too.
+    fork review 12-22: the world axis-aligned box made a door in a slanted wall too wide by its depth x sin(angle)."""
     d = (b - a) / np.linalg.norm(b - a)
     band = LineString([a, b]).buffer(0.6)
     length = np.linalg.norm(b - a)
     total = 0.0
-    for x0, y0, bz0, x1, y1, bz1 in boxes:
-        box = shapely.box(x0, y0, x1, y1)
-        if not band.intersects(box):
+    for box in boxes:
+        corners = np.asarray(box, dtype=float)
+        if corners.shape == (6,):
+            x0, y0, bz0, x1, y1, bz1 = corners
+            corners = np.array([[x, y, z] for x in (x0, x1) for y in (y0, y1) for z in (bz0, bz1)])
+        plan = shapely.MultiPoint([tuple(p) for p in corners[:, :2]]).convex_hull
+        if not band.intersects(plan):
             continue
-        ts = [(np.array(p) - a) @ d for p in box.exterior.coords]
-        w = max(0.0, min(max(ts), length) - max(min(ts), 0.0))
-        h = max(0.0, min(bz1, z1) - max(bz0, z0))
+        ts = (corners[:, :2] - a) @ d
+        w = max(0.0, min(ts.max(), length) - max(ts.min(), 0.0))
+        h = max(0.0, min(corners[:, 2].max(), z1) - max(corners[:, 2].min(), z0))
         total += w * h
     return total

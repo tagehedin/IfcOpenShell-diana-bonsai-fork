@@ -32,7 +32,7 @@ class ChangeStoreyHeight(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     storey: bpy.props.IntProperty(options={"HIDDEN"})
-    height: bpy.props.FloatProperty(name="Storey Height", subtype="DISTANCE", unit="LENGTH", min=0.5, max=50.0)
+    height: bpy.props.FloatProperty(name="Storey Height", subtype="DISTANCE", unit="LENGTH", min=0.01, max=50.0)
 
     @classmethod
     def poll(cls, context):
@@ -100,6 +100,7 @@ class ChangeStoreyHeight(bpy.types.Operator, tool.Ifc.Operator):
             names = ", ".join(e.Name or e.is_a() for e in p["listed"][:5])
             self.report(
                 {"WARNING"},
-                f"Not adjusted, reached the storey above: {names}" + (" ..." if len(p["listed"]) > 5 else ""),
+                f"Top not adjusted (reaches the storey above; shared type shape, or it would get no height): {names}"
+                + (" ..." if len(p["listed"]) > 5 else ""),
             )
         return {"FINISHED"}

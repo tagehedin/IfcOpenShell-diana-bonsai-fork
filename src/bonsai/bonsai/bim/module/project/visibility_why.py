@@ -537,13 +537,44 @@ def hidden_boxes(context) -> list[np.ndarray]:
         for link, handle in link_visibility._loaded_links():
             entry = link_visibility._entry(link, handle)
             isolated = spec["only"] is not None and (spec["only_scope"] is None or link.filepath in spec["only_scope"])
+            by_chunk = {}
             for guid, (chunk, index) in entry["lookup"].items():
                 if guid in spec["hidden"] or (isolated and guid not in spec["only"]):
-                    t = Target(guid, guid, link=link, handle=handle, chunk=chunk, index=index)
-                    points = world_points(t)
-                    if points is not None and len(points):
-                        out.append(points)
+                    by_chunk.setdefault(chunk, []).append(index)
+            for chunk, indices in by_chunk.items():
+                out += _chunk_boxes(handle, chunk, indices)
     return out
+
+
+def _chunk_boxes(handle, chunk, indices: list) -> list:
+    """fork review 12-22: the hidden elements of one link chunk, reading the chunk's vertices once (was: two
+    whole-chunk reads per hidden element, seconds of freeze for thousands of hidden elements)."""
+    mesh = chunk.data
+    co = np.empty(len(mesh.vertices) * 3)
+    mesh.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    m = np.array(handle.matrix_world) @ np.array(chunk.matrix_world)
+    n_faces = len(mesh.polygons)
+    corner_vert = None
+    if len(mesh.loops) == 3 * n_faces and ".corner_vert" in mesh.attributes:
+        corner_vert = np.empty(len(mesh.loops), dtype=np.int32)
+        mesh.attributes[".corner_vert"].data.foreach_get("value", corner_vert)
+        corner_vert = corner_vert.reshape(-1, 3)
+        ends = np.asarray(chunk["guid_ids"], dtype=np.int64)
+        starts = np.concatenate(([0], ends[:-1]))
+    boxes = []
+    for index in indices:
+        if corner_vert is not None:
+            verts = corner_vert[starts[index] : ends[index]].ravel()
+        else:
+            verts = link_visibility._element_verts(chunk, [index])
+        if not len(verts):
+            continue
+        pts = co[verts]
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        corners = np.array([[x, y, z, 1.0] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+        boxes.append((m @ corners.T).T[:, :3])
+    return boxes
 
 
 def invalidate() -> None:
@@ -637,7 +668,12 @@ class BIM_OT_why_hidden_fix(bpy.types.Operator):
         fix = FIXES.get(reason.fix)
         if fix is None:
             return {"CANCELLED"}
-        message = fix(context, last_target, reason.args)
+        # fork review 12-22: the stored target holds Blender objects; after an undo or a link reload they are gone
+        target = find_target(last_target.guid)
+        if target is None:
+            self.report({"WARNING"}, "The element is no longer found: run the check again.")
+            return {"CANCELLED"}
+        message = fix(context, target, reason.args)
         invalidate()
         run(context, last_target.guid)
         self.report({"INFO"}, message)
@@ -651,7 +687,8 @@ class BIM_OT_why_hidden_frame(bpy.types.Operator):
     bl_options = {"REGISTER"}
 
     def execute(self, context):
-        if last_target is None or (points := world_points(last_target)) is None or not len(points):
+        target = find_target(last_target.guid) if last_target is not None else None  # fork review 12-22: fresh objects
+        if target is None or (points := world_points(target)) is None or not len(points):
             self.report({"ERROR"}, "Nothing to frame.")
             return {"CANCELLED"}
         lo, hi = points.min(axis=0), points.max(axis=0)

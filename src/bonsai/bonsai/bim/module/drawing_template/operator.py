@@ -60,6 +60,12 @@ class CreateTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     name: bpy.props.StringProperty(name="Name")
+    # fork review 12-22: colour schemes are often set per drawing, so a new template leaves them alone unless asked
+    colours: bpy.props.BoolProperty(
+        name="Control Colour Scheme",
+        description="The template also sets the colour scheme of the drawings that follow it",
+        default=False,
+    )
 
     @classmethod
     def poll(cls, context):
@@ -81,11 +87,15 @@ class CreateTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
         if not name:
             self.report({"ERROR"}, "Give the template a name.")
             return {"CANCELLED"}
+        if name == "id":  # fork review 12-22: "id" is the property set's own key, not a template
+            self.report({"ERROR"}, "'id' cannot be a template name; choose another.")
+            return {"CANCELLED"}
         if name in core.templates(ifc_file):
             self.report({"ERROR"}, f"There is already a template called '{name}'.")
             return {"CANCELLED"}
         drawing = _active_drawing()
-        data = {"controls": [g for g in core.GROUPS if g != "exclude"], "values": core.capture(drawing)}
+        controls = [g for g in core.GROUPS if g != "exclude" and (g != "colours" or self.colours)]
+        data = {"controls": controls, "values": core.capture(drawing)}
         core.save_template(ifc_file, name, data)
         core.apply(ifc_file, drawing, name, data)
         self.report({"INFO"}, f"Template '{name}' saved; {drawing.Name} follows it.")

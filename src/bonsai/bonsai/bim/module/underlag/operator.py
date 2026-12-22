@@ -25,6 +25,7 @@ MAP - they are map coordinates (easting, northing), turned into project coordina
 CURSOR - the DXF's origin goes to the 3D cursor. Bonsai's false origin is undone in every mode."""
 
 import os
+import time
 
 import bpy
 import ifcopenshell.util.geolocation
@@ -94,11 +95,14 @@ def _to_blender_xy(xy: np.ndarray, mode: str, origin) -> np.ndarray:
 
 
 def _map_unit(ifc_file) -> float:
-    """Metres per map unit (IfcProjectedCRS.MapUnit, else metres)."""
-    for crs in ifc_file.by_type("IfcProjectedCRS") if ifc_file.schema != "IFC2X3" else []:
+    """Metres per map unit (IfcProjectedCRS.MapUnit, else the project's length unit, as IFC defines it)."""
+    if ifc_file.schema == "IFC2X3":
+        return 1.0  # unchanged: the IFC2X3 property-set georeference is read as metres
+    for crs in ifc_file.by_type("IfcProjectedCRS"):
         if crs.MapUnit is not None:
             return _si(crs.MapUnit)
-    return 1.0
+    # fork review 12-22: no MapUnit means eastings/northings are in the project's length unit (mm in a mm project).
+    return ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
 
 
 def _si(unit) -> float:
@@ -136,12 +140,29 @@ def build(obj, path: str, mode: str, units: str, z: float, origin, layers: set |
     return n
 
 
+_STALE_CACHE: dict = {}  # (path, stored mtime) -> (time checked, stale)
+STALE_CHECK_SECONDS = 5.0
+
+
 def is_stale(obj) -> bool:
+    """The DXF changed since the underlay was read. fork review 12-22: the panel asks on every redraw and a DXF may
+    sit on a slow network share, so the file is looked at at most every few seconds; a reload stores a new mtime,
+    which is a new key, so the answer after a reload is fresh."""
     path = obj.get("underlay_path", "")
+    stored = float(obj.get("underlay_mtime", 0))
+    key = (path, stored)
+    now = time.monotonic()
+    hit = _STALE_CACHE.get(key)
+    if hit is not None and now - hit[0] < STALE_CHECK_SECONDS:
+        return hit[1]
     try:
-        return os.path.getmtime(path) > float(obj.get("underlay_mtime", 0)) + 1e-3
+        stale = os.path.getmtime(path) > stored + 1e-3
     except OSError:
-        return False
+        stale = False
+    if len(_STALE_CACHE) > 256:
+        _STALE_CACHE.clear()
+    _STALE_CACHE[key] = (now, stale)
+    return stale
 
 
 class AddUnderlay(bpy.types.Operator):

@@ -70,6 +70,30 @@ def _storey_of(drawing):
     return max(below, key=_z) if below else None
 
 
+def _ref_identification(ref):
+    # fork review 12-22: IFC2X3 calls IfcDocumentReference.Identification ItemReference
+    return ref.ItemReference if ref.file.schema == "IFC2X3" else ref.Identification
+
+
+def _member_sheet(ifc_file, member):
+    """fork review 12-22: the sheet of a series member. A member is a dict {"sheet": identification,
+    "sheet_id": step id, "storey": storey GlobalId}, or (series stored before 12-22) just the identification."""
+    if isinstance(member, dict):
+        try:
+            info = ifc_file.by_id(int(member.get("sheet_id") or 0))
+            if info.is_a("IfcDocumentInformation") and info.Scope == "SHEET":
+                return info
+        except RuntimeError:
+            pass
+        ident = member.get("sheet")
+    else:
+        ident = member
+    for info in ifc_file.by_type("IfcDocumentInformation"):
+        if info.Scope == "SHEET" and tool.Drawing.get_sheet_identification(info) == ident:
+            return info
+    return None
+
+
 def _z(element) -> float:
     return float(ifcopenshell.util.placement.get_local_placement(element.ObjectPlacement)[2][3])
 
@@ -109,6 +133,12 @@ class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
         model = _model_plan(sheet)
         model_storey = _storey_of(model)
         existing = {a.Name for a in ifc_file.by_type("IfcAnnotation") if a.ObjectType == "DRAWING"}
+        # fork review 12-22: "exists" from the storey GlobalIds stored with the series (a member whose sheet was
+        # deleted no longer counts); the drawing-name match only for members stored before 12-22
+        members = logic.series(ifc_file).get(tool.Drawing.get_sheet_identification(sheet), [])
+        live = [m for m in members if _member_sheet(ifc_file, m) is not None]
+        done_storeys = {m.get("storey") for m in live if isinstance(m, dict)}
+        legacy = any(not isinstance(m, dict) for m in live)
         self.storeys.clear()
         for s in sorted(ifc_file.by_type("IfcBuildingStorey"), key=_z, reverse=True):
             if s == model_storey:
@@ -116,14 +146,16 @@ class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
             item = self.storeys.add()
             item.storey_id = s.id()
             name = logic.replace_storey(model.Name, model_storey.Name if model_storey else "", s.Name or "")
-            item.done = bool(name and name in existing)
+            item.done = s.GlobalId in done_storeys or (
+                legacy and ((name and name in existing) or f"PLAN {s.Name}".upper() in existing)
+            )
             item.use = not item.done
         return context.window_manager.invoke_props_dialog(self, width=360)
 
     def draw(self, context):
         ifc_file = tool.Ifc.get()
         sheet = _active_sheet(context)
-        self.layout.label(text=f"Model sheet: {sheet.Identification} {sheet.Name}")
+        self.layout.label(text=f"Model sheet: {tool.Drawing.get_sheet_identification(sheet)} {sheet.Name}")
         col = self.layout.column(align=True)
         for item in self.storeys:
             row = col.row()
@@ -141,16 +173,29 @@ class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"ERROR"}, "The model plan has no storey (AssociatedLevel).")
             return {"CANCELLED"}
         data = logic.series(ifc_file)
-        key = model_sheet.Identification
-        members = data.setdefault(key, [])
+        key = tool.Drawing.get_sheet_identification(model_sheet)
+        # fork review 12-22: members whose sheet was deleted are dropped; the rest keep their order
+        members = [m for m in data.get(key, []) if _member_sheet(ifc_file, m) is not None]
+        data[key] = members
+        done = {m.get("storey") for m in members if isinstance(m, dict)}
+        earlier = [_member_sheet(ifc_file, m) for m in members]
         made = []
         for i, item in enumerate([x for x in self.storeys if x.use and not x.done], start=len(members) + 2):
             storey = ifc_file.by_id(item.storey_id)
+            if storey.GlobalId in done:
+                continue  # fork review 12-22: never a second sheet for a storey already in the series
             sheet = self._make(ifc_file, model_sheet, model, model_storey, storey, i)
-            members.append(sheet.Identification)
-            made.append(sheet.Identification)
+            members.append(
+                {
+                    "sheet": tool.Drawing.get_sheet_identification(sheet),
+                    "sheet_id": sheet.id(),
+                    "storey": storey.GlobalId,
+                }
+            )
+            done.add(storey.GlobalId)
+            made.append(sheet)
         # references added to the model sheet later: onto the other sheets of the series as well
-        added = self._sync_references(ifc_file, model_sheet, [m for m in members if m not in made])
+        added = sum(self._copy_entries(ifc_file, model_sheet, info, only_new=True) for info in earlier)
         logic.save_series(ifc_file, data)
         tool.Drawing.import_drawings()
         tool.Drawing.import_sheets()
@@ -194,7 +239,9 @@ class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
             i for i in ifc_file.by_type("IfcDocumentInformation") if i.id() not in before and i.Scope == "SHEET"
         )
         ident = tool.Drawing.ensure_unique_identification(
-            logic.sheet_identification(model_sheet.Identification, model_storey.Name, storey.Name or "", index)
+            logic.sheet_identification(
+                tool.Drawing.get_sheet_identification(model_sheet), model_storey.Name, storey.Name or "", index
+            )
         )
         sheet_name = (
             logic.replace_storey(model_sheet.Name, model_storey.Name, storey.Name or "") or (storey.Name or "").upper()
@@ -230,7 +277,7 @@ class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
             new_ref = ifcopenshell.api.document.add_reference(ifc_file, information=sheet)
             attributes = tool.Drawing.generate_reference_attributes(
                 new_ref,
-                Identification=ref.Identification,
+                Identification=_ref_identification(ref),
                 Location=location,
                 Description=tool.Drawing.get_reference_description(ref),
             )
@@ -243,10 +290,3 @@ class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
             return True
 
         return logic.copy_layout_entries(model_layout, new_layout, rewrite)
-
-    def _sync_references(self, ifc_file, model_sheet, identifications) -> int:
-        n = 0
-        for info in ifc_file.by_type("IfcDocumentInformation"):
-            if info.Scope == "SHEET" and info.Identification in identifications:
-                n += self._copy_entries(ifc_file, model_sheet, info, only_new=True)
-        return n

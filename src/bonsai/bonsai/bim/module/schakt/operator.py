@@ -68,6 +68,24 @@ def _storey(ifc_file, guid):
     return next((s for s in ifc_file.by_type("IfcBuildingStorey") if s.GlobalId == guid), None)
 
 
+def _shaft(ifc_file, gid):
+    """The shaft with this id, or None when it is gone (undo, removed, another file loaded)."""
+    # fork review 12-22: panel buttons carry ids that can be stale
+    try:
+        group = ifc_file.by_id(gid)
+    except RuntimeError:
+        return None
+    return group if group.is_a("IfcGroup") and group.ObjectType == OBJECT_TYPE else None
+
+
+GONE = "That shaft no longer exists."
+
+
+def _storeys_gone(ifc_file, group) -> bool:
+    data = data_of(group)
+    return _storey(ifc_file, data.get("Fran")) is None or _storey(ifc_file, data.get("Till")) is None
+
+
 def _storey_items(self, context):
     items = [(s.GlobalId, s.Name or s.GlobalId, "") for s in storeys(tool.Ifc.get())] if tool.Ifc.get() else []
     _storey_items.cache = items or [("NONE", "No storeys", "")]
@@ -250,7 +268,7 @@ def _save(ifc_file, group, profile_b, bottom, top) -> None:
     pset = ifcopenshell.util.element.get_pset(group, PSET)
     pset = ifc_file.by_id(pset["id"]) if pset else ifcopenshell.api.pset.add_pset(ifc_file, product=group, name=PSET)
     ifcopenshell.api.pset.edit_pset(
-        ifc_file, pset=pset, properties={"Profil": json.dumps(pts), "Fran": bottom, "Till": top}
+        ifc_file, pset=pset, properties={"Profil": ifc_file.createIfcText(json.dumps(pts)), "Fran": bottom, "Till": top}
     )
 
 
@@ -263,7 +281,15 @@ class UpdateShafts(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         ifc_file = tool.Ifc.get()
-        groups = [ifc_file.by_id(self.group)] if self.group else shafts(ifc_file)
+        groups = [_shaft(ifc_file, self.group)] if self.group else shafts(ifc_file)
+        if None in groups:
+            self.report({"ERROR"}, GONE)
+            return
+        # fork review 12-22: a shaft whose storey was deleted keeps its openings instead of losing them all
+        stale = [g for g in groups if _storeys_gone(ifc_file, g)]
+        for g in stale:
+            self.report({"WARNING"}, f"{g.Name}: that storey no longer exists; its openings were left as they are.")
+        groups = [g for g in groups if g not in stale]
         n = sum(regenerate(ifc_file, g) for g in groups)
         self.report({"INFO"}, f"{len(groups)} shaft(s), {n} opening(s).")
 
@@ -277,8 +303,17 @@ class MoveShaft(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         ifc_file = tool.Ifc.get()
-        group = ifc_file.by_id(self.group)
+        group = _shaft(ifc_file, self.group)
+        if group is None:
+            self.report({"ERROR"}, GONE)
+            return
         data = data_of(group)
+        if not data["Profil"]:
+            self.report({"ERROR"}, f"{group.Name} has no outline to move.")
+            return
+        if _storeys_gone(ifc_file, group):
+            self.report({"ERROR"}, f"{group.Name}: that storey no longer exists.")
+            return
         profile = to_blender([shapely.Polygon(data["Profil"])], _offsets())[0]
         cur = context.scene.cursor.location
         c = profile.centroid
@@ -296,7 +331,10 @@ class RemoveShaft(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         ifc_file = tool.Ifc.get()
-        group = ifc_file.by_id(self.group)
+        group = _shaft(ifc_file, self.group)
+        if group is None:
+            self.report({"ERROR"}, GONE)
+            return
         group_pset = ifcopenshell.util.element.get_pset(group, PSET)
         hosts = set()
         for opening in openings_of(group):

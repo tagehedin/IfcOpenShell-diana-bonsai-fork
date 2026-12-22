@@ -23,7 +23,7 @@ import ifcopenshell.api.document
 import bonsai.bim.module.drawing.sheeter as sheeter
 import bonsai.core.drawing as drawing_core
 import bonsai.tool as tool
-from bonsai.bim.module.type_legend.operator import _reference_document
+from bonsai.bim.module.type_legend.operator import _reference_document, refresh_sheet_sizes, write_svg
 from bonsai.bim.module.uppstallning import logic
 
 
@@ -67,9 +67,12 @@ class PlaceUppstallning(bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
         uri = f"references/{logic.file_name(self.kind, self.prefix)}"
         path = tool.Ifc.resolve_uri(uri)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
+        try:
+            write_svg(path, text)
+        except OSError:
+            self.report({"WARNING"}, f"{os.path.basename(path)} is open in another program; close it and run again")
+            return {"CANCELLED"}
+        refresh_sheet_sizes(ifc_file, uri, path)
         info = _reference_document(ifc_file, uri)
         if info is None:
             drawing_core.add_document(tool.Ifc, tool.Drawing, "REFERENCE", uri=uri)

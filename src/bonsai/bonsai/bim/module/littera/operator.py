@@ -34,7 +34,10 @@ def target_type(context):
 
 
 def _code_items(self, context):
-    return [(code, f"{code}  {name}", name) for code, name in BIP_OPENING_CODES.items()]
+    # fork review 12-22: Blender keeps only pointers to a dynamic enum's strings, so the list must outlive the call.
+    if not hasattr(_code_items, "cache"):
+        _code_items.cache = [(code, f"{code}  {name}", name) for code, name in BIP_OPENING_CODES.items()]
+    return _code_items.cache
 
 
 def _code_changed(self, context):

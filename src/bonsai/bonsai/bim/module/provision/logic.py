@@ -28,8 +28,8 @@ from __future__ import annotations
 
 import numpy as np
 
-ROUND_TOLERANCE = 0.12
-MIN_WEB = 0.05  # holes closer than this merge: a thinner web of wall between them cannot be built  # spread of the points' distance from the axis, relative to the radius
+ROUND_TOLERANCE = 0.12  # spread of the points' distance from the axis, relative to the radius
+MIN_WEB = 0.05  # holes closer than this merge: a thinner web of wall between them cannot be built
 
 
 class Section:
@@ -44,15 +44,56 @@ class Section:
         return self.centre - self.axis * self.length / 2
 
 
-def fit_section(verts: np.ndarray) -> Section | None:
-    """Axis and section of a straight segment from its vertices; None for a shape too short to have an axis."""
+TOO_SHORT = "too short to measure"  # fit_section's answer for a box whose axis cannot be told from its shape
+CLEAR_RATIO = 1.5  # a plain box counts as long only when its longest side is this much longer than the next one
+
+
+def _prism_axis(rel: np.ndarray, axis: np.ndarray, tol: float) -> bool:
+    """True when every vertex lies in one of the two end planes across this axis: a straight extrusion along it."""
+    t = rel @ axis
+    lo, hi = t.min(), t.max()
+    return bool(np.all((np.abs(t - lo) <= tol) | (np.abs(t - hi) <= tol)))
+
+
+def _choose_axis(verts: np.ndarray, centre: np.ndarray, vt: np.ndarray):
+    """The segment's axis among the three principal directions, or None when the shape cannot tell it.
+
+    fork review 12-22: the direction of largest spread is wrong for a short wide segment (an 800 x 400 duct 0.6 m
+    long has its largest spread across, not along). An extrusion has all its vertices in the two end planes across
+    its true axis; a round pipe (or a hollow duct) has that along one direction only, so that one is the axis. A
+    solid box has it along all three: then only a clearly elongated box is trusted, else the segment is skipped."""
+    rel = verts - centre
+    extent = np.array([float(np.ptp(rel @ a)) for a in vt])
+    tol = max(1e-3, 0.005 * float(extent.max()))
+    prism = [i for i in range(3) if extent[i] > 1e-6 and _prism_axis(rel, vt[i], tol)]
+    if len(prism) == 1:
+        return vt[prism[0]]
+    pool = prism or [0, 1, 2]
+    order = sorted(pool, key=lambda i: -extent[i])
+    best = order[0]
+    others = sorted((extent[i] for i in range(3) if i != best), reverse=True)
+    if prism:  # a plain box: its longest side must stand out
+        return vt[best] if extent[best] >= CLEAR_RATIO * others[0] else None
+    # Not an extrusion along any principal direction (bevelled ends, a fitting): the longest spread, if it is longer
+    # than the section is wide.
+    return vt[best] if extent[best] >= others[0] else None
+
+
+def fit_section(verts: np.ndarray) -> Section | str | None:
+    """Axis and section of a straight segment from its vertices. None for too few points; TOO_SHORT when the
+    segment is a box too short to tell its axis from its section (the caller counts and reports these)."""
     if len(verts) < 6:
         return None
     centre = verts.mean(0)
     _, _, vt = np.linalg.svd(verts - centre, full_matrices=False)
-    axis = vt[0] / np.linalg.norm(vt[0])
+    vt = vt / np.linalg.norm(vt, axis=1)[:, None]
+    axis = _choose_axis(verts, centre, vt)
+    if axis is None:
+        return TOO_SHORT
     t = (verts - centre) @ axis
     length = float(t.max() - t.min())
+    if length < 1e-6:
+        return None
     centre = centre + axis * float(t.max() + t.min()) / 2
     up = np.array([0.0, 0.0, 1.0])
     if abs(axis @ up) < 0.95:  # not vertical: v points up, u lies level (a rectangular duct's sides)
@@ -60,14 +101,13 @@ def fit_section(verts: np.ndarray) -> Section | None:
         v /= np.linalg.norm(v)
         u = np.cross(v, axis)
     else:
-        u = vt[1] - axis * (axis @ vt[1])
+        other = max(vt, key=lambda a: 1 - abs(a @ axis))  # a principal direction across the axis
+        u = other - axis * (axis @ other)
         u /= np.linalg.norm(u)
         v = np.cross(axis, u)
     rel = verts - centre
     pu, pv = rel @ u, rel @ v
     width, height = float(pu.max() - pu.min()), float(pv.max() - pv.min())
-    if length < 0.5 * max(width, height):
-        return None
     centre = centre + u * float(pu.max() + pu.min()) / 2 + v * float(pv.max() + pv.min()) / 2
     cu, cv = pu - (pu.max() + pu.min()) / 2, pv - (pv.max() + pv.min()) / 2
     r = np.hypot(cu, cv)
@@ -134,7 +174,10 @@ class Provision:
             for b in (-1, 1):
                 for c in (-1, 1):
                     out.append(
-                        self.centre + self.axis * a * self.depth / 2 + self.u * b * self.width / 2 + self.v * c * self.height / 2
+                        self.centre
+                        + self.axis * a * self.depth / 2
+                        + self.u * b * self.width / 2
+                        + self.v * c * self.height / 2
                     )
         return np.array(out)
 
@@ -166,7 +209,9 @@ def merge(provisions: list[Provision]) -> list[Provision]:
                     pass  # one inside the other (a pipe in its insulation): the larger round hole
                 else:
                     q.shape = "RECTANGLE"
-                q.centre = q.centre + q.axis * (lo[0] + hi[0]) / 2 + q.u * (lo[1] + hi[1]) / 2 + q.v * (lo[2] + hi[2]) / 2
+                q.centre = (
+                    q.centre + q.axis * (lo[0] + hi[0]) / 2 + q.u * (lo[1] + hi[1]) / 2 + q.v * (lo[2] + hi[2]) / 2
+                )
                 q.depth, q.width, q.height = hi - lo
                 q.keys += p.keys
                 break
@@ -191,7 +236,9 @@ def number(provisions: list[Provision], existing: dict, storey_codes: dict) -> l
     for p in provisions:
         num = existing.get(p.key())
         if num is None:
-            num = next((by_member[(g, str(p.host_key))] for g in sorted(p.keys) if (g, str(p.host_key)) in by_member), None)
+            num = next(
+                (by_member[(g, str(p.host_key))] for g in sorted(p.keys) if (g, str(p.host_key)) in by_member), None
+            )
         if num is not None and num not in used:
             used.add(num)
             out.append((p, num))
@@ -202,7 +249,9 @@ def number(provisions: list[Provision], existing: dict, storey_codes: dict) -> l
         parts = num.split("-")
         if len(parts) == 3 and parts[2].isdigit():
             top[parts[1]] = max(top.get(parts[1], 0), int(parts[2]))
-    for p in sorted(pending, key=lambda p: (storey_codes.get(p.storey, "00"), round(p.centre[0], 2), round(p.centre[1], 2))):
+    for p in sorted(
+        pending, key=lambda p: (storey_codes.get(p.storey, "00"), round(p.centre[0], 2), round(p.centre[1], 2))
+    ):
         code = storey_codes.get(p.storey, "00")
         top[code] = top.get(code, 0) + 1
         out.append((p, f"HT-{code}-{top[code]:03d}"))

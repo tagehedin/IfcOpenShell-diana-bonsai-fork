@@ -17,6 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 import csv
 import math
+import os
 from pathlib import Path
 
 import bpy
@@ -78,12 +79,33 @@ def positions(ifc_file) -> dict:
     return out
 
 
+def assumed_entry(ifc_file, storeys: list):
+    """The storey taken as entry storey when none is set: the lowest one Areor counts as above ground (its
+    AS_Areor.OvanMark, else Areor's first guess). None when an entry storey is set."""
+    # fork review 12-22: one rule for "above ground" in Areor and Lägenheter
+    import ifcopenshell.util.element
+
+    from bonsai.bim.module.areor import operator as areor_operator
+
+    if not storeys or core.entry_storey(ifc_file, storeys) is not None:
+        return None
+    defaults = areor_operator._default_above(ifc_file, storeys)
+    above = [
+        s
+        for s in storeys
+        if (ifcopenshell.util.element.get_pset(s, areor_operator.PSET) or {}).get("OvanMark", defaults[s.id()])
+    ]
+    return above[0] if above else storeys[0]
+
+
 def _context():
     from bonsai.bim.module.rooms import rooms_core
 
     ifc_file = tool.Ifc.get()
     storeys = _storeys_sorted(ifc_file)
-    codes = core.storey_codes(ifc_file, storeys, lambda s: rooms_core.storey_z(ifc_file, s))
+    codes = core.storey_codes(
+        ifc_file, storeys, lambda s: rooms_core.storey_z(ifc_file, s), assumed_entry(ifc_file, storeys)
+    )
     rows = core.plan(ifc_file, positions(ifc_file), rooms_core.get_storey, codes)
     return ifc_file, codes, rows
 
@@ -207,6 +229,8 @@ class SetArrival(bpy.types.Operator, tool.Ifc.Operator):
         pos = positions(ifc_file)
         done = 0
         for stair in [s for s in _selected_spaces(context) if core.is_stair(s)]:
+            if stair.id() not in pos:  # fork review 12-22: a room without shape has no centre
+                continue
             cx, cy = pos[stair.id()]
             if math.dist((cx, cy), (cursor.x, cursor.y)) < 0.05:
                 self.report({"ERROR"}, "The 3D cursor is at the stair's centre; put it where you look on arrival.")
@@ -225,11 +249,14 @@ class SetArrival(bpy.types.Operator, tool.Ifc.Operator):
         self.report({"INFO"}, f"Arrival direction set on {done} stair rooms.")
 
 
+_STOREY_ITEMS: list = []  # fork review 12-22: Blender needs the enum strings kept alive (garbled names otherwise)
+
+
 def _storey_items(self, context):
     ifc_file = tool.Ifc.get()
-    if ifc_file is None:
-        return [("", "-", "")]
-    return [(s.GlobalId, s.Name or s.GlobalId, "") for s in _storeys_sorted(ifc_file)] or [("", "-", "")]
+    items = [(s.GlobalId, s.Name or s.GlobalId, "") for s in _storeys_sorted(ifc_file)] if ifc_file else []
+    _STOREY_ITEMS[:] = items or [("", "-", "")]
+    return _STOREY_ITEMS
 
 
 class SetEntryStorey(bpy.types.Operator, tool.Ifc.Operator):
@@ -251,7 +278,14 @@ class SetEntryStorey(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         ifc_file = tool.Ifc.get()
-        core.set_entry_storey(ifc_file, ifc_file.by_guid(self.storey))
+        try:  # fork review 12-22: the list may be older than the model (undo, storey deleted)
+            storey = ifc_file.by_guid(self.storey)
+        except RuntimeError:
+            storey = None
+        if storey is None or not storey.is_a("IfcBuildingStorey"):
+            self.report({"ERROR"}, "That storey no longer exists.")
+            return
+        core.set_entry_storey(ifc_file, storey)
 
 
 class NumberApartments(bpy.types.Operator, tool.Ifc.Operator):
@@ -275,15 +309,16 @@ class NumberApartments(bpy.types.Operator, tool.Ifc.Operator):
 
     def draw(self, context):
         col = self.layout.column(align=True)
-        for row in self._rows[:40]:
+        rows = getattr(self, "_rows", None) or []  # fork review 12-22: the redo panel draws without invoke
+        for row in rows[:40]:
             change = row.new and row.new != row.old
             col.label(
                 text=f"{row.zone.Name}: {row.old or '-'} -> {row.new or '-'}  ({row.storey.Name if row.storey else '?'})"
                 + (f"  {row.notes[0]}" if row.notes else ""),
                 icon="CHECKMARK" if change else "BLANK1",
             )
-        if len(self._rows) > 40:
-            col.label(text=f"... and {len(self._rows) - 40} more")
+        if len(rows) > 40:
+            col.label(text=f"... and {len(rows) - 40} more")
 
     def _execute(self, context):
         ifc_file, _codes, rows = _context()
@@ -306,6 +341,11 @@ class CheckApartments(bpy.types.Operator):
     def execute(self, context):
         _f, codes, rows = _context()
         errors, info = core.check(tool.Ifc.get(), rows, codes)
+        entry = assumed_entry(tool.Ifc.get(), _storeys_sorted(tool.Ifc.get()))
+        if entry is not None:  # fork review 12-22: make the guess visible
+            info.insert(
+                0, f"Entry storey not set: assumed {entry.Name or entry.GlobalId}; set it in the Apartments panel"
+            )
         for line in errors:
             print(f"[Apartments] ERROR: {line}")
         for line in info:
@@ -340,9 +380,22 @@ class ExportRegister(bpy.types.Operator):
 
     def execute(self, context):
         rows = core.register_rows(tool.Ifc.get())
-        with open(self.filepath, "w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()), delimiter=";")
-            writer.writeheader()
-            writer.writerows(rows)
+        # fork review 12-22: temp file + replace; a register open in Excel is a warning, not a traceback
+        tmp = self.filepath + ".tmp"
+        try:
+            with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()), delimiter=";")
+                writer.writeheader()
+                writer.writerows(rows)
+            os.replace(tmp, self.filepath)
+        except OSError as e:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            if isinstance(e, PermissionError):
+                msg = f"{Path(self.filepath).name} is open in another program; close it and run again."
+            else:
+                msg = f"Could not write {Path(self.filepath).name}: {e.strerror or e}"
+            self.report({"WARNING"}, msg)
+            return {"CANCELLED"}
         self.report({"INFO"}, f"{len(rows)} apartments written to {Path(self.filepath).name}.")
         return {"FINISHED"}

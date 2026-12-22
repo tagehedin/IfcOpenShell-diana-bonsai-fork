@@ -208,3 +208,6 @@ class BIM_PT_drawing_phase(Panel):
         col = layout.column(align=True)
         col.label(text=phase.PHASE_DESCRIPTIONS[current] + ".")
         col.label(text="Elements without a status are drawn in every phase.")
+        from bonsai.bim.module.drawing_template.ui import draw_template_warning  # fork review 12-22
+
+        draw_template_warning(layout, tool.Ifc.get(), drawing, "phase")

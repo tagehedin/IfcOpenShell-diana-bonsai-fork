@@ -136,7 +136,8 @@ def is_premises(zone) -> bool:
     """All rooms called LOKAL ... (name or long name): a commercial unit, no apartment number."""
     rooms = rooms_of(zone)
     return bool(rooms) and all(
-        any((t or "").upper().strip().startswith("LOKAL") for t in (r.Name, getattr(r, "LongName", None))) for r in rooms
+        any((t or "").upper().strip().startswith("LOKAL") for t in (r.Name, getattr(r, "LongName", None)))
+        for r in rooms
     )
 
 
@@ -162,9 +163,12 @@ def set_entry_storey(ifc_file, storey) -> None:
     _edit_pset(ifc_file, ifc_file.by_type("IfcProject")[0], PROJECT_PSET, {"Entréplan": storey.GlobalId})
 
 
-def storey_codes(ifc_file, storeys_sorted: list, z_of) -> dict:
-    """storey id -> two-digit code. Entry storey = the chosen one, else the lowest at or above ground (z >= -0.5 m)."""
+def storey_codes(ifc_file, storeys_sorted: list, z_of, default_entry=None) -> dict:
+    """storey id -> two-digit code. Entry storey = the chosen one, else `default_entry` (the operators pass the lowest
+    storey Areor counts as above ground), else the lowest at or above z -0.5 m."""
     entry = entry_storey(ifc_file, storeys_sorted)
+    if entry is None:
+        entry = default_entry  # fork review 12-22: z >= -0.5 m is wrong when elevations are real heights (RH2000)
     if entry is None:
         above = [s for s in storeys_sorted if z_of(s) >= -0.5]
         entry = above[0] if above else (storeys_sorted[0] if storeys_sorted else None)
@@ -312,7 +316,9 @@ def check(ifc_file, rows: list[Row], codes: dict) -> tuple[list[str], list[str]]
             errors.append(f"{space.Name}: has an apartment number but belongs to no apartment")
     for members in per_stair.values():
         if len(members) == 1:
-            info.append(f"{members[0].zone.Name}: only apartment at its stair (a single apartment at an address has no number)")
+            info.append(
+                f"{members[0].zone.Name}: only apartment at its stair (a single apartment at an address has no number)"
+            )
     return errors, sorted(set(info))
 
 

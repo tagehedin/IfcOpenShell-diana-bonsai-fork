@@ -151,6 +151,7 @@ def _type_items(self, context):
             (str(t.id()), f"{t.Name} ({LABELS.get(t.PredefinedType, t.PredefinedType)})", "")
             for t in finish_types(ifc_file)
         ]
+    _type_items.cache = items  # fork review 12-22: Blender keeps only pointers to a dynamic enum's strings
     return items
 
 
@@ -282,17 +283,8 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
                     for fill in rel.RelatedOpeningElement.HasFillings or []:
                         fo = tool.Ifc.get_object(fill.RelatedBuildingElement)
                         if fo is not None:
-                            fc = [fo.matrix_world @ Vector(b) for b in fo.bound_box]
-                            boxes.append(
-                                (
-                                    min(p.x for p in fc),
-                                    min(p.y for p in fc),
-                                    min(p.z for p in fc),
-                                    max(p.x for p in fc),
-                                    max(p.y for p in fc),
-                                    max(p.z for p in fc),
-                                )
-                            )
+                            # fork review 12-22: the filling's own box (8 world corners), not the world AABB
+                            boxes.append(np.array([tuple(fo.matrix_world @ Vector(b)) for b in fo.bound_box]))
                             lb = [Vector(b) for b in fo.bound_box]
                             local.append(
                                 (
@@ -361,6 +353,8 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
         collection = space_obj.users_collection[0] if space_obj.users_collection else context.scene.collection
         body = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
         unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)  # metres per project length unit
+        # fork review 12-22: areas go in the project's area unit (m² in nearly every file, but not always).
+        area_unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "AREAUNIT")
         for poly, za, zb, wall, gross, net in pieces:
             covering = self._create(ifc_file, body, covering_type.Name, poly, za, zb, collection, unit)
             # The type carries PredefinedType (assign_type clears the occurrence's own, as IFC asks).
@@ -373,7 +367,11 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
             ifcopenshell.api.pset.edit_qto(
                 ifc_file,
                 qto=qto,
-                properties={"GrossArea": round(gross, 3), "NetArea": round(max(net, 0.0), 3), "Width": t / unit},
+                properties={
+                    "GrossArea": round(gross / area_unit, 3),
+                    "NetArea": round(max(net, 0.0) / area_unit, 3),
+                    "Width": t / unit,
+                },
             )
             space_attr = "RelatedSpace" if ifc_file.schema == "IFC2X3" else "RelatingSpace"  # renamed in IFC4
             _rel(ifc_file, "IfcRelCoversSpaces", space_attr, space, covering)
@@ -382,18 +380,27 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
         return len(pieces)
 
 
+def room_cells(space, area_unit: float = 1.0) -> list[str]:
+    """One room's row: number, name, then its floor, wall and ceiling finishes ("<type> <m²>; ...").
+    area_unit: square metres per project area unit."""
+    cells = [space.Name or "", getattr(space, "LongName", None) or ""]
+    for predefined in ("FLOORING", "CLADDING", "CEILING"):
+        per_type: dict = {}
+        for c in coverings_of(space, predefined):
+            t = ifcopenshell.util.element.get_type(c)
+            name = (t.Name if t else c.Name) or "-"
+            area = ifcopenshell.util.element.get_pset(c, "Qto_CoveringBaseQuantities", "NetArea") or 0.0
+            per_type[name] = per_type.get(name, 0.0) + area * area_unit
+        # fork review 12-22: the decimal comma goes in the number only; a type name keeps its own points.
+        cells.append("; ".join(f"{n} {f'{a:.1f}'.replace('.', ',')} m²" for n, a in per_type.items()))
+    return cells
+
+
 def room_rows(ifc_file) -> list[list[str]]:
+    area_unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "AREAUNIT")
     rows = []
     for space in sorted(ifc_file.by_type("IfcSpace"), key=lambda s: s.Name or ""):
-        cells = [space.Name or "", getattr(space, "LongName", None) or ""]
-        for predefined in ("FLOORING", "CLADDING", "CEILING"):
-            per_type: dict = {}
-            for c in coverings_of(space, predefined):
-                t = ifcopenshell.util.element.get_type(c)
-                name = (t.Name if t else c.Name) or "-"
-                area = ifcopenshell.util.element.get_pset(c, "Qto_CoveringBaseQuantities", "NetArea") or 0.0
-                per_type[name] = per_type.get(name, 0.0) + area
-            cells.append("; ".join(f"{n} {a:.1f} m²".replace(".", ",") for n, a in per_type.items()))
+        cells = room_cells(space, area_unit)
         if any(cells[2:]):
             rows.append(cells)
     return rows
@@ -419,8 +426,8 @@ class RoomFinishSchedule(bpy.types.Operator):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
             write_xlsx(path, "Rumsbeskrivning", ["Rum", "Namn", "Golv", "Väggar", "Tak"], rows)
-        except PermissionError:
-            self.report({"ERROR"}, "Rumsbeskrivning.xlsx is open in another program; close it and try again.")
+        except OSError:  # fork review 12-22: a warning, as the other schedule writers do
+            self.report({"WARNING"}, "Rumsbeskrivning.xlsx is open in another program; close it and run again.")
             return {"CANCELLED"}
         self.report({"INFO"}, f"{len(rows)} rooms written to schedules/Rumsbeskrivning.xlsx.")
         return {"FINISHED"}

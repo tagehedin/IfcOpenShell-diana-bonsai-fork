@@ -26,7 +26,8 @@ class BIMColourSchemeRow(bpy.types.PropertyGroup):
 
 
 class BIMColourSchemeProperties(bpy.types.PropertyGroup):
-    drawing_id: IntProperty(default=0)
+    # fork review 12-22: the GlobalId of the drawing the list shows (a step id can be reused after undo/reload)
+    drawing_guid: StringProperty(default="")
     property: StringProperty(
         name="Property",
         description="What to colour by: Pset.Property (e.g. AS_Rum.Rumsfunktion), Name or LongName",

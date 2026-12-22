@@ -22,6 +22,15 @@ from bonsai.bim.module.drawing_template import core
 from bonsai.bim.module.drawing_template.operator import _active_drawing
 
 
+def draw_template_warning(layout, ifc_file, drawing, group: str) -> None:
+    """fork review 12-22: a warning in a panel whose setting the drawing's view template overwrites."""
+    if drawing is None or (name := core.controlling_template(ifc_file, drawing, group)) is None:
+        return
+    col = layout.column(align=True)
+    col.label(text=f"Controlled by view template {name}:", icon="ERROR")
+    col.label(text="changes here are replaced when the template is applied")
+
+
 class BIM_PT_drawing_templates(bpy.types.Panel):
     bl_label = "View Templates"
     bl_idname = "BIM_PT_drawing_templates"

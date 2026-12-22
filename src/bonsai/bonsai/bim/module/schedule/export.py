@@ -58,9 +58,14 @@ def write_xlsx(path: str, title: str, headers: list[str], rows: list[list[str]])
         values = []
         for text in row:
             number = _to_number(text) if text not in ("", None) else None
-            keep_text = number is None or re.match(r"^0\d", text.strip())  # 0012 stays a code
-            rounded = float(f"{number:.6g}") if not keep_text else None  # float noise: 1309.99997 -> 1310
-            values.append(text if keep_text else (int(rounded) if float(rounded).is_integer() else rounded))
+            # 0012 and long ids stay text; fork review 12-22: no 6-digit rounding (1234567 was written 1234570)
+            keep_text = number is None or re.match(r"^0\d", text.strip()) or re.fullmatch(r"\d{13,}", text.strip())
+            if keep_text:
+                values.append(text)
+            elif abs(number - round(number)) <= 1e-6 * max(1.0, abs(number)):  # float noise: 1309.99997 -> 1310
+                values.append(int(round(number)))
+            else:
+                values.append(float(f"{number:.12g}"))
         ws.append(values)
     for i, header in enumerate(headers, start=1):
         width = max([len(str(header))] + [len(str(r[i - 1])) for r in rows if i - 1 < len(r)])
@@ -72,7 +77,7 @@ def _schedule_document(ifc_file, uri: str):
     for info in ifc_file.by_type("IfcDocumentInformation"):
         if info.Scope != "SCHEDULE":
             continue
-        for ref in getattr(info, "HasDocumentReferences", None) or []:
+        for ref in tool.Drawing.get_document_references(info):  # fork review 12-22: IFC2X3 safe
             if ref.Location == uri:
                 return info
     return None
@@ -135,8 +140,12 @@ class ExportSchedule(bpy.types.Operator, tool.Ifc.Operator):
         if not len(dprops.sheets):
             self.report({"WARNING"}, "No sheet to place it on.")
             return False
-        sheet = ifc_file.by_id(tool.Drawing.get_active_sheet().ifc_definition_id)
-        location = tool.Drawing.get_path_with_ext(info.HasDocumentReferences[0].Location, "svg")
+        try:
+            sheet = ifc_file.by_id(tool.Drawing.get_active_sheet().ifc_definition_id)
+        except (StopIteration, RuntimeError):  # fork review 12-22: no sheet item at or above the active row
+            self.report({"WARNING"}, "Select a sheet in the Sheets list to place it on.")
+            return False
+        location = tool.Drawing.get_path_with_ext(tool.Drawing.get_document_references(info)[0].Location, "svg")
         references = tool.Drawing.get_document_references(sheet)
         if any(r.Location == location for r in references):
             return False

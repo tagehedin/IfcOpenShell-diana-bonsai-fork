@@ -25,6 +25,8 @@ Storage, all standard IFC:
   Name = the issue text, CreationTime = the date, Purpose = the issue's Identification;
 - the sheet's own Revision and LastRevisionTime = its newest record (title blocks and the drawing register read
   them).
+- fork review 12-22: the sheet's Revision from before its first issue (when it had one) is kept in the Revision
+  attribute of its oldest record, and given back when the last issue on the sheet is removed.
 No relationship from an issue to its sheets: removing an issue would then delete the sheets with it
 (remove_information removes related documents recursively).
 """
@@ -107,31 +109,31 @@ def add_issue(ifc_file, text: str, date: str, chosen_sheets: list) -> ifcopenshe
     for sheet in chosen_sheets:
         existing = records(sheet)
         next_letter = letter(max([_letter_index(r.Identification) for r in existing] + [-1]) + 1)
+        attributes = {
+            "Identification": next_letter,
+            "Name": text,
+            "Scope": REVISION,
+            "CreationTime": when,
+            "Purpose": identification,
+        }
+        if not existing and sheet.Revision and sheet.Revision != NO_REVISION:
+            attributes["Revision"] = sheet.Revision  # fork review 12-22: the value before the first issue
         record = ifcopenshell.api.document.add_information(ifc_file, parent=sheet)
-        ifcopenshell.api.document.edit_information(
-            ifc_file,
-            information=record,
-            attributes={
-                "Identification": next_letter,
-                "Name": text,
-                "Scope": REVISION,
-                "CreationTime": when,
-                "Purpose": identification,
-            },
-        )
+        ifcopenshell.api.document.edit_information(ifc_file, information=record, attributes=attributes)
         update_sheet(ifc_file, sheet)
     return issue
 
 
-def update_sheet(ifc_file, sheet) -> None:
-    """The sheet's Revision / LastRevisionTime = its newest record ("-" before the first issue)."""
+def update_sheet(ifc_file, sheet, before: Optional[str] = None) -> None:
+    """The sheet's Revision / LastRevisionTime = its newest record (without records: `before`, the value from before
+    the first issue, else "-")."""
     recs = records(sheet)
     newest = recs[-1] if recs else None
     ifcopenshell.api.document.edit_information(
         ifc_file,
         information=sheet,
         attributes={
-            "Revision": newest.Identification if newest else NO_REVISION,
+            "Revision": newest.Identification if newest else (before or NO_REVISION),
             "LastRevisionTime": newest.CreationTime if newest else None,
         },
     )
@@ -152,16 +154,24 @@ def _remove_record(ifc_file, record) -> None:
 
 def remove_issue(ifc_file, issue) -> int:
     """Remove an issue and its records (never a sheet). Returns the number of sheets touched."""
-    touched = []
+    touched = {}
     for sheet in sheets(ifc_file):
-        for record in records(sheet):
+        recs = records(sheet)
+        before = recs[0].Revision if recs else None
+        for record in recs:
             if record.Purpose == issue.Identification:
                 _remove_record(ifc_file, record)
-                touched.append(sheet)
-    for sheet in set(touched):
-        update_sheet(ifc_file, sheet)
+                touched[sheet] = before
+    for sheet, before in touched.items():
+        # fork review 12-22: the pre-issue Revision moves to the new oldest record, or back onto the sheet
+        remaining = records(sheet)
+        if remaining and before and not remaining[0].Revision:
+            ifcopenshell.api.document.edit_information(
+                ifc_file, information=remaining[0], attributes={"Revision": before}
+            )
+        update_sheet(ifc_file, sheet, before)
     ifcopenshell.api.document.remove_information(ifc_file, information=issue)
-    return len(set(touched))
+    return len(touched)
 
 
 def sheet_letter_for_issue(sheet, issue) -> Optional[str]:

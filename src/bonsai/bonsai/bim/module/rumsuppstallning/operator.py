@@ -113,6 +113,7 @@ def _rename(drawing, name: str) -> None:
     tool.Drawing.get_drawing_group(drawing).Name = name
     reference = tool.Drawing.get_drawing_reference(drawing)
     if reference is not None:
+        # the sheet references still point at the old location: PlaceOnSheets drops them as stale
         reference.Location = tool.Drawing.get_default_drawing_path(name)
         information = tool.Drawing.get_reference_document(reference)
         if information is not None:
@@ -144,14 +145,31 @@ def _set_camera(ifc_file, drawing, matrix, width, height, depth) -> None:
     props.diagram_scale = f"1:{SCALE:g}|1/{SCALE:g}"
 
 
+# fork review 12-22: drawings carrying these psets are made by fork tools; never use one as the model plan, and
+# strip them from a duplicate so the copy is not mistaken for the tool's own drawing
+FORK_DRAWING_PSETS = (PSET, "AS_Areaplan")
+
+
 def _model_plan(ifc_file, storey):
     for d in ifc_file.by_type("IfcAnnotation"):
-        if d.ObjectType != "DRAWING" or ifcopenshell.util.element.get_pset(d, PSET):
+        if d.ObjectType != "DRAWING" or any(ifcopenshell.util.element.get_pset(d, n) for n in FORK_DRAWING_PSETS):
             continue
         ps = ifcopenshell.util.element.get_pset(d, "EPset_Drawing") or {}
         if ps.get("TargetView") == "PLAN_VIEW" and storey is not None and ps.get("AssociatedLevel") == storey.GlobalId:
             return d
     return None
+
+
+def duplicate_model_plan(ifc_file, model):
+    """A copy of the storey's model plan without the fork psets copied from it."""
+    plan = drawing_core.duplicate_drawing(
+        tool.Ifc, tool.Blender, tool.Drawing, tool.Geometry, drawing=model, should_duplicate_annotations=False
+    )
+    for name in FORK_DRAWING_PSETS:
+        ps = ifcopenshell.util.element.get_pset(plan, name)
+        if ps:
+            ifcopenshell.api.pset.remove_pset(ifc_file, product=plan, pset=ifc_file.by_id(ps["id"]))
+    return plan
 
 
 def _new_drawing(ifc_file, target_view, hint):
@@ -181,14 +199,7 @@ class BuildViews(bpy.types.Operator, tool.Ifc.Operator):
                 storey = ifc_file.by_id(room["storey"]) if room["storey"] else None
                 model = _model_plan(ifc_file, storey)
                 if model is not None:
-                    plan = drawing_core.duplicate_drawing(
-                        tool.Ifc,
-                        tool.Blender,
-                        tool.Drawing,
-                        tool.Geometry,
-                        drawing=model,
-                        should_duplicate_annotations=False,
-                    )
+                    plan = duplicate_model_plan(ifc_file, model)
                 else:
                     plan = _new_drawing(ifc_file, "PLAN_VIEW", room["storey"] or 0)
                 ps = ifcopenshell.api.pset.add_pset(ifc_file, product=plan, name=PSET)
@@ -226,6 +237,8 @@ class BuildViews(bpy.types.Operator, tool.Ifc.Operator):
             if (p.Name or "").startswith(LETTER)
         ]:
             obj = tool.Ifc.get_object(e)
+            # fork review 12-22: unlink first so Bonsai's id/guid maps hold no dead element
+            tool.Ifc.unlink(element=e)
             ifcopenshell.api.root.remove_product(ifc_file, product=e)
             if obj is not None:
                 bpy.data.objects.remove(obj)
@@ -275,13 +288,27 @@ def _save_series(ifc_file, data: dict) -> None:
     project = ifc_file.by_type("IfcProject")[0]
     pset = ifcopenshell.util.element.get_pset(project, PSET)
     pset = ifc_file.by_id(pset["id"]) if pset else ifcopenshell.api.pset.add_pset(ifc_file, product=project, name=PSET)
-    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={"Ark": json.dumps(data, ensure_ascii=False)})
+    ifcopenshell.api.pset.edit_pset(
+        ifc_file, pset=pset, properties={"Ark": ifc_file.createIfcText(json.dumps(data, ensure_ascii=False))}
+    )
 
 
 def _svg_size_mm(path: str) -> tuple[float, float]:
     root = ET.parse(path).getroot()
     conv = sheeter.SheetBuilder().convert_to_mm
     return conv(root.attrib["width"]), conv(root.attrib["height"])
+
+
+def _write_svg(tree, path: str) -> None:
+    """Write an SVG through a temp file, so a failed write never leaves half a sheet layout."""
+    tmp = path + ".tmp"
+    tree.write(tmp)
+    os.replace(tmp, path)
+
+
+def _side_order(name: str):
+    first = name.split("-")[0]
+    return (len(first), first)
 
 
 class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
@@ -292,23 +319,54 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"INTERNAL"}
 
     def _execute(self, context):
+        # fork review 12-22: every run lays out each touched group again: the rooms already on the group's sheets
+        # plus the selected ones, so a subset never lands on top of views placed before, and references whose
+        # drawing is gone (renamed, removed side) are dropped
         ifc_file = tool.Ifc.get()
         series = _series(ifc_file)  # {group: [sheet ids]}
-        by_group: dict = {}
-        for room in _job["rooms"]:
-            by_group.setdefault(room["group"], []).append(room)
-        mine = {v for views in _job["views"].values() for _n, v in views}
-        placed = 0
-        sheets_used = set()
-        for group, rooms in by_group.items():
-            sheets = [ifc_file.by_id(i) for i in series.get(group, []) if self._exists(ifc_file, i)]
-            # take this tool's views of these rooms off their sheets; they are packed again below
-            for sheet in sheets:
-                self._remove_views(ifc_file, sheet, mine)
+        tool_views, locations = {}, set()  # {location: room GlobalId}, every drawing's location
+        for d in ifc_file.by_type("IfcAnnotation"):
+            if d.ObjectType != "DRAWING":
+                continue
+            ref = tool.Drawing.get_drawing_reference(d)
+            if ref is None:
+                continue
+            locations.add(ref.Location)
+            ps = ifcopenshell.util.element.get_pset(d, PSET)
+            if ps and ps.get("Rum"):
+                tool_views[ref.Location] = ps["Rum"]
+        selected = {ifc_file.by_id(r["space"]).GlobalId: r for r in _job["rooms"]}
+        groups = {room["group"] for room in _job["rooms"]}
+        sheets_of = {g: [ifc_file.by_id(i) for i in ids if self._exists(ifc_file, i)] for g, ids in series.items()}
+        drawing_refs = {
+            g: [
+                (s, r)
+                for s in sheets
+                for r in tool.Drawing.get_document_references(s)
+                if tool.Drawing.get_reference_description(r) == "DRAWING"
+            ]
+            for g, sheets in sheets_of.items()
+        }
+        for g, refs in drawing_refs.items():  # groups a selected room leaves, or with stale references
+            if any(r.Location not in locations or tool_views.get(r.Location) in selected for _s, r in refs):
+                groups.add(g)
+        plans = []
+        for group in sorted(groups):
+            sheets = sheets_of.get(group, [])
+            members = []  # room GlobalIds in layout order: as they were on the sheets, then the new ones
+            for _s, r in drawing_refs.get(group, []):
+                guid = tool_views.get(r.Location)
+                if guid is None or guid in members:
+                    continue
+                if guid in selected and selected[guid]["group"] != group:
+                    continue
+                members.append(guid)
+            members += [g for g, room in selected.items() if room["group"] == group and g not in members]
             blocks, items = [], []
-            for room in rooms:
-                views = _job["views"][room["space"]]
-                order = [v for v in views if v[0] != "PLAN"] + [v for v in views if v[0] == "PLAN"]
+            for guid in members:
+                order = self._views(ifc_file, guid, selected)
+                if not order:
+                    continue
                 sizes = []
                 for _name, did in order:
                     path = tool.Drawing.get_document_uri(tool.Drawing.get_drawing_reference(ifc_file.by_id(did)))
@@ -316,9 +374,28 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
                 blocks.append(sizes)
                 items.append(order)
             area_w, area_h, ox, oy = self._area(sheets[0] if sheets else None)
-            packed = logic.pack(blocks, area_w, area_h)
+            packed = logic.pack(blocks, area_w, area_h) if blocks else []
+            remove = [
+                (s, r)
+                for s, r in drawing_refs.get(group, [])
+                if r.Location in tool_views or r.Location not in locations
+            ]
+            plans.append((group, list(sheets), items, packed, remove, ox, oy))
+        # new sheets need a title block: check before anything is changed
+        titleblock = None
+        if any(len(packed) > len(sheets) for _g, sheets, _i, packed, *_rest in plans):
+            titleblock = self._titleblock()
+            if titleblock is None:
+                # reported by the calling operator: an ERROR report here would raise inside its bpy.ops call
+                _job["error"] = "No title block found for the new sheets: add a sheet with a title block first."
+                return
+        placed = 0
+        sheets_used = set()
+        for group, sheets, items, packed, remove, ox, oy in plans:
+            for sheet in sheets:
+                self._remove_refs(sheet, [r for s, r in remove if s == sheet])
             while len(sheets) < len(packed):
-                sheets.append(self._new_sheet(ifc_file, group))
+                sheets.append(self._new_sheet(ifc_file, group, titleblock))
             for sheet, content in zip(sheets, packed):
                 for bi, positions in content:
                     for (name, did), (x, y) in zip(items[bi], positions):
@@ -330,6 +407,21 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         tool.Drawing.import_sheets()
         _job["placed"] = placed
         _job["sheets"] = len(sheets_used)
+
+    def _views(self, ifc_file, guid, selected) -> list:
+        """[(view name, drawing id)], the sides first and the plan last; [] when the room or its views are gone."""
+        if guid in selected:
+            views = _job["views"][selected[guid]["space"]]
+            return [v for v in views if v[0] != "PLAN"] + [v for v in views if v[0] == "PLAN"]
+        try:
+            space = ifc_file.by_guid(guid)
+        except RuntimeError:
+            return []
+        existing = views_of(ifc_file, space)
+        sides = sorted((n for n in existing if n != "PLAN"), key=_side_order)
+        return [(n, existing[n].id()) for n in sides] + (
+            [("PLAN", existing["PLAN"].id())] if "PLAN" in existing else []
+        )
 
     def _exists(self, ifc_file, i) -> bool:
         try:
@@ -349,21 +441,20 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
                     pass
         return w - 20.0 - 150.0, h - 40.0, 20.0, 20.0
 
-    def _new_sheet(self, ifc_file, group):
+    def _titleblock(self) -> str | None:
+        for s in tool.Ifc.get().by_type("IfcDocumentInformation"):
+            if s.Scope == "SHEET" and (uri := tool.Drawing.get_document_uri(s, "TITLEBLOCK")):
+                return os.path.splitext(os.path.basename(uri))[0]
+        from bonsai.bim.module.drawing.data import SheetsData
+
+        if not SheetsData.is_loaded:
+            SheetsData.load()
+        titleblocks = SheetsData.data.get("titleblocks") or []
+        return titleblocks[0][0] if titleblocks else None
+
+    def _new_sheet(self, ifc_file, group, titleblock):
         before = {i.id() for i in ifc_file.by_type("IfcDocumentInformation")}
         existing = [s for s in ifc_file.by_type("IfcDocumentInformation") if s.Scope == "SHEET"]
-        titleblock = None
-        for s in existing:
-            uri = tool.Drawing.get_document_uri(s, "TITLEBLOCK")
-            if uri:
-                titleblock = os.path.splitext(os.path.basename(uri))[0]
-                break
-        if titleblock is None:
-            from bonsai.bim.module.drawing.data import SheetsData
-
-            if not SheetsData.is_loaded:
-                SheetsData.load()
-            titleblock = SheetsData.data["titleblocks"][0][0]
         drawing_core.add_sheet(tool.Ifc, tool.Drawing, titleblock=titleblock)
         sheet = next(
             i for i in ifc_file.by_type("IfcDocumentInformation") if i.id() not in before and i.Scope == "SHEET"
@@ -377,17 +468,10 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         drawing_core.rename_sheet(tool.Ifc, tool.Drawing, sheet, ident, group)
         return sheet
 
-    def _remove_views(self, ifc_file, sheet, mine: set) -> None:
-        layout = tool.Drawing.get_document_uri(sheet, "LAYOUT")
-        refs = tool.Drawing.get_document_references(sheet)
-        locations = {}
-        for d in mine:
-            r = tool.Drawing.get_drawing_reference(ifc_file.by_id(d))
-            if r is not None:
-                locations[r.Location] = d
-        gone = [r for r in refs if tool.Drawing.get_reference_description(r) == "DRAWING" and r.Location in locations]
+    def _remove_refs(self, sheet, gone: list) -> None:
         if not gone:
             return
+        layout = tool.Drawing.get_document_uri(sheet, "LAYOUT")
         ids = {str(r.id()) for r in gone}
         if layout and os.path.exists(layout):
             ET.register_namespace("", "http://www.w3.org/2000/svg")
@@ -397,9 +481,9 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
             for g in list(root):
                 if g.get("data-type") == "drawing" and g.get("data-id") in ids:
                     root.remove(g)
-            tree.write(layout)
+            _write_svg(tree, layout)
         for r in gone:
-            ifcopenshell.api.document.remove_reference(ifc_file, reference=r)
+            ifcopenshell.api.document.remove_reference(tool.Ifc.get(), reference=r)
 
     def _place(self, ifc_file, sheet, drawing, x, y) -> None:
         info = tool.Drawing.get_drawing_document(drawing)
@@ -423,11 +507,19 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
                 fg = next((c for c in images if c.get("data-type") == "foreground"), images[0] if images else None)
                 if fg is None:
                     break
-                dx, dy = x - float(fg.get("x")), y - float(fg.get("y"))
-                for c in images:
-                    c.set("x", str(float(c.get("x")) + dx))
-                    c.set("y", str(float(c.get("y")) + dy))
-        tree.write(layout)
+                # fork review 12-22: a missing x/y is 0 (the SVG default); a value we cannot read is reported
+                try:
+                    dx, dy = x - float(fg.get("x") or 0.0), y - float(fg.get("y") or 0.0)
+                    moved = [(c, float(c.get("x") or 0.0) + dx, float(c.get("y") or 0.0) + dy) for c in images]
+                except ValueError:
+                    _job.setdefault("warnings", []).append(
+                        f"'{drawing.Name}' could not be positioned on its sheet: unreadable x/y."
+                    )
+                    break
+                for c, nx, ny in moved:
+                    c.set("x", str(nx))
+                    c.set("y", str(ny))
+        _write_svg(tree, layout)
 
 
 class Rumsuppstallning(bpy.types.Operator):
@@ -469,6 +561,11 @@ class Rumsuppstallning(bpy.types.Operator):
             bpy.ops.bim.fork_rumsupp_sheets()
             if active is not None:
                 bpy.ops.bim.activate_drawing(drawing=active.id(), should_view_from_camera=False)
+            for msg in _job.get("warnings", [])[:5]:
+                self.report({"WARNING"}, msg)
+            if _job.get("error"):  # fork review 12-22: the sheets step stopped before changing anything
+                self.report({"ERROR"}, _job["error"])
+                return {"FINISHED"}
             n_views = sum(len(v) for v in _job["views"].values())
             self.report({"INFO"}, f"{len(rooms)} rooms: {n_views} views on {_job.get('sheets', 0)} sheets.")
         finally:

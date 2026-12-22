@@ -37,7 +37,6 @@ import os
 import re
 import xml.etree.ElementTree as ET
 
-import ifcopenshell
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
 

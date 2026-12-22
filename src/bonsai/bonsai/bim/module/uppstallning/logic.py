@@ -29,20 +29,25 @@ Columns wrap into new bands below when the sheet width is used up. Nothing is pl
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections import Counter
-
-import numpy as np
 
 import ifcopenshell.geom
 import ifcopenshell.util.element
 import ifcopenshell.util.unit
+import numpy as np
 
 from bonsai.bim.module.type_legend import logic as legend
 
 KINDS = {
     "DOORS": ("Dörrar", "uppstallning_dorrar.svg", ("IfcDoorType", "IfcDoorStyle"), "Pset_DoorCommon"),
-    "WINDOWS": ("Fönster och partier", "uppstallning_fonster.svg", ("IfcWindowType", "IfcWindowStyle"), "Pset_WindowCommon"),
+    "WINDOWS": (
+        "Fönster och partier",
+        "uppstallning_fonster.svg",
+        ("IfcWindowType", "IfcWindowStyle"),
+        "Pset_WindowCommon",
+    ),
 }
 SCALE = 50.0
 COL_W = 42.0
@@ -118,7 +123,8 @@ def prefixes(text: str) -> list[str]:
 
 def file_name(kind: str, prefix_text: str = "") -> str:
     base = KINDS[kind][1]
-    tag = "_".join(prefixes(prefix_text))
+    # fork review 12-22: the prefix is typed by the user; keep only safe file-name characters (the title keeps it)
+    tag = re.sub(r"[^A-Za-z0-9_-]", "", "_".join(prefixes(prefix_text)))
     return base.replace(".svg", f"_{tag}.svg") if tag else base
 
 
@@ -133,7 +139,9 @@ def columns(ifc_file, kind: str, prefix_text: str = "") -> list[dict]:
     # Types sharing a littera (a left and a right hand variant of one door) are one column, as on the office's
     # sheets: counts and hands added up, drawn from the first of them.
     groups: dict = {}
-    for t, occ in sorted(legend._in_use(ifc_file, classes).items(), key=lambda kv: (littera(kv[0]).lower(), kv[0].Name or "")):
+    for t, occ in sorted(
+        legend._in_use(ifc_file, classes).items(), key=lambda kv: (littera(kv[0]).lower(), kv[0].Name or "")
+    ):
         if wanted and not any(littera(t).upper().startswith(p) for p in wanted):
             continue
         groups.setdefault(littera(t), []).append((t, occ))
@@ -190,7 +198,15 @@ def _dim(g, x0, y0, x1, y1, text, vertical=False):
     st = "fill:none;stroke:#000;stroke-width:0.13"
     ET.SubElement(g, "line", x1=f"{x0:.2f}", y1=f"{y0:.2f}", x2=f"{x1:.2f}", y2=f"{y1:.2f}", style=st)
     for x, y in ((x0, y0), (x1, y1)):
-        ET.SubElement(g, "line", x1=f"{x - 0.8:.2f}", y1=f"{y + 0.8:.2f}", x2=f"{x + 0.8:.2f}", y2=f"{y - 0.8:.2f}", style="stroke:#000;stroke-width:0.25")
+        ET.SubElement(
+            g,
+            "line",
+            x1=f"{x - 0.8:.2f}",
+            y1=f"{y + 0.8:.2f}",
+            x2=f"{x + 0.8:.2f}",
+            y2=f"{y - 0.8:.2f}",
+            style="stroke:#000;stroke-width:0.25",
+        )
     if vertical:
         cx, cy = x0 - 0.8, (y0 + y1) / 2
         t = legend._text(g, cx, cy, text, SMALL)
@@ -262,8 +278,15 @@ def svg(kind: str, cols: list[dict], prefix_text: str = "") -> str:
                 w = ew
             else:
                 left = x + (cw - w) / 2 + 2.0
-                ET.SubElement(g, "rect", x=f"{left:.2f}", y=f"{base - c['height'] * k:.2f}", width=f"{w:.2f}",
-                              height=f"{c['height'] * k:.2f}", style="fill:none;stroke:#000;stroke-width:0.18")
+                ET.SubElement(
+                    g,
+                    "rect",
+                    x=f"{left:.2f}",
+                    y=f"{base - c['height'] * k:.2f}",
+                    width=f"{w:.2f}",
+                    height=f"{c['height'] * k:.2f}",
+                    style="fill:none;stroke:#000;stroke-width:0.18",
+                )
             if c["width"]:
                 _dim(g, left, base + 3.5, left + w, base + 3.5, c["values"]["Bredd"])
             if c["height"]:
@@ -288,12 +311,29 @@ def svg(kind: str, cols: list[dict], prefix_text: str = "") -> str:
             for (cx, _cw), t in zip(xs, texts):
                 for j, line in enumerate(t):
                     legend._text(g, cx + 1.0, ty + 2.6 + 3.2 * j, line, SMALL)
-            ET.SubElement(g, "line", x1="0", y1=f"{ty:.2f}", x2=f"{right:.2f}", y2=f"{ty:.2f}", style="stroke:#000;stroke-width:0.13")
+            ET.SubElement(
+                g,
+                "line",
+                x1="0",
+                y1=f"{ty:.2f}",
+                x2=f"{right:.2f}",
+                y2=f"{ty:.2f}",
+                style="stroke:#000;stroke-width:0.13",
+            )
             ty += h
-        ET.SubElement(g, "line", x1="0", y1=f"{ty:.2f}", x2=f"{right:.2f}", y2=f"{ty:.2f}", style="stroke:#000;stroke-width:0.25")
+        ET.SubElement(
+            g, "line", x1="0", y1=f"{ty:.2f}", x2=f"{right:.2f}", y2=f"{ty:.2f}", style="stroke:#000;stroke-width:0.25"
+        )
         for cx in [cx for cx, _cw in xs] + [right]:
-            ET.SubElement(g, "line", x1=f"{cx:.2f}", y1=f"{base + 31.0:.2f}", x2=f"{cx:.2f}", y2=f"{ty:.2f}",
-                          style="stroke:#000;stroke-width:0.13")
+            ET.SubElement(
+                g,
+                "line",
+                x1=f"{cx:.2f}",
+                y1=f"{base + 31.0:.2f}",
+                x2=f"{cx:.2f}",
+                y2=f"{ty:.2f}",
+                style="stroke:#000;stroke-width:0.13",
+            )
         width = max(width, right)
         y = ty + 10.0
     root.set("width", f"{width:.1f}mm")

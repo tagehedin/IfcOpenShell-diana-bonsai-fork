@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import json
 
-import ifcopenshell
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
 import ifcopenshell.util.selector
@@ -39,8 +38,18 @@ CLASSES = ("IfcSpace",)
 
 # Light colours that keep black lines and text readable, in an order where neighbours differ.
 PALETTE = (
-    "#f6c89f", "#a9d4f5", "#c5e3a6", "#f3a9b9", "#d9c4ef", "#fbe39a",
-    "#a8e2d8", "#e7c3a5", "#c9d1f7", "#f0b9e6", "#d6e8b0", "#b8d8e8",
+    "#f6c89f",
+    "#a9d4f5",
+    "#c5e3a6",
+    "#f3a9b9",
+    "#d9c4ef",
+    "#fbe39a",
+    "#a8e2d8",
+    "#e7c3a5",
+    "#c9d1f7",
+    "#f0b9e6",
+    "#d6e8b0",
+    "#b8d8e8",
 )
 
 

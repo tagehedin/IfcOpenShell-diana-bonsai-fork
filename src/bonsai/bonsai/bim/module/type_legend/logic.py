@@ -31,13 +31,11 @@ import textwrap
 import xml.etree.ElementTree as ET
 from collections import Counter
 
-import numpy as np
-
 import ifcopenshell
 import ifcopenshell.geom
 import ifcopenshell.util.element
-import ifcopenshell.util.representation
 import ifcopenshell.util.unit
+import numpy as np
 
 KINDS = {
     "WALLS": ("Väggtyper", "teckenforklaring_vaggtyper.svg"),
@@ -169,6 +167,7 @@ def svg(kind: str, rows: list[dict]) -> str:
             columns.append(g)
             return 10.0
         return y
+
     if kind == "WALLS":
         for row in rows:
             total = sum(t for _n, t in row["layers"])
@@ -181,12 +180,26 @@ def svg(kind: str, rows: list[dict]) -> str:
             ly = top
             for i, (name, t) in enumerate(row["layers"]):
                 th = t / STRIP_SCALE
-                ET.SubElement(g, "rect", x="0", y=f"{ly:.3f}", width="30", height=f"{th:.3f}",
-                              style=f"fill:{SHADES[i % len(SHADES)]};stroke:#000;stroke-width:0.13")
+                ET.SubElement(
+                    g,
+                    "rect",
+                    x="0",
+                    y=f"{ly:.3f}",
+                    width="30",
+                    height=f"{th:.3f}",
+                    style=f"fill:{SHADES[i % len(SHADES)]};stroke:#000;stroke-width:0.13",
+                )
                 ly += th
             if not row["layers"]:
-                ET.SubElement(g, "rect", x="0", y=f"{top:.3f}", width="30", height="2",
-                              style="fill:none;stroke:#000;stroke-width:0.13;stroke-dasharray:1,1")
+                ET.SubElement(
+                    g,
+                    "rect",
+                    x="0",
+                    y=f"{top:.3f}",
+                    width="30",
+                    height="2",
+                    style="fill:none;stroke:#000;stroke-width:0.13;stroke-dasharray:1,1",
+                )
             ty = top + 2.5
             for line in names:
                 _text(g, 34, ty, line, TEXT, "bold")

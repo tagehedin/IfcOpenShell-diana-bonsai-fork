@@ -48,7 +48,7 @@ def _counts(key: str) -> Counter:
 
 def load_into_props(context, drawing) -> None:
     props = context.scene.BIMColourSchemeProperties
-    props.drawing_id = drawing.id()
+    props.drawing_guid = drawing.GlobalId
     props.rows.clear()
     scheme = core.scheme_of(drawing)
     if scheme:
@@ -89,7 +89,7 @@ class CollectValues(bpy.types.Operator):
 
     def execute(self, context):
         props = context.scene.BIMColourSchemeProperties
-        if props.drawing_id != active_drawing().id():
+        if props.drawing_guid != active_drawing().GlobalId:
             load_into_props(context, active_drawing())
         counts = _counts(props.property.strip())
         if not counts:
@@ -118,7 +118,7 @@ class SaveScheme(bpy.types.Operator, tool.Ifc.Operator):
     def _execute(self, context):
         props = context.scene.BIMColourSchemeProperties
         drawing = active_drawing()
-        if props.drawing_id != drawing.id():
+        if props.drawing_guid != drawing.GlobalId:
             self.report({"ERROR"}, "The list shows another drawing's scheme. Press Collect Values first.")
             return {"CANCELLED"}
         if not props.property.strip():

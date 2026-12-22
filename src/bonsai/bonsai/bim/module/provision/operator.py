@@ -38,7 +38,18 @@ from bonsai.bim.module.provision import logic
 
 MEP_CLASSES = ("IfcPipeSegment", "IfcDuctSegment", "IfcCableCarrierSegment", "IfcFlowSegment")
 INSULATION_CLASSES = ("IfcCovering",)
-HOST_CLASSES = ("IfcWall", "IfcWallStandardCase", "IfcSlab", "IfcRoof", "IfcCurtainWall")
+# fork review 12-22: a link's elements carry their exact class name (from its cache), so every subtype is listed.
+HOST_CLASSES = (
+    "IfcWall",
+    "IfcWallStandardCase",
+    "IfcWallElementedCase",
+    "IfcSlab",
+    "IfcSlabStandardCase",
+    "IfcSlabElementedCase",
+    "IfcRoof",
+    "IfcCurtainWall",
+)
+TOP_CLASSES = ("IfcSlab", "IfcSlabStandardCase", "IfcSlabElementedCase", "IfcRoof")  # belong to the storey of their top
 PSET = "AS_Håltagning"
 
 
@@ -49,15 +60,18 @@ def _links():
     return [(i, link, link_ifc_path(link)) for i, link in enumerate(props.links) if link.is_loaded]
 
 
+# fork review 12-22: Blender keeps only pointers to a dynamic enum's strings: the lists live on the functions.
 def _link_items(self, context):
     items = [(str(i), os.path.basename(path), path) for i, link, path in _links() if path]
-    return items or [("-1", "(no linked model)", "")]
+    _link_items.cache = items or [("-1", "(no linked model)", "")]
+    return _link_items.cache
 
 
 def _host_items(self, context):
-    return [("ACTIVE", "Active Model", "Walls, slabs and roofs of the open project")] + [
+    _host_items.cache = [("ACTIVE", "Active Model", "Walls, slabs and roofs of the open project")] + [
         (str(i), os.path.basename(path), path) for i, link, path in _links() if path
     ]
+    return _host_items.cache
 
 
 def output_path() -> str:
@@ -141,6 +155,7 @@ class CreateProvisions(bpy.types.Operator):
         hosts = self._hosts(ifc_file, storeys, links)
         classes = MEP_CLASSES + (INSULATION_CLASSES if self.insulation else ())
         meps = [e for e in _elements_of_link(mep_path) if e.ifc_class in classes]
+        self._too_short = []
         provisions = self._find(meps, hosts, self.clearance_mm / 1000.0)
         provisions = logic.merge(provisions)
         from bonsai.bim.module.rooms import rooms_core
@@ -149,7 +164,12 @@ class CreateProvisions(bpy.types.Operator):
         path = output_path()
         existing = read_numbers(path)
         numbered = logic.number(provisions, existing, codes)
-        write_file(path, ifc_file, numbered, storeys, {h.key: h.name for h in hosts}, mep_path)
+        try:
+            write_file(path, ifc_file, numbered, storeys, {h.key: h.name for h in hosts}, mep_path)
+        except OSError:
+            # fork review 12-22: the old file is open in another program (Windows locks it); nothing was replaced.
+            self.report({"WARNING"}, f"{os.path.basename(path)} is open in another program; close it and run again.")
+            return {"CANCELLED"}
         kept = sum(1 for p, n in numbered if n in existing.values())
         self._link(path)
         self.report(
@@ -157,6 +177,14 @@ class CreateProvisions(bpy.types.Operator):
             f"{len(numbered)} provisions ({kept} kept, {len(numbered) - kept} new, "
             f"{len(set(existing.values()) - {n for _, n in numbered})} gone) in {os.path.basename(path)}.",
         )
+        if self._too_short:
+            # fork review 12-22: a short box-shaped segment's axis cannot be told; say so instead of guessing.
+            print("Provisions: segments too short to measure:", ", ".join(self._too_short))
+            self.report(
+                {"WARNING"},
+                f"{len(self._too_short)} segments near a wall or slab are too short to measure (their direction "
+                "cannot be told from their shape): check them by hand. GlobalIds in the system console.",
+            )
         return {"FINISHED"}
 
     def _hosts(self, ifc_file, storeys, links) -> list:
@@ -175,7 +203,14 @@ class CreateProvisions(bpy.types.Operator):
             for eg in _elements_of_link(links.get(self.hosts, "")):
                 if eg.ifc_class in HOST_CLASSES:
                     tris = eg.tris64()
-                    out.append(_Host(eg.guid, eg.ifc_name, tris, _storey_at(storeys, float(tris[:, :, 2].min()))))
+                    # fork review 12-22: a slab or roof belongs to the storey at its top (its floor level), not
+                    # the one below its underside; a wall to the storey it stands on. _storey_at allows 0.05 m, so
+                    # a structural slab top up to 50 mm under the storey's (finished floor) level still counts.
+                    if eg.ifc_class in TOP_CLASSES:
+                        z = float(tris[:, :, 2].max())
+                    else:
+                        z = float(tris[:, :, 2].min())
+                    out.append(_Host(eg.guid, eg.ifc_name, tris, _storey_at(storeys, z)))
         return out
 
     def _find(self, meps, hosts, clearance) -> list:
@@ -193,6 +228,9 @@ class CreateProvisions(bpy.types.Operator):
             section = logic.fit_section(verts)
             if section is None:
                 continue
+            if section is logic.TOO_SHORT:
+                self._too_short.append(eg.guid)
+                continue
             for i in near:
                 h = hosts[i]
                 c = logic.crossing(section, h.tris, h.inside)
@@ -208,9 +246,12 @@ class CreateProvisions(bpy.types.Operator):
                 return
         props = tool.Project.get_project_props()
         for i, link in enumerate(props.links):  # linked earlier but unloaded
-            if os.path.normcase(os.path.abspath(bpy.path.abspath(link.name))) == os.path.normcase(
-                os.path.abspath(path)
-            ):
+            # fork review 12-22: a link's path is relative to the IFC file (Bonsai's rule), not to the .blend.
+            try:
+                p = tool.Ifc.resolve_uri(link.filepath or link.name)
+            except Exception:
+                continue
+            if p and os.path.normcase(os.path.abspath(p)) == os.path.normcase(os.path.abspath(path)):
                 bpy.ops.bim.load_link(link_index=i)
                 return
         bpy.ops.bim.link_ifc(filepath=path, directory=os.path.dirname(path), use_relative_path=False)
@@ -262,6 +303,11 @@ def _to_project(matrix_m: np.ndarray) -> np.ndarray:
 
 
 def _copy_georeference(src: ifcopenshell.file, dst: ifcopenshell.file) -> None:
+    """The open project's map conversion and CRS, with the same meaning in the new file.
+
+    fork review 12-22: the CRS's MapUnit was dropped (an entity), so a mm project with MapUnit METRE got eastings in
+    metres read as mm. The map unit is recreated (an SI unit with its prefix; any other unit, such as feet, becomes
+    metres with the coordinates converted), and Scale follows if the new file's length unit differs from the old."""
     conversions = src.by_type("IfcMapConversion") if src.schema != "IFC2X3" else []
     if not conversions:
         return
@@ -271,20 +317,44 @@ def _copy_georeference(src: ifcopenshell.file, dst: ifcopenshell.file) -> None:
     keep = lambda info: {
         k: v for k, v in info.items() if k not in ("id", "type") and not isinstance(v, ifcopenshell.entity_instance)
     }
-    ifcopenshell.api.georeference.edit_georeferencing(
-        dst, projected_crs=keep(crs.get_info()) if crs else {}, coordinate_operation=keep(mc.get_info())
-    )
+    projected = keep(crs.get_info()) if crs else {}
+    operation = keep(mc.get_info())
+    src_unit = ifcopenshell.util.unit.calculate_unit_scale(src)  # metres per project length unit
+    dst_unit = ifcopenshell.util.unit.calculate_unit_scale(dst)
+    map_unit = getattr(crs, "MapUnit", None) if crs else None
+    old_map = ifcopenshell.util.unit.get_unit_scale(map_unit) if map_unit is not None else src_unit
+    new_unit = None
+    if map_unit is not None and map_unit.is_a("IfcSIUnit"):
+        new_map = old_map
+        new_unit = ifcopenshell.api.unit.add_si_unit(dst, unit_type="LENGTHUNIT", prefix=map_unit.Prefix)
+    elif map_unit is not None:  # a conversion-based unit (feet ...): the new file says metres
+        new_map = 1.0
+        new_unit = ifcopenshell.api.unit.add_si_unit(dst, unit_type="LENGTHUNIT")
+    else:
+        new_map = dst_unit  # no MapUnit: map coordinates are in the file's own length unit
+    factor = old_map / new_map  # old map units -> new map units
+    for k in ("Eastings", "Northings", "OrthogonalHeight"):
+        if operation.get(k) is not None:
+            operation[k] = operation[k] * factor
+    # Scale takes project lengths to map lengths: keep the true scale when either unit changed.
+    rescale = old_map * dst_unit / (src_unit * new_map)
+    if abs(rescale - 1.0) > 1e-12:
+        operation["Scale"] = (operation.get("Scale") or 1.0) * rescale
+    ifcopenshell.api.georeference.edit_georeferencing(dst, projected_crs=projected, coordinate_operation=operation)
+    if new_unit is not None:
+        dst.by_type("IfcProjectedCRS")[0].MapUnit = new_unit
 
 
 def write_file(path, ifc_file, numbered, storeys, host_names, mep_path) -> None:
-    unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
+    src_unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
     f = ifcopenshell.api.project.create_file(version="IFC4")
     project = ifcopenshell.api.root.create_entity(
         f, ifc_class="IfcProject", name=f"{_project_name(ifc_file)} Håltagning"
     )
-    length = ifcopenshell.api.unit.add_si_unit(
-        f, unit_type="LENGTHUNIT", prefix="MILLI" if abs(unit - 0.001) < 1e-9 else None
-    )
+    is_mm = abs(src_unit - 0.001) < 1e-9
+    length = ifcopenshell.api.unit.add_si_unit(f, unit_type="LENGTHUNIT", prefix="MILLI" if is_mm else None)
+    # fork review 12-22: lengths are written in the new file's unit (mm or m), not the open project's (feet ...).
+    unit = 0.001 if is_mm else 1.0
     ifcopenshell.api.unit.assign_unit(f, units=[length])
     model = ifcopenshell.api.context.add_context(f, context_type="Model")
     body = ifcopenshell.api.context.add_context(
@@ -352,7 +422,15 @@ def write_file(path, ifc_file, numbered, storeys, host_names, mep_path) -> None:
         )
     tmp = path + ".tmp"
     f.write(tmp)
-    os.replace(tmp, path)
+    try:
+        os.replace(tmp, path)
+    except OSError:
+        # fork review 12-22: the file is open in another program: leave no .tmp behind; the caller reports it.
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _project_name(ifc_file) -> str:
