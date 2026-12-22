@@ -15,7 +15,7 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""Mötesläge: walk through BCF topics in a coordination meeting with the keyboard (fork, batch 7b-22).
+"""Meeting mode: walk through BCF topics in a coordination meeting with the keyboard (fork, batch 7b-22).
 
 PgDn / PgUp: next / previous topic, its first viewpoint opens. 1-9: set the status (the project's statuses in
 their order, shown in the header). Tab: write a comment. I: show only the topic's elements (Blender's local view),
@@ -68,11 +68,11 @@ def _autosave(op) -> None:
 
 class MeetingComment(bpy.types.Operator):
     bl_idname = "bcf2.meeting_comment"
-    bl_label = "Kommentar"
+    bl_label = "Comment"
     bl_description = "Add a comment to the active topic and save the BCF"
     bl_options = {"REGISTER", "UNDO"}
 
-    text: bpy.props.StringProperty(name="Kommentar")
+    text: bpy.props.StringProperty(name="Comment")
 
     @classmethod
     def poll(cls, context):
@@ -104,7 +104,7 @@ class MeetingComment(bpy.types.Operator):
 
 class MeetingMode(bpy.types.Operator):
     bl_idname = "bcf2.meeting_mode"
-    bl_label = "Mötesläge"
+    bl_label = "Meeting Mode"
     bl_description = (
         "Walk through the topics with the keyboard: PgDn/PgUp next/previous, 1-9 status, Tab comment, "
         "I show only the topic's elements, Esc end"
@@ -148,8 +148,8 @@ class MeetingMode(bpy.types.Operator):
         topic = props.topics[props.active_topic_index]
         keys = "  ".join(f"{i + 1} {s}" for i, s in enumerate(self.statuses))
         text = (
-            f"Möte {props.active_topic_index + 1}/{len(props.topics)}: {topic.title}  [{topic.status or '-'}]"
-            f"    PgDn/PgUp  {keys}  Tab kommentar  I isolera  Esc avsluta"
+            f"Meeting {props.active_topic_index + 1}/{len(props.topics)}: {topic.title}  [{topic.status or '-'}]"
+            f"    PgDn/PgUp  {keys}  Tab comment  I isolate  Esc end"
         )
         if self.area:
             self.area.header_text_set(text)

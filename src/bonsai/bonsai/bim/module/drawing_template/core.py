@@ -44,7 +44,6 @@ from __future__ import annotations
 
 import json
 
-import ifcopenshell
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
 
@@ -55,13 +54,13 @@ EXCLUDE_PROP = "VymallUtesluter"
 
 GROUPS = ("scale", "styles", "content", "phase", "trim", "colours", "exclude")
 GROUP_LABELS = {
-    "scale": "Skala",
-    "styles": "Stilar",
-    "content": "Innehåll",
-    "phase": "Skede",
-    "trim": "Fönstertillbehör",
-    "colours": "Färgschema",
-    "exclude": "Utesluter",
+    "scale": "Scale",
+    "styles": "Styles",
+    "content": "Content",
+    "phase": "Phase",
+    "trim": "Window Trim",
+    "colours": "Colour Scheme",
+    "exclude": "Exclude",
 }
 EPSET = "EPset_Drawing"
 EPSET_KEYS = {
@@ -101,7 +100,9 @@ def _project_pset(ifc_file):
 
 def save_template(ifc_file, name: str, data: dict) -> None:
     text = json.dumps({"controls": list(data["controls"]), "values": data["values"]}, ensure_ascii=False)
-    ifcopenshell.api.pset.edit_pset(ifc_file, pset=_project_pset(ifc_file), properties={name: ifc_file.createIfcText(text)})
+    ifcopenshell.api.pset.edit_pset(
+        ifc_file, pset=_project_pset(ifc_file), properties={name: ifc_file.createIfcText(text)}
+    )
 
 
 def delete_template(ifc_file, name: str) -> int:
@@ -112,7 +113,11 @@ def delete_template(ifc_file, name: str) -> int:
         n += 1
     pset = _project_pset(ifc_file)
     ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={name: None}, should_purge=True)
-    if not [k for k in ifcopenshell.util.element.get_pset(ifc_file.by_type("IfcProject")[0], PROJECT_PSET) or {} if k != "id"]:
+    if not [
+        k
+        for k in ifcopenshell.util.element.get_pset(ifc_file.by_type("IfcProject")[0], PROJECT_PSET) or {}
+        if k != "id"
+    ]:
         ifcopenshell.api.pset.remove_pset(ifc_file, product=ifc_file.by_type("IfcProject")[0], pset=pset)
     return n
 
@@ -182,7 +187,11 @@ def apply(ifc_file, drawing, name: str, data: dict) -> list[str]:
                     epset_props[k] = values[group][k]
     if epset_props:
         pset = ifcopenshell.util.element.get_pset(drawing, EPSET)
-        pset = ifc_file.by_id(pset["id"]) if pset else ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=EPSET)
+        pset = (
+            ifc_file.by_id(pset["id"])
+            if pset
+            else ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=EPSET)
+        )
         ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties=epset_props)
     if "phase" in controls and "Phase" in values.get("phase", {}):
         if phase.get_phase(drawing) != values["phase"]["Phase"]:
@@ -210,7 +219,11 @@ def apply(ifc_file, drawing, name: str, data: dict) -> list[str]:
                 if p not in parts:
                     parts.append(p)
             pset = ifcopenshell.util.element.get_pset(drawing, EPSET)
-            pset = ifc_file.by_id(pset["id"]) if pset else ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=EPSET)
+            pset = (
+                ifc_file.by_id(pset["id"])
+                if pset
+                else ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=EPSET)
+            )
             ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={"Exclude": " + ".join(parts) or None})
             new_own = part or None
     props = {TEMPLATE_PROP: name}

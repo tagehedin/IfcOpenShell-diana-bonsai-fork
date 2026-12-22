@@ -62,7 +62,7 @@ def _scale_denominator(drawing) -> float:
 
 class DimensionChainCreate(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_dimension_chain_create"
-    bl_label = "Måttkedja (create)"
+    bl_label = "Dimension Chain (Create)"
     bl_options = {"INTERNAL"}
 
     def _execute(self, context):
@@ -80,16 +80,18 @@ class DimensionChainCreate(bpy.types.Operator, tool.Ifc.Operator):
             if e.is_a("IfcWall") or e.is_a("IfcColumn") or e.is_a("IfcCurtainWall")
         ]
         openings = {w.id(): [r.RelatedOpeningElement for r in (w.HasOpenings or [])] for w in walls}
-        shapes = rooms_core.build_shapes(ifc_file, set(neighbours) | set(walls) | {o for v in openings.values() for o in v})
+        shapes = rooms_core.build_shapes(
+            ifc_file, set(neighbours) | set(walls) | {o for v in openings.values() for o in v}
+        )
         polys = {}
         for eid, shape in shapes.items():
             polys[eid] = logic.footprint_all(shape)
         centre_pts = [p.centroid for p in polys.values() if p is not None]
         centre = (np.mean([c.x for c in centre_pts]), np.mean([c.y for c in centre_pts])) if centre_pts else (0.0, 0.0)
         offset = PAPER_OFFSET_MM / 1000.0 * _scale_denominator(drawing)
-        context_ = tool.Drawing.get_annotation_context("PLAN_VIEW", "DIMENSION") or tool.Drawing.create_annotation_context(
+        context_ = tool.Drawing.get_annotation_context(
             "PLAN_VIEW", "DIMENSION"
-        )
+        ) or tool.Drawing.create_annotation_context("PLAN_VIEW", "DIMENSION")
         builder = ifcopenshell.util.shape_builder.ShapeBuilder(ifc_file)
         group = tool.Drawing.get_drawing_group(drawing)
         made = 0
@@ -128,7 +130,7 @@ class DimensionChainCreate(bpy.types.Operator, tool.Ifc.Operator):
 
 class DimensionChain(bpy.types.Operator):
     bl_idname = "bim.fork_dimension_chain"
-    bl_label = "Måttkedja"
+    bl_label = "Dimension Chain"
     bl_description = (
         "Dimension the selected walls in the active plan: wall ends, opening edges and meeting walls, as one chain "
         "per wall, outside the building"

@@ -27,7 +27,7 @@ class TagDrawing(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.tag_drawing"
     bl_label = "Tag Drawing"
     bl_description = (
-        "Tag the active drawing: door and window littera, rooms, wall types and fire classes, as chosen "
+        "Tag the active drawing: door and window type marks, rooms, wall types and fire classes, as chosen "
         "below. Run it again after changing the model: new elements get tags, tags of deleted elements "
         "go, tags you moved by hand stay. The text always shows the element's current data"
     )

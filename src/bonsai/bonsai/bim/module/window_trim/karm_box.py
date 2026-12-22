@@ -67,7 +67,7 @@ def local_bounds(obj: bpy.types.Object) -> Optional[tuple[Vector, Vector]]:
                 return None
             bounds = logic._body_bounds(element_type)
     except Exception as error:  # a box must never break a move
-        print(f"Window karm box: {error!r}")
+        print(f"Window frame box: {error!r}")
         return None
     if bounds is None:
         return None

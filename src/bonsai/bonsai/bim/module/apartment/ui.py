@@ -23,7 +23,7 @@ from bonsai.bim.module.apartment import core
 
 
 class BIM_PT_apartments(bpy.types.Panel):
-    bl_label = "Lägenheter"
+    bl_label = "Apartments"
     bl_idname = "BIM_PT_apartments"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -38,7 +38,7 @@ class BIM_PT_apartments(bpy.types.Panel):
         layout = self.layout
         ifc_file = tool.Ifc.get()
         n = len(core.apartments(ifc_file))
-        layout.label(text=f"{n} lägenheter")
+        layout.label(text=f"{n} apartments")
         row = layout.row(align=True)
         row.operator("bim.apartment_new", icon="ADD")
         row.operator("bim.apartment_dissolve", text="", icon="X")
@@ -53,7 +53,12 @@ class BIM_PT_apartments(bpy.types.Panel):
                 box.label(text=f"{zone.Name}  {pset.get('Typ') or ''}  BOA {pset.get('BOA_rumsbaserad', '-')} m²")
             elif core.is_stair(element):
                 arrival = core.arrival_of(element)
-                layout.label(text=f"Trapphus: ankomst {arrival:.0f}°" if arrival is not None else "Trapphus: ingen ankomstriktning", icon="SORT_ASC")
+                layout.label(
+                    text=f"Stairwell: arrival {arrival:.0f}°"
+                    if arrival is not None
+                    else "Stairwell: no arrival direction",
+                    icon="SORT_ASC",
+                )
         col = layout.column(align=True)
         col.operator("bim.apartment_set_entry_storey", icon="HOME")
         col.operator("bim.apartment_set_arrival", icon="ORIENTATION_CURSOR")
@@ -62,5 +67,5 @@ class BIM_PT_apartments(bpy.types.Panel):
         row.operator("bim.apartment_check", text="", icon="VIEWZOOM")
         props = context.scene.BIMApartmentProperties
         if props.last_check:
-            layout.label(text=f"Kontroll: {props.last_check}")
+            layout.label(text=f"Check: {props.last_check}")
         layout.operator("bim.apartment_register", icon="SPREADSHEET")

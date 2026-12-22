@@ -802,15 +802,19 @@ class SetRetireRoomNumbers(bpy.types.Operator, tool.Ifc.Operator):
 
 
 def function_items(self, context):
-    return [(name, name, f"Required free height {limit:.2f} m") for name, limit in rc.ROOM_FUNCTIONS]
+    return [
+        (name, rc.function_label(name), f"Required free height {limit:.2f} m. Stored as '{name}'")
+        for name, limit in rc.ROOM_FUNCTIONS
+    ]
 
 
 class SetRoomFunction(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.rooms_set_function"
     bl_label = "Set Room Function"
     bl_description = (
-        "Set the function of the selected rooms (Sovrum, Kök, Bad …). It sets the required free height "
-        "(2.40 or 2.10 m) and, unless you typed your own room name, the room name"
+        "Set the function of the selected rooms (Bedroom, Kitchen, Bathroom …). It sets the required free height "
+        "(2.40 or 2.10 m) and, unless you typed your own room name, the room name. The function is stored in the "
+        "IFC in Swedish (Sovrum, Kök, Bad …)"
     )
     bl_options = {"REGISTER", "UNDO"}
     bl_property = "function"
@@ -835,7 +839,7 @@ class SetRoomFunction(bpy.types.Operator, tool.Ifc.Operator):
         ifc_file = tool.Ifc.get()
         for space in spaces:
             rc.set_function(ifc_file, space, self.function)
-        self.report({"INFO"}, f"{len(spaces)} rooms set to {self.function}.")
+        self.report({"INFO"}, f"{len(spaces)} rooms set to {rc.function_label(self.function)}.")
 
 
 class SetRoomFollowsWalls(bpy.types.Operator, tool.Ifc.Operator):

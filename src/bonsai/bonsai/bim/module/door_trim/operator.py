@@ -64,7 +64,7 @@ def refresh_types(element_types) -> None:
     try:
         _ensure_foder_material()
     except Exception as error:  # colour only; the IFC is right
-        print(f"Door foder: no Blender material for the foder style ({error!r})")
+        print(f"Door architraves: no Blender material for the architrave style ({error!r})")
     window_trim_operator.refresh_types(element_types)
 
 
@@ -85,7 +85,7 @@ def after_door_regenerated(element, props) -> None:
         logic.rebuild(element_type)
         refresh_types([element_type])
     except Exception as error:  # never break Bonsai's door edit; Modellkontroll lists the stale foder
-        print(f"Door foder not rebuilt after the door edit: {error!r}")
+        print(f"Door architraves not rebuilt after the door edit: {error!r}")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -127,7 +127,7 @@ def _without_blocks(doors: list) -> tuple[list, list[str]]:
     for door in doors:
         obj = tool.Ifc.get_object(door)
         if (obj is not None and obj.get(BLOCK_ROLE)) or logic.wt.is_block_member(door):
-            skipped.append(f"{door.Name}: del av ett Block (ändra Blockets definition)")
+            skipped.append(f"{door.Name}: part of a Block (edit the Block's definition)")
         else:
             keep.append(door)
     return keep, skipped
@@ -138,13 +138,13 @@ def _report(op, report: dict) -> None:
         op.report({"WARNING"}, line)
     parts = []
     if report.get("moved"):
-        parts.append(f"{report['moved']} dörr(ar) bytte typ")
+        parts.append(f"{report['moved']} door(s) changed type")
     if report.get("created"):
-        parts.append("ny: " + ", ".join(report["created"]))
+        parts.append("new: " + ", ".join(report["created"]))
     if report.get("reused"):
-        parts.append("till: " + ", ".join(report["reused"]))
+        parts.append("to: " + ", ".join(report["reused"]))
     if parts:
-        op.report({"INFO"}, "Dörrfoder: " + "; ".join(parts) + ". Ctrl+Z ångrar.")
+        op.report({"INFO"}, "Door architraves: " + "; ".join(parts) + ". Ctrl+Z undoes it.")
 
 
 def _ifc4_poll(cls) -> bool:
@@ -153,7 +153,7 @@ def _ifc4_poll(cls) -> bool:
         cls.poll_message_set("Load an IFC project first.")
         return False
     if not logic.supported(ifc_file):
-        cls.poll_message_set("Door foder in the type needs IFC4 (this file is IFC2X3).")
+        cls.poll_message_set("Door architraves in the type need IFC4 (this file is IFC2X3).")
         return False
     return True
 
@@ -165,11 +165,11 @@ def _ifc4_poll(cls) -> bool:
 
 class EnableDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.door_foder_enable"
-    bl_label = "Låt fodret följa väggen"
+    bl_label = "Make Architraves Follow the Wall"
     bl_description = (
-        "Give the active door's type foder on the wall faces, made for the wall this door sits in (wall thickness "
-        "and Inset). The karm keeps its fixed depth. Every door of the type gets it; doors of the type in other "
-        "walls are then flagged (Byt till / Skapa ny variant). Ctrl+Z undoes it"
+        "Give the active door's type architraves on the wall faces, made for the wall this door sits in (wall "
+        "thickness and Inset). The frame keeps its fixed depth. Every door of the type gets them; doors of the type "
+        "in other walls are then flagged (Switch To / Create New Variant). Ctrl+Z undoes it"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -186,7 +186,7 @@ class EnableDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
             cls.poll_message_set(f"Not for this door: {reason}.")
             return False
         if logic.has_foder(element_type):
-            cls.poll_message_set("The type's foder follows the wall already.")
+            cls.poll_message_set("The type's architraves follow the wall already.")
             return False
         return True
 
@@ -194,7 +194,7 @@ class EnableDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
         door = active_entity(context)
         obj = tool.Ifc.get_object(door)
         if (obj is not None and obj.get(BLOCK_ROLE)) or logic.wt.is_block_member(door):
-            self.report({"ERROR"}, "Dörren är del av ett Block: ändra Blockets definition")
+            self.report({"ERROR"}, "The door is part of a Block: edit the Block's definition")
             return {"CANCELLED"}
         try:
             result = logic.enable(door, hooks())
@@ -206,21 +206,21 @@ class EnableDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
         if result["others"]:
             self.report(
                 {"WARNING"},
-                f"{len(result['others'])} andra dörr(ar) av typen sitter i en annan vägg: se Dörrfoder-panelen "
-                "eller Modellkontroll",
+                f"{len(result['others'])} other door(s) of the type sit in another wall: see the Door Architraves "
+                "panel or Model Check",
             )
         self.report(
             {"INFO"},
-            f"{element_type.Name}: foder på {logic.SIDE_TEXT[result['sides']]} ({result['why']}). Ctrl+Z ångrar.",
+            f"{element_type.Name}: architraves on {logic.SIDE_TEXT[result['sides']]} ({result['why']}). Ctrl+Z undoes it.",
         )
         return {"FINISHED"}
 
 
 class DisableDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.door_foder_disable"
-    bl_label = "Ta bort fodret (bara karm)"
+    bl_label = "Remove Architraves (Frame Only)"
     bl_description = (
-        "Take the wall-following foder out of the door type: every door of the type shows the karm only. "
+        "Take the wall-following architraves out of the door type: every door of the type shows the frame only. "
         "The doors keep their type. Ctrl+Z undoes it"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -231,7 +231,7 @@ class DisableDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
             return False
         element_type = active_type(context)
         if element_type is None or not logic.has_foder(element_type):
-            cls.poll_message_set("Select a door whose type's foder follows the wall.")
+            cls.poll_message_set("Select a door whose type's architraves follow the wall.")
             return False
         return True
 
@@ -239,23 +239,24 @@ class DisableDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
         element_type = active_type(context)
         logic.remove(element_type)
         refresh_types([element_type])
-        self.report({"INFO"}, f"{element_type.Name}: bara karm. Ctrl+Z ångrar.")
+        self.report({"INFO"}, f"{element_type.Name}: frame only. Ctrl+Z undoes it.")
         return {"FINISHED"}
 
 
 class SetDoorFoderSides(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.door_foder_sides"
-    bl_label = "Foder på"
+    bl_label = "Architraves On"
     bl_description = (
-        "Foder on both wall faces, or only on one (e.g. an exterior door). The whole type changes. Ctrl+Z undoes it"
+        "Architraves on both wall faces, or only on one (e.g. an exterior door). The whole type changes. "
+        "Ctrl+Z undoes it"
     )
     bl_options = {"REGISTER", "UNDO"}
     sides: bpy.props.EnumProperty(
-        name="Sidor",
+        name="Sides",
         items=[
-            (logic.BOTH, "Båda sidor", "Foder on both wall faces"),
-            (logic.BACK, "Bara bakom (+Y)", "Foder only on the wall face behind the door (+Y)"),
-            (logic.FRONT, "Bara framför (-Y)", "Foder only on the wall face in front of the door (-Y)"),
+            (logic.BOTH, "Both Sides", "Architraves on both wall faces"),
+            (logic.BACK, "Only Behind (+Y)", "Architraves only on the wall face behind the door (+Y)"),
+            (logic.FRONT, "Only in Front (-Y)", "Architraves only on the wall face in front of the door (-Y)"),
         ],
         options={"SKIP_SAVE"},
     )
@@ -269,7 +270,7 @@ class SetDoorFoderSides(bpy.types.Operator, tool.Ifc.Operator):
             return False
         element_type = active_type(context)
         if element_type is None or not logic.has_foder(element_type):
-            cls.poll_message_set("Select a door whose type's foder follows the wall.")
+            cls.poll_message_set("Select a door whose type's architraves follow the wall.")
             return False
         return True
 
@@ -283,15 +284,15 @@ class SetDoorFoderSides(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         refresh_types([element_type])
-        self.report({"INFO"}, f"{element_type.Name}: foder på {logic.SIDE_TEXT[self.sides]}. Ctrl+Z ångrar.")
+        self.report({"INFO"}, f"{element_type.Name}: architraves on {logic.SIDE_TEXT[self.sides]}. Ctrl+Z undoes it.")
         return {"FINISHED"}
 
 
 class FitDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.door_foder_fit"
-    bl_label = "Byt till passande variant"
+    bl_label = "Switch to Fitting Variant"
     bl_description = (
-        "Give the selected doors whose foder does not fit their wall the variant of their type made for this wall "
+        "Give the selected doors whose architraves do not fit their wall the variant of their type made for this wall "
         "(wall thickness and Inset). With 'make missing' it also makes variants that don't exist yet, with "
         "proposed names (DT01-2 ...). The original type is never renamed. Ctrl+Z undoes it"
     )
@@ -320,14 +321,14 @@ class FitDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
 
 class CreateDoorFoderVariant(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.door_foder_create_variant"
-    bl_label = "Skapa ny variant"
+    bl_label = "Create New Variant"
     bl_description = (
         "Make a new variant of the active door's type for the wall it sits in now (wall thickness and Inset), with "
-        "its own foder, and give it to the selected doors of that type that sit the same way. The karm is the "
-        "type's. The name follows the littera rule (DT01 -> DT01-2) and can be changed. Ctrl+Z undoes it"
+        "its own architraves, and give it to the selected doors of that type that sit the same way. The frame is "
+        "the type's. The name follows the type mark rule (DT01 -> DT01-2) and can be changed. Ctrl+Z undoes it"
     )
     bl_options = {"REGISTER", "UNDO"}
-    name: bpy.props.StringProperty(name="Namn")
+    name: bpy.props.StringProperty(name="Name")
 
     if TYPE_CHECKING:
         name: str
@@ -341,7 +342,7 @@ class CreateDoorFoderVariant(bpy.types.Operator, tool.Ifc.Operator):
             cls.poll_message_set("Make a door active.")
             return False
         if logic.check(element).status != "mismatch":
-            cls.poll_message_set("The active door's foder fits its wall (or cannot be checked).")
+            cls.poll_message_set("The active door's architraves fit its wall (or cannot be checked).")
             return False
         return True
 
@@ -372,10 +373,10 @@ class CreateDoorFoderVariant(bpy.types.Operator, tool.Ifc.Operator):
         if self.name in {t.Name for t in tool.Ifc.get().by_type("IfcDoorType")}:
             row = layout.row()
             row.alert = True
-            row.label(text="Det finns redan en dörrtyp med det namnet.", icon="ERROR")
+            row.label(text="A door type with that name already exists.", icon="ERROR")
         col = layout.column(align=True)
         col.label(text=fit.text(), icon="INFO")
-        col.label(text=f"{len(same)} vald(a) dörr(ar) får den nya typen; '{fit.element_type.Name}' ändras inte.")
+        col.label(text=f"{len(same)} selected door(s) get the new type; '{fit.element_type.Name}' does not change.")
 
     def _execute(self, context):
         fit, same = self._targets(context)
@@ -386,7 +387,7 @@ class CreateDoorFoderVariant(bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
         name = self.name.strip() or logic.propose_name(fit.element_type)
         if name in {t.Name for t in tool.Ifc.get().by_type("IfcDoorType")}:
-            self.report({"ERROR"}, f"Det finns redan en dörrtyp som heter '{name}'")
+            self.report({"ERROR"}, f"A door type named '{name}' already exists")
             return {"CANCELLED"}
         variant = logic.create_variant(
             fit.element_type, fit.measured.thickness, fit.measured.inset, fit.design.sides, name, hooks=hooks()
@@ -398,8 +399,8 @@ class CreateDoorFoderVariant(bpy.types.Operator, tool.Ifc.Operator):
 
 class RebuildDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.door_foder_rebuild"
-    bl_label = "Bygg om fodret"
-    bl_description = "Build the door type's foder again from its size and wall values. Ctrl+Z undoes it"
+    bl_label = "Rebuild Architraves"
+    bl_description = "Build the door type's architraves again from its size and wall values. Ctrl+Z undoes it"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -408,14 +409,14 @@ class RebuildDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
             return False
         element_type = active_type(context)
         if element_type is None or not logic.has_foder(element_type):
-            cls.poll_message_set("Select a door whose type's foder follows the wall.")
+            cls.poll_message_set("Select a door whose type's architraves follow the wall.")
             return False
         return True
 
     def _execute(self, context):
         element_type = active_type(context)
         if logic.stale_reason(element_type) == "handmade":
-            self.report({"ERROR"}, f"{element_type.Name} är ändrad för hand: fodret genereras inte längre")
+            self.report({"ERROR"}, f"{element_type.Name} was edited by hand: the architraves are no longer generated")
             return {"CANCELLED"}
         try:
             logic.rebuild(element_type)
@@ -423,14 +424,14 @@ class RebuildDoorFoder(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         refresh_types([element_type])
-        self.report({"INFO"}, f"Fodret i {element_type.Name} är ombyggt")
+        self.report({"INFO"}, f"Architraves in {element_type.Name} rebuilt")
         return {"FINISHED"}
 
 
 class SelectMismatchedDoors(bpy.types.Operator):
     bl_idname = "bim.door_foder_select_mismatched"
-    bl_label = "Välj dörrar vars foder inte passar väggen"
-    bl_description = "Select every door whose type's foder is made for another wall thickness or Inset"
+    bl_label = "Select Doors Whose Architraves Don't Fit"
+    bl_description = "Select every door whose type's architraves are made for another wall thickness or Inset"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -440,7 +441,7 @@ class SelectMismatchedDoors(bpy.types.Operator):
     def execute(self, context):
         fits = logic.mismatches(tool.Ifc.get())
         if not fits:
-            self.report({"INFO"}, "Alla dörrars foder passar väggen.")
+            self.report({"INFO"}, "All doors' architraves fit the wall.")
             return {"FINISHED"}
         objs = [o for f in fits if (o := tool.Ifc.get_object(f.door)) is not None and o.visible_get()]
         bpy.ops.object.select_all(action="DESELECT")
@@ -451,6 +452,6 @@ class SelectMismatchedDoors(bpy.types.Operator):
         hidden = len(fits) - len(objs)
         self.report(
             {"INFO"},
-            f"{len(fits)} dörr(ar) passar inte väggen" + (f" ({hidden} dolda, inte valda)" if hidden else ""),
+            f"{len(fits)} door(s) do not fit the wall" + (f" ({hidden} hidden, not selected)" if hidden else ""),
         )
         return {"FINISHED"}

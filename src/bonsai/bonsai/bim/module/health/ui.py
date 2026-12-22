@@ -233,9 +233,9 @@ def draw_links(layout, width: int) -> None:
 
 
 class BIM_PT_modellkontroll(Panel):
-    """Modellkontroll: the model's data health, on demand; the Save Guard fills it after every save."""
+    """Model Check: the model's data health, on demand; the Save Guard fills it after every save."""
 
-    bl_label = "Modellkontroll (Model Check)"
+    bl_label = "Model Check"
     bl_idname = "BIM_PT_modellkontroll"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"

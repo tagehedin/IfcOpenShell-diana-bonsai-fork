@@ -453,7 +453,7 @@ def _guarded(func):
         try:
             func(usecase_path, ifc_file or settings.get("file"), settings)
         except Exception as e:  # never break the operation that triggered it
-            print(f"[Status] Rivs quantities after {usecase_path}: {e}")
+            print(f"[Status] demolished quantities after {usecase_path}: {e}")
 
     return listener
 

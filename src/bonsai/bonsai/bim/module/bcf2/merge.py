@@ -66,10 +66,10 @@ class Summary:
         return ", ".join(parts) + "."
 
     def lines(self) -> list[str]:
-        out = [f"Ny: {t}" for t in self.new_topics]
+        out = [f"New: {t}" for t in self.new_topics]
         out += [f"Status: {s}" for s in self.status_taken]
-        out += [f"Behöll vår: {s}" for s in self.status_kept]
-        out += [f"Ej i listan: {s}" for s in self.status_refused]
+        out += [f"Kept ours: {s}" for s in self.status_kept]
+        out += [f"Not in the list: {s}" for s in self.status_refused]
         return out
 
 
@@ -204,7 +204,7 @@ def load_other(path: str):
 
 class MergeDaluxBcf(bpy.types.Operator):
     bl_idname = "bcf2.merge_bcf"
-    bl_label = "Slå ihop BCF från Dalux…"
+    bl_label = "Merge BCF from Dalux…"
     bl_description = (
         "Bring in what others added to these topics in Dalux (a BCF exported from Dalux): new comments, viewpoints, "
         "topics, and statuses changed later than ours. Nothing of ours is removed"

@@ -31,13 +31,11 @@ is changed as an architect means it:
 
 from __future__ import annotations
 
-import numpy as np
-
-import ifcopenshell
 import ifcopenshell.api.geometry
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.unit
+import numpy as np
 
 TOUCH_M = 0.005
 
@@ -102,7 +100,7 @@ def _extrusion_top(ifc_file, element) -> tuple | None:
     pos = np.eye(4)
     if ex.Position:
         pos = ifcopenshell.util.placement.get_axis2placement(ex.Position)
-    world_dir = (m[:3, :3] @ pos[:3, :3] @ d)
+    world_dir = m[:3, :3] @ pos[:3, :3] @ d
     if world_dir[2] < 0.9 * np.linalg.norm(world_dir):  # only (near) vertical extrusions
         return None
     base = (m @ pos)[2, 3]
@@ -115,7 +113,7 @@ def plan(ifc_file, storey, new_height: float) -> dict:
     storeys = storeys_sorted(ifc_file)
     i = storeys.index(storey)
     if i + 1 >= len(storeys):
-        raise ValueError("Översta våningen har ingen höjd att ändra (ingen våning ovanför).")
+        raise ValueError("The top storey has no height to change (no storey above).")
     old_top = z_of(storeys[i + 1])
     delta = new_height - (old_top - z_of(storey))
     moved = {}
@@ -132,7 +130,13 @@ def plan(ifc_file, storey, new_height: float) -> dict:
         if top is None or abs(top[1] - old_top) > touch:
             continue
         (walls if e.is_a("IfcWall") else listed).append(e)
-    return {"delta": delta, "moved": list(moved.values()), "walls": walls, "listed": listed, "storeys": storeys[i + 1 :]}
+    return {
+        "delta": delta,
+        "moved": list(moved.values()),
+        "walls": walls,
+        "listed": listed,
+        "storeys": storeys[i + 1 :],
+    }
 
 
 def apply(ifc_file, p: dict) -> None:

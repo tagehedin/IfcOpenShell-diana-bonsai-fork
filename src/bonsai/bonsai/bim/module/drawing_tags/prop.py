@@ -23,8 +23,8 @@ from bpy.types import PropertyGroup
 
 class BIMDrawingTagsProperties(PropertyGroup):
     littera: BoolProperty(
-        name="Door and Window Littera",
-        description="Tag every door and window in the drawing with its type mark (littera), e.g. D9-1",
+        name="Door and Window Type Marks",
+        description="Tag every door and window in the drawing with its type mark, e.g. D9-1",
         default=True,
     )
     rooms: BoolProperty(
@@ -46,8 +46,8 @@ class BIMDrawingTagsProperties(PropertyGroup):
         name="Fill Missing Type Marks",
         description=(
             "When a type has no type mark and its name starts with one, set it from that first word "
-            '("DT10-12 Tamburdörr" gets "DT10-12"; "Gyproc ..." is left alone). '
-            "Off: such elements get no littera tag"
+            '("DT10-12 Hall door" gets "DT10-12"; "Gyproc ..." is left alone). '
+            "Off: such elements get no type mark tag"
         ),
         default=True,
     )

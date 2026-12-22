@@ -83,7 +83,7 @@ TOLERANCE_MM = wt.TOLERANCE_MM
 
 BOTH, BACK, FRONT = "båda", "bak", "fram"  # foder on both wall faces, only the +Y face, only the -Y face
 SIDES = (BOTH, BACK, FRONT)
-SIDE_TEXT = {BOTH: "båda sidor", BACK: "bara bakom dörren (+Y)", FRONT: "bara framför dörren (-Y)"}
+SIDE_TEXT = {BOTH: "both sides", BACK: "only behind the door (+Y)", FRONT: "only in front of the door (-Y)"}
 
 DIMS_MM = {
     "foder_w": 56.0,  # face width (A-Sidan's foder 12x56, as the window foder FFD01)
@@ -145,17 +145,17 @@ def is_parametric(element_type) -> bool:
 def why_not(element_type) -> Optional[str]:
     """Why this door type cannot get foder that follows the wall, or None when it can."""
     if element_type is None:
-        return "dörren har ingen typ"
+        return "the door has no type"
     if not supported(element_type.file):
-        return "kräver IFC4 (filen är IFC2X3)"
+        return "needs IFC4 (this file is IFC2X3)"
     if door_data(element_type) is None:
-        return "typen är ingen Bonsai-dörr (t.ex. från Revit eller Archicad)"
+        return "the type is not a Bonsai door (e.g. from Revit or Archicad)"
     if wt.body_map(element_type) is None:
-        return "typen har ingen 3D-form"
+        return "the type has no 3D shape"
     if not is_parametric(element_type):
-        return "typens form är ändrad för hand"
+        return "the type's shape was edited by hand"
     if is_sliding(element_type):
-        return "skjutdörrar stöds inte (bladet löper framför väggen)"
+        return "sliding doors are not supported (the leaf runs in front of the wall)"
     return None
 
 
@@ -238,13 +238,13 @@ def measure(door) -> tuple[Optional[wt.Measured], str]:
     """Wall thickness and Inset (from the wall face the door faces, -Y, to the karm front) as the door sits now."""
     wall = wt.host_wall(door)
     if wall is None:
-        return None, "den sitter inte i en vägg"
+        return None, "it is not in a wall"
     faces = wt.wall_faces(door, wall)
     if faces is None:
-        return None, "väggen har inga skikt, eller dörren är inte parallell med den"
+        return None, "the wall has no layers, or the door is not parallel to it"
     k = karm(ifcopenshell.util.element.get_type(door))
     if k is None:
-        return None, "karmen är okänd"
+        return None, "the frame is unknown"
     return wt.Measured(faces[1] - faces[0], k.y0 - faces[0], faces, (k.y0, k.y1)), ""
 
 
@@ -262,21 +262,21 @@ class Fit:
         file = self.door.file
         name = self.element_type.Name if self.element_type is not None else ""
         if self.status == "fit":
-            return ["Fodret passar väggen"]
+            return ["The architraves fit the wall"]
         if self.status == "mismatch":
             m, d = self.measured, self.design
             return [
-                f"Fodret passar inte väggen: vägg {wt.mm_text(file, m.thickness)}, Inset {wt.mm_text(file, m.inset)}",
-                f"Typen {name}",
-                f"är gjord för vägg {wt.mm_text(file, d.thickness)}, Inset {wt.mm_text(file, d.inset)}",
+                f"The architraves do not fit the wall: wall {wt.mm_text(file, m.thickness)}, Inset {wt.mm_text(file, m.inset)}",
+                f"Type {name}",
+                f"is made for wall {wt.mm_text(file, d.thickness)}, Inset {wt.mm_text(file, d.inset)}",
             ]
         if self.status == "cant_check":
-            return [f"Kan inte kontrolleras: {self.reason}"]
+            return [f"Cannot be checked: {self.reason}"]
         if self.status == "no_foder":
-            return [f"Typen {name}: karm utan foder som följer väggen"]
+            return [f"Type {name}: frame without wall-following architraves"]
         if self.status == "unsupported":
-            return ["Foder i typen kräver IFC4"]
-        return ["Dörren har ingen typ"]
+            return ["Architraves in the type need IFC4"]
+        return ["The door has no type"]
 
     def text(self) -> str:
         lines = self.lines()
@@ -341,13 +341,13 @@ def mismatch_note(elements) -> Optional[str]:
     try:
         found = mismatches(doors[0].file, doors)
     except Exception as error:  # a note must never break the move
-        print(f"Door foder check failed: {error!r}")
+        print(f"Door architrave check failed: {error!r}")
         return None
     if not found:
         return None
     if len(found) > 1:
-        return f"{len(found)} dörrar: fodret passar inte längre väggen (Dörrfoder-panelen / Modellkontroll)"
-    return f"{found[0].door.Name}: fodret passar inte längre väggen (Dörrfoder-panelen / Modellkontroll)"
+        return f"{len(found)} doors: the architraves no longer fit the wall (Door Architraves panel / Model Check)"
+    return f"{found[0].door.Name}: the architraves no longer fit the wall (Door Architraves panel / Model Check)"
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -533,10 +533,10 @@ def regenerate(element_type) -> None:
     file = element_type.file
     data = door_data(element_type)
     if data is None:
-        raise TrimError(f"{element_type.Name} är ingen Bonsai-dörr")
+        raise TrimError(f"{element_type.Name} is not a Bonsai door")
     rmap = wt.body_map(element_type)
     if rmap is None:
-        raise TrimError(f"{element_type.Name} har ingen 3D-form")
+        raise TrimError(f"{element_type.Name} has no 3D shape")
     stale = []
     for aspect in list(rmap.HasShapeAspects or ()):
         stale.extend(wt._remove_aspect(file, aspect))
@@ -681,14 +681,14 @@ def build(element_type, thickness: float, inset: float, sides: str = BOTH) -> di
     if (reason := why_not(element_type)) is not None:
         raise TrimError(f"{element_type.Name if element_type else ''}: {reason}")
     if sides not in SIDES:
-        raise TrimError(f"Okänd sida {sides}")
+        raise TrimError(f"Unknown side {sides}")
     file = element_type.file
     _write_no_casing(element_type)
     regenerate(element_type)
     d = Design(thickness, inset, sides)
     parts = boxes(element_type, d)
     if not parts:
-        raise TrimError(f"Karmen eller storleken på {element_type.Name} är okänd")
+        raise TrimError(f"The frame or the size of {element_type.Name} is unknown")
     rmap = wt.body_map(element_type)
     rep = rmap.MappedRepresentation
     items = _items(file, parts)
@@ -724,7 +724,7 @@ def build(element_type, thickness: float, inset: float, sides: str = BOTH) -> di
 def rebuild(element_type) -> dict[str, Any]:
     d = design(element_type)
     if d is None:
-        raise TrimError(f"{element_type.Name} har inget foder som följer väggen")
+        raise TrimError(f"{element_type.Name} has no wall-following architraves")
     return build(element_type, d.thickness, d.inset, d.sides)
 
 
@@ -771,9 +771,9 @@ def stale_reason(element_type) -> Optional[str]:
     if door_data(element_type) is not None and not is_parametric(element_type):
         return "handmade"
     if not foder_present(element_type):
-        return "fodret saknas i dörrens form (dörren har genererats om)"
+        return "the architraves are missing from the door's shape (the door was regenerated)"
     if wt._pset(element_type, TRIM_PSET).get("Signature") != _signature(element_type, d):
-        return "dörrens mått har ändrats sedan fodret byggdes"
+        return "the door's size has changed since the architraves were built"
     return None
 
 
@@ -802,8 +802,8 @@ def guess_sides(door, measured: Optional[wt.Measured] = None) -> tuple[str, str]
         except Exception:
             side = None
         if side is not None:
-            return side, "ytterdörr: bara på rumssidan"
-    return BOTH, "båda sidor"
+            return side, "exterior door: room side only"
+    return BOTH, "both sides"
 
 
 def enable(door, hooks: Optional[wt.Hooks] = None, sides: Optional[str] = None) -> dict[str, Any]:
@@ -812,11 +812,11 @@ def enable(door, hooks: Optional[wt.Hooks] = None, sides: Optional[str] = None) 
     if (reason := why_not(element_type)) is not None:
         raise TrimError(reason)
     if has_foder(element_type):
-        raise TrimError(f"{element_type.Name} har redan foder som följer väggen")
+        raise TrimError(f"{element_type.Name} already has wall-following architraves")
     measured, reason = measure(door)
     if measured is None:
         raise TrimError(f"{door.Name}: {reason}")
-    why = "vald"
+    why = "chosen"
     if sides is None:
         sides, why = guess_sides(door, measured)
     result = build(element_type, measured.thickness, measured.inset, sides)
@@ -866,7 +866,7 @@ def fit_doors(doors: list, hooks: Optional[wt.Hooks] = None, create_missing: boo
                 report["skipped"].append(f"{door.Name}: {fit.text()}")
             continue
         if wt.is_block_member(door):
-            report["skipped"].append(f"{door.Name}: del av ett Block (ändra Blockets definition)")
+            report["skipped"].append(f"{door.Name}: part of a Block (edit the Block's definition)")
             continue
         file = door.file
         key = (
@@ -880,7 +880,7 @@ def fit_doors(doors: list, hooks: Optional[wt.Hooks] = None, create_missing: boo
         target = find_variant(first.element_type, first.measured.thickness, first.measured.inset, first.design.sides)
         if target is None:
             if not create_missing:
-                report["skipped"] += [f"{f.door.Name}: ingen variant passar ännu (Skapa ny variant)" for f in fits]
+                report["skipped"] += [f"{f.door.Name}: no variant fits yet (Create New Variant)" for f in fits]
                 continue
             target = create_variant(
                 first.element_type,
@@ -902,5 +902,5 @@ def set_sides(element_type, sides: str) -> dict[str, Any]:
     """Foder on both faces or on one: the whole type changes (every door of it)."""
     d = design(element_type)
     if d is None:
-        raise TrimError(f"{element_type.Name} har inget foder som följer väggen")
+        raise TrimError(f"{element_type.Name} has no wall-following architraves")
     return build(element_type, d.thickness, d.inset, sides)

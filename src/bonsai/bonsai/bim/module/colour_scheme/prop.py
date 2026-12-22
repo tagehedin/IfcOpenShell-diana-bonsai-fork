@@ -28,9 +28,11 @@ class BIMColourSchemeRow(bpy.types.PropertyGroup):
 class BIMColourSchemeProperties(bpy.types.PropertyGroup):
     drawing_id: IntProperty(default=0)
     property: StringProperty(
-        name="Egenskap",
+        name="Property",
         description="What to colour by: Pset.Property (e.g. AS_Rum.Rumsfunktion), Name or LongName",
         default="AS_Rum.Rumsfunktion",
     )
-    legend: BoolProperty(name="Färgförklaring", description="Write a legend with value and area on the drawing", default=True)
+    legend: BoolProperty(
+        name="Colour Legend", description="Write a legend with value and area on the drawing", default=True
+    )
     rows: CollectionProperty(type=BIMColourSchemeRow)

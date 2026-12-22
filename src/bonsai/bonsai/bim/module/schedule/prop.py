@@ -231,9 +231,9 @@ class BIMScheduleTemplate(PropertyGroup):
     # diana-bonsai-fork 2026-12-15 (renovation status, bim/module/status): demolished elements are never counted
     # unless asked for here.
     include_demolished: BoolProperty(
-        name="Include Demolished (Rivs)",
+        name="Include Demolished",
         description=(
-            "List elements with the status Rivs (to be demolished) too. Off: they are left out and not counted, "
+            "List elements with the status Demolished too. Off: they are left out and not counted, "
             "and the schedule says how many were left out"
         ),
         default=False,
@@ -242,11 +242,11 @@ class BIMScheduleTemplate(PropertyGroup):
     # the project's "Ta med Rivs" unless set otherwise. include_demolished above stays for templates saved before
     # (ticked there = INCLUDE); choosing a value here clears it.
     demolished: EnumProperty(
-        name="Rivs",
+        name="Demolished",
         items=[
-            ("PROJECT", "Som projektet", "Follow the project's 'Ta med Rivs' (Status panel)"),
-            ("INCLUDE", "Ta med", "Always list and count Rivs elements in this schedule"),
-            ("EXCLUDE", "Utelämna", "Never list Rivs elements in this schedule"),
+            ("PROJECT", "As Project", "Follow the project's 'Include Demolished' (Status panel)"),
+            ("INCLUDE", "Include", "Always list and count demolished elements in this schedule"),
+            ("EXCLUDE", "Leave Out", "Never list demolished elements in this schedule"),
         ],
         default="PROJECT",
         update=lambda self, context: setattr(self, "include_demolished", False) if self.include_demolished else None,

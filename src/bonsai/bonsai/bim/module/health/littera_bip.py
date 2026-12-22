@@ -85,9 +85,9 @@ BIP_OPENING_CODES: dict[str, str] = {
 # Invented prefixes we know the answer for: prefix -> (valid BIP prefix, what the architect meant).
 # Martin 2026-12-16: Troax mesh door = DS (Dörr, stål); 'nätdörr' goes in the type name.
 KNOWN_MISTAKES: dict[str, tuple[str, str]] = {
-    "DSN": ("DS", "Troax/nätdörr"),
-    "DN": ("DS", "Troax/nätdörr"),
-    "YDSN": ("YDS", "Troax/nätdörr, utvändig"),
+    "DSN": ("DS", "Troax/mesh door"),
+    "DN": ("DS", "Troax/mesh door"),
+    "YDSN": ("YDS", "Troax/mesh door, exterior"),
 }
 
 # words in a type name that mean a mesh door (Troax and similar): always DS
@@ -105,7 +105,7 @@ class Verdict:
     prefix: str = ""  # its letter part ('' when it does not look like a littera at all)
     suggestion: str = ""  # the valid littera to use instead, e.g. 'DS9-1'
     meaning: str = ""  # BIP name of the suggested prefix, e.g. 'Dörr, stål'
-    reason: str = ""  # Swedish, one sentence: why it is not valid and what to use
+    reason: str = ""  # one sentence: why it is not valid and what to use
 
 
 def first_word(name: Optional[str]) -> str:
@@ -135,7 +135,7 @@ def _closest_prefix(prefix: str, ifc_class: str, type_name: str) -> tuple[str, s
     if prefix in KNOWN_MISTAKES:
         return KNOWN_MISTAKES[prefix]
     if any(word in lowered for word in MESH_WORDS) and "Door" in ifc_class:
-        return ("YDS" if prefix.startswith("Y") else "DS"), "Troax/nätdörr"
+        return ("YDS" if prefix.startswith("Y") else "DS"), "Troax/mesh door"
     for length in range(len(prefix) - 1, 0, -1):  # DTX -> DT, YGPAL -> YGPA
         if prefix[:length] in BIP_OPENING_CODES:
             return prefix[:length], ""
@@ -164,18 +164,18 @@ def check(littera: Optional[str], ifc_class: str = "IfcDoorType", type_name: str
             prefix,
             suggestion,
             meaning,
-            f"varianten i '{word}' ska vara ett nummer: använd {suggestion} ({meaning}).",
+            f"the variant in '{word}' must be a number: use {suggestion} ({meaning}).",
         )
     good, what = _closest_prefix(prefix, ifc_class, type_name)
     meaning = BIP_OPENING_CODES[good]
-    width = number or ("<nr>" if "Window" in ifc_class else "<modulbredd>")
+    width = number or ("<no>" if "Window" in ifc_class else "<module width>")
     suggestion = f"{good}{width}{letter}{variants or ('-1' if 'Door' in ifc_class else '')}"
     if not match:
-        reason = f"'{word}' är ingen littera (BIP-kod + modulbredd): använd t.ex. {suggestion} ({meaning})."
+        reason = f"'{word}' is not a type mark (BIP code + module width): use e.g. {suggestion} ({meaning})."
     else:
         # the action first: a panel line is cut off at the right edge
-        lead = f"{what}: använd" if what else "använd"
-        reason = f"{lead} {suggestion} ({meaning}); '{prefix}' finns inte i BIP."
+        lead = f"{what}: use" if what else "use"
+        reason = f"{lead} {suggestion} ({meaning}); '{prefix}' is not in BIP."
         if what.startswith("Troax"):
-            reason += " 'Nätdörr' skrivs i typnamnet."
+            reason += " Write 'mesh' in the type name."
     return Verdict(False, word, prefix, suggestion, meaning, reason)

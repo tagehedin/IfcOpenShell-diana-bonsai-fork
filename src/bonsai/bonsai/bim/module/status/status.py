@@ -50,8 +50,8 @@ STATUSES = ("EXISTING", "NEW", "DEMOLISH", "TEMPORARY")
 PRECEDENCE = ("DEMOLISH", "TEMPORARY", "NEW", "EXISTING")
 EPSET_NAME = "EPset_Status"  # upstream Bonsai's own fallback (sequence/operator.py AssignStatus)
 
-# Trade terms (Swedish) and plain English, for the UI and reports.
-LABELS = {"EXISTING": "Befintligt", "NEW": "Nytt", "DEMOLISH": "Rivs", "TEMPORARY": "Tillfälligt"}
+# Display names and plain English, for the UI and reports (display only: the IFC stores the keys).
+LABELS = {"EXISTING": "Existing", "NEW": "New", "DEMOLISH": "Demolished", "TEMPORARY": "Temporary"}
 ENGLISH = {"EXISTING": "existing", "NEW": "new", "DEMOLISH": "to be demolished", "TEMPORARY": "temporary"}
 # Viewport colours of the colour mode (RGBA): existing grey, new red, demolished yellow, temporary blue.
 COLOURS = {
@@ -378,10 +378,13 @@ def contradictions(ifc_file: ifcopenshell.file) -> list[tuple[ifcopenshell.entit
         host_name = host.Name or host.is_a()
         if theirs == "DEMOLISH" and mine not in (None, "DEMOLISH"):
             problems.append(
-                (element, f"{name} is {LABELS[mine]} but its wall {host_name} is Rivs: it is drawn and counted as Rivs")
+                (
+                    element,
+                    f"{name} is {LABELS[mine]} but its wall {host_name} is Demolished: it is drawn and counted as Demolished",
+                )
             )
         elif theirs == "NEW" and mine == "EXISTING":
             problems.append(
-                (element, f"{name} is Befintligt in the new wall {host_name}: correct only for a reused door or window")
+                (element, f"{name} is Existing in the new wall {host_name}: correct only for a reused door or window")
             )
     return problems

@@ -36,7 +36,7 @@ def _poll(cls) -> bool:
 
 class NewIssue(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.revision_new_issue"
-    bl_label = "Ny utgåva…"
+    bl_label = "New Issue…"
     bl_description = "Issue the ticked sheets: each gets its next revision letter (A, B, C …) with this date and text"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -65,8 +65,8 @@ class NewIssue(bpy.types.Operator, tool.Ifc.Operator):
         layout.prop(props, "new_text")
         layout.prop(props, "new_date")
         row = layout.row(align=True)
-        row.operator("bim.revision_choose_all", text="Markera alla").chosen = True
-        row.operator("bim.revision_choose_all", text="Inga").chosen = False
+        row.operator("bim.revision_choose_all", text="Select All").chosen = True
+        row.operator("bim.revision_choose_all", text="None").chosen = False
         col = layout.column(align=True)
         for item in props.choices:
             col.prop(item, "chosen", text=item.label)

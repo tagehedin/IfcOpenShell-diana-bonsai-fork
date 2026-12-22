@@ -80,14 +80,14 @@ def _schedule_document(ifc_file, uri: str):
 
 class ExportSchedule(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.schedule_export"
-    bl_label = "Exportera"
+    bl_label = "Export"
     bl_description = (
         "Write the schedule (all rows, as filtered and sorted) to Excel next to the IFC; with 'on sheet' it is also "
         "placed on the active sheet. Run again to update"
     )
     bl_options = {"REGISTER", "UNDO"}
 
-    on_sheet: bpy.props.BoolProperty(name="Lägg på aktivt ark", default=False)
+    on_sheet: bpy.props.BoolProperty(name="Place on Active Sheet", default=False)
 
     @classmethod
     def poll(cls, context):

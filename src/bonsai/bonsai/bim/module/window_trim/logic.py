@@ -125,6 +125,21 @@ PARTS: dict[str, dict[str, Any]] = {
     },
 }
 SWITCHES = [p["switch"] for p in PARTS.values()]
+# English display text for the stored switch and quantity names (the stored names stay Swedish: they are IFC data)
+SWITCH_TEXT = {
+    "Smygbrädor": "Reveal Linings",
+    "Fönsterbänk": "Window Board",
+    "Foder": "Architraves",
+    "Fönsterbleck": "Sill Flashing",
+    "Droppbleck": "Drip Flashing",
+}
+QUANTITY_TEXT = {
+    "Smyg löpmeter": "Reveal linings",
+    "Fönsterbänk längd": "Window board",
+    "Foder löpmeter": "Architraves",
+    "Fönsterbleck längd": "Sill flashing",
+    "Droppbleck längd": "Drip flashing",
+}
 KIND_TO_PART = {p["kind"]: name for name, p in PARTS.items()}
 
 # dimensions in mm (converted to project units)
@@ -458,7 +473,7 @@ def measure(window) -> tuple[Optional[Measured], str]:
         return None, "its wall has no layers, or the window is not parallel to it"
     k = karm(ifcopenshell.util.element.get_type(window))
     if k is None:
-        return None, "its frame (karm) is unknown"
+        return None, "its frame is unknown"
     return Measured(faces[1] - faces[0], k[0] - faces[0], faces, k), ""
 
 
@@ -471,7 +486,7 @@ def mm_text(file, value: float) -> str:
     return f"{to_mm(file, value):.1f}".removesuffix(".0")
 
 
-FACADE_SIDE_TEXT = "tillbehören sitter på fasadsidan"
+FACADE_SIDE_TEXT = "the trim is on the façade side"
 
 
 @dataclass
@@ -501,27 +516,27 @@ class Fit:
         file = self.window.file
         name = self.element_type.Name if self.element_type is not None else ""
         if self.status == "fit":
-            return ["Passar väggen"]
+            return ["Fits the wall"]
         if self.status == "wrong_side":
             # two lines: in one, the narrow panel cut the middle of the text (re-review 2026-12-17); text() is unchanged
-            return ["Passar inte väggen:", FACADE_SIDE_TEXT]
+            return ["Does not fit the wall:", FACADE_SIDE_TEXT]
         if self.status == "mismatch":
             m, d = self.measured, self.design
             out = [
-                f"Passar inte väggen: vägg {mm_text(file, m.thickness)}, Inset {mm_text(file, m.inset)}",
-                f"Typen {name}",
-                f"är gjord för vägg {mm_text(file, d.thickness)}, Inset {mm_text(file, d.inset)}",
+                f"Does not fit the wall: wall {mm_text(file, m.thickness)}, Inset {mm_text(file, m.inset)}",
+                f"Type {name}",
+                f"is made for wall {mm_text(file, d.thickness)}, Inset {mm_text(file, d.inset)}",
             ]
             if self.side_wrong:
-                out.append(f"och {FACADE_SIDE_TEXT}")
+                out.append(f"and {FACADE_SIDE_TEXT}")
             return out
         if self.status == "cant_check":
-            return [f"Kan inte kontrolleras: {self.reason}"]
+            return [f"Cannot be checked: {self.reason}"]
         if self.status == "no_trim":
-            return [f"Typen {name} har inga fönstertillbehör ännu"]
+            return [f"Type {name} has no window trim yet"]
         if self.status == "unsupported":
-            return ["Fönstertillbehör i typen kräver IFC4"]
-        return ["Fönstret har ingen typ"]
+            return ["Window trim in the type needs IFC4"]
+        return ["The window has no type"]
 
     def text(self) -> str:
         lines = self.lines()
@@ -1225,7 +1240,7 @@ def build(element_type, thickness: float, inset: float, side: str) -> dict[str, 
     type changes with it. Returns {"parts": [...], "lengths": {...}}. Raises TrimError with a reason."""
     file = element_type.file
     if not supported(file):
-        raise TrimError("Fönstertillbehör i typen kräver IFC4 (filen är IFC2X3)")
+        raise TrimError("Window trim in the type needs IFC4 (this file is IFC2X3)")
     rmap = body_map(element_type)
     if rmap is None:
         raise TrimError(f"{element_type.Name} has no 3D body (Model/Body)")
@@ -1237,7 +1252,7 @@ def build(element_type, thickness: float, inset: float, side: str) -> dict[str, 
     _prune_aspects(rmap)
     k, wh = karm(element_type), size(element_type)
     if k is None or wh is None:
-        raise TrimError(f"The frame (karm) or size of {element_type.Name} is unknown")
+        raise TrimError(f"The frame or size of {element_type.Name} is unknown")
     width, height = wh
     flags = switches(element_type)
     d = dims(file)
@@ -1407,7 +1422,7 @@ def create_variant(
     """A copy of the type for another wall situation, with its own trim. The original is never renamed."""
     file = element_type.file
     if not supported(file):
-        raise TrimError("Fönstertillbehör i typen kräver IFC4 (filen är IFC2X3)")
+        raise TrimError("Window trim in the type needs IFC4 (this file is IFC2X3)")
     family_id = family(element_type)
     if not _pset(element_type, TRIM_PSET).get("Family"):
         _edit_pset(element_type, TRIM_PSET, {"Family": family_id})
@@ -1668,7 +1683,7 @@ def room_side(window, measured: Measured, cache: Optional[dict] = None) -> tuple
     return None, ""
 
 
-SIDE_SOURCE_TEXT = {"rooms": "enligt dörr/fönsterdata", "wall": "enligt väggens skikt"}
+SIDE_SOURCE_TEXT = {"rooms": "from the door/window data", "wall": "from the wall's layers"}
 
 
 def guess_side(window, measured: Measured, cache: Optional[dict] = None) -> tuple[str, str]:
@@ -1676,13 +1691,13 @@ def guess_side(window, measured: Measured, cache: Optional[dict] = None) -> tupl
     the room side, else +Y."""
     side, source = room_side(window, measured, cache)
     if side is not None:
-        return side, "from the door/window data (Till rum)" if source == "rooms" else "from the wall's layers"
+        return side, "from the door/window data (To room)" if source == "rooms" else "from the wall's layers"
     w0, w1 = measured.faces
     k0, k1 = measured.karm
     front_reveal, back_reveal = k0 - w0, w1 - k1
     if abs(to_mm(window.file, front_reveal - back_reveal)) > TOLERANCE_MM:
         return (ROOM_FRONT if front_reveal > back_reveal else ROOM_BACK), "the deeper reveal is the room side"
-    return ROOM_BACK, "the window sits in the middle of the wall: room assumed behind (+Y); use Byt rumssida"
+    return ROOM_BACK, "the window sits in the middle of the wall: room assumed behind (+Y); use Flip Room Side"
 
 
 def add_trim_to_type(window, hooks: Optional[Hooks] = None, side: Optional[str] = None) -> dict[str, Any]:
@@ -1945,7 +1960,7 @@ def _window_mismatch_note(elements) -> Optional[str]:
         return None
     n = len(found)
     return (
-        f"{n} fönster passar inte längre sin typ (Fönstertillbehör-panelen / Modellkontroll)"
+        f"{n} windows no longer fit their type (Window Trim panel / Model Check)"
         if n > 1
-        else f"{found[0].window.Name} passar inte längre sin typ (Fönstertillbehör-panelen / Modellkontroll)"
+        else f"{found[0].window.Name} no longer fits its type (Window Trim panel / Model Check)"
     )

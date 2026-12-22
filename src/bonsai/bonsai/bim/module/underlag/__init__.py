@@ -25,7 +25,7 @@ from . import operator
 
 
 class BIM_PT_underlag(bpy.types.Panel):
-    bl_label = "Underlägg (DXF)"
+    bl_label = "Underlays (DXF)"
     bl_idname = "BIM_PT_underlag"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -46,7 +46,7 @@ class BIM_PT_underlag(bpy.types.Panel):
             op.name = obj.name
             row.operator("bim.fork_underlay_remove", icon="X", text="").name = obj.name
             if stale:
-                box.label(text="Filen har ändrats: ladda om")
+                box.label(text="The file has changed: reload")
 
 
 classes = (operator.AddUnderlay, operator.ReloadUnderlay, operator.RemoveUnderlay, BIM_PT_underlag)

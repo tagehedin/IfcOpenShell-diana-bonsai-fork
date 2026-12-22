@@ -35,7 +35,7 @@ class BIM_UL_generera_rows(bpy.types.UIList):
 
 
 class BIM_PT_generera(bpy.types.Panel):
-    bl_label = "Generera"
+    bl_label = "Generate"
     bl_idname = "BIM_PT_generera"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"

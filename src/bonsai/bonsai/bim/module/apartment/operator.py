@@ -104,11 +104,11 @@ def _areas(ifc_file) -> dict:
 
 class NewApartment(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.apartment_new"
-    bl_label = "Ny lägenhet av markerade rum"
+    bl_label = "New Apartment from Selected Rooms"
     bl_description = "Make the selected rooms one apartment (rooms already in another apartment are moved)"
     bl_options = {"REGISTER", "UNDO"}
 
-    name: bpy.props.StringProperty(name="Namn", default="Lägenhet")
+    name: bpy.props.StringProperty(name="Name", default="Lägenhet")
 
     @classmethod
     def poll(cls, context):
@@ -137,7 +137,7 @@ class NewApartment(bpy.types.Operator, tool.Ifc.Operator):
 
 class DissolveApartment(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.apartment_dissolve"
-    bl_label = "Lös upp lägenhet"
+    bl_label = "Dissolve Apartment"
     bl_description = "The selected rooms' apartments are removed (the rooms stay)"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -159,7 +159,8 @@ class DissolveApartment(bpy.types.Operator, tool.Ifc.Operator):
 
 class SelectApartment(bpy.types.Operator):
     bl_idname = "bim.apartment_select"
-    bl_label = "Markera lägenhetens rum"
+    bl_label = "Select Apartment's Rooms"
+    bl_description = "Select all rooms of the selected rooms' apartments"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -178,7 +179,7 @@ class SelectApartment(bpy.types.Operator):
 
 class SetArrival(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.apartment_set_arrival"
-    bl_label = "Ankomstriktning från 3D-markören"
+    bl_label = "Arrival Direction from 3D Cursor"
     bl_description = (
         "Select the stair room and put the 3D cursor (Shift+right-click) where you look when you arrive on this "
         "floor; the direction from the stair's centre to the cursor is stored"
@@ -186,7 +187,7 @@ class SetArrival(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     same_on_other_storeys: bpy.props.BoolProperty(
-        name="Samma riktning på trapphusets övriga plan",
+        name="Same Direction on the Stairwell's Other Storeys",
         description="Also set it on the stair rooms straight above or below (centre within 1 m)",
         default=True,
     )
@@ -233,7 +234,7 @@ def _storey_items(self, context):
 
 class SetEntryStorey(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.apartment_set_entry_storey"
-    bl_label = "Entréplan"
+    bl_label = "Entry Storey"
     bl_description = "The storey where the building is entered: its apartments get numbers 10xx"
     bl_options = {"REGISTER", "UNDO"}
     bl_property = "storey"
@@ -255,7 +256,7 @@ class SetEntryStorey(bpy.types.Operator, tool.Ifc.Operator):
 
 class NumberApartments(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.apartment_number"
-    bl_label = "Numrera lägenheter"
+    bl_label = "Number Apartments"
     bl_description = "Lantmäteriet's numbers: storey code (entry storey 10) + position clockwise from left of arrival"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -295,7 +296,7 @@ class NumberApartments(bpy.types.Operator, tool.Ifc.Operator):
 
 class CheckApartments(bpy.types.Operator):
     bl_idname = "bim.apartment_check"
-    bl_label = "Kontrollera lägenhetsnummer"
+    bl_label = "Check Apartment Numbers"
     bl_description = "List wrong, duplicate and missing apartment numbers. Changes nothing"
 
     @classmethod
@@ -306,10 +307,10 @@ class CheckApartments(bpy.types.Operator):
         _f, codes, rows = _context()
         errors, info = core.check(tool.Ifc.get(), rows, codes)
         for line in errors:
-            print(f"[Lägenheter] FEL: {line}")
+            print(f"[Apartments] ERROR: {line}")
         for line in info:
-            print(f"[Lägenheter] info: {line}")
-        context.scene.BIMApartmentProperties.last_check = f"{len(errors)} fel, {len(info)} information"
+            print(f"[Apartments] info: {line}")
+        context.scene.BIMApartmentProperties.last_check = f"{len(errors)} errors, {len(info)} notes"
         if errors:
             self.report({"WARNING"}, f"{len(errors)} errors: " + "; ".join(errors[:3]))
         else:
@@ -319,7 +320,7 @@ class CheckApartments(bpy.types.Operator):
 
 class ExportRegister(bpy.types.Operator):
     bl_idname = "bim.apartment_register"
-    bl_label = "Lägenhetsförteckning (CSV)"
+    bl_label = "Apartment Register (CSV)"
     bl_description = "Write the apartments (number, type, room-based BOA, rooms) as a CSV that Swedish Excel opens"
 
     filepath: bpy.props.StringProperty(subtype="FILE_PATH")
@@ -331,7 +332,9 @@ class ExportRegister(bpy.types.Operator):
 
     def invoke(self, context, event):
         ifc_path = tool.Ifc.get_path()
-        self.filepath = str(Path(ifc_path).with_name("Lägenhetsförteckning.csv")) if ifc_path else "Lägenhetsförteckning.csv"
+        self.filepath = (
+            str(Path(ifc_path).with_name("Lägenhetsförteckning.csv")) if ifc_path else "Lägenhetsförteckning.csv"
+        )
         context.window_manager.fileselect_add(self)
         return {"RUNNING_MODAL"}
 

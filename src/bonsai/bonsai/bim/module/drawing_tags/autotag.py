@@ -119,7 +119,7 @@ class Report:
         made = sum(self.created.values())
         parts = []
         if made:
-            names = {LITTERA: "littera", ROOM: "room", WALL: "wall type", FIRE: "fire class"}
+            names = {LITTERA: "type mark", ROOM: "room", WALL: "wall type", FIRE: "fire class"}
             detail = ", ".join(f"{n} {names[c]}" for c, n in self.created.items() if n)
             parts.append(f"Added {made} tags ({detail}).")
         else:
@@ -143,7 +143,7 @@ class Report:
             parts.append(f"Calculated the floor area of {self.calculated_areas} rooms.")
         if self.no_littera:
             parts.append(
-                f"{len(self.no_littera)} doors/windows got no littera because their type has no type mark; "
+                f"{len(self.no_littera)} doors/windows got no type mark tag because their type has no type mark; "
                 "set the Tag of their type and run Tag Drawing again."
             )
         if self.walls_without_mark:

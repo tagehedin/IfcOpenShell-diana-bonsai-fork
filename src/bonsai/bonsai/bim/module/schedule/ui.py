@@ -152,7 +152,7 @@ class BIM_PT_tab_ifc_schedule(Panel):
         row = layout.row(align=True)
         row.prop(template, "demolished", expand=True)
         if template.include_demolished:
-            layout.label(text="Rivs: ta med (sparat i en äldre version)", icon="INFO")
+            layout.label(text="Demolished: included (saved in an older version)", icon="INFO")
 
         # --- Page size ---
         row = layout.row(align=True)
@@ -167,7 +167,7 @@ class BIM_PT_tab_ifc_schedule(Panel):
         row.operator("bim.update_all_schedule_rows", icon="CHECKMARK", text="Update All")
         row = layout.row(align=True)
         row.operator("bim.schedule_export", icon="EXPORT", text="Excel").on_sheet = False
-        row.operator("bim.schedule_export", icon="DOCUMENTS", text="Excel + ark").on_sheet = True
+        row.operator("bim.schedule_export", icon="DOCUMENTS", text="Excel + Sheet").on_sheet = True
 
         if not props.is_loaded:
             # Rows are a snapshot of the model and are read again after opening a file (operator._on_load_post).
@@ -180,7 +180,7 @@ class BIM_PT_tab_ifc_schedule(Panel):
             return
         if props.n_demolished_left_out:  # diana-bonsai-fork: renovation status
             layout.label(
-                text=f"{props.n_demolished_left_out} demolished (Rivs) element(s) left out and not counted.",
+                text=f"{props.n_demolished_left_out} demolished element(s) left out and not counted.",
                 icon="INFO",
             )
 

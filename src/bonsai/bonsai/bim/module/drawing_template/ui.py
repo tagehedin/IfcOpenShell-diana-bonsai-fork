@@ -23,7 +23,7 @@ from bonsai.bim.module.drawing_template.operator import _active_drawing
 
 
 class BIM_PT_drawing_templates(bpy.types.Panel):
-    bl_label = "Vymallar"
+    bl_label = "View Templates"
     bl_idname = "BIM_PT_drawing_templates"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
@@ -42,7 +42,9 @@ class BIM_PT_drawing_templates(bpy.types.Panel):
         if active is not None:
             current = core.template_of(active)
             row = layout.row(align=True)
-            row.label(text=f"{active.Name}: " + (f"följer {current}" if current else "ingen vymall"), icon="CAMERA_DATA")
+            row.label(
+                text=f"{active.Name}: " + (f"follows {current}" if current else "no view template"), icon="CAMERA_DATA"
+            )
             if current:
                 row.operator("bim.drawing_template_detach", text="", icon="UNLINKED")
         layout.operator("bim.drawing_template_create", icon="ADD")
@@ -54,4 +56,4 @@ class BIM_PT_drawing_templates(bpy.types.Panel):
             row.operator("bim.drawing_template_apply", text="", icon="CHECKBOX_HLT").template = name
             row.operator("bim.drawing_template_edit", text="", icon="GREASEPENCIL").template = name
             row.operator("bim.drawing_template_remove", text="", icon="X").template = name
-            box.label(text="Styr: " + ", ".join(core.GROUP_LABELS[g] for g in data["controls"]) or "-")
+            box.label(text="Controls: " + ", ".join(core.GROUP_LABELS[g] for g in data["controls"]) or "-")

@@ -64,7 +64,7 @@ def load_into_props(context, drawing) -> None:
 
 class ReadScheme(bpy.types.Operator):
     bl_idname = "bim.colour_scheme_read"
-    bl_label = "Läs ritningens färgschema"
+    bl_label = "Read Drawing's Colour Scheme"
     bl_description = "Show the active drawing's colour scheme"
     bl_options = {"INTERNAL"}
 
@@ -79,7 +79,7 @@ class ReadScheme(bpy.types.Operator):
 
 class CollectValues(bpy.types.Operator):
     bl_idname = "bim.colour_scheme_values"
-    bl_label = "Hämta värden"
+    bl_label = "Collect Values"
     bl_description = "List the rooms' values of this property; new values get a colour of their own"
     bl_options = {"INTERNAL"}
 
@@ -107,7 +107,7 @@ class CollectValues(bpy.types.Operator):
 
 class SaveScheme(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.colour_scheme_save"
-    bl_label = "Spara färgschema"
+    bl_label = "Save Colour Scheme"
     bl_description = "Store the colour scheme on the active drawing; it is drawn the next time the drawing is made"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -119,7 +119,7 @@ class SaveScheme(bpy.types.Operator, tool.Ifc.Operator):
         props = context.scene.BIMColourSchemeProperties
         drawing = active_drawing()
         if props.drawing_id != drawing.id():
-            self.report({"ERROR"}, "The list shows another drawing's scheme. Press Hämta värden first.")
+            self.report({"ERROR"}, "The list shows another drawing's scheme. Press Collect Values first.")
             return {"CANCELLED"}
         if not props.property.strip():
             self.report({"ERROR"}, "Choose a property to colour by.")
@@ -135,7 +135,7 @@ class SaveScheme(bpy.types.Operator, tool.Ifc.Operator):
 
 class RemoveScheme(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.colour_scheme_remove"
-    bl_label = "Ta bort färgschema"
+    bl_label = "Remove Colour Scheme"
     bl_description = "The active drawing is drawn without room colours again"
     bl_options = {"REGISTER", "UNDO"}
 

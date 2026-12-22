@@ -189,18 +189,18 @@ def _profile_from_selection(context):
 
 class AddShaft(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_shaft_add"
-    bl_label = "Nytt schakt"
+    bl_label = "New Shaft"
     bl_description = (
         "A shaft from one storey to another: an opening in every slab it crosses, kept together and updated as one. "
         "Its outline is the selected room or mesh (seen from above), else a rectangle at the 3D cursor"
     )
     bl_options = {"REGISTER", "UNDO"}
-    width_mm: bpy.props.FloatProperty(name="Bredd (mm)", default=600.0, min=50.0)
-    depth_mm: bpy.props.FloatProperty(name="Djup (mm)", default=600.0, min=50.0)
-    angle: bpy.props.FloatProperty(name="Vridning (°)", default=0.0)
-    bottom: bpy.props.EnumProperty(name="Från plan", items=_storey_items)
-    top: bpy.props.EnumProperty(name="Till plan", items=_storey_items)
-    use_selection: bpy.props.BoolProperty(name="Markerad form", default=True)
+    width_mm: bpy.props.FloatProperty(name="Width (mm)", default=600.0, min=50.0)
+    depth_mm: bpy.props.FloatProperty(name="Depth (mm)", default=600.0, min=50.0)
+    angle: bpy.props.FloatProperty(name="Rotation (°)", default=0.0)
+    bottom: bpy.props.EnumProperty(name="From Storey", items=_storey_items)
+    top: bpy.props.EnumProperty(name="To Storey", items=_storey_items)
+    use_selection: bpy.props.BoolProperty(name="Use Selected Shape", default=True)
 
     @classmethod
     def poll(cls, context):
@@ -256,7 +256,7 @@ def _save(ifc_file, group, profile_b, bottom, top) -> None:
 
 class UpdateShafts(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_shaft_update"
-    bl_label = "Uppdatera schakt"
+    bl_label = "Update Shafts"
     bl_description = "Cut the shaft again through every slab it now crosses (all shafts when none is given)"
     bl_options = {"REGISTER", "UNDO"}
     group: bpy.props.IntProperty(default=0)
@@ -270,7 +270,7 @@ class UpdateShafts(bpy.types.Operator, tool.Ifc.Operator):
 
 class MoveShaft(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_shaft_move"
-    bl_label = "Flytta schakt hit"
+    bl_label = "Move Shaft Here"
     bl_description = "Move the shaft's centre to the 3D cursor (same size and turn) and cut again"
     bl_options = {"REGISTER", "UNDO"}
     group: bpy.props.IntProperty()
@@ -289,7 +289,7 @@ class MoveShaft(bpy.types.Operator, tool.Ifc.Operator):
 
 class RemoveShaft(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_shaft_remove"
-    bl_label = "Ta bort schakt"
+    bl_label = "Remove Shaft"
     bl_description = "Remove the shaft and fill its openings in the slabs again"
     bl_options = {"REGISTER", "UNDO"}
     group: bpy.props.IntProperty()

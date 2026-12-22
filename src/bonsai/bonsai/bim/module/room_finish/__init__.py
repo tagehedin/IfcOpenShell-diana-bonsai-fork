@@ -25,7 +25,7 @@ from . import operator
 
 
 class BIM_PT_room_finish(bpy.types.Panel):
-    bl_label = "Ytskikt"
+    bl_label = "Room Finishes"
     bl_idname = "BIM_PT_room_finish"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -45,7 +45,7 @@ class BIM_PT_room_finish(bpy.types.Panel):
         if space is not None and space.is_a("IfcSpace"):
             for row in operator.room_rows(tool.Ifc.get()):
                 if row[0] == (space.Name or ""):
-                    for label, value in zip(("Golv", "Väggar", "Tak"), row[2:]):
+                    for label, value in zip(("Floor", "Walls", "Ceiling"), row[2:]):
                         if value:
                             self.layout.label(text=f"{label}: {value}")
 

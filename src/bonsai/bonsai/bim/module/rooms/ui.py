@@ -96,7 +96,9 @@ class BIM_PT_rooms(Panel):
             title = " ".join(x for x in (space.Name, space.LongName) if x) or "Room"
             box.label(text=title if len(spaces) == 1 else f"{len(spaces)} rooms selected", icon="HOME")
             function = ifcopenshell.util.element.get_pset(space, rc.PSET_ROOM, "Rumsfunktion")
-            box.operator_menu_enum("bim.rooms_set_function", "function", text=function or "Set Room Function")
+            box.operator_menu_enum(
+                "bim.rooms_set_function", "function", text=rc.function_label(function) or "Set Room Function"
+            )
             follows = rc.follows_walls(space)
             row = box.row(align=True)
             op = row.operator(
@@ -153,7 +155,10 @@ class BIM_PT_rooms(Panel):
         flag = data.get("Rumshöjd") or ""
         row = col.row()
         row.alert = flag in ("Låg", "Delvis låg")
-        row.label(text=f"Free height: {length('Fri rumshöjd')} (min {length('Fri rumshöjd min')}) {flag}")
+        row.label(
+            text=f"Free height: {length('Fri rumshöjd')} (min {length('Fri rumshöjd min')}) "
+            f"{rc.HEIGHT_FLAG_LABELS.get(flag, flag)}"
+        )
 
 
 def wrap(text: str, width: int) -> list[str]:
@@ -212,7 +217,7 @@ class BIM_PT_door_data(Panel):
         col.prop(props, "door_lone_without_suffix")
         col.prop(props, "door_renumber_all")
         col.prop(props, "door_replace_typed")
-        layout.label(text="Hand H/V: seen from the side the door opens towards.", icon="INFO")
+        layout.label(text="Hand H (right) / V (left): seen from the side the door opens towards.", icon="INFO")
 
         obj = context.active_object
         element = tool.Ifc.get_entity(obj) if obj else None
@@ -226,7 +231,8 @@ class BIM_PT_door_data(Panel):
                 c.label(text=f"Door number: {element.Tag or '-'}")
             c.label(text=f"From room: {data.get('Från rum') or '-'}   To room: {data.get('Till rum') or '-'}")
             if is_door:
-                c.label(text=f"Hand: {data.get('Hängning') or '-'}")
+                hand = data.get("Hängning") or ""
+                c.label(text=f"Hand: {({'H': 'H (right)', 'V': 'V (left)'}).get(hand, hand or '-')}")
 
         if props.door_results:
             layout.label(text=props.door_results_title)

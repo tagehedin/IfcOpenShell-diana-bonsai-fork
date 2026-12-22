@@ -38,7 +38,7 @@ def _reference_document(ifc_file, uri: str):
 
 class PlaceTypeLegend(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.type_legend_place"
-    bl_label = "Teckenförklaring"
+    bl_label = "Type Legend"
     bl_description = (
         "Write the type legend (wall layers, or door/window symbols) as an SVG reference and put it on the active "
         "sheet. Run it again to update the legend after the model has changed"
@@ -46,9 +46,9 @@ class PlaceTypeLegend(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     kind: bpy.props.EnumProperty(
-        items=[("WALLS", "Väggtyper", ""), ("OPENINGS", "Dörrar och fönster", "")], name="Typer"
+        items=[("WALLS", "Wall Types", ""), ("OPENINGS", "Doors and Windows", "")], name="Types"
     )
-    on_sheet: bpy.props.BoolProperty(name="Lägg på aktivt ark", default=True)
+    on_sheet: bpy.props.BoolProperty(name="Place on Active Sheet", default=True)
 
     @classmethod
     def poll(cls, context):

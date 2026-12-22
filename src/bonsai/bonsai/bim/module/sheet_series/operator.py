@@ -82,7 +82,7 @@ class SeriesStorey(bpy.types.PropertyGroup):
 
 class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_sheet_series"
-    bl_label = "Skapa planark"
+    bl_label = "Create Plan Sheets"
     bl_description = (
         "From the active sheet and its plan: a plan and a sheet per chosen storey, same framing, title block and "
         "positions, with the model sheet's legends and notes on every sheet. Run again to add storeys or to copy "
@@ -123,12 +123,14 @@ class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
     def draw(self, context):
         ifc_file = tool.Ifc.get()
         sheet = _active_sheet(context)
-        self.layout.label(text=f"Förlaga: {sheet.Identification} {sheet.Name}")
+        self.layout.label(text=f"Model sheet: {sheet.Identification} {sheet.Name}")
         col = self.layout.column(align=True)
         for item in self.storeys:
             row = col.row()
             row.enabled = not item.done
-            row.prop(item, "use", text=(ifc_file.by_id(item.storey_id).Name or "-") + ("  (finns)" if item.done else ""))
+            row.prop(
+                item, "use", text=(ifc_file.by_id(item.storey_id).Name or "-") + ("  (exists)" if item.done else "")
+            )
 
     def _execute(self, context):
         ifc_file = tool.Ifc.get()
@@ -152,7 +154,10 @@ class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
         logic.save_series(ifc_file, data)
         tool.Drawing.import_drawings()
         tool.Drawing.import_sheets()
-        self.report({"INFO"}, f"{len(made)} sheets made" + (f", {added} references added to earlier sheets" if added else "") + ".")
+        self.report(
+            {"INFO"},
+            f"{len(made)} sheets made" + (f", {added} references added to earlier sheets" if added else "") + ".",
+        )
         return {"FINISHED"}
 
     def _make(self, ifc_file, model_sheet, model, model_storey, storey, index):
@@ -173,7 +178,9 @@ class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
         m[2, 3] += dz
         ifcopenshell.api.geometry.edit_object_placement(ifc_file, product=plan, matrix=m, is_si=False)
         pset = ifcopenshell.util.element.get_pset(plan, "EPset_Drawing")
-        ifcopenshell.api.pset.edit_pset(ifc_file, pset=ifc_file.by_id(pset["id"]), properties={"AssociatedLevel": storey.GlobalId})
+        ifcopenshell.api.pset.edit_pset(
+            ifc_file, pset=ifc_file.by_id(pset["id"]), properties={"AssociatedLevel": storey.GlobalId}
+        )
         if (obj := tool.Ifc.get_object(plan)) is not None:
             obj.location.z += dz * ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
             bpy.context.view_layer.update()
@@ -189,7 +196,9 @@ class SheetSeries(bpy.types.Operator, tool.Ifc.Operator):
         ident = tool.Drawing.ensure_unique_identification(
             logic.sheet_identification(model_sheet.Identification, model_storey.Name, storey.Name or "", index)
         )
-        sheet_name = logic.replace_storey(model_sheet.Name, model_storey.Name, storey.Name or "") or (storey.Name or "").upper()
+        sheet_name = (
+            logic.replace_storey(model_sheet.Name, model_storey.Name, storey.Name or "") or (storey.Name or "").upper()
+        )
         drawing_core.rename_sheet(tool.Ifc, tool.Drawing, sheet, ident, sheet_name)
 
         # its layout: the model sheet's entries at the same positions

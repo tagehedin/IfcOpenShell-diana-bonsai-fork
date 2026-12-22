@@ -23,7 +23,7 @@ from bonsai.bim.module.storey_height import logic
 
 
 class BIM_PT_storey_heights(bpy.types.Panel):
-    bl_label = "Våningshöjder"
+    bl_label = "Storey Heights"
     bl_idname = "BIM_PT_storey_heights"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"

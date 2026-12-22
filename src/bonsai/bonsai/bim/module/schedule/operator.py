@@ -44,7 +44,7 @@ MIXED_TEXT = "<varies>"
 
 
 def includes_demolished(template, ifc_file) -> bool:
-    """Whether the schedule lists Rivs elements: its own choice, else the project's 'Ta med Rivs' (fork)."""
+    """Whether the schedule lists demolished elements: its own choice, else the project's 'Include Demolished' (fork)."""
     if template.include_demolished or template.demolished == "INCLUDE":
         return True
     if template.demolished == "EXCLUDE":

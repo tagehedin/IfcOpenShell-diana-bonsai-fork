@@ -86,7 +86,7 @@ class BIM_OT_health_check_model(bpy.types.Operator):
     bl_idname = "bim.health_check_model"
     bl_label = "Check Model"
     bl_description = (
-        "Run every model check: structure, A-Sidan's rules (one storey per element, littera on door and window "
+        "Run every model check: structure, A-Sidan's rules (one storey per element, type mark on door and window "
         "types, millimetres), the IFC schema check if switched on, and the IDS file if one is chosen. "
         "Nothing in the model is changed"
     )
@@ -157,15 +157,15 @@ class BIM_OT_health_show_report(bpy.types.Operator):
             col.label(
                 text=f"{len(finding.items)} {finding.rule.title}", icon=ui.ICONS.get(finding.rule.severity, "DOT")
             )
-        layout.label(text="Nothing was changed. Open Modellkontroll to see each element, select it and fix it.")
+        layout.label(text="Nothing was changed. Open Model Check to see each element, select it and fix it.")
         row = layout.row()
-        row.operator("bim.health_open_panel", text="Open Modellkontroll", icon="VIEWZOOM")
+        row.operator("bim.health_open_panel", text="Open Model Check", icon="VIEWZOOM")
 
 
 class BIM_OT_health_open_panel(bpy.types.Operator):
     bl_idname = "bim.health_open_panel"
-    bl_label = "Open Modellkontroll"
-    bl_description = "Open the Modellkontroll panel in the 3D view's sidebar (Bonsai tab)"
+    bl_label = "Open Model Check"
+    bl_description = "Open the Model Check panel in the 3D view's sidebar (Bonsai tab)"
     bl_options = {"REGISTER"}
 
     def execute(self, context):
@@ -188,7 +188,7 @@ class BIM_OT_health_open_panel(bpy.types.Operator):
             try:
                 bpy.ops.wm.call_panel(name="BIM_PT_modellkontroll", keep_open=True)
             except RuntimeError:
-                self.report({"INFO"}, "Open a 3D view; Modellkontroll is in its sidebar, Bonsai tab.")
+                self.report({"INFO"}, "Open a 3D view; Model Check is in its sidebar, Bonsai tab.")
         return {"FINISHED"}
 
 

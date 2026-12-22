@@ -41,13 +41,11 @@ from bonsai.bim.module.dim_chain.logic import footprint_all
 from bonsai.bim.module.room_finish import logic
 
 KINDS = {"WALLS": "CLADDING", "FLOOR": "FLOORING", "CEILING": "CEILING"}
-LABELS = {"CLADDING": "Väggar", "FLOORING": "Golv", "CEILING": "Tak"}
+LABELS = {"CLADDING": "Wall", "FLOORING": "Floor", "CEILING": "Ceiling"}
 
 
 def _spaces(context) -> list:
-    return [
-        e for o in context.selected_objects if (e := tool.Ifc.get_entity(o)) is not None and e.is_a("IfcSpace")
-    ]
+    return [e for o in context.selected_objects if (e := tool.Ifc.get_entity(o)) is not None and e.is_a("IfcSpace")]
 
 
 def _world_mesh(obj):
@@ -147,15 +145,18 @@ def finish_types(ifc_file, predefined: str | None = None) -> list:
 
 def _type_items(self, context):
     ifc_file = tool.Ifc.get()
-    items = [("NEW", "Ny ytskiktstyp ...", "Create a covering type with the name below")]
+    items = [("NEW", "New Finish Type ...", "Create a covering type with the name below")]
     if ifc_file is not None:
-        items += [(str(t.id()), f"{t.Name} ({LABELS.get(t.PredefinedType, t.PredefinedType)})", "") for t in finish_types(ifc_file)]
+        items += [
+            (str(t.id()), f"{t.Name} ({LABELS.get(t.PredefinedType, t.PredefinedType)})", "")
+            for t in finish_types(ifc_file)
+        ]
     return items
 
 
 class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_room_finish"
-    bl_label = "Ytskikt i rum"
+    bl_label = "Apply Finish to Rooms"
     bl_description = (
         "Give the selected rooms a finish (paint, tiles, flooring ...): one IfcCovering per wall side, and/or the "
         "floor or ceiling, tied to the wall and the room, with its net area. Replaces that surface's earlier finish"
@@ -163,11 +164,11 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     surface: bpy.props.EnumProperty(
-        name="Yta", items=[("WALLS", "Väggar", ""), ("FLOOR", "Golv", ""), ("CEILING", "Tak", "")]
+        name="Surface", items=[("WALLS", "Walls", ""), ("FLOOR", "Floor", ""), ("CEILING", "Ceiling", "")]
     )
-    finish: bpy.props.EnumProperty(name="Ytskikt", items=_type_items)
-    new_name: bpy.props.StringProperty(name="Namn", default="Målning NCS S 0502-Y")
-    thickness_mm: bpy.props.FloatProperty(name="Tjocklek (mm)", default=2.0, min=0.5, max=100.0)
+    finish: bpy.props.EnumProperty(name="Finish", items=_type_items)
+    new_name: bpy.props.StringProperty(name="Name", default="Målning NCS S 0502-Y")
+    thickness_mm: bpy.props.FloatProperty(name="Thickness (mm)", default=2.0, min=0.5, max=100.0)
 
     @classmethod
     def poll(cls, context):
@@ -215,7 +216,9 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
             self._clear(ifc_file, space, predefined)
             made += self._space(context, ifc_file, space, covering_type, predefined, t)
         _drop_empty_rels(ifc_file)
-        self.report({"INFO"}, f"{made} {LABELS[predefined].lower()} finishes in {len(spaces)} rooms ({covering_type.Name}).")
+        self.report(
+            {"INFO"}, f"{made} {LABELS[predefined].lower()} finishes in {len(spaces)} rooms ({covering_type.Name})."
+        )
         return {"FINISHED"}
 
     def _clear(self, ifc_file, space, predefined):
@@ -263,8 +266,12 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
                 continue
             c = [o.matrix_world @ Vector(b) for b in o.bound_box]
             if (
-                max(p.x for p in c) < x0 or min(p.x for p in c) > x1 or max(p.y for p in c) < y0
-                or min(p.y for p in c) > y1 or max(p.z for p in c) <= z0 + 0.05 or min(p.z for p in c) >= z1 - 0.05
+                max(p.x for p in c) < x0
+                or min(p.x for p in c) > x1
+                or max(p.y for p in c) < y0
+                or min(p.y for p in c) > y1
+                or max(p.z for p in c) <= z0 + 0.05
+                or min(p.z for p in c) >= z1 - 0.05
             ):
                 continue
             if e.id() not in cache:
@@ -277,19 +284,39 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
                         if fo is not None:
                             fc = [fo.matrix_world @ Vector(b) for b in fo.bound_box]
                             boxes.append(
-                                (min(p.x for p in fc), min(p.y for p in fc), min(p.z for p in fc),
-                                 max(p.x for p in fc), max(p.y for p in fc), max(p.z for p in fc))
+                                (
+                                    min(p.x for p in fc),
+                                    min(p.y for p in fc),
+                                    min(p.z for p in fc),
+                                    max(p.x for p in fc),
+                                    max(p.y for p in fc),
+                                    max(p.z for p in fc),
+                                )
                             )
                             lb = [Vector(b) for b in fo.bound_box]
-                            local.append(((min(p.x for p in lb), min(p.y for p in lb), max(p.x for p in lb),
-                                           max(p.y for p in lb)), fo.matrix_world.copy()))
+                            local.append(
+                                (
+                                    (
+                                        min(p.x for p in lb),
+                                        min(p.y for p in lb),
+                                        max(p.x for p in lb),
+                                        max(p.y for p in lb),
+                                    ),
+                                    fo.matrix_world.copy(),
+                                )
+                            )
                 if local and fp is not None:
                     # A door cut to the floor splits the wall's footprint (also at the wall's end): its opening
                     # still counts as wall (gross), and its area comes off in net.
                     th = logic.wall_thickness(fp)
                     fp = shapely.union_all([fp] + [logic.door_gap(lb, m, th) for lb, m in local])
                 storey = rooms_core.get_storey(e)
-                cache[e.id()] = (fp, (s["bottom_z"], s["top_z"]) if s else (0.0, 0.0), boxes, storey.id() if storey else 0)
+                cache[e.id()] = (
+                    fp,
+                    (s["bottom_z"], s["top_z"]) if s else (0.0, 0.0),
+                    boxes,
+                    storey.id() if storey else 0,
+                )
             fp, hz, boxes, sid = cache[e.id()]
             if fp is None:
                 continue
@@ -344,7 +371,9 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
             tool.Collector.assign(tool.Ifc.get_object(covering), should_clean_users_collection=True)
             qto = ifcopenshell.api.pset.add_qto(ifc_file, product=covering, name="Qto_CoveringBaseQuantities")
             ifcopenshell.api.pset.edit_qto(
-                ifc_file, qto=qto, properties={"GrossArea": round(gross, 3), "NetArea": round(max(net, 0.0), 3), "Width": t / unit}
+                ifc_file,
+                qto=qto,
+                properties={"GrossArea": round(gross, 3), "NetArea": round(max(net, 0.0), 3), "Width": t / unit},
             )
             space_attr = "RelatedSpace" if ifc_file.schema == "IFC2X3" else "RelatingSpace"  # renamed in IFC4
             _rel(ifc_file, "IfcRelCoversSpaces", space_attr, space, covering)
@@ -372,7 +401,7 @@ def room_rows(ifc_file) -> list[list[str]]:
 
 class RoomFinishSchedule(bpy.types.Operator):
     bl_idname = "bim.fork_room_finish_schedule"
-    bl_label = "Rumsbeskrivning (Excel)"
+    bl_label = "Room Finish Schedule (Excel)"
     bl_description = "Write every room's finishes (floor, walls, ceiling with m²) to schedules/Rumsbeskrivning.xlsx"
 
     @classmethod

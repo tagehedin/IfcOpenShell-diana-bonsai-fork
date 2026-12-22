@@ -55,7 +55,7 @@ class _Base:
 
 class CreateTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.drawing_template_create"
-    bl_label = "Ny vymall från aktiv ritning…"
+    bl_label = "New View Template from Active Drawing…"
     bl_description = "Save the active drawing's scale, styles, content, phase and window trim as a view template; the drawing follows it"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -93,7 +93,7 @@ class CreateTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
 
 class ApplyTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.drawing_template_apply"
-    bl_label = "Använd vymall…"
+    bl_label = "Apply View Template…"
     bl_description = "Make the ticked drawings follow this template (its controlled settings are written onto them)"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -112,7 +112,7 @@ class ApplyTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
         return context.window_manager.invoke_props_dialog(self, width=420)
 
     def draw(self, context):
-        self.layout.label(text=f"Vymall: {self.template}")
+        self.layout.label(text=f"View template: {self.template}")
         col = self.layout.column(align=True)
         for item in context.scene.BIMDrawingTemplateProperties.choices:
             col.prop(item, "chosen", text=item.label)
@@ -139,7 +139,7 @@ class ApplyTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
 
 class EditTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.drawing_template_edit"
-    bl_label = "Ändra vymall"
+    bl_label = "Edit View Template"
     bl_description = "Choose which settings the template controls; every drawing that follows it is updated"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -157,7 +157,7 @@ class EditTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
     colours: bpy.props.BoolProperty(name=core.GROUP_LABELS["colours"])
     exclude: bpy.props.BoolProperty(name=core.GROUP_LABELS["exclude"])
     exclude_part: bpy.props.StringProperty(
-        name="Utesluter",
+        name="Exclude",
         description="An Exclude filter the template adds to its drawings, e.g. IfcFurniture (other Exclude parts stay)",
     )
 
@@ -173,7 +173,7 @@ class EditTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
 
     def draw(self, context):
         layout = self.layout
-        layout.label(text=f"Vymall: {self.template}. Styr:")
+        layout.label(text=f"View template: {self.template}. Controls:")
         col = layout.column(align=True)
         for group in core.GROUPS:
             col.prop(self, group)
@@ -210,7 +210,7 @@ class EditTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
 
 class RemoveTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.drawing_template_remove"
-    bl_label = "Ta bort vymall"
+    bl_label = "Remove View Template"
     bl_description = "Remove the template; its drawings keep their current settings"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -226,7 +226,7 @@ class RemoveTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
 
 class DetachDrawing(_Base, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.drawing_template_detach"
-    bl_label = "Sluta följa vymall"
+    bl_label = "Stop Following View Template"
     bl_description = "The active drawing stops following its template; its settings stay as they are"
     bl_options = {"REGISTER", "UNDO"}
 

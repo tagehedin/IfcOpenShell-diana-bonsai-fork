@@ -55,7 +55,7 @@ def _state(context):
 
 
 class BIM_PT_door_foder(Panel):
-    bl_label = "Dörrfoder"
+    bl_label = "Door Architraves"
     bl_idname = "BIM_PT_door_foder"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
@@ -74,21 +74,21 @@ class BIM_PT_door_foder(Panel):
         state = _state(context)
         element_type = state["type"]
         if element_type is None:
-            layout.label(text="Dörren har ingen typ", icon="INFO")
+            layout.label(text="The door has no type", icon="INFO")
             return
         k = state["karm"]
         if k is not None:
-            layout.label(text=f"Karm {logic.wt.mm_text(ifc_file, k.y1 - k.y0)} mm djup (fast, typens mått)")
+            layout.label(text=f"Frame {logic.wt.mm_text(ifc_file, k.y1 - k.y0)} mm deep (fixed, the type's size)")
         design = state["design"]
         fit = state["fit"]
         if design is None:
-            layout.label(text="Foder: följer inte väggen (standard)")
+            layout.label(text="Architraves: do not follow the wall (default)")
             if state["why_not"]:
-                layout.label(text=f"Går inte här: {state['why_not']}", icon="INFO")
+                layout.label(text=f"Not possible here: {state['why_not']}", icon="INFO")
             elif fit is not None:
                 layout.operator("bim.door_foder_enable", icon="ADD")
             else:
-                layout.label(text="Välj en dörr av typen för att lägga till foder.")
+                layout.label(text="Select a door of the type to add architraves.")
             return
         if fit is not None:
             row = layout.row()
@@ -101,25 +101,25 @@ class BIM_PT_door_foder(Panel):
                     col.label(text=line, icon="ERROR" if i == 0 else "BLANK1")
                 col = layout.column(align=True)
                 if fit.variant is not None:
-                    col.operator("bim.door_foder_fit", text=f"Byt till {fit.variant.Name}", icon="CHECKMARK")
-                col.operator("bim.door_foder_create_variant", text="Skapa ny variant…", icon="ADD")
+                    col.operator("bim.door_foder_fit", text=f"Switch to {fit.variant.Name}", icon="CHECKMARK")
+                col.operator("bim.door_foder_create_variant", text="Create New Variant…", icon="ADD")
             else:
                 layout.label(text=fit.text(), icon="INFO")
         stale = state["stale"]
         if stale == "handmade":
-            layout.label(text="Formen är ändrad för hand: fodret genereras inte längre", icon="INFO")
+            layout.label(text="The shape was edited by hand: the architraves are no longer generated", icon="INFO")
         elif stale:
             row = layout.row()
             row.alert = True
-            row.label(text=f"Fodret är inaktuellt: {stale}", icon="ERROR")
+            row.label(text=f"The architraves are out of date: {stale}", icon="ERROR")
             layout.operator("bim.door_foder_rebuild", icon="FILE_REFRESH")
         box = layout.box()
         col = box.column(align=True)
         col.label(
-            text=f"Fodret är gjort för vägg {logic.wt.mm_text(ifc_file, design.thickness)}, "
+            text=f"The architraves are made for wall {logic.wt.mm_text(ifc_file, design.thickness)}, "
             f"Inset {logic.wt.mm_text(ifc_file, design.inset)}"
         )
-        col.label(text=f"Foder på {logic.SIDE_TEXT[design.sides]}")
-        box.operator_menu_enum("bim.door_foder_sides", "sides", text="Foder på…", icon="ARROW_LEFTRIGHT")
+        col.label(text=f"Architraves on {logic.SIDE_TEXT[design.sides]}")
+        box.operator_menu_enum("bim.door_foder_sides", "sides", text="Architraves On…", icon="ARROW_LEFTRIGHT")
         box.operator("bim.door_foder_disable", icon="X")
         layout.operator("bim.door_foder_select_mismatched", icon="RESTRICT_SELECT_OFF")

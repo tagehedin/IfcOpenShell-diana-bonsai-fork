@@ -73,7 +73,7 @@ class BIMTypeToolsProperties(PropertyGroup):
     match_status: BoolProperty(
         name="Status",
         default=False,
-        description="Give the targets the source's renovation status (Befintligt / Nytt / Rivs / Tillfälligt)",
+        description="Give the targets the source's renovation status (Existing / New / Demolished / Temporary)",
     )
     match_psets: CollectionProperty(type=BIMTypeToolsPset)
 

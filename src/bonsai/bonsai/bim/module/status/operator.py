@@ -26,10 +26,10 @@ from bonsai.bim.module.status import defaults, phase, quantities
 from bonsai.bim.module.status import status as st
 
 STATUS_ITEMS = [
-    ("EXISTING", "Befintligt", "Existing: part of the building before the works"),
-    ("NEW", "Nytt", "New: built in this project"),
-    ("DEMOLISH", "Rivs", "To be demolished: drawn dashed, never counted in schedules"),
-    ("TEMPORARY", "Tillfälligt", "Temporary: only during the works"),
+    ("EXISTING", "Existing", "Existing: part of the building before the works"),
+    ("NEW", "New", "New: built in this project"),
+    ("DEMOLISH", "Demolished", "To be demolished: drawn dashed, never counted in schedules"),
+    ("TEMPORARY", "Temporary", "Temporary: only during the works"),
     ("NONE", "No Status", "Remove the status"),
 ]
 
@@ -121,7 +121,7 @@ class SetRenovationStatus(bpy.types.Operator, tool.Ifc.Operator):
     bl_label = "Set Status"
     bl_description = (
         "Set the renovation status of the selected elements (stored as IFC Status in Pset_<Class>Common).\n"
-        "Doors and windows follow their wall: a wall set to Rivs takes its doors and windows with it"
+        "Doors and windows follow their wall: a wall set to Demolished takes its doors and windows with it"
     )
     bl_options = {"REGISTER", "UNDO"}
     status: bpy.props.EnumProperty(items=STATUS_ITEMS, name="Status")
@@ -175,14 +175,14 @@ class SetRenovationStatus(bpy.types.Operator, tool.Ifc.Operator):
         if report["refused"]:
             names = ", ".join((e.Name or e.is_a()) for e in report["refused"][:3])
             parts.append(
-                f"{len(report['refused'])} door(s)/window(s) not changed ({names}): their wall is Rivs, so they are "
-                "demolished with it. Change the wall's status first"
+                f"{len(report['refused'])} door(s)/window(s) not changed ({names}): their wall is Demolished, "
+                "so they are demolished with it. Change the wall's status first"
             )
             level = {"WARNING"}
         if quantities.last_report.get("changed") and (report["changed"] or report["fillings"] or report["parts"]):
             n_items = len(quantities.last_report["changed"])
             parts.append(
-                f"{n_items} cost item(s) updated (Rivs is {'counted' if quantities.include_demolished(ifc_file) else 'not counted'})"
+                f"{n_items} cost item(s) updated (Demolished is {'counted' if quantities.include_demolished(ifc_file) else 'not counted'})"
             )
             quantities.last_report.clear()
         self.report(level, ". ".join(parts) + ".")
@@ -193,7 +193,7 @@ class SetDefaultRenovationStatus(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.set_default_renovation_status"
     bl_label = "Status for New Elements"
     bl_description = (
-        "The status every new, copied or pasted element gets automatically. In a renovation project, choose Nytt "
+        "The status every new, copied or pasted element gets automatically. In a renovation project, choose New "
         "so only the existing building needs marking. Stored in the IFC project"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -213,17 +213,17 @@ class SetDefaultRenovationStatus(bpy.types.Operator, tool.Ifc.Operator):
 
 
 class SetIncludeDemolishedQuantities(bpy.types.Operator, tool.Ifc.Operator):
-    """Batch 6: the project option "Ta med Rivs" (bim/module/status/quantities.py)."""
+    """Batch 6: the project option "Include Demolished" (bim/module/status/quantities.py)."""
 
     bl_idname = "bim.set_include_demolished_quantities"
-    bl_label = "Ta med Rivs i mängder och kalkyl"
+    bl_label = "Include Demolished in Quantities and Costing"
     bl_description = (
-        "Off (default): elements with the status Rivs are left out of cost schedule quantities and the quantity "
+        "Off (default): elements with the status Demolished are left out of cost schedule quantities and the quantity "
         "calculator; their own quantities are still calculated. On: they are counted like everything else.\n"
         "Stored in the IFC project, so it travels with the file"
     )
     bl_options = {"REGISTER", "UNDO"}
-    include: bpy.props.BoolProperty(name="Ta med Rivs")
+    include: bpy.props.BoolProperty(name="Include Demolished")
 
     @classmethod
     def poll(cls, context):
@@ -236,11 +236,11 @@ class SetIncludeDemolishedQuantities(bpy.types.Operator, tool.Ifc.Operator):
         report = quantities.set_include_demolished(tool.Ifc.get(), self.include)
         n_items, n_elements = len(report["changed"]), len(report["left_out"])
         if self.include:
-            text = "Rivs is now counted in quantities and cost schedules"
+            text = "Demolished elements are now counted in quantities and cost schedules"
         else:
-            text = "Rivs is now left out of quantities and cost schedules"
+            text = "Demolished elements are now left out of quantities and cost schedules"
             if n_elements:
-                text += f" ({n_elements} Rivs element(s) assigned to cost items)"
+                text += f" ({n_elements} demolished element(s) assigned to cost items)"
         if n_items:
             text += f". {n_items} cost item(s) updated"
         self.report({"INFO"}, text + ".")
@@ -250,10 +250,10 @@ class SyncDemolishedCostQuantities(bpy.types.Operator, tool.Ifc.Operator):
     """Batch 6: re-check every cost item against the statuses of its elements."""
 
     bl_idname = "bim.sync_demolished_cost_quantities"
-    bl_label = "Uppdatera"
+    bl_label = "Update"
     bl_description = (
-        "Check every cost item again: Rivs elements out (or in, when Ta med Rivs is on), elements that are no longer "
-        "Rivs back in. Needed only if a status reached an element some other way than the status tools"
+        "Check every cost item again: demolished elements out (or in, when Include Demolished is on), elements "
+        "that are no longer demolished back in. Needed only if a status reached an element some other way than the status tools"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -276,7 +276,7 @@ class SyncDemolishedCostQuantities(bpy.types.Operator, tool.Ifc.Operator):
         n_items, n_elements = len(report["changed"]), len(report["left_out"])
         text = f"{n_items} cost item(s) updated" if n_items else "All cost items were up to date"
         if n_elements:
-            text += f". {n_elements} Rivs element(s) not counted"
+            text += f". {n_elements} demolished element(s) not counted"
         self.report({"INFO"}, text + ".")
 
 
@@ -284,7 +284,7 @@ class ColourByRenovationStatus(bpy.types.Operator):
     bl_idname = "bim.colour_by_renovation_status"
     bl_label = "Colour by Status"
     bl_description = (
-        "Colour the model by status: Befintligt grey, Nytt red, Rivs yellow, Tillfälligt blue, no status white. "
+        "Colour the model by status: Existing grey, New red, Demolished yellow, Temporary blue, no status white. "
         "Click again to go back to the normal colours"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -369,9 +369,7 @@ class SelectByRenovationStatus(bpy.types.Operator):
 class CheckRenovationStatuses(bpy.types.Operator):
     bl_idname = "bim.check_renovation_statuses"
     bl_label = "Check Statuses"
-    bl_description = (
-        "Find doors and windows whose status does not fit their wall (e.g. Nytt in a wall that is Rivs) and select them"
-    )
+    bl_description = "Find doors and windows whose status does not fit their wall (e.g. New in a wall that is Demolished) and select them"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -402,7 +400,7 @@ class CheckRenovationStatuses(bpy.types.Operator):
 class SetDrawingPhase(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.set_drawing_phase"
     bl_label = "Drawing Phase"
-    bl_description = "Which renovation statuses the active drawing shows (Skede). Stored with the drawing in the IFC"
+    bl_description = "Which renovation statuses the active drawing shows. Stored with the drawing in the IFC"
     bl_options = {"REGISTER", "UNDO"}
     phase: bpy.props.EnumProperty(
         items=[(p, phase.PHASE_LABELS[p], phase.PHASE_DESCRIPTIONS[p]) for p in phase.PHASES], name="Phase"

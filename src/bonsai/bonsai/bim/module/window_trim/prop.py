@@ -23,7 +23,7 @@ from bpy.types import PropertyGroup
 
 class BIMWindowTrimProperties(PropertyGroup):
     whole_family: bpy.props.BoolProperty(
-        name="Även familjens andra varianter",
+        name="Also the Family's Other Variants",
         description=(
             "When a part is switched on or off, also change the other variants of this window type "
             "(FO05, FO05-2, FO05-3 ...). Off: only this type"

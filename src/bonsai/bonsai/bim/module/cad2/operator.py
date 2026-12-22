@@ -42,7 +42,8 @@ class ToggleDrawingWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.cad2_toggle_window_trim"
     bl_label = "Window Trim in Plan"
     bl_description = (
-        "Show or hide the window trim (fönstertillbehör: smyg, bänk, foder, bleck) in the active plan drawing. "
+        "Show or hide the window trim (reveal linings, window board, architraves, flashing) in the active plan "
+        "drawing. "
         "Sections and elevations always show it, because it is part of the window type. "
         "Stored on the drawing (AS_Ritning VisaFönstertillbehör)"
     )

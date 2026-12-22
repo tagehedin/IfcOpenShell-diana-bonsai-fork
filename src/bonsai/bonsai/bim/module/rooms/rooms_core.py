@@ -120,6 +120,52 @@ ROOM_FUNCTIONS: list[tuple[str, float]] = [
     ("Övrigt", 2.40),
 ]
 FUNCTION_LIMITS = {name: limit for name, limit in ROOM_FUNCTIONS}
+# English display names for the UI. The stored value (AS_Rum.Rumsfunktion and the room name) stays Swedish:
+# it is IFC data that schedules, tags and other tools read.
+FUNCTION_LABELS = {
+    "Sovrum": "Bedroom",
+    "Vardagsrum": "Living Room",
+    "Allrum": "Family Room",
+    "Kök": "Kitchen",
+    "Matplats": "Dining Area",
+    "Arbetsrum": "Study",
+    "Kontor": "Office",
+    "Mötesrum": "Meeting Room",
+    "Personalrum": "Staff Room",
+    "Samlingslokal": "Assembly Room",
+    "Hall": "Hall",
+    "Entré": "Entrance",
+    "Groventré": "Utility Entrance",
+    "Vindfång": "Vestibule",
+    "Korridor": "Corridor",
+    "Passage": "Passage",
+    "Bad": "Bathroom",
+    "WC": "WC",
+    "Dusch": "Shower",
+    "Tvätt": "Laundry",
+    "Klädkammare": "Walk-in Closet",
+    "Förråd": "Storage",
+    "Städ": "Cleaning Room",
+    "Trapphus": "Stairwell",
+    "Teknik": "Technical Room",
+    "Fläktrum": "Fan Room",
+    "Elcentral": "Electrical Room",
+    "Miljörum": "Waste Room",
+    "Cykelrum": "Bicycle Room",
+    "Barnvagnsrum": "Pram Room",
+    "Garage": "Garage",
+    "Schakt": "Shaft",
+    "Övrigt": "Other",
+}
+
+
+def function_label(function: str | None) -> str:
+    """English display name of a stored room function (unknown values are shown as stored)."""
+    return FUNCTION_LABELS.get(function or "", function or "")
+
+
+# English display text for the stored AS_Rumsdata.Rumshöjd flag.
+HEIGHT_FLAG_LABELS = {"Öppet uppåt": "open above", "Låg": "low", "Delvis låg": "partly low", "OK": "OK"}
 # Fallback for rooms without a function: a word in the room name that starts with one of these
 # gets 2.10 m (BAD matches BADRUM). Same list as the Revit tool.
 LOW_HEIGHT_WORDS = (

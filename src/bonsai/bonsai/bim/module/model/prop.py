@@ -1439,7 +1439,7 @@ class BIMDoorProperties(PropertyGroup):
     )
     sidelight_transom: bpy.props.BoolProperty(
         name="Sidelight Transom",
-        description="Divide the sidelight at the transom height (överljus over the sidelight too). "
+        description="Divide the sidelight at the transom height (a transom light over the sidelight too). "
         "Off: one full-height pane",
         default=True,
         update=update_door,

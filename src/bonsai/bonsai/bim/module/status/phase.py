@@ -47,13 +47,13 @@ from bonsai.bim.module.status import status as st
 PSET_NAME = "EPset_Renovation"
 PHASES = ("ALL", "NEW_STATE", "DEMOLITION", "EXISTING")
 PHASE_LABELS = {
-    "ALL": "All statuses",
-    "NEW_STATE": "Nytt läge",
-    "DEMOLITION": "Rivning",
-    "EXISTING": "Befintligt",
+    "ALL": "All Statuses",
+    "NEW_STATE": "New State",
+    "DEMOLITION": "Demolition",
+    "EXISTING": "Existing",
 }
 PHASE_DESCRIPTIONS = {
-    "ALL": "Every element is drawn; demolished (Rivs) elements are dashed",
+    "ALL": "Every element is drawn; demolished elements are dashed",
     "NEW_STATE": "Existing and new elements; demolished and temporary elements are left out",
     "DEMOLITION": "Existing, demolished (dashed) and temporary elements; new elements are left out",
     "EXISTING": "The building before the works: existing and demolished elements, drawn alike; new and temporary left out",

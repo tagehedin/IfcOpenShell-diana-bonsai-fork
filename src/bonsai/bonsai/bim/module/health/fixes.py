@@ -334,7 +334,7 @@ def upgrade_window_trim(ifc: ifcopenshell.file, items: list[Item], outcome: Outc
     report = trim.migrate(ifc, trim_operator.hooks())
     trim_operator.refresh_types({ifcopenshell.util.element.get_type(w) for w in ifc.by_type("IfcWindow")} - {None})
     outcome.done += report.coverings_removed
-    print("Uppgradera fönstertillbehör:\n  " + "\n  ".join(report.lines()))
+    print("Upgrade Window Trim:\n  " + "\n  ".join(report.lines()))
     outcome.skipped += [f"{n}: {why}" for n, why in report.windows_without_trim]
 
 

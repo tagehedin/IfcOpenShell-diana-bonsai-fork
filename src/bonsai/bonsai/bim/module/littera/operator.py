@@ -54,21 +54,23 @@ def _number_changed(self, context):
 
 class LitteraWizard(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.littera_wizard"
-    bl_label = "Littera"
+    bl_label = "Type Mark"
     bl_description = (
-        "Give this door/window type the office littera: BIP code + module width (windows: running number) + variant. "
+        "Give this door/window type the office type mark: BIP code + module width (windows: running number) + "
+        "variant. "
         "Writes the type name, its Tag and a BIP classification reference"
     )
     bl_options = {"REGISTER", "UNDO"}
 
-    code: bpy.props.EnumProperty(name="BIP-kod", items=_code_items, update=_code_changed)
+    code: bpy.props.EnumProperty(name="BIP Code", items=_code_items, update=_code_changed)
     number: bpy.props.StringProperty(
-        name="Modul / nr", description="Module width (width in mm / 100); windows: running number",
+        name="Module / No.",
+        description="Module width (width in mm / 100); windows: running number",
         update=_number_changed,
     )
     variant: bpy.props.IntProperty(name="Variant", min=1, default=1)
-    sub_variant: bpy.props.IntProperty(name="Undervariant", description="0 = none (D9-1-2 style when set)", min=0)
-    description: bpy.props.StringProperty(name="Beskrivning")
+    sub_variant: bpy.props.IntProperty(name="Sub-variant", description="0 = none (D9-1-2 style when set)", min=0)
+    description: bpy.props.StringProperty(name="Description")
 
     @classmethod
     def poll(cls, context):
@@ -92,7 +94,7 @@ class LitteraWizard(bpy.types.Operator, tool.Ifc.Operator):
     def draw(self, context):
         layout = self.layout
         element_type = target_type(context)
-        layout.label(text=f"Typ: {element_type.Name}")
+        layout.label(text=f"Type: {element_type.Name}")
         layout.prop(self, "code")
         row = layout.row(align=True)
         row.prop(self, "number")

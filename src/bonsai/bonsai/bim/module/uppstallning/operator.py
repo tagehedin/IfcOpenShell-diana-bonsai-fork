@@ -29,19 +29,21 @@ from bonsai.bim.module.uppstallning import logic
 
 class PlaceUppstallning(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_uppstallning_place"
-    bl_label = "Uppställning"
+    bl_label = "Door/Window Elevations"
     bl_description = (
-        "Write the door or window schedule with elevations (1:50), dimensions, littera, plan symbols and a property "
+        "Write the door or window schedule with elevations (1:50), dimensions, type marks (littera), plan symbols and a property "
         "table as an SVG reference, and put it on the active sheet. Run it again to update it"
     )
     bl_options = {"REGISTER", "UNDO"}
 
-    kind: bpy.props.EnumProperty(items=[("DOORS", "Dörrar", ""), ("WINDOWS", "Fönster och partier", "")], name="Typer")
-    prefix: bpy.props.StringProperty(
-        name="Littera börjar med",
-        description="Only types whose littera starts so, e.g. DT or YD, YGP (one schedule per category); empty = all",
+    kind: bpy.props.EnumProperty(
+        items=[("DOORS", "Doors", ""), ("WINDOWS", "Windows and Glazed Partitions", "")], name="Types"
     )
-    on_sheet: bpy.props.BoolProperty(name="Lägg på aktivt ark", default=True)
+    prefix: bpy.props.StringProperty(
+        name="Type Mark Starts With",
+        description="Only types whose type mark (littera) starts with this, e.g. DT or YD, YGP (one schedule per category); empty = all",
+    )
+    on_sheet: bpy.props.BoolProperty(name="Place on Active Sheet", default=True)
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self, width=320)
@@ -61,7 +63,7 @@ class PlaceUppstallning(bpy.types.Operator, tool.Ifc.Operator):
         ifc_file = tool.Ifc.get()
         text, n = logic.build(ifc_file, self.kind, self.prefix)
         if not n:
-            self.report({"WARNING"}, "No types of that kind (and littera) are in use.")
+            self.report({"WARNING"}, "No types of that kind (and type mark) are in use.")
             return {"CANCELLED"}
         uri = f"references/{logic.file_name(self.kind, self.prefix)}"
         path = tool.Ifc.resolve_uri(uri)
@@ -82,7 +84,11 @@ class PlaceUppstallning(bpy.types.Operator, tool.Ifc.Operator):
             if not any(r.Location == uri for r in references):
                 reference = ifcopenshell.api.document.add_reference(ifc_file, information=sheet)
                 count = len(
-                    [r for r in references if tool.Drawing.get_reference_description(r) in ("DRAWING", "SCHEDULE", "REFERENCE")]
+                    [
+                        r
+                        for r in references
+                        if tool.Drawing.get_reference_description(r) in ("DRAWING", "SCHEDULE", "REFERENCE")
+                    ]
                 )
                 attributes = tool.Drawing.generate_reference_attributes(
                     reference, Identification=str(count + 1), Location=uri, Description="REFERENCE"
@@ -91,5 +97,8 @@ class PlaceUppstallning(bpy.types.Operator, tool.Ifc.Operator):
                 sheeter.SheetBuilder().add_document(reference, info, sheet)
                 placed = True
             tool.Drawing.import_sheets()
-        self.report({"INFO"}, f"Uppställning with {n} types written" + (" and placed on the sheet." if placed else "."))
+        self.report(
+            {"INFO"},
+            f"Door/window elevations with {n} types written" + (" and placed on the sheet." if placed else "."),
+        )
         return {"FINISHED"}

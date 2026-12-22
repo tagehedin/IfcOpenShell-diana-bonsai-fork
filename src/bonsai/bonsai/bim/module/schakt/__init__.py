@@ -25,7 +25,7 @@ from . import operator
 
 
 class BIM_PT_schakt(bpy.types.Panel):
-    bl_label = "Schakt"
+    bl_label = "Shafts"
     bl_idname = "BIM_PT_schakt"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -40,14 +40,14 @@ class BIM_PT_schakt(bpy.types.Panel):
         ifc_file = tool.Ifc.get()
         row = self.layout.row(align=True)
         row.operator("bim.fork_shaft_add", icon="ADD")
-        row.operator("bim.fork_shaft_update", icon="FILE_REFRESH", text="Uppdatera alla").group = 0
+        row.operator("bim.fork_shaft_update", icon="FILE_REFRESH", text="Update All").group = 0
         names = {s.GlobalId: s.Name for s in ifc_file.by_type("IfcBuildingStorey")}
         for group in operator.shafts(ifc_file):
             data = operator.data_of(group)
             box = self.layout.box()
             row = box.row(align=True)
             row.label(
-                text=f"{group.Name}: {names.get(data.get('Fran'), '?')} – {names.get(data.get('Till'), '?')}, {len(operator.openings_of(group))} hål"
+                text=f"{group.Name}: {names.get(data.get('Fran'), '?')} – {names.get(data.get('Till'), '?')}, {len(operator.openings_of(group))} openings"
             )
             row.operator("bim.fork_shaft_update", icon="FILE_REFRESH", text="").group = group.id()
             row.operator("bim.fork_shaft_move", icon="PIVOT_CURSOR", text="").group = group.id()

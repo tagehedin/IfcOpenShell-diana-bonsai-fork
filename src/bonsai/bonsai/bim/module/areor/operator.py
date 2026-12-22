@@ -217,7 +217,7 @@ def _measure(ifc_file) -> dict:
 
 class ComputeAreas(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_areor_compute"
-    bl_label = "Beräkna areor"
+    bl_label = "Compute Areas"
     bl_description = (
         "Measure BTA, BRA, BOA, BIA, OPA, BYA and A_temp per storey after SS 21054 from walls, rooms and slabs, store "
         "them on the storeys and the building (pset AS_Areor) and write schedules/Areor.xlsx. Storeys above ground and "
@@ -364,14 +364,14 @@ def _frame(ifc_file, plan, polys, margin=3.0) -> None:
 
 class MakeAreaPlans(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_areor_plans"
-    bl_label = "Areaplaner"
+    bl_label = "Area Plans"
     bl_description = (
         "One plan drawing per storey for the chosen area type, filled and labelled with the measured areas when the "
-        "drawing is made (CAD2). Run 'Beräkna areor' first; existing area plans are kept and only refreshed"
+        "drawing is made (CAD2). Run 'Compute Areas' first; existing area plans are kept and only refreshed"
     )
     bl_options = {"REGISTER", "UNDO"}
     area_type: bpy.props.EnumProperty(
-        name="Areatyp",
+        name="Area Type",
         items=[(t, t, "") for t in ("BTA", "BRA", "BOA", "BIA", "OPA", "BYA")] + [("BOA_BIA", "BOA + BIA", "")],
         default="BTA",
     )
@@ -404,7 +404,7 @@ class MakeAreaPlans(bpy.types.Operator, tool.Ifc.Operator):
         else:
             targets = [s for s in storeys(ifc_file) if stored(s)]
         if not targets:
-            self.report({"WARNING"}, "No measured areas: run 'Beräkna areor' first.")
+            self.report({"WARNING"}, "No measured areas: run 'Compute Areas' first.")
             return
         for storey in targets:
             if (storey.GlobalId, self.area_type) in existing:

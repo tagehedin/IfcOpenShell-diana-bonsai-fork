@@ -15,9 +15,10 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""Underlägg operators. An underlay is one Blender mesh of loose edges in the collection 'Underlägg', outside the
+"""Underlägg operators. An underlay is one Blender mesh of loose edges in the collection 'Underlays' (older files:
+'Underlägg'), outside the
 IFC project's collections, so it is never saved into the IFC (it lives in the .blend). It is not selectable, and it
-keeps where it came from (file, placement, storey) in its custom properties so 'Ladda om' can read the file again.
+keeps where it came from (file, placement, storey) in its custom properties so 'Reload Underlay' can read the file again.
 
 Placement: PROJECT - the DXF's coordinates are the IFC project's coordinates (same origin, its own units);
 MAP - they are map coordinates (easting, northing), turned into project coordinates by the IFC's map conversion;
@@ -33,7 +34,8 @@ import numpy as np
 import bonsai.tool as tool
 from bonsai.bim.module.underlag import logic
 
-COLLECTION = "Underlägg"
+COLLECTION = "Underlays"
+LEGACY_COLLECTION = "Underlägg"  # name used before 2026-12-22; files saved then keep it
 PROP = "fork_underlay"
 
 
@@ -42,7 +44,7 @@ def underlays() -> list:
 
 
 def _collection():
-    coll = bpy.data.collections.get(COLLECTION)
+    coll = bpy.data.collections.get(COLLECTION) or bpy.data.collections.get(LEGACY_COLLECTION)
     if coll is None:
         coll = bpy.data.collections.new(COLLECTION)
     if coll.name not in bpy.context.scene.collection.children:
@@ -54,7 +56,7 @@ def _storey_items(self, context):
     from bonsai.bim.module.areor.operator import storeys
 
     items = [(s.GlobalId, s.Name or s.GlobalId, "") for s in storeys(tool.Ifc.get())] if tool.Ifc.get() else []
-    _storey_items.cache = items + [("CURSOR_Z", "3D-markörens höjd", "")]
+    _storey_items.cache = items + [("CURSOR_Z", "3D Cursor Height", "")]
     return _storey_items.cache
 
 
@@ -144,33 +146,33 @@ def is_stale(obj) -> bool:
 
 class AddUnderlay(bpy.types.Operator):
     bl_idname = "bim.fork_underlay_add"
-    bl_label = "Lägg till underlägg (DXF)"
+    bl_label = "Add Underlay (DXF)"
     bl_description = (
-        "Show a DXF (a situationsplan, a consultant's plan) under the model as grey lines. It stays outside the IFC "
+        "Show a DXF (a site plan, a consultant's plan) under the model as grey lines. It stays outside the IFC "
         "(saved in the .blend only), can be reloaded when the file changes, and is drawn in CAD2 plans of its storey"
     )
     bl_options = {"REGISTER", "UNDO"}
     filepath: bpy.props.StringProperty(subtype="FILE_PATH")
     filter_glob: bpy.props.StringProperty(default="*.dxf", options={"HIDDEN"})
     placement: bpy.props.EnumProperty(
-        name="Placering",
+        name="Placement",
         items=[
-            ("PROJECT", "Projektkoordinater", "The DXF uses the IFC project's coordinates"),
+            ("PROJECT", "Project Coordinates", "The DXF uses the IFC project's coordinates"),
             (
                 "MAP",
-                "Kartkoordinater",
+                "Map Coordinates",
                 "The DXF uses map coordinates (SWEREF 99 ...): the IFC's map conversion places it",
             ),
-            ("CURSOR", "Vid 3D-markören", "The DXF's origin at the 3D cursor"),
+            ("CURSOR", "At 3D Cursor", "The DXF's origin at the 3D cursor"),
         ],
         default="PROJECT",
     )
     units: bpy.props.EnumProperty(
-        name="Enhet",
-        items=[("AUTO", "Från filen", "$INSUNITS, millimetres when unset"), ("MM", "mm", ""), ("M", "m", "")],
+        name="Unit",
+        items=[("AUTO", "From File", "$INSUNITS, millimetres when unset"), ("MM", "mm", ""), ("M", "m", "")],
         default="AUTO",
     )
-    storey: bpy.props.EnumProperty(name="Plan", items=_storey_items)
+    storey: bpy.props.EnumProperty(name="Storey", items=_storey_items)
 
     def invoke(self, context, event):
         context.window_manager.fileselect_add(self)
@@ -190,7 +192,7 @@ class AddUnderlay(bpy.types.Operator):
                 if s is not None and tool.Ifc.get_object(s)
                 else cursor.z
             )
-        name = "Underlägg: " + os.path.basename(self.filepath)
+        name = "Underlay: " + os.path.basename(self.filepath)
         mesh = bpy.data.meshes.new(name)
         obj = bpy.data.objects.new(name, mesh)
         _collection().objects.link(obj)
@@ -210,7 +212,7 @@ class AddUnderlay(bpy.types.Operator):
 
 class ReloadUnderlay(bpy.types.Operator):
     bl_idname = "bim.fork_underlay_reload"
-    bl_label = "Ladda om underlägg"
+    bl_label = "Reload Underlay"
     bl_description = "Read the DXF again (all underlays when none is given)"
     bl_options = {"REGISTER", "UNDO"}
     name: bpy.props.StringProperty()
@@ -240,7 +242,7 @@ class ReloadUnderlay(bpy.types.Operator):
 
 class RemoveUnderlay(bpy.types.Operator):
     bl_idname = "bim.fork_underlay_remove"
-    bl_label = "Ta bort underlägg"
+    bl_label = "Remove Underlay"
     bl_description = "Remove the underlay from the scene (the DXF file is not touched)"
     bl_options = {"REGISTER", "UNDO"}
     name: bpy.props.StringProperty()

@@ -22,7 +22,7 @@ from bonsai.bim.module.revision import core
 
 
 class BIM_PT_revisions(bpy.types.Panel):
-    bl_label = "Utgåvor"
+    bl_label = "Issues"
     bl_idname = "BIM_PT_revisions"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"

@@ -164,7 +164,7 @@ class BuildViews(bpy.types.Operator, tool.Ifc.Operator):
     """Step 1: the views and corner letters, in IFC."""
 
     bl_idname = "bim.fork_rumsupp_build"
-    bl_label = "Rumsuppställning (views)"
+    bl_label = "Room Elevations (views)"
     bl_options = {"INTERNAL"}
 
     def _execute(self, context):
@@ -288,7 +288,7 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
     """Step 3: the rooms' views packed on sheets per group (VÅTRUM, KÖK, TVÄTTSTUGOR, RUMSUPPSTÄLLNING)."""
 
     bl_idname = "bim.fork_rumsupp_sheets"
-    bl_label = "Rumsuppställning (sheets)"
+    bl_label = "Room Elevations (sheets)"
     bl_options = {"INTERNAL"}
 
     def _execute(self, context):
@@ -432,10 +432,10 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
 
 class Rumsuppstallning(bpy.types.Operator):
     bl_idname = "bim.fork_rumsuppstallning"
-    bl_label = "Rumsuppställning"
+    bl_label = "Room Elevations"
     bl_description = (
         "For the selected rooms: a 1:50 plan with a letter in every corner and one view per wall side (VY A-B ...), "
-        "drawn and packed onto sheets per group (VÅTRUM, KÖK, TVÄTTSTUGOR, RUMSUPPSTÄLLNING). Run again to update"
+        "drawn and packed onto sheets per group (sheet series VÅTRUM, KÖK, TVÄTTSTUGOR, RUMSUPPSTÄLLNING). Run again to update"
     )
     bl_options = {"REGISTER", "UNDO"}
 

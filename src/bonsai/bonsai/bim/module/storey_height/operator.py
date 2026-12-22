@@ -24,7 +24,7 @@ from bonsai.bim.module.storey_height import logic
 
 class ChangeStoreyHeight(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.change_storey_height"
-    bl_label = "Ändra våningshöjd"
+    bl_label = "Change Storey Height"
     bl_description = (
         "Change the height to the storey above: the storeys above move with everything in them, and walls that "
         "reached the storey above are made taller or lower to still reach it"
@@ -32,7 +32,7 @@ class ChangeStoreyHeight(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     storey: bpy.props.IntProperty(options={"HIDDEN"})
-    height: bpy.props.FloatProperty(name="Våningshöjd", subtype="DISTANCE", unit="LENGTH", min=0.5, max=50.0)
+    height: bpy.props.FloatProperty(name="Storey Height", subtype="DISTANCE", unit="LENGTH", min=0.5, max=50.0)
 
     @classmethod
     def poll(cls, context):
@@ -52,7 +52,7 @@ class ChangeStoreyHeight(bpy.types.Operator, tool.Ifc.Operator):
 
     def draw(self, context):
         storey = tool.Ifc.get().by_id(self.storey)
-        self.layout.label(text=f"{storey.Name}: höjd till våningen ovanför")
+        self.layout.label(text=f"{storey.Name}: height to the storey above")
         self.layout.prop(self, "height")
 
     def _execute(self, context):
@@ -98,5 +98,8 @@ class ChangeStoreyHeight(bpy.types.Operator, tool.Ifc.Operator):
         self.report({"INFO"}, msg)
         if p["listed"]:
             names = ", ".join(e.Name or e.is_a() for e in p["listed"][:5])
-            self.report({"WARNING"}, f"Not adjusted, reached the storey above: {names}" + (" ..." if len(p["listed"]) > 5 else ""))
+            self.report(
+                {"WARNING"},
+                f"Not adjusted, reached the storey above: {names}" + (" ..." if len(p["listed"]) > 5 else ""),
+            )
         return {"FINISHED"}

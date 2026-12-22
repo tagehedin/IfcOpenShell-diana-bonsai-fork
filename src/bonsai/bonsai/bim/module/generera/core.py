@@ -155,7 +155,7 @@ def run_all(context, write: bool) -> list[StepResult]:
         result = step()
         result.seconds = time.perf_counter() - t
         out.append(result)
-        print(f"[Generera] {result.title}: {result.summary} ({result.seconds:.1f} s)")
+        print(f"[Generate] {result.title}: {result.summary} ({result.seconds:.1f} s)")
     return out
 
 

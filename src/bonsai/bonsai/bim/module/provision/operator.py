@@ -51,11 +51,11 @@ def _links():
 
 def _link_items(self, context):
     items = [(str(i), os.path.basename(path), path) for i, link, path in _links() if path]
-    return items or [("-1", "(ingen länkad modell)", "")]
+    return items or [("-1", "(no linked model)", "")]
 
 
 def _host_items(self, context):
-    return [("ACTIVE", "Aktiva modellen", "Walls, slabs and roofs of the open project")] + [
+    return [("ACTIVE", "Active Model", "Walls, slabs and roofs of the open project")] + [
         (str(i), os.path.basename(path), path) for i, link, path in _links() if path
     ]
 
@@ -102,7 +102,7 @@ def _elements_of_link(path: str):
 
 class CreateProvisions(bpy.types.Operator):
     bl_idname = "bim.fork_provisions_create"
-    bl_label = "Håltagning"
+    bl_label = "Make Provisions for Voids"
     bl_description = (
         "Make provisions for voids where pipes, ducts and cable trays of an MEP model pass through walls, slabs and "
         "roofs: sized boxes (section + clearance), numbered HT-<storey>-NNN, written to <project>_Håltagning.ifc "
@@ -110,11 +110,11 @@ class CreateProvisions(bpy.types.Operator):
     )
     bl_options = {"REGISTER"}
 
-    mep: bpy.props.EnumProperty(name="Installationsmodell", items=_link_items)
-    hosts: bpy.props.EnumProperty(name="Väggar/bjälklag från", items=_host_items)
-    clearance_mm: bpy.props.FloatProperty(name="Spel per sida (mm)", default=25.0, min=0.0, max=500.0)
+    mep: bpy.props.EnumProperty(name="MEP Model", items=_link_items)
+    hosts: bpy.props.EnumProperty(name="Walls/Slabs From", items=_host_items)
+    clearance_mm: bpy.props.FloatProperty(name="Clearance per Side (mm)", default=25.0, min=0.0, max=500.0)
     insulation: bpy.props.BoolProperty(
-        name="Ta med isolering", default=True, description="Insulation (IfcCovering) in the MEP model widens the hole"
+        name="Include Insulation", default=True, description="Insulation (IfcCovering) in the MEP model widens the hole"
     )
 
     @classmethod
@@ -208,7 +208,9 @@ class CreateProvisions(bpy.types.Operator):
                 return
         props = tool.Project.get_project_props()
         for i, link in enumerate(props.links):  # linked earlier but unloaded
-            if os.path.normcase(os.path.abspath(bpy.path.abspath(link.name))) == os.path.normcase(os.path.abspath(path)):
+            if os.path.normcase(os.path.abspath(bpy.path.abspath(link.name))) == os.path.normcase(
+                os.path.abspath(path)
+            ):
                 bpy.ops.bim.load_link(link_index=i)
                 return
         bpy.ops.bim.link_ifc(filepath=path, directory=os.path.dirname(path), use_relative_path=False)
@@ -266,7 +268,9 @@ def _copy_georeference(src: ifcopenshell.file, dst: ifcopenshell.file) -> None:
     mc = conversions[0]
     crs = mc.TargetCRS
     ifcopenshell.api.georeference.add_georeferencing(dst)
-    keep = lambda info: {k: v for k, v in info.items() if k not in ("id", "type") and not isinstance(v, ifcopenshell.entity_instance)}
+    keep = lambda info: {
+        k: v for k, v in info.items() if k not in ("id", "type") and not isinstance(v, ifcopenshell.entity_instance)
+    }
     ifcopenshell.api.georeference.edit_georeferencing(
         dst, projected_crs=keep(crs.get_info()) if crs else {}, coordinate_operation=keep(mc.get_info())
     )
@@ -275,11 +279,17 @@ def _copy_georeference(src: ifcopenshell.file, dst: ifcopenshell.file) -> None:
 def write_file(path, ifc_file, numbered, storeys, host_names, mep_path) -> None:
     unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
     f = ifcopenshell.api.project.create_file(version="IFC4")
-    project = ifcopenshell.api.root.create_entity(f, ifc_class="IfcProject", name=f"{_project_name(ifc_file)} Håltagning")
-    length = ifcopenshell.api.unit.add_si_unit(f, unit_type="LENGTHUNIT", prefix="MILLI" if abs(unit - 0.001) < 1e-9 else None)
+    project = ifcopenshell.api.root.create_entity(
+        f, ifc_class="IfcProject", name=f"{_project_name(ifc_file)} Håltagning"
+    )
+    length = ifcopenshell.api.unit.add_si_unit(
+        f, unit_type="LENGTHUNIT", prefix="MILLI" if abs(unit - 0.001) < 1e-9 else None
+    )
     ifcopenshell.api.unit.assign_unit(f, units=[length])
     model = ifcopenshell.api.context.add_context(f, context_type="Model")
-    body = ifcopenshell.api.context.add_context(f, context_type="Model", context_identifier="Body", target_view="MODEL_VIEW", parent=model)
+    body = ifcopenshell.api.context.add_context(
+        f, context_type="Model", context_identifier="Body", target_view="MODEL_VIEW", parent=model
+    )
     _copy_georeference(ifc_file, f)
     site = ifcopenshell.api.root.create_entity(f, ifc_class="IfcSite", name="Site")
     building = ifcopenshell.api.root.create_entity(f, ifc_class="IfcBuilding", name="Building")
@@ -293,7 +303,9 @@ def write_file(path, ifc_file, numbered, storeys, host_names, mep_path) -> None:
             ifcopenshell.api.aggregate.assign_object(f, products=[o], relating_object=building)
             out_storeys[s.id()] = o
     for p, num in sorted(numbered, key=lambda x: x[1]):
-        e = ifcopenshell.api.root.create_entity(f, ifc_class="IfcBuildingElementProxy", predefined_type="PROVISIONFORVOID", name=num)
+        e = ifcopenshell.api.root.create_entity(
+            f, ifc_class="IfcBuildingElementProxy", predefined_type="PROVISIONFORVOID", name=num
+        )
         e.ObjectType = None
         m = np.eye(4)
         m[:3, 0], m[:3, 1], m[:3, 2] = p.u, p.v, p.axis
@@ -306,8 +318,10 @@ def write_file(path, ifc_file, numbered, storeys, host_names, mep_path) -> None:
         else:
             profile = f.createIfcRectangleProfileDef("AREA", None, None, p.width / unit, p.height / unit)
         solid = f.createIfcExtrudedAreaSolid(
-            profile, f.createIfcAxis2Placement3D(f.createIfcCartesianPoint((0.0, 0.0, 0.0))),
-            f.createIfcDirection((0.0, 0.0, 1.0)), p.depth / unit,
+            profile,
+            f.createIfcAxis2Placement3D(f.createIfcCartesianPoint((0.0, 0.0, 0.0))),
+            f.createIfcDirection((0.0, 0.0, 1.0)),
+            p.depth / unit,
         )
         rep = f.createIfcShapeRepresentation(body, "Body", "SweptSolid", [solid])
         ifcopenshell.api.geometry.assign_representation(f, product=e, representation=rep)
@@ -324,11 +338,16 @@ def write_file(path, ifc_file, numbered, storeys, host_names, mep_path) -> None:
         ifcopenshell.api.pset.edit_pset(f, pset=ps, properties=props)
         ps = ifcopenshell.api.pset.add_pset(f, product=e, name=PSET)
         ifcopenshell.api.pset.edit_pset(
-            f, pset=ps,
+            f,
+            pset=ps,
             properties={
-                "Nummer": num, "Nyckel": p.key(), "Installation": ", ".join(sorted(p.keys)),
-                "Värd": str(p.host_key), "Värdnamn": host_names.get(p.host_key, ""),
-                "Installationsmodell": os.path.basename(mep_path), "Spel": p.clearance / unit,
+                "Nummer": num,
+                "Nyckel": p.key(),
+                "Installation": ", ".join(sorted(p.keys)),
+                "Värd": str(p.host_key),
+                "Värdnamn": host_names.get(p.host_key, ""),
+                "Installationsmodell": os.path.basename(mep_path),
+                "Spel": p.clearance / unit,
             },
         )
     tmp = path + ".tmp"

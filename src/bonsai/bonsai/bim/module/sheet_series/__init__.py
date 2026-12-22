@@ -15,7 +15,7 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""Planark i serie: one plan sheet per storey from a model sheet (fork, batch 7c)."""
+"""Plan sheet series: one plan sheet per storey from a model sheet (fork, batch 7c)."""
 
 import bpy
 
@@ -25,7 +25,7 @@ from . import logic, operator
 
 
 class BIM_PT_sheet_series(bpy.types.Panel):
-    bl_label = "Planark i serie"
+    bl_label = "Plan Sheet Series"
     bl_idname = "BIM_PT_sheet_series"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
@@ -40,7 +40,7 @@ class BIM_PT_sheet_series(bpy.types.Panel):
     def draw(self, context):
         self.layout.operator("bim.fork_sheet_series", icon="DOCUMENTS")
         for model, members in logic.series(tool.Ifc.get()).items():
-            self.layout.label(text=f"{model}: {len(members)} ark", icon="FILE")
+            self.layout.label(text=f"{model}: {len(members)} sheets", icon="FILE")
 
 
 classes = (operator.SeriesStorey, operator.SheetSeries, BIM_PT_sheet_series)

@@ -23,7 +23,7 @@ from bonsai.bim.module.colour_scheme.operator import active_drawing
 
 
 class BIM_PT_colour_scheme(bpy.types.Panel):
-    bl_label = "Färgschema"
+    bl_label = "Colour Scheme"
     bl_idname = "BIM_PT_colour_scheme"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
@@ -45,7 +45,7 @@ class BIM_PT_colour_scheme(bpy.types.Panel):
         if props.drawing_id != drawing.id():
             has = core.scheme_of(drawing) is not None
             layout.label(text=f"{drawing.Name}: " + ("has a colour scheme" if has else "no colour scheme"))
-            layout.operator("bim.colour_scheme_read", text="Visa" if has else "Nytt färgschema", icon="COLOR")
+            layout.operator("bim.colour_scheme_read", text="Show" if has else "New Colour Scheme", icon="COLOR")
             return
         layout.prop(props, "property")
         layout.operator("bim.colour_scheme_values", icon="FILE_REFRESH")

@@ -268,7 +268,7 @@ def after_save(operator: bpy.types.Operator, context: bpy.types.Context) -> None
     operator.report(
         {"WARNING"},
         f"IFC saved, but the model check found {count} problem{'s' if count != 1 else ''}: {text}. "
-        "See Modellkontroll (sidebar, Bonsai tab).",
+        "See Model Check (sidebar, Bonsai tab).",
     )
     signature = tuple(sorted((f.rule.id, len(f.items)) for f in found))
     if signature == Results.popup_signature or bpy.app.background or context.window is None:

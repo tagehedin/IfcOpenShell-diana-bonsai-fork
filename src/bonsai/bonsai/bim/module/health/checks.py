@@ -236,20 +236,20 @@ NOT_IN_WALL = _rule(
 )
 NO_LITTERA = _rule(
     id="no_littera",
-    title="door or window types have no littera",
-    explain="A door or window type needs a type mark (littera, e.g. D10-1 or F7) at the start of its name, or "
+    title="door or window types have no type mark",
+    explain="A door or window type needs a type mark (e.g. D10-1 or F7) at the start of its name, or "
     "in its Tag, so that schedules, the BIP TypeID and drawing tags can show it. Rename the type so its "
-    "name starts with the littera (Object > Type > Edit).",
+    "name starts with the type mark (Object > Type > Edit).",
     severity=WARNING,
     quick=False,
 )
 BAD_LITTERA = _rule(
     id="bad_littera",
-    title="door or window types have a littera that is not a BIP code",
-    explain="A littera starts with a BIP code (bipkoder.se), then the module width and the variant: DS9-1 is "
-    "Dörr, stål, 9M, variant 1. These types start with letters BIP does not have (e.g. DSN9-X), or a variant "
-    "that is not a number. Each line says the valid littera to use. A Troax mesh door is DS (Dörr, stål): "
-    "write 'nätdörr' in the type name after the littera. Nothing is renamed for you: rename the type yourself "
+    title="door or window types have a type mark that is not a BIP code",
+    explain="A type mark starts with a BIP code (bipkoder.se), then the module width and the variant: DS9-1 is "
+    "a steel door (DS), 9M, variant 1. These types start with letters BIP does not have (e.g. DSN9-X), or a "
+    "variant that is not a number. Each line says the valid type mark to use. A Troax mesh door is DS (steel "
+    "door): write 'mesh' in the type name after the type mark. Nothing is renamed for you: rename the type yourself "
     "(Object > Type > Edit) so schedules, the BIP TypeID and drawing tags show the right code.",
     severity=WARNING,
     quick=False,
@@ -257,7 +257,7 @@ BAD_LITTERA = _rule(
 NO_TYPE = _rule(
     id="no_type",
     title="doors or windows have no type",
-    explain="Doors and windows without a type get no littera and are not counted in door and window schedules. "
+    explain="Doors and windows without a type get no type mark and are not counted in door and window schedules. "
     "Assign a type to them (Object > Type).",
     severity=WARNING,
     quick=False,
@@ -274,17 +274,18 @@ UNITS = _rule(
 WINDOW_TRIM_MISMATCH = _rule(
     id="window_trim_mismatch",
     title="windows do not fit the wall their type's trim is made for",
-    explain="The window trim (smygbrädor, fönsterbänk, foder, bleck) is part of the window type, made for one wall "
+    explain="The window trim (reveal linings, window board, architraves, flashing) is part of the window type, made "
+    "for one wall "
     "thickness and one Inset. These windows sit in another wall or at another Inset (moved, re-hosted, Inset "
-    "changed or the wall type changed), so their smyg is too short or too long; or they face the other way, so the "
+    "changed or the wall type changed), so their reveal linings are too short or too long; or they face the other way, so the "
     "trim sits on the façade side (seen from the door/window data or the wall's layers). Nothing changes by itself. "
     "The fix gives each selected window the variant of its type made for its wall and room side (FO05-2 ...), "
     "making missing variants "
     "with proposed names; the original type is never renamed. Windows in a Block are left alone (change the "
-    "Block's definition). In the Fönstertillbehör panel you can instead turn a window (Vänd fönstret).",
+    "Block's definition). In the Window Trim panel you can instead turn a window (Turn the Window).",
     severity=WARNING,
     fix="fit_window_trim",
-    fix_label="Byt till passande variant",
+    fix_label="Switch to Fitting Variant",
 )
 WINDOW_TRIM_STALE = _rule(
     id="window_trim_stale",
@@ -294,42 +295,42 @@ WINDOW_TRIM_STALE = _rule(
     "shape was edited by hand is only listed: its trim is no longer generated.",
     severity=WARNING,
     fix="rebuild_window_trim",
-    fix_label="Bygg om tillbehör",
+    fix_label="Rebuild Trim",
 )
 WINDOW_TRIM_LEGACY = _rule(
     id="window_trim_legacy",
     title="windows still have window trim from the old way (separate objects)",
     explain="Until 2026-12-16 the fork made the window trim as separate objects (IfcCovering) at every window, "
     "rebuilt on every save. Now the trim is part of the window type and nothing is made on save, so these old "
-    "objects no longer follow the windows. The fix moves the trim into the window types (Uppgradera "
-    "fönstertillbehör): the old objects are removed, windows in other walls get variants, drawings keep their "
+    "objects no longer follow the windows. The fix moves the trim into the window types (Upgrade "
+    "Window Trim): the old objects are removed, windows in other walls get variants, drawings keep their "
     "trim setting. One step, Ctrl+Z undoes it.",
     severity=WARNING,
     fix="upgrade_window_trim",
-    fix_label="Uppgradera fönstertillbehör",
+    fix_label="Upgrade Window Trim",
 )
 DOOR_FODER_MISMATCH = _rule(
     id="door_foder_mismatch",
-    title="doors sit in another wall than their type's foder is made for",
-    explain="These door types have foder that follows the wall (Dörrfoder panel): the foder is part of the door type, "
-    "made for one wall thickness and one Inset. The karm keeps the type's fixed depth. These doors sit in another "
-    "wall or at another Inset (moved, re-hosted, Inset changed or the wall type changed), so the foder floats in "
-    "front of the wall or inside it. Nothing changes by itself. The fix gives each door the variant of its type made "
+    title="doors sit in another wall than their type's architraves are made for",
+    explain="These door types have architraves that follow the wall (Door Architraves panel): the architraves are "
+    "part of the door type, made for one wall thickness and one Inset. The frame keeps the type's fixed depth. These doors sit in another "
+    "wall or at another Inset (moved, re-hosted, Inset changed or the wall type changed), so the architraves float "
+    "in front of the wall or inside it. Nothing changes by itself. The fix gives each door the variant of its type made "
     "for its wall (DT01-2 ...), making missing variants with proposed names; the original type is never renamed. "
     "Doors in a Block are left alone (change the Block's definition).",
     severity=WARNING,
     fix="fit_door_foder",
-    fix_label="Byt till passande variant",
+    fix_label="Switch to Fitting Variant",
 )
 DOOR_FODER_STALE = _rule(
     id="door_foder_stale",
-    title="door types have foder that is out of date",
-    explain="The wall-following foder of these door types no longer matches the door (its size was changed another "
-    "way, or the door was regenerated without its foder). The fix builds the foder again for the type's wall. A type "
-    "whose shape was edited by hand is only listed: its foder is no longer generated.",
+    title="door types have architraves that are out of date",
+    explain="The wall-following architraves of these door types no longer match the door (its size was changed "
+    "another way, or the door was regenerated without its architraves). The fix builds the architraves again for "
+    "the type's wall. A type whose shape was edited by hand is only listed: its architraves are no longer generated.",
     severity=WARNING,
     fix="rebuild_door_foder",
-    fix_label="Bygg om fodret",
+    fix_label="Rebuild Architraves",
 )
 IDS = _rule(
     id="ids",
@@ -802,7 +803,7 @@ def check_door_foder(scan: Scan) -> list[Finding]:
         doors = ifcopenshell.util.element.get_types(element_type)
         shown = doors[0].id() if doors else element_type.id()
         if reason == "handmade":
-            text = f"{label(element_type)} was edited by hand: its foder is no longer generated."
+            text = f"{label(element_type)} was edited by hand: its architraves are no longer generated."
         else:
             text = f"{label(element_type)}: {reason}."
         stale.items.append(Item(shown, text, target_id=element_type.id(), fixable=reason != "handmade"))
@@ -879,7 +880,7 @@ def check_doors_windows(scan: Scan) -> list[Finding]:
                 continue  # headless tests outside Blender
             if not found:
                 no_littera.items.append(
-                    Item(element.id(), f"{label(type_element)} has no littera (used by {label(element)} and others).")
+                    Item(element.id(), f"{label(type_element)} has no type mark (used by {label(element)} and others).")
                 )
                 continue
             if not littera_bip.looks_like_littera(found):
@@ -1008,7 +1009,7 @@ CHECK_NAMES = {
     "check_shapes": "element shapes",
     "check_representations": "single shapes",
     "check_window_trim": "window trim",
-    "check_door_foder": "door foder",
+    "check_door_foder": "door architraves",
 }
 
 

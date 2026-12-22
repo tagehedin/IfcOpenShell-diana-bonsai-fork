@@ -74,7 +74,7 @@ def _banner(obj):
         elif link.element_type.RepresentationMaps:
             value = ("This copy has its own shape: only it changes", False)
         if value is not None and link.linked_to_type and _has_generated_trim(link.element_type):
-            value = (*value, "Tillbehören byggs inte om efter handredigering")
+            value = (*value, "The trim is not rebuilt after a hand edit")
     _banner_cache.update(key=key, time=now, value=value)
     return value
 
@@ -149,7 +149,7 @@ class BIM_PT_type_tools(Panel):
             row = layout.row(align=True)
             if not littera_logic.has_valid_littera(element_type):
                 row.alert = True
-                row.label(text="Littera saknas", icon="ERROR")
+                row.label(text="Type mark missing", icon="ERROR")
             row.operator("bim.littera_wizard", icon="SORTALPHA")
         row = layout.row(align=True)
         row.operator("bim.edit_type_shape", icon="EDITMODE_HLT")

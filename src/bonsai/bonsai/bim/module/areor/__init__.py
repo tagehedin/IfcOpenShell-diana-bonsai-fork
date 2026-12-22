@@ -25,7 +25,7 @@ from . import operator
 
 
 class BIM_PT_areor(bpy.types.Panel):
-    bl_label = "Areor (SS 21054)"
+    bl_label = "Areas (SS 21054)"
     bl_idname = "BIM_PT_areor"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -46,8 +46,8 @@ class BIM_PT_areor(bpy.types.Panel):
         if ps:
             box = self.layout.box().column(align=True)
             for key, label in (
-                ("BTA_ovan_mark", "BTA ovan mark"),
-                ("BTA_totalt", "BTA totalt"),
+                ("BTA_ovan_mark", "BTA above ground"),
+                ("BTA_totalt", "BTA total"),
                 ("BRA", "BRA"),
                 ("BOA", "BOA"),
                 ("BIA", "BIA"),
@@ -59,7 +59,7 @@ class BIM_PT_areor(bpy.types.Panel):
                     row = box.row()
                     row.label(text=label)
                     row.label(text=operator.logic.fmt(float(ps[key])))
-            box.label(text="Regler och förenklingar: se verktygstips", icon="INFO")
+            box.label(text="Rules and simplifications: see tooltips", icon="INFO")
 
 
 def ifcopenshell_pset(element):

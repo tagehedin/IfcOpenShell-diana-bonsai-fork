@@ -60,7 +60,7 @@ def _state(context):
 
 
 class BIM_PT_window_trim(Panel):
-    bl_label = "Fönstertillbehör"
+    bl_label = "Window Trim"
     bl_idname = "BIM_PT_window_trim"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
@@ -81,7 +81,7 @@ class BIM_PT_window_trim(Panel):
             box.label(text=f"The model has old window trim ({state['legacy']} objects)", icon="ERROR")
             box.operator("bim.window_trim_upgrade", icon="FILE_REFRESH")
         if not logic.supported(ifc_file):
-            layout.label(text="Fönstertillbehör i typen kräver IFC4 (filen är IFC2X3)", icon="INFO")
+            layout.label(text="Window trim in the type needs IFC4 (this file is IFC2X3)", icon="INFO")
             return
         fit = state["fit"]
         element_type = state["type"]
@@ -90,14 +90,14 @@ class BIM_PT_window_trim(Panel):
             if fit.status == "fit":
                 row.label(text=fit.text(), icon="CHECKMARK")
                 if fit.side is None:
-                    layout.label(text="Rumssidan kan inte kontrolleras här (inga rumsdata, ingen fasad)")
+                    layout.label(text="The room side cannot be checked here (no room data, no façade)")
             elif fit.status in logic.MISFITS:
                 row.alert = True
                 col = row.column(align=True)
                 for i, line in enumerate(fit.lines()):  # short lines: the panel is narrow
                     col.label(text=line, icon="ERROR" if i == 0 else "BLANK1")
                 if fit.side_wrong:
-                    col.label(text=f"(rummet {logic.SIDE_SOURCE_TEXT.get(fit.side_source, '')})", icon="BLANK1")
+                    col.label(text=f"(room side {logic.SIDE_SOURCE_TEXT.get(fit.side_source, '')})", icon="BLANK1")
                 col = layout.column(align=True)
                 if fit.side_wrong:
                     col.operator("bim.window_trim_turn", icon="LOOP_BACK")
@@ -105,8 +105,8 @@ class BIM_PT_window_trim(Panel):
                     col.operator("bim.window_trim_flip_side", icon="ARROW_LEFTRIGHT")
                 else:
                     if fit.variant is not None:
-                        col.operator("bim.window_trim_fit", text=f"Byt till {fit.variant.Name}", icon="CHECKMARK")
-                    col.operator("bim.window_trim_create_variant", text="Skapa ny variant…", icon="ADD")
+                        col.operator("bim.window_trim_fit", text=f"Switch to {fit.variant.Name}", icon="CHECKMARK")
+                    col.operator("bim.window_trim_create_variant", text="Create New Variant…", icon="ADD")
             else:
                 layout.label(text=fit.text(), icon="INFO")
             if fit.status == "no_trim" and element_type is not None:
@@ -127,13 +127,13 @@ class BIM_PT_window_trim(Panel):
             row.label(text=f"Trim out of date: {stale}", icon="ERROR")
             layout.operator("bim.window_trim_rebuild", icon="FILE_REFRESH")
         box = layout.box()
-        side = "bakom fönstret (+Y)" if design.side == logic.ROOM_BACK else "framför fönstret (-Y)"
+        side = "behind the window (+Y)" if design.side == logic.ROOM_BACK else "in front of the window (-Y)"
         col = box.column(align=True)
         col.label(
-            text=f"Typen är gjord för vägg {logic.mm_text(ifc_file, design.thickness)}, "
+            text=f"The type is made for wall {logic.mm_text(ifc_file, design.thickness)}, "
             f"Inset {logic.mm_text(ifc_file, design.inset)}"
         )
-        col.label(text=f"Rummet ligger {side}")
+        col.label(text=f"The room is {side}")
         row = box.row(align=True)
         row.operator("bim.window_trim_flip_side", icon="ARROW_LEFTRIGHT")
         col = box.column(align=True)
@@ -141,7 +141,7 @@ class BIM_PT_window_trim(Panel):
             on = state["switches"][name]
             col.operator(
                 "bim.window_trim_toggle_part",
-                text=name,
+                text=logic.SWITCH_TEXT.get(name, name),
                 icon="CHECKBOX_HLT" if on else "CHECKBOX_DEHLT",
                 depress=on,
             ).part = name
@@ -150,5 +150,7 @@ class BIM_PT_window_trim(Panel):
         if state["lengths"]:
             col = box.column(align=True)
             for name, value in state["lengths"]:
-                col.label(text=f"{name}: {logic.to_mm(ifc_file, value):.0f} mm per fönster")
+                col.label(
+                    text=f"{logic.QUANTITY_TEXT.get(name, name)}: {logic.to_mm(ifc_file, value):.0f} mm per window"
+                )
         layout.operator("bim.window_trim_select_mismatched", icon="RESTRICT_SELECT_OFF")

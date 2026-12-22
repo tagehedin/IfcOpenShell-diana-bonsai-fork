@@ -32,7 +32,9 @@ def _counted_meshes(operator, context) -> list[bpy.types.Object]:
 
     objects, left_out = quantities.counted_objects(o for o in context.selected_objects if o.type == "MESH")
     if left_out:
-        operator.report({"INFO"}, f"{left_out} Rivs object(s) left out of the result (option: Ta med Rivs)")
+        operator.report(
+            {"INFO"}, f"{left_out} demolished object(s) left out of the result (option: Include Demolished)"
+        )
     return objects
 
 

@@ -229,7 +229,7 @@ def _report(op, report: dict) -> None:
     if report.get("reused"):
         parts.append("to: " + ", ".join(report["reused"]))
     if parts:
-        op.report({"INFO"}, "Fönstertillbehör: " + "; ".join(parts) + ". Ctrl+Z undoes it.")
+        op.report({"INFO"}, "Window trim: " + "; ".join(parts) + ". Ctrl+Z undoes it.")
 
 
 def _ifc4_poll(cls) -> bool:
@@ -250,7 +250,7 @@ def _ifc4_poll(cls) -> bool:
 
 class FitWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.window_trim_fit"
-    bl_label = "Byt till passande variant"
+    bl_label = "Switch to Fitting Variant"
     bl_description = (
         "Give the selected windows that do not fit their wall the variant of their type made for this wall "
         "(wall thickness and Inset). With 'make missing' it also makes variants that don't exist yet, with "
@@ -278,7 +278,7 @@ class FitWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
             fits = [logic.check(w, index) for w in windows]
             without = [f for f in fits if f.status == "mismatch" and f.variant is None]
             windows = [f.window for f in fits if not (f.status == "mismatch" and f.variant is None)]
-            skipped += [f"{f.window.Name}: no variant fits yet (use Skapa ny variant)" for f in without]
+            skipped += [f"{f.window.Name}: no variant fits yet (use Create New Variant)" for f in without]
         report = logic.fit_windows(windows, hooks())
         report["skipped"] = skipped + report["skipped"]
         _report(self, report)
@@ -287,14 +287,14 @@ class FitWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
 
 class CreateWindowTrimVariant(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.window_trim_create_variant"
-    bl_label = "Skapa ny variant"
+    bl_label = "Create New Variant"
     bl_description = (
         "Make a new variant of the active window's type for the wall it sits in now (wall thickness and Inset), "
         "with its own trim, and give it to the selected windows of that type that sit the same way. "
-        "The name follows the littera rule (FO05 -> FO05-2) and can be changed. Ctrl+Z undoes it"
+        "The name follows the type mark rule (FO05 -> FO05-2) and can be changed. Ctrl+Z undoes it"
     )
     bl_options = {"REGISTER", "UNDO"}
-    name: bpy.props.StringProperty(name="Namn")
+    name: bpy.props.StringProperty(name="Name")
 
     if TYPE_CHECKING:
         name: str
@@ -368,9 +368,9 @@ class CreateWindowTrimVariant(bpy.types.Operator, tool.Ifc.Operator):
 
 class FlipWindowTrimSide(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.window_trim_flip_side"
-    bl_label = "Byt rumssida"
+    bl_label = "Flip Room Side"
     bl_description = (
-        "The trim (smyg, fönsterbänk, foder) is on the wrong side: give the selected windows the variant of "
+        "The trim (reveal linings, window board, architraves) is on the wrong side: give the selected windows the variant of "
         "their type with the room on the other side (made if missing). Ctrl+Z undoes it"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -394,9 +394,10 @@ class FlipWindowTrimSide(bpy.types.Operator, tool.Ifc.Operator):
 
 class TurnWindowForTrim(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.window_trim_turn"
-    bl_label = "Vänd fönstret"
+    bl_label = "Turn the Window"
     bl_description = (
-        "The window's trim (smyg, fönsterbänk, foder) is on the façade side: turn the selected windows round in "
+        "The window's trim (reveal linings, window board, architraves) is on the façade side: turn the selected "
+        "windows round in "
         "their openings so the type's room side faces the room. Each window keeps its place along the wall and its "
         "Inset (as Bonsai's Flip Fill does); its type is not changed. Ctrl+Z undoes it"
     )
@@ -427,16 +428,16 @@ class TurnWindowForTrim(bpy.types.Operator, tool.Ifc.Operator):
         still = [w.Name for w in turn if logic.check(w).side_wrong]
         for name in still[:6]:
             self.report({"WARNING"}, f"{name}: the trim is still on the façade side")
-        self.report({"INFO"}, f"Fönstertillbehör: {len(objs)} window(s) turned. Ctrl+Z undoes it.")
+        self.report({"INFO"}, f"Window trim: {len(objs)} window(s) turned. Ctrl+Z undoes it.")
         return {"FINISHED"}
 
 
 class ToggleWindowTrimPart(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.window_trim_toggle_part"
-    bl_label = "Fönstertillbehör: del på/av"
+    bl_label = "Window Trim: Part On/Off"
     bl_description = (
         "Switch this part on or off in the window type: every window of the type changes. "
-        "With 'Även familjens andra varianter' also in its variants. Ctrl+Z undoes it"
+        "With 'Also the Family's Other Variants' also in its variants. Ctrl+Z undoes it"
     )
     bl_options = {"REGISTER", "UNDO"}
     part: bpy.props.StringProperty(options={"SKIP_SAVE"})
@@ -470,13 +471,14 @@ class ToggleWindowTrimPart(bpy.types.Operator, tool.Ifc.Operator):
             windows += len(ifcopenshell.util.element.get_types(target))
         refresh_types(rebuilt)
         state = "on" if value else "off"
-        self.report({"INFO"}, f"{self.part} {state} in {len(targets)} type(s), {windows} window(s). Ctrl+Z undoes it.")
+        part = logic.SWITCH_TEXT.get(self.part, self.part)
+        self.report({"INFO"}, f"{part} {state} in {len(targets)} type(s), {windows} window(s). Ctrl+Z undoes it.")
         return {"FINISHED"}
 
 
 class RebuildWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.window_trim_rebuild"
-    bl_label = "Bygg om tillbehör"
+    bl_label = "Rebuild Trim"
     bl_description = "Build the window type's trim again from its size, switches and wall values. Ctrl+Z undoes it"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -503,11 +505,12 @@ class RebuildWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
 
 class AddWindowTrimToType(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.window_trim_add_to_type"
-    bl_label = "Lägg till tillbehör i typen"
+    bl_label = "Add Trim to the Type"
     bl_description = (
-        "Give the active window's type trim (smyg, fönsterbänk, foder, bleck) made for the wall this window sits "
-        "in. Every window of the type gets it. The room side comes from the door/window data (Till rum), else from "
-        "the wall's layers (the façade side of an exterior wall), else from the deeper reveal; 'Byt rumssida' "
+        "Give the active window's type trim (reveal linings, window board, architraves, flashing) made for the wall "
+        "this window sits in. Every window of the type gets it. The room side comes from the door/window data (To "
+        "room), else from the wall's layers (the façade side of an exterior wall), else from the deeper reveal; "
+        "'Flip Room Side' "
         "changes it. Ctrl+Z undoes it"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -535,12 +538,12 @@ class AddWindowTrimToType(bpy.types.Operator, tool.Ifc.Operator):
             return context.window_manager.invoke_confirm(
                 self,
                 event,
-                title="Lägg till tillbehör",
+                title="Add Trim",
                 message=(
                     f"'{element_type.Name}' is not a Bonsai window (e.g. from Revit or Archicad). Its shape may "
                     "already contain trim. Add trim to it anyway?"
                 ),
-                confirm_text="Lägg till",
+                confirm_text="Add",
             )
         return self.execute(context)
 
@@ -563,7 +566,7 @@ class AddWindowTrimToType(bpy.types.Operator, tool.Ifc.Operator):
 
 class SelectMismatchedWindows(bpy.types.Operator):
     bl_idname = "bim.window_trim_select_mismatched"
-    bl_label = "Välj fönster som inte passar väggen"
+    bl_label = "Select Windows That Don't Fit"
     bl_description = (
         "Select every window whose type's trim is made for another wall thickness or Inset, or whose trim is on "
         "the façade side"
@@ -595,9 +598,9 @@ class SelectMismatchedWindows(bpy.types.Operator):
 
 class UpgradeWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.window_trim_upgrade"
-    bl_label = "Uppgradera fönstertillbehör"
+    bl_label = "Upgrade Window Trim"
     bl_description = (
-        "This model has window trim from the old way (one object per smygbräda, fönsterbänk ... per window). "
+        "This model has window trim made the old way (one object per reveal lining, window board ... per window). "
         "Move it into the window types: the old objects are removed, each window type gets the trim for its "
         "wall, and windows in other walls get variants (FO05-2 ...). Drawings keep their trim setting. "
         "One step, Ctrl+Z undoes it"
@@ -626,16 +629,16 @@ class UpgradeWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
         return context.window_manager.invoke_confirm(
             self,
             event,
-            title="Uppgradera fönstertillbehör",
+            title="Upgrade Window Trim",
             message=f"{n} old trim objects. {what} Ctrl+Z undoes it.",
-            confirm_text="Uppgradera",
+            confirm_text="Upgrade",
         )
 
     def _execute(self, context):
         report = logic.migrate(tool.Ifc.get(), hooks())
         refresh_types({ifcopenshell.util.element.get_type(w) for w in tool.Ifc.get().by_type("IfcWindow")} - {None})
         lines = report.lines()
-        print("Uppgradera fönstertillbehör:\n  " + "\n  ".join(lines))
+        print("Upgrade Window Trim:\n  " + "\n  ".join(lines))
         for line in lines[1:6]:
             self.report({"INFO"}, line)
         self.report({"INFO"}, lines[0] + " Details in the console. Ctrl+Z undoes it.")

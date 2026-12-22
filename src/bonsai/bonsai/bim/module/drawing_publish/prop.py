@@ -65,8 +65,8 @@ class BIMPublishSetProperties(PropertyGroup):
     )
     file_list: BoolProperty(
         name="Drawing List",
-        description="Ritningsförteckning: sheet number, title, scale, format, revision, date and file, as CSV, "
-        "HTML and PDF",
+        description="Sheet number, title, scale, format, revision, date and file, as CSV, HTML and PDF "
+        "(Ritningsförteckning)",
         default=True,
     )
     folder: StringProperty(

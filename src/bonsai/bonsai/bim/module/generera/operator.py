@@ -39,7 +39,7 @@ class GenereraCheck(_Base, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.generera_check"
     bl_label = "Check"
     bl_description = (
-        "List what Generera would change, step by step, and what needs your attention. Nothing is generated "
+        "List what Generate would change, step by step, and what needs your attention. Nothing is generated "
         "(objects you moved are written to the IFC, as every check does)"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -48,12 +48,12 @@ class GenereraCheck(_Base, bpy.types.Operator, tool.Ifc.Operator):
         results = core.run_all(context, write=False)
         core.store(context, results, write=False)
         changes = sum(r.changes for r in results)
-        self.report({"INFO"}, f"Generera would change {changes} things. " + "; ".join(r.summary for r in results))
+        self.report({"INFO"}, f"Generate would change {changes} things. " + "; ".join(r.summary for r in results))
 
 
 class Generera(_Base, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.generera"
-    bl_label = "Generera"
+    bl_label = "Generate"
     bl_description = (
         "Bring every computed value up to date in one step (one undo): rooms follow their walls, new rooms get "
         "numbers, room data, door and window data, BIP. Same rules as each step's own button"

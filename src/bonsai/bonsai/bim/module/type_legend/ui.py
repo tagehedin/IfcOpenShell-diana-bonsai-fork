@@ -21,7 +21,7 @@ import bonsai.tool as tool
 
 
 class BIM_PT_type_legends(bpy.types.Panel):
-    bl_label = "Teckenförklaring"
+    bl_label = "Legends"
     bl_idname = "BIM_PT_type_legends"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
@@ -35,10 +35,12 @@ class BIM_PT_type_legends(bpy.types.Panel):
 
     def draw(self, context):
         col = self.layout.column(align=True)
-        col.operator("bim.type_legend_place", text="Väggtyper", icon="MOD_SOLIDIFY").kind = "WALLS"
-        col.operator("bim.type_legend_place", text="Dörrar och fönster", icon="MESH_PLANE").kind = "OPENINGS"
+        col.operator("bim.type_legend_place", text="Wall Types", icon="MOD_SOLIDIFY").kind = "WALLS"
+        col.operator("bim.type_legend_place", text="Doors and Windows", icon="MESH_PLANE").kind = "OPENINGS"
         col = self.layout.column(align=True)
-        col.label(text="Uppställning")
-        col.operator("bim.fork_uppstallning_place", text="Dörrar", icon="MESH_PLANE").kind = "DOORS"
-        col.operator("bim.fork_uppstallning_place", text="Fönster och partier", icon="MESH_GRID").kind = "WINDOWS"
-        self.layout.label(text="Kör igen för att uppdatera.", icon="INFO")
+        col.label(text="Door/Window Elevations")
+        col.operator("bim.fork_uppstallning_place", text="Doors", icon="MESH_PLANE").kind = "DOORS"
+        col.operator(
+            "bim.fork_uppstallning_place", text="Windows and Glazed Partitions", icon="MESH_GRID"
+        ).kind = "WINDOWS"
+        self.layout.label(text="Run again to update.", icon="INFO")

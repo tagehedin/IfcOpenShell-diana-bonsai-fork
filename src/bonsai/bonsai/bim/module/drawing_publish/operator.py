@@ -30,7 +30,7 @@ class PublishDrawingSet(bpy.types.Operator, tool.Ifc.Operator):
     bl_label = "Publish Drawing Set"
     bl_description = (
         "Rebuild the drawings, build the sheets and write one PDF per sheet (with the drawing font), a merged "
-        "PDF, DXF per drawing and a drawing list (ritningsförteckning) into a new dated folder. "
+        "PDF, DXF per drawing and a drawing list into a new dated folder. "
         "Blender is busy until it is done"
     )
     bl_options = {"REGISTER", "UNDO"}

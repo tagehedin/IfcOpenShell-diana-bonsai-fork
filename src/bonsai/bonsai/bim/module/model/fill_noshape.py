@@ -127,7 +127,7 @@ def move_opening_with_filling(obj: bpy.types.Object) -> bool:
     bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
 
     _recut(hosts)
-    note = f"{_label(element)}: typen saknar 3D-form – hålet flyttas med men får inte ny storlek."
+    note = f"{_label(element)}: the type has no 3D shape – the opening moves along but is not resized."
     if note not in messages:
         messages.append(note)
     return True

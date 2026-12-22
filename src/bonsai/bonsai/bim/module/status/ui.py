@@ -35,9 +35,9 @@ ICONS = {
 
 
 class BIM_PT_renovation_status(Panel):
-    """Befintligt / Nytt / Rivs / Tillfälligt for the selected elements (3D view, Bonsai tab)."""
+    """Existing / New / Demolished / Temporary for the selected elements (3D view, Bonsai tab)."""
 
-    bl_label = "Status (Befintligt / Nytt / Rivs)"
+    bl_label = "Renovation Status"
     bl_idname = "BIM_PT_renovation_status"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -124,10 +124,14 @@ class BIM_PT_renovation_status(Panel):
 
 
 def draw_include_demolished(layout, ifc_file) -> None:
-    """The "Ta med Rivs" option as a checkbox (it lives in the IFC project, so it is an operator, not a property)."""
+    """The "Include Demolished" option as a checkbox (it lives in the IFC project, so it is an operator, not a property)."""
     include = quantities.include_demolished(ifc_file)
     # IFC2X3 has no cost quantities: there the option reaches only the quantity calculator
-    text = "Ta med Rivs i mängder och kalkyl" if quantities.has_cost_quantities(ifc_file) else "Ta med Rivs i mängder"
+    text = (
+        "Include Demolished in Quantities and Costing"
+        if quantities.has_cost_quantities(ifc_file)
+        else "Include Demolished in Quantities"
+    )
     row = layout.row(align=True)
     op = row.operator(
         "bim.set_include_demolished_quantities",
@@ -139,9 +143,9 @@ def draw_include_demolished(layout, ifc_file) -> None:
 
 
 class BIM_PT_cost_demolished(Panel):
-    """Batch 6: Rivs in the active cost schedule (Costing tab, under the cost schedule)."""
+    """Batch 6: demolished elements in the active cost schedule (Costing tab, under the cost schedule)."""
 
-    bl_label = "Rivs (Status)"
+    bl_label = "Demolished (Status)"
     bl_idname = "BIM_PT_cost_demolished"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
@@ -165,21 +169,21 @@ class BIM_PT_cost_demolished(Panel):
             schedule = None
         col = layout.column(align=True)
         if quantities.include_demolished(ifc_file):
-            col.label(text="Rivs elements are counted like all others.", icon="INFO")
+            col.label(text="Demolished elements are counted like all others.", icon="INFO")
         elif schedule is not None:
             n = quantities.schedule_left_out(ifc_file, schedule)
             if n:
-                col.label(text=f"{n} Rivs element(s) assigned here are not counted.", icon="INFO")
+                col.label(text=f"{n} demolished element(s) assigned here are not counted.", icon="INFO")
                 col.label(text="They stay listed with quantity 0.")
             else:
-                col.label(text="Rivs elements are left out of the totals.", icon="INFO")
+                col.label(text="Demolished elements are left out of the totals.", icon="INFO")
         layout.operator("bim.sync_demolished_cost_quantities", icon="FILE_REFRESH")
 
 
 class BIM_PT_drawing_phase(Panel):
-    """The renovation phase (Skede) of the active drawing, in the Drawings tab."""
+    """The renovation phase of the active drawing, in the Drawings tab."""
 
-    bl_label = "Renovation Phase (Skede)"
+    bl_label = "Renovation Phase"
     bl_idname = "BIM_PT_drawing_phase"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"

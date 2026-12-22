@@ -33,7 +33,6 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-import ifcopenshell
 import ifcopenshell.api.classification
 import ifcopenshell.util.classification
 import ifcopenshell.util.element
@@ -146,14 +145,14 @@ def compose(code: str, number: str, variant: int, sub_variant: int = 0) -> str:
 
 
 def problem(ifc_file, element_type, littera: str) -> str:
-    """'' when the littera can be used; else a Swedish sentence why not."""
+    """'' when the littera can be used; else a sentence why not."""
     verdict = check(littera, element_type.is_a(), element_type.Name or "")
     if not verdict.ok:
         return verdict.reason
     if not re.search(r"\d", littera):
-        return "numret saknas."
+        return "the number is missing."
     if littera in _all_litteras(ifc_file, element_type):
-        return f"{littera} används redan av en annan typ."
+        return f"{littera} is already used by another type."
     return ""
 
 

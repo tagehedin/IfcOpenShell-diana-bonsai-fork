@@ -25,7 +25,7 @@ from . import operator
 
 
 class BIM_PT_provisions(bpy.types.Panel):
-    bl_label = "Håltagning"
+    bl_label = "Provisions for Voids"
     bl_idname = "BIM_PT_provisions"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
