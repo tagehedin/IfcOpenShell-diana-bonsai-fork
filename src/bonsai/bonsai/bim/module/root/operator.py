@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
+from collections import Counter
 from typing import TYPE_CHECKING
 
 import bmesh
@@ -525,6 +526,20 @@ class UnlinkObject(bpy.types.Operator, tool.Ifc.Operator):
         return context.window_manager.invoke_props_dialog(self)
 
 
+# fork: what each draw tool works with, see AddElement.suggest_new_type
+NEW_TYPE_TEMPLATES = {
+    "IfcWallType": "LAYERSET_AXIS2",
+    "IfcSlabType": "LAYERSET_AXIS3",
+    "IfcColumnType": "PROFILESET",
+    "IfcBeamType": "PROFILESET",
+    "IfcMemberType": "PROFILESET",
+    "IfcFootingType": "PROFILESET",
+    "IfcPileType": "PROFILESET",
+    "IfcDoorType": "DOOR",
+    "IfcWindowType": "WINDOW",
+}
+
+
 class AddElement(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.add_element"
     bl_label = "Add Element"
@@ -569,9 +584,40 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
             props.ifc_product = self.ifc_product
         if self.ifc_class:
             props.ifc_class = self.ifc_class
+        if self.is_specific_tool and self.ifc_product == "IfcElementType":
+            self.suggest_new_type(props)
         if self.skip_dialog:
             return self.execute(context)
         return context.window_manager.invoke_props_dialog(self)
+
+    def suggest_new_type(self, props) -> None:
+        """fork: Create New from a draw tool. The dialog kept the last element's name ("Solpanel" for a slab) and
+        suggested a box, or a copy of the selected element's mesh, for what the tool draws in layers."""
+        if any(t.Name == props.name for t in tool.Ifc.get().by_type("IfcTypeObject")):
+            props.name = ""
+        obj = tool.Blender.get_active_object(is_selected=True)
+        if obj and obj.type == "MESH" and not tool.Ifc.get_entity(obj):
+            return  # a plain Blender mesh is selected: it is meant to become the type
+        template = NEW_TYPE_TEMPLATES.get(self.ifc_class)
+        if template == "PROFILESET" and tool.Ifc.get_schema() == "IFC2X3":
+            return  # there are no profile sets in IFC2X3
+        if template and template in {i[0] for i in get_enum_items(props, "representation_template") or () if i}:
+            props.representation_template = template
+
+    @staticmethod
+    def get_default_material(element) -> ifcopenshell.entity_instance:
+        """fork: the material most used in the class's other types, else in walls and slabs. It was the first one in
+        the project, which made new slabs of glass."""
+        ifc_file = tool.Ifc.get()
+        for ifc_classes in ((element.is_a(),), ("IfcWallType", "IfcSlabType")):
+            used = Counter()
+            for other in {t for c in ifc_classes for t in ifc_file.by_type(c)} - {element}:
+                used.update(m.id() for m in ifcopenshell.util.element.get_materials(other))
+            if used:
+                return ifc_file.by_id(max(used, key=lambda i: (used[i], -i)))
+        if materials := ifc_file.by_type("IfcMaterial"):
+            return materials[0]
+        return ifcopenshell.api.material.add_material(ifc_file, name="Unknown")
 
     def _execute(self, context):
         props = tool.Root.get_root_props()
@@ -704,11 +750,7 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
             )
         elif representation_template in ("LAYERSET_AXIS2", "LAYERSET_AXIS3"):
             unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
-            materials = tool.Ifc.get().by_type("IfcMaterial")
-            if materials:
-                material = materials[0]  # Arbitrarily pick a material
-            else:
-                material = ifcopenshell.api.material.add_material(tool.Ifc.get(), name="Unknown")
+            material = self.get_default_material(element)
             rel = ifcopenshell.api.material.assign_material(
                 tool.Ifc.get(), products=[element], type="IfcMaterialLayerSet"
             )
@@ -724,24 +766,24 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
             ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"LayerSetDirection": axis})
         elif representation_template == "PROFILESET" or representation_template.startswith("FLOW_SEGMENT_"):
             unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
-            materials = tool.Ifc.get().by_type("IfcMaterial")
-            if materials:
-                material = materials[0]  # Arbitrarily pick a material
-            else:
-                material = ifcopenshell.api.material.add_material(tool.Ifc.get(), name="Unknown")
+            material = self.get_default_material(element)
             if representation_template == "PROFILESET":
                 profile_id = tool.Blender.get_enum_safe(props, "profile")
                 if profile_id in ("-", None):
-                    profile = next((p for p in ifc_file.by_type("IfcProfileDef") if p.ProfileName), None)
-                    if profile is None:
-                        size = 0.5 / unit_scale
-                        profile = ifc_file.create_entity(
-                            "IfcRectangleProfileDef",
-                            ProfileName="New Profile",
-                            ProfileType="AREA",
-                            XDim=size,
-                            YDim=size,
-                        )
+                    # fork: a profile of its own. It borrowed the project's first one without a word, so changing the
+                    # new type's size changed other types with it
+                    size = 0.1 / unit_scale
+                    taken = {p.ProfileName for p in ifc_file.by_type("IfcProfileDef")}
+                    profile_name, number = element.Name or "New Profile", 2
+                    while profile_name in taken:
+                        profile_name, number = f"{element.Name or 'New Profile'} {number}", number + 1
+                    profile = ifc_file.create_entity(
+                        "IfcRectangleProfileDef",
+                        ProfileName=profile_name,
+                        ProfileType="AREA",
+                        XDim=size,
+                        YDim=size,
+                    )
                 else:
                     profile = ifc_file.by_id(int(profile_id))
             else:
@@ -903,6 +945,15 @@ class AddElement(bpy.types.Operator, tool.Ifc.Operator):
             if ifcopenshell.util.type.get_applicable_entities(props.ifc_class, ifc_file.schema):
                 obj.select_set(False)
                 bpy.ops.bim.add_occurrence(relating_type_id=element.id())
+
+        if self.is_specific_tool and element.is_a("IfcTypeObject"):
+            # fork: the new type becomes the one the tool draws; it stayed on the old one
+            from bonsai.bim.module.model.data import AuthoringData
+
+            AuthoringData.load(element.is_a())  # without the class it lists the types of another tool
+            model_props = tool.Model.get_model_props()
+            if str(element.id()) in {i[0] for i in get_enum_items(model_props, "relating_type_id") or () if i}:
+                model_props.relating_type_id = str(element.id())
 
     def draw(self, context):
         props = tool.Root.get_root_props()

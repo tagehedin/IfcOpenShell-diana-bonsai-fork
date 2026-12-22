@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import bpy
+from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
@@ -126,11 +127,11 @@ def along_wall(start: Vector, finish: Vector, normal: Vector, gap: float) -> tup
     return start, start + direction * line.length
 
 
-def floor_under(context, point: Vector) -> float | None:
+def floor_under(context, point: Vector, below: float = 0.8) -> float | None:
     """Height of the floor at a point given at the storey's level: floors a step up or down count too."""
     top = point + Vector((0.0, 0.0, 0.8))
-    objects = _surfaces(context, FLOORS, *_around([top, point - Vector((0.0, 0.0, 0.8))], 0.0))
-    found = _cast(objects, top, Vector((0.0, 0.0, -1.0)), 1.6)
+    objects = _surfaces(context, FLOORS, *_around([top, point - Vector((0.0, 0.0, below))], 0.0))
+    found = _cast(objects, top, Vector((0.0, 0.0, -1.0)), 0.8 + below)
     return round(found[0].z, 5) if found and found[1].z > 0.99 else None  # without the ray's own noise
 
 
@@ -145,6 +146,35 @@ class TwoClicks(PolylineOperator):
     An operator using this needs its own __init__ (see DrawCabinets): Blender's comes first and doesn't call ours."""
 
     prompts = ("Click the Start", "Click the End")
+    on_floor_seen = False  # free clicks land on the floor that is seen there, not on the storey's level
+    floor_seen: float | None = None  # its height
+
+    def _click_on_floor(self, context, event, clicked, first: bool) -> None:
+        """A garden lies below the storey's level: there the pointer's place on that level is another one than the
+        place on the lawn that the user points at."""
+        mouse = (event.mouse_region_x, event.mouse_region_y)
+        origin = region_2d_to_origin_3d(context.region, context.region_data, mouse)
+        direction = region_2d_to_vector_3d(context.region, context.region_data, mouse)
+        place = None
+        if first:
+            level = tool.Root.get_default_container_elevation()
+            hit, location, normal, _, obj, _ = tool.Raycast.visible_ray_cast(
+                context, context.evaluated_depsgraph_get(), origin, direction
+            )
+            element = tool.Ifc.get_entity(obj.original) if hit and obj else None
+            # not the roof over the storey, when it is seen from above
+            if (
+                element is not None
+                and normal.z > 0.99
+                and any(element.is_a(c) for c in FLOORS)
+                and level - 1.5 <= location.z <= level + 0.8
+            ):
+                place, self.floor_seen = location, round(location.z, 5)
+        elif self.floor_seen is not None and abs(direction.z) > 1e-6:  # the second click: at the height of the first
+            distance = (self.floor_seen - origin.z) / direction.z
+            place = origin + direction * distance if distance > 0 else None
+        if place is not None:
+            clicked.x, clicked.y = place.x, place.y
 
     @classmethod
     def poll(cls, context):
@@ -183,9 +213,13 @@ class TwoClicks(PolylineOperator):
         free = self.snapping_points[0]["type"] == "Plane"
         self.handle_inserting_polyline(context, event)
         points = self._points()
+        if len(points) > before == 0:
+            self.floor_seen = None  # the first point may be a new one, after Backspace
         if len(points) > before and free and not typed:
             # clicked in the open, on nothing: whole 10 mm. In the polyline itself, so typed lengths start from there
             last = tool.Model.get_polyline_props().insertion_polyline[0].polyline_points[-1]
+            if self.on_floor_seen:
+                self._click_on_floor(context, event, last, first=before == 0)
             last.x, last.y = round(last.x, 2), round(last.y, 2)
             points = self._points()
         if len(points) >= 2:

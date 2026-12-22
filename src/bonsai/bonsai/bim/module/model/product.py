@@ -81,6 +81,10 @@ class AddDefaultType(bpy.types.Operator, tool.Ifc.Operator):
         props = tool.Root.get_root_props()
         props.ifc_product = "IfcElementType"
         props.ifc_class = self.ifc_element_type
+        suggested = not props.name or any(t.Name == props.name for t in tool.Ifc.get().by_type("IfcTypeObject"))
+        if suggested:
+            # fork: it reused the name of the last created type, so the first column type was called as a door
+            props.name = f"New {self.ifc_element_type.removeprefix('Ifc').removesuffix('Type').removesuffix('Style')}"
         if self.ifc_element_type == "IfcWallType":
             if tool.Ifc.get().schema == "IFC2X3":
                 props.ifc_predefined_type = "STANDARD"
@@ -98,6 +102,10 @@ class AddDefaultType(bpy.types.Operator, tool.Ifc.Operator):
             props.ifc_predefined_type = "FLOOR"
             props.representation_template = "LAYERSET_AXIS3"
 
+        elif self.ifc_element_type == "IfcDoorStyle":  # fork: IFC2X3; they got the last used representation
+            props.representation_template = "DOOR"
+        elif self.ifc_element_type == "IfcWindowStyle":
+            props.representation_template = "WINDOW"
         elif self.ifc_element_type == "IfcDoorType":
             props.ifc_predefined_type = "DOOR"
             props.representation_template = "DOOR"
@@ -159,6 +167,8 @@ class AddDefaultType(bpy.types.Operator, tool.Ifc.Operator):
             props.representation_template = "MESH"
 
         bpy.ops.bim.add_element()
+        if suggested:
+            props.name = ""  # or the next dialog suggests "New Column" for something else
 
 
 DOORS_AND_WINDOWS = ("IfcDoorType", "IfcWindowType", "IfcDoorStyle", "IfcWindowStyle")  # the last two: IFC2X3

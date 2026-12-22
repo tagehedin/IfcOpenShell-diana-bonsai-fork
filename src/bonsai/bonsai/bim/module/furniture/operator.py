@@ -88,6 +88,7 @@ def ceiling_over(context, point: Vector) -> float | None:
 
 class PlaceFurniture(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
     prompts = ("Click the Middle of the Back", "Click Where It Faces")
+    on_floor_seen = True
     bl_idname = "bim.fork_furniture_place"
     bl_label = "Place Furniture"
     bl_description = (
@@ -113,8 +114,12 @@ class PlaceFurniture(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
         if Vector((direction.x, direction.y)).length < 0.01:
             self.report({"ERROR"}, "Click two different places: the middle of the back, then the way it faces")
             return {"CANCELLED"}
-        # looked for a little out in the room: the point itself may lie on the edge of the floor
-        floor = cabinets.floor_under(context, back + Vector((direction.x, direction.y, 0.0)).normalized() * 0.1)
+        floor = self.floor_seen
+        if floor is None:  # looked for a little out in the room: the point itself may lie on the edge of the floor
+            out = back + Vector((direction.x, direction.y, 0.0)).normalized() * 0.1
+            floor = cabinets.floor_under(context, out)
+            if floor is None:  # outdoors the ground may lie further down
+                floor = cabinets.floor_under(context, out, below=1.5)
         if floor is not None:
             back.z = floor
         walls = walls_near(context, back)

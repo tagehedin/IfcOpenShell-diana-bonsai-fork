@@ -359,7 +359,7 @@ class IfcClassData:
 
     @classmethod
     def _profile(cls) -> list[tuple[str, str, str]]:
-        items = [("-", "-", "")]
+        items = [("-", "New Profile", "A new 100 x 100 mm profile, only for this type")]
         ifc_file = tool.Ifc.get()
         for profile in ifc_file.by_type("IfcProfileDef"):
             if not (profile_name := profile.ProfileName):
