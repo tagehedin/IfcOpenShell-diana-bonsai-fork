@@ -777,6 +777,9 @@ def _install_viewport_overlays() -> None:
 
 @persistent
 def load_post(scene):
+    from bonsai.bim import ifc_location
+
+    ifc_location.on_blend_opened()  # fork: before anything asks for the IFC
     _apply_save_file_invariants(scene)
     _apply_user_preferences()
     _install_viewport_overlays()

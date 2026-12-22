@@ -28,6 +28,7 @@ from bpy.types import Menu, Panel, UIList
 
 import bonsai.bim
 import bonsai.tool as tool
+from bonsai.bim import ifc_location
 from bonsai.bim.helper import draw_attributes, prop_with_search
 from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.project.data import LinksData, ProjectData
@@ -338,6 +339,18 @@ class BIM_PT_project(Panel):
     def draw_loaded_project_ui(self, context):
         # file name row
         props = tool.Blender.get_bim_props()
+        if not tool.Ifc.get() and ifc_location.is_missing():  # fork
+            box = self.layout.box()
+            box.alert = True
+            box.label(text="IFC File Not Found", icon="ERROR")
+            draw_multiline_text(
+                box.column(align=True),
+                "The model on screen has no IFC data until the file is found. Nothing you change now can be saved.",
+                context=context,
+            )
+            box.label(text=props.ifc_file)
+            box.operator("bim.select_ifc_file", text="Locate IFC File", icon="FILE_FOLDER")
+            return
         file_name_row = self.layout.row(align=True)
         file_name_row.label(text=os.path.basename(props.ifc_file), icon="FILE")
         self.draw_editing_buttons(context, file_name_row)

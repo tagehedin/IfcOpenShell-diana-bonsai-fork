@@ -109,7 +109,8 @@ class IfcStore:
         if IfcStore.file is None:
             props = tool.Blender.get_bim_props()
             IfcStore.set_path(props.ifc_file)
-            if IfcStore.path:
+            # fork: a missing file was tried, and reported with an empty message, at every redraw
+            if IfcStore.path and os.path.isfile(IfcStore.path):
                 try:
                     IfcStore.load_file(IfcStore.path)
                     tool.Ifc.after_file_loaded()

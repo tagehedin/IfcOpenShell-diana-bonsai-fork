@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
+import math
 from collections.abc import Iterable
 from typing import Literal, Optional
 
@@ -52,6 +53,63 @@ def a2p(o: Iterable[float], z: Iterable[float], x: Iterable[float]) -> MatrixTyp
     return r.T
 
 
+def _read_placement(placement: ifcopenshell.entity_instance) -> Optional[MatrixType]:
+    """The matrix of an ordinary placement in project units, or None if the geometry engine has to work it out.
+
+    Fork: asking the engine takes microseconds on Linux but was measured in seconds per call on Windows
+    (2026-12-22, 3 calls = 7.2 s), and an import asks for every storey and many of the elements.
+    """
+    chain = []
+    while placement is not None:
+        ifc_class = placement.is_a()
+        if ifc_class == "IfcLocalPlacement":
+            axes, placement = placement.RelativePlacement, placement.PlacementRelTo
+            ifc_class = axes.is_a()
+        else:
+            axes, placement = placement, None
+        if ifc_class == "IfcAxis2Placement3D":
+            z, x = axes.Axis, axes.RefDirection
+            if (z is None) != (x is None):
+                return None
+            z, x = (z.DirectionRatios, x.DirectionRatios) if z else ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
+        elif ifc_class == "IfcAxis2Placement2D":
+            z, x = (0.0, 0.0, 1.0), axes.RefDirection
+            x = (*x.DirectionRatios[:2], 0.0) if x else (1.0, 0.0, 0.0)
+        else:
+            return None
+        origin = getattr(axes.Location, "Coordinates", None)
+        if origin is None or len(z) != 3 or len(x) != 3:
+            return None
+        if len(origin) == 2:
+            origin = (*origin, 0.0)
+        # Plain numbers: numpy costs several times more on vectors this short. Same basis as a2p.
+        (a, b, c), (d, e, f) = z, x
+        length, across = math.sqrt(a * a + b * b + c * c), math.sqrt(d * d + e * e + f * f)
+        if not length or not across:
+            return None
+        a, b, c, d, e, f = a / length, b / length, c / length, d / across, e / across, f / across
+        g, h, i = b * f - c * e, c * d - a * f, a * e - b * d
+        length = math.sqrt(g * g + h * h + i * i)
+        if length < 1e-6:
+            return None  # no usable X axis: the engine chooses one
+        g, h, i = g / length, h / length, i / length
+        d, e, f = h * c - i * b, i * a - g * c, g * b - h * a
+        chain.append(((d, g, a, origin[0]), (e, h, b, origin[1]), (f, i, c, origin[2])))
+    rows = chain.pop()
+    while chain:
+        (d, g, a, x), (e, h, b, y), (f, i, c, z) = chain.pop()
+        rows = [
+            (
+                p * d + q * e + r * f,
+                p * g + q * h + r * i,
+                p * a + q * b + r * c,
+                p * x + q * y + r * z + t,
+            )
+            for p, q, r, t in rows
+        ]
+    return np.array((*rows, (0.0, 0.0, 0.0, 1.0)))
+
+
 def get_placement(
     placement: Optional[ifcopenshell.entity_instance] = None, should_return_si: bool = False
 ) -> MatrixType:
@@ -83,6 +141,11 @@ def get_placement(
     """
     if placement is None:
         return np.eye(4)
+    mat4 = _read_placement(placement)
+    if mat4 is not None:
+        if should_return_si:
+            mat4[:3, 3] *= ifcopenshell.util.unit.calculate_unit_scale(placement.file)
+        return mat4
     mat4 = np.array(ifcopenshell.geom.map_shape(ifcopenshell.geom.settings(), placement).components)
     if not should_return_si:
         # map_shape does not respect the "convert-back-units" setting, so we need to apply the unit scale ourselves
