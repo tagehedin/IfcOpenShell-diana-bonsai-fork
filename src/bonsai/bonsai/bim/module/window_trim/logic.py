@@ -1045,6 +1045,7 @@ def representation_data(file: ifcopenshell.file, data: dict) -> dict:
         "partition_type": partition,
         "overall_height": float(data["overall_height"]),
         "overall_width": float(data["overall_width"]),
+        "arch_rise": float(data.get("arch_rise") or 0.0),
         "lining_properties": {
             camel: float(lining[snake]) if lining.get(snake) is not None else _LINING_DEFAULTS_M[snake] * k
             for snake, camel in _LINING_KEYS.items()
@@ -1066,7 +1067,7 @@ def _swap_map_representation(rmap, new) -> None:
 def regenerate(element_type) -> None:
     """Rebuild the type's elevation, body and plan symbol from its BBIM_Window data. The body gets fresh
     Lining/Framing/Glazing shape aspects (the library's were stale) and no trim."""
-    from bonsai.bim.module.model import window_plan  # pure ifcopenshell
+    from bonsai.bim.module.model import window_arch, window_plan  # pure ifcopenshell
 
     file = element_type.file
     data = parametric_data(element_type)
@@ -1077,7 +1078,7 @@ def regenerate(element_type) -> None:
     body = body_context(file)
     plan = plan_context(file)
     if (rmap := _map_in(element_type, profile)) is not None:
-        new = ifcopenshell.api.geometry.add_window_representation(file, context=profile, **rep_data)
+        new = window_arch.add_window_representation(file, context=profile, **rep_data)
         _swap_map_representation(rmap, new)
     rmap = _map_in(element_type, body)
     if rmap is not None:
@@ -1086,7 +1087,7 @@ def regenerate(element_type) -> None:
             stale.extend(_remove_aspect(file, aspect))
         in_body = set(rmap.MappedRepresentation.Items)  # removed with the old body below
         stale = [i for i in dict.fromkeys(stale) if i not in in_body]
-        new = ifcopenshell.api.geometry.add_window_representation(file, context=body, part_of_product=rmap, **rep_data)
+        new = window_arch.add_window_representation(file, context=body, part_of_product=rmap, **rep_data)
         _swap_map_representation(rmap, new)
         _remove_items(file, stale)
         _style_aspect_items(element_type, rmap)
@@ -1244,6 +1245,8 @@ def build(element_type, thickness: float, inset: float, side: str) -> dict[str, 
     rmap = body_map(element_type)
     if rmap is None:
         raise TrimError(f"{element_type.Name} has no 3D body (Model/Body)")
+    if (parametric_data(element_type) or {}).get("arch_rise"):
+        raise TrimError(f"{element_type.Name} has an arched top: trim is only made for straight windows")
     if is_parametric(element_type):
         regenerate(element_type)
         rmap = body_map(element_type)

@@ -774,7 +774,9 @@ def draw_window_properties(layout: bpy.types.UILayout, props: module_prop.BIMWin
     # General and lining properties
     general_props = props.get_general_kwargs()
     for prop in general_props:
-        layout.prop(props, prop)
+        if prop != "arch_rise":
+            layout.prop(props, prop)
+    layout.prop(props, "arch_rise")  # diana-bonsai-fork: also shown when it is 0
 
     layout.label(text="Lining Properties")
     lining_props = props.get_lining_kwargs()

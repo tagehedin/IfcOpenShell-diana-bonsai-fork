@@ -219,6 +219,30 @@ def refresh_bim_tool_headers():
     _read_headers_into_props(obj, element)
 
 
+def _refresh_headers_after_undo() -> None:
+    """fork: undo and redo also bring back the tool header's old numbers, which may belong to another element, and
+    the active object does not change, so nothing read them again: "Set offset" would then have used the wrong one.
+    A timer, because writing properties inside the undo handler is not safe."""
+
+    def refresh() -> None:
+        window = bpy.context.window or next(iter(bpy.context.window_manager.windows), None)
+        if window is None or not tool.Ifc.get():
+            return
+        try:
+            with bpy.context.temp_override(window=window):
+                window.view_layer.update()  # right after an undo every object still reports the origin
+                refresh_bim_tool_headers()
+        except Exception as error:  # the header is only a display: never disturb an undo
+            print(f"Tool header not refreshed after undo: {error!r}")
+            return
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D":
+                area.tag_redraw()
+
+    if not bpy.app.background:
+        bpy.app.timers.register(refresh, first_interval=0.0)
+
+
 def _resolve_bim_tool_context():
     """Return ``(obj, current_tool, element)`` when an active BIM workspace
     tool sees a resolvable IFC element; ``None`` otherwise. Defensive
@@ -500,6 +524,7 @@ def undo_post(scene: bpy.types.Scene) -> None:
     tool.Ifc.rebuild_element_maps()
     if rename_undo.sync_after_undo():  # fork: batch 6 - plain renames are Blender-only steps; bring the IFC along
         refresh_ui_data()
+    _refresh_headers_after_undo()
 
 
 @persistent
@@ -512,6 +537,7 @@ def redo_post(scene: bpy.types.Scene) -> None:
     tool.Ifc.rebuild_element_maps()
     if rename_undo.sync_after_undo():  # fork: batch 6 - plain renames are Blender-only steps; bring the IFC along
         refresh_ui_data()
+    _refresh_headers_after_undo()
 
 
 # Cache is important as those entities will be retrieved very often,

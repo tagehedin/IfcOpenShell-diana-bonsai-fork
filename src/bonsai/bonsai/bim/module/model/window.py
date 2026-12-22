@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING
 import bmesh
 import bpy
 import ifcopenshell
-import ifcopenshell.api.geometry
 import ifcopenshell.api.material
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
@@ -39,6 +38,7 @@ import bonsai.core.root
 import bonsai.tool as tool
 from bonsai.bim.module.drawing import gizmos as gizmo
 from bonsai.bim.module.drawing.gizmos import DimensionGizmoConfig
+from bonsai.bim.module.model import window_arch  # diana-bonsai-fork: Arched Top
 from bonsai.bim.module.model.wall_offset_gizmos import WALL_OFFSET_GIZMO_CONFIGS
 from bonsai.bim.parametric_lifecycle import FeatureModifierEditMixin, PickTypeMixin
 
@@ -61,6 +61,7 @@ def update_window_modifier_representation(context: bpy.types.Context) -> None:
 
     representation_data = {
         "partition_type": props.window_type,
+        "arch_rise": props.arch_rise / si_conversion,  # diana-bonsai-fork: Arched Top, drawn by window_arch
         "overall_height": props.overall_height / si_conversion,
         "overall_width": props.overall_width / si_conversion,
         "lining_properties": {
@@ -89,10 +90,10 @@ def update_window_modifier_representation(context: bpy.types.Context) -> None:
     active_context = tool.Geometry.get_active_representation_context(obj)
 
     # ELEVATION_VIEW representation
-    profile = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Profile", "ELEVATION_VIEW")
+    profile = window_arch.profile_context(ifc_file, props)  # diana-bonsai-fork: added for an arch
     if profile:
         representation_data["context"] = profile
-        elevation_representation = ifcopenshell.api.geometry.add_window_representation(ifc_file, **representation_data)
+        elevation_representation = window_arch.add_window_representation(ifc_file, **representation_data)
         tool.Model.replace_object_ifc_representation(profile, obj, elevation_representation)
 
     # MODEL_VIEW representation
@@ -100,7 +101,7 @@ def update_window_modifier_representation(context: bpy.types.Context) -> None:
     body = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
     representation_data["context"] = body
     representation_data["part_of_product"] = ifcopenshell.util.representation.get_part_of_product(element, body)
-    model_representation = ifcopenshell.api.geometry.add_window_representation(ifc_file, **representation_data)
+    model_representation = window_arch.add_window_representation(ifc_file, **representation_data)
     representation_data["part_of_product"] = None
     tool.Model.replace_object_ifc_representation(body, obj, model_representation)
     if fallback_material := (int(props.lining_material) or int(props.framing_material) or int(props.glazing_material)):
@@ -278,6 +279,12 @@ def update_window_modifier_bmesh(context: bpy.types.Context) -> None:
     if not props.is_editing:
         return
 
+    bm = bmesh.new()
+    if window_arch.fill_bmesh(bm, props):  # diana-bonsai-fork: Arched Top
+        finish_window_bmesh(obj, bm, 0.0)
+        return
+    bm.free()
+
     panel_schema = DEFAULT_PANEL_SCHEMAS[props.window_type]
     accumulated_height = [0] * len(panel_schema[0])
     built_panels = []
@@ -406,6 +413,10 @@ def update_window_modifier_bmesh(context: bpy.types.Context) -> None:
             accumulated_height[column_i] += panel_height
             accumulated_width += panel_width
 
+    finish_window_bmesh(obj, bm, lining_offset)
+
+
+def finish_window_bmesh(obj: bpy.types.Object, bm: bmesh.types.BMesh, lining_offset: float) -> None:
     bmesh.ops.translate(bm, vec=V_(0, lining_offset, 0), verts=bm.verts)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0001)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)

@@ -32,7 +32,7 @@ from collections.abc import Iterable
 from enum import Enum
 from math import radians
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Union, get_args
+from typing import TYPE_CHECKING, Any, Literal, Union, get_args
 
 import bmesh
 import bpy
@@ -1153,33 +1153,30 @@ class FetchObjectPassport(bpy.types.Operator):
         context.active_object.data = bpy.data.meshes[reference.name]
 
 
-def update_enum_property_search_prop(self: "BIM_OT_enum_property_search", context: bpy.types.Context) -> None:
-    for i, prop in enumerate(self.collection_names):
-        if prop.name == self.dummy_name:
-            setattr(context.data, self.prop_name, self.collection_identifiers[i].name)
-            predefined_type = self.collection_predefined_types[i].name
-            if self.first_launch:
-                self.first_launch = False
-            else:
-                if not self.should_click_ok:
-                    # This closes popup immediately, avoiding the need to click "OK".
-                    context.window.screen = context.window.screen
-            if predefined_type:
-                try:
-                    setattr(context.data, "ifc_predefined_type", predefined_type)
-                except TypeError:  # User clicked on a suggestion, but it's not a predefined type
-                    pass
-            break
+# Blender needs Python to keep the strings of a dynamic enum alive
+_enum_search_items: list[tuple[str, str, str]] = []
+# What the open search popup writes to. Not on the operator: Blender makes a new Python object for execute.
+_enum_search_data: Any = None
+
+
+def get_enum_search_items(
+    self: "BIM_OT_enum_property_search", context: bpy.types.Context
+) -> list[tuple[str, str, str]]:
+    global _enum_search_items
+    _enum_search_items = [(str(i), item.name, "") for i, item in enumerate(self.collection_names)]
+    return _enum_search_items
 
 
 class BIM_OT_enum_property_search(bpy.types.Operator):
     bl_idname = "bim.enum_property_search"
     bl_label = "Search"
     bl_description = "Search For Property"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"UNDO", "INTERNAL"}  # no redo panel: what it wrote to may be gone by then
 
-    first_launch: bpy.props.BoolProperty(default=True, options={"SKIP_SAVE"})
-    dummy_name: bpy.props.StringProperty(name="Property", update=update_enum_property_search_prop)
+    # fork: Blender's own search popup, where the text field is active at once. The dialog used before was not: typing
+    # "solar" pressed its OK button at the letter "o" and closed it.
+    bl_property = "choice"
+    choice: bpy.props.EnumProperty(name="Property", items=get_enum_search_items, options={"SKIP_SAVE"})
     collection_names: bpy.props.CollectionProperty(type=StrProperty)
     collection_identifiers: bpy.props.CollectionProperty(type=StrProperty)
     collection_predefined_types: bpy.props.CollectionProperty(type=StrProperty)
@@ -1203,24 +1200,33 @@ class BIM_OT_enum_property_search(bpy.types.Operator):
             return {"FINISHED"}
         self.add_items_regular(items)
         self.add_items_suggestions()
-        return context.window_manager.invoke_props_dialog(self, width=600)
-
-    def draw(self, context):
-        # Mandatory to access context.data in update :
-        self.layout.context_pointer_set(name="data", data=self.data)
-        # NOTE: activate_init don't work with prop_search, so cannot activate field for typing,
-        # though it would fit perfectly.
-        if self.dummy_name:
-            self.layout.label(text=f"Current: {self.dummy_name}")
-
-        self.layout.prop_search(self, "dummy_name", self, "collection_names", text=self.prop_name)
+        if not self.collection_names:
+            return {"FINISHED"}
+        global _enum_search_data
+        _enum_search_data = self.data
+        context.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
 
     def execute(self, context):
+        global _enum_search_data
+        data, _enum_search_data = _enum_search_data, None
+        if data is None:
+            return {"CANCELLED"}
+        i = int(self.choice)
+        setattr(data, self.prop_name, self.collection_identifiers[i].name)
+        if predefined_type := self.collection_predefined_types[i].name:
+            try:
+                setattr(data, "ifc_predefined_type", predefined_type)
+            except (AttributeError, TypeError):  # a suggestion that is not a predefined type
+                pass
+        for area in context.screen.areas if context.screen else ():
+            area.tag_redraw()
         return {"FINISHED"}
 
     def clear_collections(self) -> None:
         self.collection_names.clear()
         self.collection_identifiers.clear()
+        self.collection_predefined_types.clear()
 
     def add_item(self, identifier: str, name: str, predefined_type: str = ""):
         self.collection_identifiers.add().name = identifier
@@ -1232,14 +1238,11 @@ class BIM_OT_enum_property_search(bpy.types.Operator):
         items: Iterable[Union[tuple[str, str, str], tuple[str, str, str, int], tuple[str, str, str, str, int], None]],
     ) -> None:
         self.identifiers = []
-        current_value = getattr(self.data, self.prop_name)
         for item in items:
             if item is None:  # Used as a separator
                 continue
             self.identifiers.append(item[0])
             self.add_item(identifier=item[0], name=item[1])
-            if item[0] == current_value:
-                self.dummy_name = item[1]  # We found the current enum name
 
     def add_items_suggestions(self) -> None:
         getter_suggestions = getattr(self.data, "getter_enum_suggestions", None)

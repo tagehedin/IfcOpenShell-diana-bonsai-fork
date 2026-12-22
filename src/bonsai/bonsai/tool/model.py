@@ -184,6 +184,12 @@ class Model(bonsai.core.tool.Model):
             return [v / cls.unit_scale for v in value]
         return value / cls.unit_scale
 
+    @staticmethod
+    def to_project_2d(co: Vector, unit_scale: float) -> list[float]:
+        """fork: a point of an edited outline in project units. Blender keeps 32-bit metres, so 1050 mm was written to
+        the IFC as 1049.99988; 0.001 mm is kept, as in convert_data_to_project_units."""
+        return [round(round(c, 6) / unit_scale, 6) for c in co[:2]]
+
     @classmethod
     def convert_unit_to_si(cls, value: T) -> T:
         if isinstance(value, (tuple, list)):
@@ -2442,7 +2448,7 @@ class Model(bonsai.core.tool.Model):
 
                 if tmp.schema != "IFC2X3" and any([is_in_group(v, "IFCARCINDEX") for v in loop_verts]):
                     # We need to specify segments
-                    coord_list = [list(((position_i @ v.co) / unit_scale).to_2d()) for v in loop_verts]
+                    coord_list = [cls.to_project_2d(position_i @ v.co, unit_scale) for v in loop_verts]
                     points = tmp.createIfcCartesianPointList2D(coord_list)
                     i = 0
                     segments = []
@@ -2468,14 +2474,14 @@ class Model(bonsai.core.tool.Model):
                     curves.append(tmp.createIfcIndexedPolyCurve(points, segments))
                 elif tmp.schema == "IFC2X3":
                     points = [
-                        tmp.createIfcCartesianPoint(list(((position_i @ v.co) / unit_scale).to_2d()))
+                        tmp.createIfcCartesianPoint(cls.to_project_2d(position_i @ v.co, unit_scale))
                         for v in loop_verts
                     ]
                     if is_closed:
                         points.append(points[0])
                     curves.append(tmp.createIfcPolyline(points))
                 else:  # Pure straight polyline, no segments required
-                    coord_list = [list(((position_i @ v.co) / unit_scale).to_2d()) for v in loop_verts]
+                    coord_list = [cls.to_project_2d(position_i @ v.co, unit_scale) for v in loop_verts]
                     if x_angle:
                         coord_list = [(c[0], c[1] / cos(x_angle)) for c in coord_list]
                     if is_closed:
@@ -2679,7 +2685,7 @@ class Model(bonsai.core.tool.Model):
                 if tmp.schema != "IFC2X3" and any([is_in_group(v, "IFCARCINDEX") for v in loop_verts]):
                     # We need to specify segments
                     coord_list: list[list[float]] = [
-                        list(((position_i @ v.co) / unit_scale).to_2d()) for v in loop_verts
+                        cls.to_project_2d(position_i @ v.co, unit_scale) for v in loop_verts
                     ]
                     points = tmp.createIfcCartesianPointList2D(coord_list)
                     i = 0
@@ -2706,14 +2712,14 @@ class Model(bonsai.core.tool.Model):
                     curves.append(tmp.createIfcIndexedPolyCurve(points, segments))
                 elif tmp.schema == "IFC2X3":
                     points = [
-                        tmp.createIfcCartesianPoint(list(((position_i @ v.co) / unit_scale).to_2d()))
+                        tmp.createIfcCartesianPoint(cls.to_project_2d(position_i @ v.co, unit_scale))
                         for v in loop_verts
                     ]
                     if is_closed:
                         points.append(points[0])
                     curves.append(tmp.createIfcPolyline(points))
                 else:  # Pure straight polyline, no segments required
-                    coord_list = [list(((position_i @ v.co) / unit_scale).to_2d()) for v in loop_verts]
+                    coord_list = [cls.to_project_2d(position_i @ v.co, unit_scale) for v in loop_verts]
                     if is_closed:
                         coord_list.append(coord_list[0])
                     points = tmp.createIfcCartesianPointList2D(coord_list)

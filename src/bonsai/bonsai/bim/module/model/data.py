@@ -514,6 +514,8 @@ class WindowData:
         data = cls.data["pset_data"]["data_dict"]
         general_params = {}
         general_props = props.get_general_kwargs()
+        # diana-bonsai-fork: arch_rise is only stored for arched windows
+        general_props = [p for p in general_props if p != "arch_rise"] + (["arch_rise"] if "arch_rise" in data else [])
         for prop_name in general_props:
             prop_readable_name, prop_value = get_prop_from_data(props, data, prop_name)
             general_params[prop_readable_name] = prop_value

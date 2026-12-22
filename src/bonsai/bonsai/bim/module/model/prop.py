@@ -935,6 +935,16 @@ class BIMWindowProperties(PropertyGroup):
         name="Overall Height", default=0.9, subtype="DISTANCE", update=update_window
     )
     overall_width: bpy.props.FloatProperty(name="Overall Width", default=0.6, subtype="DISTANCE", update=update_window)
+    # diana-bonsai-fork 2026-12-22: Arched Top, drawn by module/model/window_arch.py
+    arch_rise: bpy.props.FloatProperty(
+        name="Arch Rise",
+        description="Height of the curved top, included in the Overall Height. 0 is a straight top. "
+        "Half the width or more is a semicircle",
+        default=0.0,
+        min=0.0,
+        subtype="DISTANCE",
+        update=update_window,
+    )
 
     # lining properties
     lining_depth: bpy.props.FloatProperty(
@@ -1032,6 +1042,8 @@ class BIMWindowProperties(PropertyGroup):
             "overall_height": self.overall_height,
             "overall_width": self.overall_width,
         }
+        if self.arch_rise > 0:  # diana-bonsai-fork: only stored for arched windows
+            kwargs["arch_rise"] = self.arch_rise
         if not convert_to_project_units:
             return kwargs
         return tool.Model.convert_data_to_project_units(kwargs, ["window_type"])
@@ -1092,12 +1104,14 @@ class BIMWindowProperties(PropertyGroup):
 
     def set_props_kwargs_from_ifc_data(self, kwargs: dict[str, Any]):
         kwargs = tool.Model.convert_data_to_si_units(kwargs, self.non_si_units_props)
+        kwargs.setdefault("arch_rise", 0.0)  # diana-bonsai-fork: a straight window doesn't store it
         for prop_name in kwargs:
             setattr(self, prop_name, kwargs[prop_name])
 
     def copy_to(self, target_props: "BIMWindowProperties") -> None:
         """Copy preset values to target window properties, excluding materials."""
         exclude_props = {"lining_material", "framing_material", "glazing_material"}
+        target_props.arch_rise = self.arch_rise  # diana-bonsai-fork: get_general_kwargs leaves 0 out
         for kwargs_dict in (self.get_general_kwargs(), self.get_lining_kwargs(), self.get_panel_kwargs()):
             for prop_name, prop_value in kwargs_dict.items():
                 if prop_name not in exclude_props:
