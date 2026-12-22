@@ -301,6 +301,13 @@ class BCFProperties2(PropertyGroup):
         default="3",
     )
     comment_text_width: IntProperty(name="Comment Text Width", default=40)
+    # fork 2026-12-22: Dalux writes an empty, dated comment for every event (2, then 3 per topic after a round trip);
+    # they are kept in the file but hidden in the list unless asked for
+    show_empty_comments: BoolProperty(
+        name="Show Empty Comments",
+        description="Show comments without text or viewpoint (Dalux adds one per event); they are kept in the file",
+        default=False,
+    )
     name: StringProperty(default="", name="Project Name", update=updateBcfProjectName)
     author: StringProperty(
         default="john@doe.com",
@@ -342,6 +349,7 @@ class BCFProperties2(PropertyGroup):
         own_bcf_files: bpy.types.bpy_prop_collection_idprop[StrProperty]
         bcf_version: str
         comment_text_width: int
+        show_empty_comments: bool
         name: str
         author: str
         topics: bpy.types.bpy_prop_collection_idprop[Bcf2Topic]

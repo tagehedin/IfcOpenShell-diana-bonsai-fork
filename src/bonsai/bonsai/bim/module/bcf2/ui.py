@@ -426,7 +426,19 @@ class BIM_PT_bcf2_comments(Panel):
 
         topic = props.active_topic
         assert topic
+        # fork 2026-12-22: Dalux's empty event comments are hidden unless asked for (still in the file)
+        n_empty = sum(1 for c in topic.comments if not c.comment.strip() and not c.viewpoint and not c.is_editable)
+        if n_empty:
+            row = layout.row()
+            row.prop(props, "show_empty_comments", text=f"Show Empty Comments ({n_empty})")
         for comment in topic.comments:
+            if (
+                not props.show_empty_comments
+                and not comment.comment.strip()
+                and not comment.viewpoint
+                and not comment.is_editable
+            ):
+                continue
             box = self.layout.box()
 
             author_text = "{} ({})".format(comment.author, comment.date)
