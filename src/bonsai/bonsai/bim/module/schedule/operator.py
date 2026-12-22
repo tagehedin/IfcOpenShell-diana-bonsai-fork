@@ -43,10 +43,21 @@ def get_schedule_props():
 MIXED_TEXT = "<varies>"
 
 
+def includes_demolished(template, ifc_file) -> bool:
+    """Whether the schedule lists Rivs elements: its own choice, else the project's 'Ta med Rivs' (fork)."""
+    if template.include_demolished or template.demolished == "INCLUDE":
+        return True
+    if template.demolished == "EXCLUDE":
+        return False
+    from bonsai.bim.module.status import quantities
+
+    return quantities.include_demolished(ifc_file)
+
+
 def template_signature(template) -> str:
     """What the rows depend on. Rows loaded with other columns no longer line up with the columns."""
     cols = [(c.source, c.attribute_name, c.pset_name, c.prop_name) for c in template.columns]
-    return repr((template.name, template.ifc_class, cols, template.include_demolished))
+    return repr((template.name, template.ifc_class, cols, template.include_demolished, template.demolished))
 
 
 # fork: perf rank 17 - one Refresh Schedule reads the same element's psets for every sort rule, filter rule,
@@ -493,7 +504,7 @@ class RefreshSchedule(bpy.types.Operator):
         # diana-bonsai-fork 2026-12-15: elements with the status Rivs (effective: also a door in a demolished
         # wall) are left out and not counted unless the template asks for them (bim/module/status).
         props.n_demolished_left_out = 0
-        if not template.include_demolished:
+        if not includes_demolished(template, ifc):
             from bonsai.bim.module.status import status as renovation_status
 
             statuses = renovation_status.effective_statuses(ifc, elements)
@@ -764,6 +775,8 @@ class DuplicateScheduleTemplate(bpy.types.Operator):
         dst.orientation = src.orientation
         dst.itemize_all = src.itemize_all
         dst.include_demolished = src.include_demolished
+        dst.demolished = src.demolished
+        dst.include_demolished = src.include_demolished  # the enum's update cleared it
         for src_col in src.columns:
             dst_col = dst.columns.add()
             dst_col.name = src_col.name

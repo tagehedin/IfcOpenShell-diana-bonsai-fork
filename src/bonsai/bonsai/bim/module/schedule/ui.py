@@ -148,9 +148,11 @@ class BIM_PT_tab_ifc_schedule(Panel):
             icon="LINENUMBERS_ON" if template.itemize_all else "LINENUMBERS_OFF",
             toggle=True,
         )
-        layout.prop(template, "include_demolished")  # diana-bonsai-fork: renovation status
-        # diana-bonsai-fork batch 6 review: two separate Rivs switches; say which one this is
-        layout.label(text="Gäller bara denna förteckning (inte 'Ta med Rivs' i Status-panelen)", icon="INFO")
+        # diana-bonsai-fork: renovation status; follows the project's "Ta med Rivs" unless set otherwise
+        row = layout.row(align=True)
+        row.prop(template, "demolished", expand=True)
+        if template.include_demolished:
+            layout.label(text="Rivs: ta med (sparat i en äldre version)", icon="INFO")
 
         # --- Page size ---
         row = layout.row(align=True)

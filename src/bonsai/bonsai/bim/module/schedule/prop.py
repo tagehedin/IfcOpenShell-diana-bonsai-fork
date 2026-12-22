@@ -238,6 +238,19 @@ class BIMScheduleTemplate(PropertyGroup):
         ),
         default=False,
     )
+    # diana-bonsai-fork larger items 2026-12-22 (Claude's default, open question from batch 6): the schedule follows
+    # the project's "Ta med Rivs" unless set otherwise. include_demolished above stays for templates saved before
+    # (ticked there = INCLUDE); choosing a value here clears it.
+    demolished: EnumProperty(
+        name="Rivs",
+        items=[
+            ("PROJECT", "Som projektet", "Follow the project's 'Ta med Rivs' (Status panel)"),
+            ("INCLUDE", "Ta med", "Always list and count Rivs elements in this schedule"),
+            ("EXCLUDE", "Utelämna", "Never list Rivs elements in this schedule"),
+        ],
+        default="PROJECT",
+        update=lambda self, context: setattr(self, "include_demolished", False) if self.include_demolished else None,
+    )
 
 
 class BIMScheduleProperties(PropertyGroup):
