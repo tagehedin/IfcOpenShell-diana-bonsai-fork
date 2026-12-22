@@ -124,6 +124,9 @@ def update_ifc_class(self: "BIMModelProperties", context: bpy.types.Context) -> 
 
 
 def update_relating_type_id(self: "BIMModelProperties", context: bpy.types.Context) -> None:
+    from bonsai.bim.module.model import type_memory
+
+    type_memory.remember(self.relating_type_id)  # fork
     AuthoringData.data["relating_type_id"] = AuthoringData.relating_type_id()
     AuthoringData.data["relating_type_data"] = AuthoringData.relating_type_data()
     self.type_page = [e[0] for e in AuthoringData.data["relating_type_id"]].index(self.relating_type_id) // 9 + 1
@@ -396,6 +399,10 @@ class BIMModelProperties(PropertyGroup):
     rl1: bpy.props.FloatProperty(name="RL", default=1, subtype="DISTANCE", description="Z offset for walls")
     # Used for things like windows, other hosted furniture, and MEP
     rl2: bpy.props.FloatProperty(name="RL", default=1, subtype="DISTANCE", description="Z offset for windows")
+    # fork: columns and piles. Its own value: the level left over from a wall or door would put columns there
+    rl_column: bpy.props.FloatProperty(
+        name="RL", default=0, subtype="DISTANCE", description="Height of the column's foot above the storey"
+    )
     # Used for plan calculation points such as in room generation
     rl3: bpy.props.FloatProperty(name="RL", default=1, subtype="DISTANCE", description="Z offset for space calculation")
     type_page: bpy.props.IntProperty(name="Type Page", default=1, min=1, update=update_type_page)
@@ -487,6 +494,7 @@ class BIMModelProperties(PropertyGroup):
         rl1: float
         rl2: float
         rl3: float
+        rl_column: float
         type_page: int
         x_angle: float
         type_name: str

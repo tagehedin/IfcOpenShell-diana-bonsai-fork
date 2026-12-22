@@ -129,6 +129,8 @@ class DumbProfileGenerator:
         matrix_world.translation = self.location
         if self.insertion_type != "POLYLINE" and self.container_obj:
             matrix_world.translation.z = self.container_obj.location.z
+            if self.relating_type.is_a() in ("IfcColumnType", "IfcPileType"):  # fork
+                matrix_world.translation.z += tool.Model.get_model_props().rl_column
         element = bonsai.core.root.assign_class(
             tool.Ifc,
             tool.Collector,

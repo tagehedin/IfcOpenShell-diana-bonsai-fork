@@ -1087,6 +1087,27 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
             self.draw_batch("LINES", data["verts"], decorator_color, data["edges"])
             self.draw_batch("TRIS", data["verts"], tool.Blender.transparent_color(decorator_color), data["tris"])
 
+    @staticmethod
+    def get_next_wall_point(points: list[Vector]) -> Vector | None:
+        """fork: where the wall being drawn ends now, at the mouse; None where that can't be shown."""
+        from bonsai.bim.module.model import arc_drawing
+
+        snap = tool.Model.get_polyline_props().snap_mouse_point
+        if not points or not snap or arc_drawing.is_bending:
+            return
+        mouse, last = Vector((snap[0].x, snap[0].y, points[-1].z)), points[-1]
+        if (mouse - last).length < 0.01:
+            return
+        if len(points) > 1:
+            if any((mouse - p).length < 0.001 for p in points[1:]):
+                return
+            if (mouse - points[0]).length < 0.001 and len(points) < 3:
+                return
+            before = last - points[-2]
+            if before.length < 0.001 or before.angle(mouse - last) > radians(170):  # folds back on the last piece
+                return
+        return mouse
+
     def get_wall_preview_data(self):
         relating_type = self.relating_type
         # Get properties from object type
@@ -1122,11 +1143,13 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
         polyline_props = tool.Model.get_polyline_props()
         polyline_data = polyline_props.insertion_polyline
         polyline_points = polyline_data[0].polyline_points if polyline_data else []
-        if len(polyline_points) < 2:
-            data = []
-            return
         for point in polyline_points:
             polyline_vertices.append(Vector((point.x, point.y, point.z)))
+        # fork: with the piece being drawn, so it shows on which side of the line the wall comes before it is clicked
+        if (mouse := ProductDecorator.get_next_wall_point(polyline_vertices)) is not None:
+            polyline_vertices.append(mouse)
+        if len(polyline_vertices) < 2:
+            return
         from bonsai.bim.module.model import arc_drawing  # fork: curved walls
 
         polyline_vertices = arc_drawing.preview_points(polyline_vertices)
@@ -1372,6 +1395,8 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
         polyline_props = tool.Model.get_polyline_props()
         snap_prop = polyline_props.snap_mouse_point[0]
         mouse_point = Vector((snap_prop.x, snap_prop.y, snap_prop.z))
+        if (container := tool.Root.get_default_container()) and (container_obj := tool.Ifc.get_object(container)):
+            mouse_point.z = container_obj.location.z + model_props.rl_column  # fork: where it will stand
         data = {}
 
         verts = [tuple(v.co) for v in bm.verts]

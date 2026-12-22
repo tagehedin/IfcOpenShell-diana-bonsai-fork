@@ -27,6 +27,7 @@ from bpy.types import Menu, WorkSpaceTool
 import bonsai.core.model as core
 import bonsai.tool as tool
 from bonsai.bim.helper import draw_attribute, prop_with_search
+from bonsai.bim.module.model import type_memory
 from bonsai.bim.module.model.data import AuthoringData, ItemData
 from bonsai.bim.module.model.prop import get_ifc_class
 from bonsai.bim.module.model.wall import DumbWallAligner, DumbWallJoiner
@@ -486,6 +487,7 @@ class CreateObjectUI:
             AuthoringData.load(ifc_element_type)
         elif AuthoringData.data["ifc_element_type"] != ifc_element_type:
             AuthoringData.load(ifc_element_type)
+        type_memory.check(ifc_element_type)  # fork
 
         if context.region.type == "TOOL_HEADER":
             tool_name = (
@@ -623,6 +625,9 @@ class CreateObjectUI:
 
         elif ifc_class in ("IfcColumnType", "IfcPileType"):
             row.prop(data=cls.props, property="cardinal_point", text="Axis")
+            row.prop(
+                data=cls.props, property="rl_column", text="Relative Level" if ui_context != "TOOL_HEADER" else "RL"
+            )
             row.prop(data=cls.props, property="extrusion_depth", text="Height" if ui_context != "TOOL_HEADER" else "H")
 
         elif ifc_class in ("IfcBeamType", "IfcMemberType"):
@@ -749,6 +754,7 @@ class EditObjectUI:
             AuthoringData.load(ifc_element_type)
         elif AuthoringData.data["ifc_element_type"] != ifc_element_type:
             AuthoringData.load(ifc_element_type)
+        type_memory.check(ifc_element_type)  # fork
 
         if context.region.type == "TOOL_HEADER":
             aprops = tool.Aggregate.get_aggregate_props()

@@ -67,6 +67,9 @@ class AddEmptyType(bpy.types.Operator, AddObjectHelper):
         return {"FINISHED"}
 
 
+PROFILE_TYPES = ("IfcColumnType", "IfcBeamType", "IfcMemberType", "IfcFootingType", "IfcPileType")
+
+
 class AddDefaultType(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.add_default_type"
     bl_label = "Create"
@@ -77,6 +80,14 @@ class AddDefaultType(bpy.types.Operator, tool.Ifc.Operator):
     def _execute(self, context):
         if not self.ifc_element_type:
             self.report({"ERROR"}, "No element type specified.")
+            return {"CANCELLED"}
+        if tool.Ifc.get_schema() == "IFC2X3" and self.ifc_element_type in PROFILE_TYPES:  # fork: it stopped halfway
+            name = self.ifc_element_type.removeprefix("Ifc").removesuffix("Type").lower()
+            self.report(
+                {"ERROR"},
+                f"An IFC2X3 file can't hold {name} types with a profile. Use Create New in the Type Manager with "
+                "Custom Extruded Solid, or convert the project to IFC4",
+            )
             return {"CANCELLED"}
         props = tool.Root.get_root_props()
         props.ifc_product = "IfcElementType"

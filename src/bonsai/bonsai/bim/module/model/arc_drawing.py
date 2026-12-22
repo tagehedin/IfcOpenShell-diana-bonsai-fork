@@ -39,6 +39,7 @@ ROUND = 0.05  # radius steps for the mouse, metres; Ctrl (snapping) and typing a
 TANGENT_PULL = math.radians(4)  # a bend this close to running straight on from the last wall becomes tangent
 
 arcs: dict[int, ArcAxis] = {}  # segment number -> arc in world coordinates
+is_bending = False  # the mouse sets how much an arc bends, not where the next wall ends
 
 
 def start(op) -> None:
@@ -61,6 +62,8 @@ def _label(lines=()) -> None:
 
 
 def stop(op) -> None:
+    global is_bending
+    is_bending = False
     arcs.clear()
     op.arc_bend = None
     _label()
@@ -135,6 +138,13 @@ def _typed_radius(op) -> float | None:
 
 def handle(op, context, event) -> bool:
     """Called for every event of the wall tool. True: the event was for the bend and the tool must not see it."""
+    global is_bending
+    handled = _handle(op, context, event)
+    is_bending = op.arc_bend is not None
+    return handled
+
+
+def _handle(op, context, event) -> bool:
     if op.arc_bend is None:
         points = len(_points())
         for index in [i for i in arcs if i >= points - 1]:
@@ -203,9 +213,11 @@ def handle(op, context, event) -> bool:
 
 def after_insert(op, count_before: int) -> None:
     """Called after the tool has handled a click: a new segment in arc mode waits for its bend."""
+    global is_bending
     count = len(_points())
     if op.arc_mode and op.arc_bend is None and count > count_before and count >= 2:
         op.arc_bend = count - 2
+        is_bending = True
         op.arc_typed = ""
 
 
