@@ -114,6 +114,7 @@ modules = {
     "room_finish": None,  # fork: Ytskikt i rum, IfcCovering per room side (bim/module/room_finish)
     "provision": None,  # fork: Håltagning, provisions for voids from MEP crossings (bim/module/provision)
     "uppstallning": None,  # fork: Uppställningar, door/window schedules with elevations (bim/module/uppstallning)
+    "rumsuppstallning": None,  # fork: Rumsuppställning, room plan + wall views on sheets (bim/module/rumsuppstallning)
     "colour_scheme": None,  # fork: Färgschema - rooms coloured by a property on drawings (bim/module/colour_scheme)
     "drawing_template": None,  # fork: Vymallar - view templates for drawings (bim/module/drawing_template)
     "revision": None,  # fork: Utgåvor - drawing issues and per-sheet revision letters (bim/module/revision)
