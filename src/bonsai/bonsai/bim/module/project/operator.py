@@ -3168,6 +3168,33 @@ class AutosavePrompt(bpy.types.Operator):
         return {"CANCELLED"}
 
 
+def _has_contextless_shape(element) -> bool:
+    """fork 2026-12-22: a shape whose ContextOfItems is empty (invalid IFC, seen in MagiCAD 2016 IFC2X3 exports)."""
+    representation = getattr(element, "Representation", None)
+    if representation is None:
+        return False
+    for rep in representation.Representations or []:
+        if rep.ContextOfItems is None:
+            return True
+        for item in rep.Items or []:
+            if item.is_a("IfcMappedItem") and item.MappingSource.MappedRepresentation.ContextOfItems is None:
+                return True
+    return False
+
+
+def _settings_without_context_filter(settings):
+    """fork 2026-12-22: a copy of geometry settings without context-ids (an empty list would filter out everything)."""
+    fallback = ifcopenshell.geom.settings()
+    for name in settings.setting_names():
+        if name in ("context-ids", "context-types", "context-identifiers", "context-priorities"):
+            continue
+        try:
+            fallback.set(name, settings.get(name))
+        except Exception:
+            pass
+    return fallback
+
+
 class LoadLinkedProject(bpy.types.Operator, ImportHelper):
     bl_idname = "bim.load_linked_project"
     bl_label = "Load Project For Viewing Only"
@@ -3361,6 +3388,17 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
                 break
             results = self.bake_geometry_pass(settings, self.elements, get_collection_3d, guid_to_storey, gprops)
             self.elements -= results
+
+        # fork 2026-12-22: shapes that name no context (old MagiCAD IFC2X3 exports leave ContextOfItems empty in
+        # their mapped shapes) match no context pass above and the link came in empty. One last pass without the
+        # context filter, only for elements with such shapes.
+        if self.elements and tool.Loader.settings.context_settings:
+            contextless = {e for e in self.elements if _has_contextless_shape(e)}
+            if contextless:
+                fallback = _settings_without_context_filter(tool.Loader.settings.context_settings[0])
+                results = self.bake_geometry_pass(fallback, contextless, get_collection_3d, guid_to_storey, gprops)
+                self._log(f"{len(results)} elements whose shapes name no context loaded without the context filter")
+                self.elements -= results
 
         bpy.context.scene.collection.children.link(self.collection)
 
