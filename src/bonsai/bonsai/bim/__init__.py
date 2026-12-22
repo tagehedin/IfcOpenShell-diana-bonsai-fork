@@ -27,7 +27,7 @@ import bpy
 import bpy.utils.previews
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from . import handler, operator, parametric_lifecycle, prop, ui
+from . import geometry_warmup, handler, operator, parametric_lifecycle, prop, ui
 
 try:
     from bonsai.translations import translations_dict
@@ -306,6 +306,7 @@ def unregister_classes(classes_to_unregister):
 
 def register():
     register_classes(classes)
+    geometry_warmup.register()  # fork: the first import on Windows waited 31-61 s for the geometry library
 
     bpy.app.handlers.depsgraph_update_post.append(on_register)
     bpy.app.handlers.undo_post.append(handler.undo_post)
@@ -366,6 +367,7 @@ def register():
 def unregister():
     global icons
 
+    geometry_warmup.unregister()  # fork
     bpy.utils.previews.remove(icons)
 
     unregister_classes(classes)
