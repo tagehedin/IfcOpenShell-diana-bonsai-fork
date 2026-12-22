@@ -282,6 +282,7 @@ def create_topics(context, only_active_group: bool = False) -> tuple[int, int, s
                 reported.add(key)
     if made:
         _set_history_links(links, remove=False)
+        bcfstore.Bcf2Store.dirty = True  # Ctrl+S / Save must write them (only operator.py's operators mark it)
         key = Bcf2UndoStore.push(_rollback, _commit, {"topics": dict(made), "links": links})
         props.last_transaction = key
         Bcf2UndoStore.last_transaction = key

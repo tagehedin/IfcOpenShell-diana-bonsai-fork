@@ -22,6 +22,8 @@ import bpy
 from . import (
     bcfstore,
     from_clash,  # fork: topics from clash groups
+    meeting,  # fork 7b-22: Mötesläge
+    merge,  # fork 7b-22: Slå ihop BCF från Dalux
     operator,
     prop,
     refresh_snapshots,
@@ -41,6 +43,9 @@ classes = (
     refresh_snapshots.RefreshBcf2Snapshots,
     refresh_snapshots.AddConsecutiveBcf2Snapshots,
     from_clash.Bcf2TopicsFromClashes,
+    meeting.MeetingComment,
+    meeting.MeetingMode,
+    merge.MergeDaluxBcf,
     operator.ActivateBcfViewpoint,
     operator.AddBcf2BimSnippet,
     operator.AddBcf2Comment,

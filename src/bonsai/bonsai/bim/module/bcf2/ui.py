@@ -112,6 +112,9 @@ class BIM_PT_bcf2(Panel):
         # never replaced ones).
         layout.operator("bcf2.add_consecutive_snapshots", icon="ADD", text="Add Snapshots")
         layout.operator("bcf2.topics_from_clashes", icon="AUTOMERGE_OFF")  # fork 7a-6
+        row = layout.row(align=True)  # fork 7b-22
+        row.operator("bcf2.meeting_mode", icon="COMMUNITY")
+        row.operator("bcf2.merge_bcf", icon="IMPORT")
 
         col = layout.column(align=True)
         if props.bcf_file:
