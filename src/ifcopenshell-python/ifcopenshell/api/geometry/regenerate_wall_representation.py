@@ -18,7 +18,7 @@
 
 import json
 from collections import namedtuple
-from math import cos, sin
+from math import cos, radians, sin
 from typing import Optional
 
 import numpy as np
@@ -26,6 +26,7 @@ import numpy as np
 import ifcopenshell
 import ifcopenshell.api.context
 import ifcopenshell.api.geometry
+import ifcopenshell.util.arc_axis
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.representation
@@ -124,6 +125,8 @@ class Regenerator:
         layers = self.get_layers(wall)
         if not layers:
             return
+        if ifcopenshell.util.arc_axis.get_arc_axis(wall):
+            return  # fork: this function only draws straight walls and would flatten a curved one
         reference = ifcopenshell.util.representation.get_reference_line(wall, self.fallback_length)
         self.reference_p1, self.reference_p2 = reference
         self.wall_vectors = self.get_wall_vectors(wall)
@@ -383,6 +386,17 @@ class Regenerator:
         axes2 = self.get_axes(wall2, reference2, layers2, wall_vectors2["a"])
         matrix1i = np.linalg.inv(ifcopenshell.util.placement.get_placement(wall1.ObjectPlacement))
         matrix2 = ifcopenshell.util.placement.get_placement(wall2.ObjectPlacement)
+
+        # fork: a straight wall meets a curved one as if that went on straight along its tangent
+        if arc2 := ifcopenshell.util.arc_axis.get_arc_axis(wall2):
+            end1 = reference1[1 if connection1 == "ATEND" else 0]
+            toward = np.linalg.inv(matrix2) @ np.linalg.inv(matrix1i) @ np.concatenate((end1, (0, 1)))
+            reference2, matrix2 = ifcopenshell.util.arc_axis.tangent_wall(
+                arc2, matrix2, connection2, toward, max(arc2.length, 1.0 / self.unit_scale)
+            )
+            axes2 = self.get_axes(wall2, reference2, layers2, wall_vectors2["a"])
+            if abs((matrix1i @ matrix2)[1, 0]) < sin(radians(1)):
+                return  # runs straight on into the curve: a square end
 
         # Convert wall2 data to wall1 local coordinates
         for axis in axes2:

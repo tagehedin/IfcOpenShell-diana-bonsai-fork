@@ -1127,6 +1127,9 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
             return
         for point in polyline_points:
             polyline_vertices.append(Vector((point.x, point.y, point.z)))
+        from bonsai.bim.module.model import arc_drawing  # fork: curved walls
+
+        polyline_vertices = arc_drawing.preview_points(polyline_vertices)
 
         is_closed = False
         if (
@@ -1609,6 +1612,13 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
                 mouse_point.x = point_on_side_axis.x
                 mouse_point.y = point_on_side_axis.y
 
+            from bonsai.bim.module.model import curved_wall  # fork
+
+            type_obj = tool.Ifc.get_object(relating_type)
+            aim = Vector((snap_prop.x, snap_prop.y, snap_prop.z))
+            if type_obj and (m := curved_wall.aimed_matrix(snap_obj, aim, curved_wall._local_centre(type_obj))):
+                rot_mat = m.to_quaternion().to_matrix().to_4x4()
+                mouse_point = m.translation.copy()
             mouse_point.z = snap_obj.matrix_world.translation.z
 
         if snap_element and (container := ifcopenshell.util.element.get_container(snap_element)):

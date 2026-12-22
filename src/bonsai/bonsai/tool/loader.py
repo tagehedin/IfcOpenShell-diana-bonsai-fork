@@ -1194,6 +1194,12 @@ class Loader(bonsai.core.tool.Loader):
         bm = bmesh.new()
         bm.from_mesh(mesh)
         prev_co = None
+        arc = None  # fork: a curved wall is cut into layers while flattened (curved_wall.py)
+        if usage.LayerSetDirection == "AXIS2" and not mesh.get("has_cartesian_point_offset"):
+            from bonsai.bim.module.model import curved_wall
+
+            if arc := curved_wall.arc_of(element):
+                curved_wall.flatten_bmesh(bm, arc)
         if usage.LayerSetDirection == "AXIS2":
             co = Vector((0.0, offset, 0.0))
             no = cls.get_extrusion_vector(element).normalized()
@@ -1256,6 +1262,8 @@ class Loader(bonsai.core.tool.Loader):
                             face.material_index = material_index
                             has_layer_styles = True
 
+        if arc:  # fork: before the dissolve, which would otherwise merge the facets of the curve
+            curved_wall.unflatten_bmesh(bm, arc)
         bmesh.ops.dissolve_limit(bm, angle_limit=radians(1), verts=bm.verts, edges=bm.edges, delimit={"MATERIAL"})
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 

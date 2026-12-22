@@ -482,7 +482,7 @@ def update_fillings(objs: list[bpy.types.Object], allow_rehost: bool = True) -> 
 
     allow_rehost: a filling whose centre now lies in another wall moves into that wall (part 4, fill_rehost);
     messages for the user are left in fill_rehost.messages."""
-    from bonsai.bim.module.model import fill_rehost  # imports this module
+    from bonsai.bim.module.model import curved_wall, fill_rehost  # fill_rehost imports this module
 
     stats = {"re-hosted": 0, "flipped": 0, "rotation restored": 0, "kept in host": 0, "regenerated": 0}
     fill_rehost.messages.clear()
@@ -508,13 +508,23 @@ def update_fillings(objs: list[bpy.types.Object], allow_rehost: bool = True) -> 
                 bpy.context.view_layer.update()
                 if not tool.Ifc.is_moved(obj):
                     continue
-        result = limit_rotation(obj, host_obj)
-        if result == "flipped":
+        curved = host_obj is not None and curved_wall.is_curved(tool.Ifc.get_entity(host_obj))
+        if curved:
+            result = curved_wall.follow_curve(obj, host_obj, _reference_matrix(obj, host_obj))
+        else:
+            result = limit_rotation(obj, host_obj)
+        if result == "left":
+            if restore_last_position(obj, host_obj):
+                stats["kept in host"] += 1
+                bpy.context.view_layer.update()
+                if not tool.Ifc.is_moved(obj):
+                    continue
+        elif result == "flipped":
             stats["flipped"] += 1
         elif result == "snapped":
             stats["rotation restored"] += 1
             print(f"Moved fillings: {obj.name}: only a 180 deg turn is allowed in a host; rotation restored")
-        if host_obj:
+        if host_obj and not curved:
             bpy.context.view_layer.update()
             if is_outside_host(obj, host_obj):
                 # Martin 2026-12-14 (Revit rule): a filling cannot leave its host; put it back where it was.

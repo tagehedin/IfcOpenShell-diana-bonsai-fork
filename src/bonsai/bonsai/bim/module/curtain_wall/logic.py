@@ -37,9 +37,10 @@ import math
 import re
 from dataclasses import dataclass, field
 
-KINDS = ("GLASS", "BLOCKS", "SOLID", "WINDOW", "DOOR", "SOLID_DOOR", "DOUBLE_DOOR", "OPEN")
+KINDS = ("GLASS", "BLOCKS", "GRATING", "SOLID", "WINDOW", "DOOR", "SOLID_DOOR", "DOUBLE_DOOR", "OPEN")
 DOORS = ("DOOR", "SOLID_DOOR", "DOUBLE_DOOR")
 MAX_BLOCKS = 4000  # glass blocks in one panel; more is a typing mistake
+MAX_BARS = 1000  # bars in one grating panel; more is a typing mistake
 MIN_CLEAR = 50.0  # smallest clear width/height of a cell
 MAX_LINES = 400  # grid lines per segment; more is a typing mistake
 MIN_DOOR = {"DOOR": (500.0, 1500.0), "SOLID_DOOR": (500.0, 1500.0), "DOUBLE_DOOR": (900.0, 1500.0)}
@@ -61,6 +62,8 @@ DEFAULTS = {
     "frame_material": "Aluminium",
     "block_size": 200.0,  # glass blocks: centre to centre of the joints
     "block_joint": 10.0,
+    "grating_mesh": 60.0,  # grating: centre to centre of the bars
+    "grating_bar": 5.0,  # thickness of a bar
 }
 
 
@@ -78,6 +81,22 @@ def block_grid(width: float, height: float, size: float, joint: float) -> list[t
         for k in range(nz)
         for i in range(nx)
     ]
+
+
+def grating_bars(width: float, height: float, mesh: float, bar: float) -> tuple[list, list]:
+    """Where the bars of a grating start: (x of the upright ones, z of the level ones). The panel's own frame stands
+    for the outermost bars. The mesh gives way a little so that all openings are equal."""
+
+    def starts(length):
+        n = max(1, round(length / mesh))
+        return [i * length / n - bar / 2 for i in range(1, n)]
+
+    xs, zs = starts(width), starts(height)
+    if len(xs) + len(zs) > MAX_BARS:
+        raise LayoutError(f"{len(xs) + len(zs)} bars in one grating; at most {MAX_BARS} are drawn. Use a wider mesh.")
+    if not xs and not zs:
+        raise LayoutError("The grating's mesh is wider than the panel.")
+    return xs, zs
 
 
 class LayoutError(ValueError):
@@ -258,6 +277,8 @@ class Layout:
             raise LayoutError("The glass is thicker than the frame is deep.")
         if s["block_size"] < 50 or not 0 < s["block_joint"] < s["block_size"] / 2:
             raise LayoutError("Glass blocks: at least 50 mm, with a joint thinner than half a block.")
+        if s["grating_mesh"] < 10 or not 0 < s["grating_bar"] < s["grating_mesh"] / 2:
+            raise LayoutError("Grating: a mesh of at least 10 mm, with bars thinner than half the mesh.")
         pts, self.closed = clean_path(path, closed)
         shift = {"LEFT": -self.d / 2, "RIGHT": self.d / 2}.get(s["line"], 0.0)
         self.pts = offset_path(pts, self.closed, shift)
@@ -279,6 +300,8 @@ class Layout:
         for p in self.parts:  # too many blocks is told before anything is changed
             if p.kind == "BLOCKS":
                 block_grid(p.s1 - p.s0, p.z1 - p.z0, s["block_size"], s["block_joint"])
+            elif p.kind == "GRATING":
+                grating_bars(p.s1 - p.s0, p.z1 - p.z0, s["grating_mesh"], s["grating_bar"])
 
     # ---- geometry helpers -------------------------------------------------------------------------------------
 
@@ -535,7 +558,7 @@ class Layout:
             c0, c1, r0, r1 = p.span
             for c in range(c0, c1):
                 for r in range(r0, r1):
-                    if p.kind in ("GLASS", "BLOCKS", "SOLID", "OPEN") or (c, r) == (c0, r0):
+                    if p.kind in ("GLASS", "BLOCKS", "GRATING", "SOLID", "OPEN") or (c, r) == (c0, r0):
                         grid = (self.cols[p.seg][c], self.cols[p.seg][c + 1], self.rows[r], self.rows[r + 1])
                         cell = p.cell or {}
                         hand, side = cell.get("hand", "H"), cell.get("side", "RIGHT")

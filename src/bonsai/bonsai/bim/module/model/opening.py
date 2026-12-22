@@ -329,6 +329,13 @@ class FilledOpeningGenerator:
                     new_matrix.translation.z = get_filling_z(voided_obj, relative_level)
                 else:
                     new_matrix.translation.z = filling_obj.matrix_world.copy().translation.z
+
+                from bonsai.bim.module.model import curved_wall  # fork: along the tangent in a curved wall
+
+                centre = curved_wall._local_centre(filling_obj)
+                if (aimed := curved_wall.aimed_matrix(voided_obj, target, centre)) is not None:
+                    aimed.translation.z = new_matrix.translation.z
+                    new_matrix = aimed
             elif layers["layer_set_direction"] == "AXIS3":
                 new_matrix = voided_obj.matrix_world.copy()
                 local_position_on_voided_obj = raycast[1]
@@ -725,6 +732,15 @@ class FlipFill(bpy.types.Operator, tool.Ifc.Operator):
             filled_opening = element.FillsVoids[0].RelatingOpeningElement
             filled_element = filled_opening.VoidsElements[0].RelatingBuildingElement
             filled_object = tool.Ifc.get_object(filled_element)
+
+            from bonsai.bim.module.model import curved_wall  # fork
+
+            if (turned := curved_wall.flipped_matrix(obj, filled_object)) is not None:
+                obj.matrix_world = turned
+                bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+                ifcopenshell.api.geometry.edit_object_placement(tool.Ifc.get(), filled_opening, obj.matrix_world)
+                tool.Geometry.reload_representation(filled_object)
+                continue
 
             if filled_element.is_a() in ["IfcWall", "IfcWallStandardCase"]:
                 # if the filled element is a wall, move the filling in such a way

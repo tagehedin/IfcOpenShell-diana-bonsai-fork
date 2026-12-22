@@ -2031,6 +2031,12 @@ class CutDecorator:
             DecoratorData.fill_cache[element_id].setdefault(colour, []).append((verts, tris))
             return
 
+        from bonsai.bim.module.model import curved_wall  # fork: curved walls are cut into layers while flattened
+
+        arc = curved_wall.arc_of(element) if usage and usage.LayerSetDirection == "AXIS2" else None
+        if arc:
+            curved_wall.flatten_bmesh(bm_original, arc)
+            bm_original.verts.index_update()
         bm = bm_original.copy()
         prev_co = None
         if not usage:
@@ -2057,6 +2063,8 @@ class CutDecorator:
         # in object local space is on the wrong side of the starting plane, flip no.
         bb = [Vector(v) for v in obj.bound_box]
         mesh_centroid = sum(bb, Vector((0.0, 0.0, 0.0))) / 8
+        if arc and bm.verts:  # fork
+            mesh_centroid = sum((v.co for v in bm.verts), Vector()) / len(bm.verts)
         layers = list(layer_set.MaterialLayers)
         if (mesh_centroid - co).dot(no) < 0:
             no = -no
@@ -2075,9 +2083,14 @@ class CutDecorator:
                 bisect = bmesh.ops.bisect_plane(
                     bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=0.0001, plane_co=co, plane_no=no
                 )
+                if arc:  # fork
+                    bm.verts.index_update()
                 for geom in bisect["geom_cut"]:
                     if isinstance(geom, bmesh.types.BMVert):
-                        verts.append(tuple((obj.matrix_world @ geom.co) + global_offset))
+                        co_cut = geom.co
+                        if arc:  # fork
+                            co_cut = Vector((*arc.from_flat([geom.co.xy])[0], geom.co.z))
+                        verts.append(tuple((obj.matrix_world @ co_cut) + global_offset))
                         vert_map[geom.index] = j
                         j += 1
                     else:
@@ -2092,6 +2105,9 @@ class CutDecorator:
             if i != 0:
                 geom = bm_fill.verts[:] + bm_fill.edges[:] + bm_fill.faces[:]
                 bmesh.ops.bisect_plane(bm_fill, geom=geom, dist=0.0001, plane_co=prev_co, plane_no=no, clear_inner=True)
+            if arc:  # fork
+                curved_wall.unflatten_bmesh(bm_fill, arc)
+                bm_fill.verts.index_update()
 
             DecoratorData.fill_cache[element_id].setdefault(colour, []).append(
                 self.get_bmesh_tris(obj, bm_fill, context.scene.camera)

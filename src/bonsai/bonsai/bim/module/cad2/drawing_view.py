@@ -1310,7 +1310,12 @@ def compute_drawing_lines(
                     # a fire compartment boundary: a line along the wall's middle (cad2/fire_lines.py)
                     ei = fire_lines.rating(entity)
                     if ei:
-                        add(fire_lines.layer_key(ei), fire_lines.centre_line(seg, matrix) - normal * PROJECTION_LIFT)
+                        from bonsai.bim.module.model import curved_wall
+
+                        add(
+                            fire_lines.layer_key(ei),
+                            fire_lines.centre_line(seg, matrix, curved_wall.arc_of(entity)) - normal * PROJECTION_LIFT,
+                        )
             world_tris = wco[tris].astype(np.float32)
             all_triangles.append(world_tris)
             if triangles_out is not None:

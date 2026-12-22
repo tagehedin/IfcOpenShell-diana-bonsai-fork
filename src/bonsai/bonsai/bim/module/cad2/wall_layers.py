@@ -53,8 +53,13 @@ def layer_lines(entity: ifcopenshell.entity_instance, cut: np.ndarray, matrix: n
     from shapely.geometry import LineString
     from shapely.ops import polygonize, unary_union
 
+    from bonsai.bim.module.model.curved_wall import arc_of, curve_line
+
     inv = np.linalg.inv(matrix)
     local = cut.reshape(-1, 3) @ inv[:3, :3].T + inv[:3, 3]
+    arc = arc_of(entity)
+    if arc:  # a curved wall is straight in these coordinates (model/curved_wall.py)
+        local[:, :2] = arc.to_flat(local[:, :2])
     z = float(np.mean(local[:, 2]))
     local = local.reshape(-1, 2, 3)
     lines = [LineString([(a[0], a[1]), (b[0], b[1])]) for a, b in local if np.hypot(*(b[:2] - a[:2])) > 1e-6]
@@ -73,6 +78,9 @@ def layer_lines(entity: ifcopenshell.entity_instance, cut: np.ndarray, matrix: n
             if part.geom_type != "LineString" or part.length < 1e-4:
                 continue
             (ax, ay), (bx, by) = part.coords[0], part.coords[-1]
+            if arc:
+                out += [((*p, z), (*q, z)) for p, q in curve_line(arc, *sorted((ax, bx)), y)]
+                continue
             out.append(((ax, ay, z), (bx, by, z)))
     if not out:
         return np.zeros((0, 2, 3))

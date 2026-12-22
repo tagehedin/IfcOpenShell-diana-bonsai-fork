@@ -72,6 +72,10 @@ def measure_inset(obj: bpy.types.Object, host_obj: bpy.types.Object | None = Non
     if not host_obj:
         return None
     facing = facing_direction(obj)
+    from bonsai.bim.module.model import curved_wall
+
+    if curved_wall.is_curved(tool.Ifc.get_entity(host_obj)):
+        return curved_wall.measure_inset(obj, host_obj, frame_front_local_y(element))
     # The host's thickness axis is the local axis most parallel to the way the filling faces: Y for Bonsai's
     # walls, Z for slabs and roofs (roof windows, hatches; audit DW-10, 2026-12-15).
     host_rot = host_obj.matrix_world.to_3x3()

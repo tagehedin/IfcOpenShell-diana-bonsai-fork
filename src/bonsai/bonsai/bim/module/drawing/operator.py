@@ -868,6 +868,11 @@ class CreateDrawing(bpy.types.Operator):
             bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.000001)
             bmesh.ops.triangle_fill(bm, use_dissolve=True, edges=bm.edges)
 
+            from bonsai.bim.module.model import curved_wall  # fork: curved walls are cut while flattened
+
+            arc = curved_wall.arc_of(element) if usage and usage.LayerSetDirection == "AXIS2" else None
+            if arc:
+                curved_wall.flatten_bmesh(bm, arc)
             prev_co = None
             if not usage:
                 sense_factor = 1  # Assume the extrusion vector points in the direction sense
@@ -893,6 +898,8 @@ class CreateDrawing(bpy.types.Operator):
             # in object local space is on the wrong side of the starting plane, flip no.
             bb = [Vector(v) for v in obj.bound_box]
             mesh_centroid = sum(bb, Vector((0.0, 0.0, 0.0))) / 8
+            if arc and bm.verts:  # fork
+                mesh_centroid = sum((v.co for v in bm.verts), Vector()) / len(bm.verts)
             layers = list(layer_set.MaterialLayers)
             if (mesh_centroid - co).dot(no) < 0:
                 no = -no
@@ -912,10 +919,14 @@ class CreateDrawing(bpy.types.Operator):
                         bm_fill, geom=geom, dist=0.0001, plane_co=prev_co, plane_no=no, clear_inner=True
                     )
 
+                if arc:  # fork
+                    curved_wall.unflatten_bmesh(bm_fill, arc)
+                    bm_fill.verts.index_update()
                 bm_fill.verts.ensure_lookup_table()
                 bm_fill.edges.ensure_lookup_table()
                 verts = [tuple(obj.matrix_world @ v.co) for v in bm_fill.verts]
-                edges = [[v.index for v in e.verts] for e in bm_fill.edges]
+                # fork: not the edges between a curved wall's facets, only the layer's outline
+                edges = [[v.index for v in e.verts] for e in bm_fill.edges if not arc or len(e.link_faces) < 2]
 
                 g = etree.SubElement(root, "{http://www.w3.org/2000/svg}g")
                 g.attrib["{http://www.ifcopenshell.org/ns}guid"] = element.GlobalId

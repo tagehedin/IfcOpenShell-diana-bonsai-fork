@@ -3184,6 +3184,11 @@ class Model(bonsai.core.tool.Model):
 
             regenerate_fillet_corner_wall(element, obj)
             return
+        from bonsai.bim.module.model import curved_wall  # fork
+
+        if curved_wall.is_curved(element):
+            curved_wall.regenerate(element, obj)
+            return
         # Pass current length as fallback so walls from other software don't get reset
         # to 1m when their axis representation is in an unrecognised format.
         x_values = [v[0] for v in obj.bound_box]
@@ -3231,6 +3236,11 @@ class Model(bonsai.core.tool.Model):
                 obj = tool.Ifc.get_object(rel.RelatingElement)
                 tool.Geometry.commit_placement_if_moved(obj)
                 queue.add((rel.RelatingElement, obj))
+
+        from bonsai.bim.module.model import curved_wall
+
+        # fork: a curved wall fits itself to its straight neighbours' new bodies, so it comes after them
+        queue = sorted(queue, key=lambda pair: curved_wall.is_curved(pair[0]))
 
         # Sync filling and opening placements so subsequent wall recuts
         # operate on the up-to-date opening positions — a filling moved

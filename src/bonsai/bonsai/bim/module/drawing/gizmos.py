@@ -2737,19 +2737,14 @@ class BIM_OT_gizmo_value_input(bpy.types.Operator):
             return {"RUNNING_MODAL"}
 
         if event.type in {"RET", "NUMPAD_ENTER"} and event.value == "PRESS":
-            if kb.is_valid:
-                self._apply_value()
+            self._confirm()
             self._cleanup(context)
             return {"FINISHED"}
 
         if event.type == "LEFTMOUSE" and event.value == "PRESS":
-            if kb.characters:
-                if kb.is_valid:
-                    self._apply_value()
-                self._cleanup(context)
-                return {"FINISHED"}
+            self._confirm()
             self._cleanup(context)
-            return {"CANCELLED"}
+            return {"FINISHED"}
 
         if event.type == "ESC" and event.value == "PRESS":
             if self._move_set_cb:
@@ -2828,6 +2823,11 @@ class BIM_OT_gizmo_value_input(bpy.types.Operator):
             self._move_set_cb(self.init_value + delta)
 
         self._update_header(context)
+
+    def _confirm(self) -> None:
+        """fork: with nothing typed the value set with the mouse stays; it became 0 on Enter."""
+        if self._keyboard_input.characters:
+            self._apply_value()
 
     def _apply_value(self) -> None:
         if not self._move_set_cb or not self._keyboard_input.is_valid:

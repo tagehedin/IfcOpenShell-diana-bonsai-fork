@@ -896,6 +896,9 @@ class EditObjectUI:
             add_layout_hotkey_operator(
                 row, "Split", "S_K", "Split selected Element into two Elements at the cursor location", ui_context
             )
+            if AuthoringData.data["active_class"] in ("IfcWall", "IfcWallStandardCase"):  # fork: curved walls
+                row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
+                row.operator("bim.curve_wall", text="Curve Wall", icon="SPHERECURVE")
             row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
             add_layout_hotkey_operator(row, "Rotate 90", "S_R", "Rotate the selected Element by 90 degrees", ui_context)
             if AuthoringData.data["relating_type_data"].get("usage") == "LAYER3":

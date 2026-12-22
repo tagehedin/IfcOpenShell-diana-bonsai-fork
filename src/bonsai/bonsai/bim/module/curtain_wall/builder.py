@@ -56,18 +56,23 @@ CLASSES = {
     "RAIL": ("IfcMember", "MULLION", "Regel"),
     "GLASS": ("IfcPlate", "CURTAIN_PANEL", "Glas"),
     "BLOCKS": ("IfcPlate", "CURTAIN_PANEL", "Glasblock"),
+    "GRATING": ("IfcPlate", "CURTAIN_PANEL", "Gallerdurk"),
     "SOLID": ("IfcPlate", "CURTAIN_PANEL", "Fyllning"),
     "WINDOW": ("IfcWindow", "WINDOW", "Fönster"),
     "DOOR": ("IfcDoor", "DOOR", "Dörr"),
     "SOLID_DOOR": ("IfcDoor", "DOOR", "Tät dörr"),
     "DOUBLE_DOOR": ("IfcDoor", "DOOR", "Pardörr"),
 }
+PLATES = ("GLASS", "SOLID", "BLOCKS", "GRATING")
+# settings that change a panel of this kind without changing its outline
+OWN_SETTINGS = {"BLOCKS": ("block_size", "block_joint"), "GRATING": ("grating_mesh", "grating_bar", "glass_thickness")}
 # name: (colour, transparency); the names are the project's (Swedish), an existing material of that name is used
 MATERIALS = {
     "Aluminium": ((0.42, 0.44, 0.46), 0.0),
     "Glas": ((0.55, 0.75, 0.80), 0.65),
     "Fyllning": ((0.70, 0.70, 0.68), 0.0),
     "Glasblock": ((0.62, 0.78, 0.76), 0.45),
+    "Galvaniserat stål": ((0.55, 0.57, 0.58), 0.0),
     "Fog": ((0.72, 0.73, 0.72), 0.0),
     "Vit lucka": ((0.88, 0.87, 0.84), 0.0),  # cabinets (bim/module/cabinets)
     "Rostfritt stål": ((0.60, 0.60, 0.60), 0.0),
@@ -90,6 +95,7 @@ MATERIALS_OF = {
     "GLASS": ("Glas",),
     "SOLID": ("Fyllning",),
     "BLOCKS": ("Glasblock", "Fog"),
+    "GRATING": ("Galvaniserat stål",),
     "WINDOW": (LEAF, "Glas"),
     "DOOR": (LEAF, "Glas"),
     "SOLID_DOOR": (LEAF,),
@@ -275,6 +281,15 @@ class Shapes:
             items.append((self.builder.extrude(profile, d * self.mm, **kwargs), "Glasblock"))
         return self._represent(items)
 
+    def grating(self, w, h, d):
+        """Upright bars in the back half of the panel, level ones in the front half: they touch and never overlap."""
+        t = min(self.settings["glass_thickness"], d)
+        y0, bar = (d - t) / 2, self.settings["grating_bar"]
+        xs, zs = logic.grating_bars(w, h, self.settings["grating_mesh"], bar)
+        items = [self.front((x, 0, x + bar, h), y0, y0 + t / 2) for x in xs]
+        items += [self.front((0, z, w, z + bar), y0 + t / 2, y0 + t) for z in zs]
+        return self._represent([(item, "Galvaniserat stål") for item in items])
+
     def _leaf(self, x0, z0, x1, z1, y0, y1, frame, bottom):
         bottom = min(bottom, (z1 - z0) / 4)
         frame = min(frame, (x1 - x0) / 4)
@@ -382,6 +397,8 @@ def _representations(shapes, layout, part, frame):
         return shapes.window(w, height, d), None
     if part.kind == "BLOCKS":
         return shapes.blocks(w, height, d), None
+    if part.kind == "GRATING":
+        return shapes.grating(w, height, d), None
     outlines = [_local(o, frame) for o in part.outlines]
     return shapes.simple(outlines, height, MATERIALS_OF.get(part.kind, (FRAME,))[0]), None
 
@@ -411,12 +428,17 @@ def _describe(ifc_file, shapes, layout, part, element, new: bool):
         _set_pset(
             ifc_file, element, qto, {"Width": w * mm, "Height": h * mm, "Area": round(w * h / 1e6 / area, 4)}, qto=True
         )
-    elif part.kind in ("GLASS", "SOLID", "BLOCKS"):
+    elif part.kind in PLATES:
         depth = layout.d if part.kind == "BLOCKS" else layout.settings["glass_thickness"]
+        net = w * h
+        if part.kind == "GRATING":  # the bars only, as seen from the front
+            bar = layout.settings["grating_bar"]
+            xs, zs = logic.grating_bars(w, h, layout.settings["grating_mesh"], bar)
+            net -= (w - len(xs) * bar) * (h - len(zs) * bar)
         values = {
             "Width": depth * mm,  # Width is a plate's thickness in IFC
             "GrossArea": round(w * h / 1e6 / area, 4),
-            "NetArea": round(w * h / 1e6 / area, 4),
+            "NetArea": round(net / 1e6 / area, 4),
         }
         _set_pset(ifc_file, element, "Qto_PlateBaseQuantities", values, qto=True)
     if new:
@@ -515,7 +537,7 @@ def rebuild(wall, data: dict, force: bool = False) -> list[str]:
     # settings that change parts without moving them
     old_settings = dict(logic.DEFAULTS, **((old or {}).get("settings") or {}))
     new_frame = old_settings["frame_material"] != layout.settings["frame_material"]
-    new_blocks = any(old_settings[k] != layout.settings[k] for k in ("block_size", "block_joint"))
+    changed = {k for k in logic.DEFAULTS if old_settings[k] != layout.settings[k]}
     wall_obj = tool.Ifc.get_object(wall)
     base = wall_obj.matrix_world.copy()
     if tool.Ifc.is_moved(wall_obj):  # moved in the viewport, not yet written by Bonsai
@@ -563,7 +585,7 @@ def rebuild(wall, data: dict, force: bool = False) -> list[str]:
             tool.Collector.assign(obj, should_clean_users_collection=True)
         if is_new or external != was_external:
             _set_pset(ifc_file, element, COMMON_PSET[element.is_a()], {"IsExternal": external})
-        remade = new_frame and part.kind not in ("GLASS", "SOLID", "BLOCKS") or new_blocks and part.kind == "BLOCKS"
+        remade = new_frame and part.kind not in PLATES or bool(changed.intersection(OWN_SETTINGS.get(part.kind, ())))
         if not is_new and not remade and before.get(key) == part.signature() + (_flat(frame),):
             continue
         _describe(ifc_file, shapes, layout, part, element, is_new)

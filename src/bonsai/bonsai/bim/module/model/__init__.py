@@ -25,6 +25,7 @@ import bpy
 import bonsai.tool as tool
 
 from . import (
+    arc_drawing,
     array,
     covering,
     decorator,
@@ -56,6 +57,7 @@ from . import (
 )
 
 classes = (
+    arc_drawing.CurveWall,  # fork: curved walls (2026-12-22)
     array.AddArray,
     array.CancelEditingArray,
     array.EnableEditingArray,

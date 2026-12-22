@@ -172,6 +172,10 @@ class Wall(bonsai.core.tool.Wall):
             return (
                 "Wall has no IfcMaterialLayerSetUsage with LayerSetDirection AXIS2 (required for parametric editing)."
             )
+        from bonsai.bim.module.model import curved_wall
+
+        if curved_wall.is_curved(element):  # fork
+            return "The wall is curved. Use Curve Wall to change its curve."
         representation = tool.Geometry.get_body_representation(element)
         if not representation:
             return "Wall has no Model/Body/MODEL_VIEW representation to drive parametric dimensions."
@@ -381,6 +385,7 @@ class Wall(bonsai.core.tool.Wall):
             {
                 "profile_thickness": layers["thickness"],
                 "profile_offset": layers["offset"],
+                "profile_sense": -1.0 if layers["direction_sense"] == "NEGATIVE" else 1.0,  # fork
                 "height": length_height[1] if length_height else None,
                 "x_angle": cls.get_x_angle(wall_a) or 0.0,
                 "wall_type_id": wall_type.id() if wall_type else None,

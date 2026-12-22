@@ -498,7 +498,11 @@ class Parametric(bonsai.core.tool.Parametric):
         IfcExtrudedAreaSolid). Any LAYER2 wall qualifies."""
         if element is None or not element.is_a("IfcWall"):
             return False
-        return tool.Model.get_usage_type(element) == "LAYER2"
+        if tool.Model.get_usage_type(element) != "LAYER2":
+            return False
+        from bonsai.bim.module.model import curved_wall
+
+        return not curved_wall.is_curved(element)  # fork: the handles would flatten a curved wall
 
     @classmethod
     def is_path_connectable_wall(cls, element: entity_instance) -> bool:

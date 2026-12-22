@@ -505,6 +505,7 @@ def mirror_members(anchor: bpy.types.Object, axis: str, regenerate_walls: bool =
     shape could not be mirrored (they are moved with their host instead).
     """
     from bonsai.bim.module.block import members as block_members
+    from bonsai.bim.module.model import curved_wall
 
     axis = axis.lower()
     ifc = tool.Ifc.get()
@@ -557,6 +558,7 @@ def mirror_members(anchor: bpy.types.Object, axis: str, regenerate_walls: bool =
             obj.matrix_world = reflection @ world @ _SY_B
             if kind == "wall":
                 flip_layer_side(ifc, element)
+                curved_wall.mirror_axis(element)
             else:
                 flip_representations(ifc, element)
                 _flip_blender_mesh(obj)

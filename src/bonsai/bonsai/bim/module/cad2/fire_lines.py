@@ -30,6 +30,7 @@ The requirement is not the wall type's own rating: an EI90 partition can sit on 
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 import ifcopenshell.util.element
 import numpy as np
@@ -84,19 +85,28 @@ def ei_of_key(name: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def centre_line(cut: np.ndarray, matrix: np.ndarray) -> np.ndarray:
+def centre_line(cut: np.ndarray, matrix: np.ndarray, arc=None) -> np.ndarray:
     """One segment (1,2,3) along the middle of a wall's cut outline: in the wall's own axes (x along, y across)
-    from the outline's first to its last point, halfway across - so it runs on through door openings."""
+    from the outline's first to its last point, halfway across - so it runs on through door openings.
+    arc: a curved wall's arc (model/curved_wall.arc_of); the line then follows it, as several segments."""
     pts = cut.reshape(-1, 3)
     if len(pts) < 2:
         return np.empty((0, 2, 3))
     inv = np.linalg.inv(matrix)
     local = pts @ inv[:3, :3].T + inv[:3, 3]
+    if arc:
+        local[:, :2] = arc.to_flat(local[:, :2])
     x0, x1 = local[:, 0].min(), local[:, 0].max()
     if x1 - x0 < 1e-3:
         return np.empty((0, 2, 3))
     y = (local[:, 1].min() + local[:, 1].max()) / 2
     z = local[:, 2].mean()
+    if arc:
+        from bonsai.bim.module.model.curved_wall import curve_line
+
+        line = curve_line(arc, x0, x1, y).reshape(-1, 2)
+        line = np.column_stack((line, np.full(len(line), z)))
+        return (line @ matrix[:3, :3].T + matrix[:3, 3]).reshape(-1, 2, 3)
     ends = np.array([[x0, y, z], [x1, y, z]])
     return (ends @ matrix[:3, :3].T + matrix[:3, 3]).reshape(1, 2, 3)
 
@@ -132,6 +142,10 @@ def extend_through_walls(
     flat = [to2d(np.array(seg)) for seg in fire]
     others = [shapely.LineString(f) for f in flat]
     out = fire.copy()
+    # an end that another segment goes on from is no end of the boundary: the pieces of a curve, or a wall in line
+    cells = [tuple(c) for c in np.round(np.concatenate(flat) / 1e-3).astype(np.int64).tolist()]
+    count = Counter(cells)
+    joined = [sum(count[(x + i, y + j)] for i in (-1, 0, 1) for j in (-1, 0, 1)) > 1 for x, y in cells]
     for i, (a, b) in enumerate(fire):
         a2, b2 = to2d(np.array([a, b]))
         length = np.linalg.norm(b2 - a2)
@@ -140,6 +154,8 @@ def extend_through_walls(
         d = (b2 - a2) / length
         for end, sign in ((1, 1.0), (0, -1.0)):
             p = b2 if end == 1 else a2
+            if joined[2 * i + end]:
+                continue
             reach = 0.0
             for _ in range(4):  # at most a few walls in a row
                 probe = p + sign * d * (reach + 0.002)

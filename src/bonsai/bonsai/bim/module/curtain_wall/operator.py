@@ -32,6 +32,7 @@ from bonsai.bim.module.model.polyline import PolylineOperator
 KIND_ITEMS = [
     ("GLASS", "Glass", "A fixed pane of glass"),
     ("BLOCKS", "Glass Blocks", "The panel is laid with glass blocks (size under Edit Size and Grid)"),
+    ("GRATING", "Grating", "A metal grating (mesh under Edit Size and Grid)"),
     ("SOLID", "Solid Panel", "An opaque panel"),
     ("WINDOW", "Window", "An opening window that fills the opening"),
     ("DOOR", "Door", "A glazed door in the bottom row; the sill rail is left out under it"),
@@ -92,6 +93,10 @@ class CurtainWallSettings:
         name="Glass Block (mm)", default=200, min=50, max=1000, precision=0, description="Block and one joint"
     )
     block_joint: bpy.props.FloatProperty(name="Block Joint (mm)", default=10, min=1, max=100, precision=0)
+    grating_mesh: bpy.props.FloatProperty(
+        name="Grating Mesh (mm)", default=60, min=10, max=1000, precision=0, description="From bar to bar"
+    )
+    grating_bar: bpy.props.FloatProperty(name="Grating Bar (mm)", default=5, min=1, max=100, precision=0)
 
     def to_dict(self) -> dict:
         out = {}
@@ -127,6 +132,9 @@ class CurtainWallSettings:
         col = layout.column(align=True)
         col.prop(self, "block_size")
         col.prop(self, "block_joint")
+        col = layout.column(align=True)
+        col.prop(self, "grating_mesh")
+        col.prop(self, "grating_bar")
         layout.prop(self, "line")
         layout.prop(self, "is_external")
 

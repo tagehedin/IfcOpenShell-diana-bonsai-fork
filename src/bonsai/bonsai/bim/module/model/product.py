@@ -210,7 +210,14 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
     def _wall_distances(self, wall_obj, local) -> tuple[str, ...]:
         """How far the door or window will stand from both ends of the wall, for the label at the mouse."""
+        from bonsai.bim.module.model import curved_wall
+
         frame, type_obj = wall_frame(wall_obj), tool.Ifc.get_object(self.relating_type)
+        if type_obj is not None and curved_wall.is_curved(tool.Ifc.get_entity(wall_obj)):
+            centre = curved_wall._local_centre(type_obj)
+            aimed = curved_wall.aimed_matrix(wall_obj, wall_obj.matrix_world @ local, centre)
+            gaps = curved_wall.distances(wall_obj, aimed, centre)
+            return tuple(f"{n}: {tool.Polyline.format_input_ui_units(g)}" for n, g in zip(("To start", "To end"), gaps))
         if frame is None or type_obj is None:
             return ()
         width = type_obj.dimensions.x

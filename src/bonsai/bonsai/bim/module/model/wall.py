@@ -511,6 +511,12 @@ class ExtendWallsToWall(_CommitWallDraftsFirstMixin, bpy.types.Operator, tool.If
                 if tool.Ifc.is_moved(obj):
                     bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
                 element = tool.Ifc.get_entity(obj)
+                from bonsai.bim.module.model import curved_wall  # fork
+
+                if curved_wall.is_curved(element) or curved_wall.is_curved(target_element):
+                    if not curved_wall.connect(joiner, obj, target_obj, at_path=True):
+                        self.report({"WARNING"}, f"{obj.name} does not reach {target_obj.name}")
+                    continue
                 ifcopenshell.api.geometry.connect_wall(
                     tool.Ifc.get(), wall1=element, wall2=target_element, is_atpath=True
                 )
@@ -867,6 +873,11 @@ class ChangeExtrusionXAngle(bpy.types.Operator, tool.Ifc.Operator):
                 continue
             extrusion = tool.Model.get_extrusion(representation)
             if not extrusion:
+                continue
+            from bonsai.bim.module.model import curved_wall  # fork
+
+            if x_angle and curved_wall.is_curved(element):
+                self.report({"WARNING"}, f"{obj.name} is curved and cannot be slanted")
                 continue
             existing_x_angle = tool.Model.get_existing_x_angle(extrusion)
             existing_x_angle = 0 if tool.Cad.is_x(existing_x_angle, 0, tolerance=0.001) else existing_x_angle
@@ -1311,6 +1322,9 @@ class DrawPolylineWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         offset = model_props.offset
 
         walls, is_polyline_closed = DumbWallGenerator(self.relating_type).generate("POLYLINE")
+        from bonsai.bim.module.model import arc_drawing  # fork: curved walls
+
+        arc_drawing.bend_drawn_walls(walls)
         for wall in walls:
             model = tool.Ifc.get()
             element = tool.Ifc.get_entity(wall["obj"])
@@ -1379,7 +1393,14 @@ class DrawPolylineWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             f"Offset Value: {tool.Polyline.format_input_ui_units(props.offset * self.unit_scale)}",
         ]
 
+        from bonsai.bim.module.model import arc_drawing  # fork: curved walls (R)
+
+        custom_instructions["Arc"] = {"icons": True, "keys": ["EVENT_R"]}
+        wall_config += arc_drawing.info(self)
         self.handle_instructions(context, custom_instructions, wall_config)
+        if arc_drawing.handle(self, context, event):
+            return {"RUNNING_MODAL"}
+        points_before = arc_drawing.point_count()
 
         self.handle_mouse_move(context, event, should_round=True)
 
@@ -1399,6 +1420,7 @@ class DrawPolylineWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
         self.handle_keyboard_input(context, event)
         self.handle_inserting_polyline(context, event)
+        arc_drawing.after_insert(self, points_before)  # fork
 
         cancel = self.handle_cancelation(context, event)
         if cancel is not None:
@@ -1406,10 +1428,19 @@ class DrawPolylineWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
         return {"RUNNING_MODAL"}
 
+    def cleanup(self, context):  # fork
+        from bonsai.bim.module.model import arc_drawing
+
+        arc_drawing.stop(self)
+        super().cleanup(context)
+
     def invoke(self, context, event):
         return IfcStore.execute_ifc_operator(self, context, event, method="INVOKE")
 
     def _invoke(self, context, event):
+        from bonsai.bim.module.model import arc_drawing  # fork
+
+        arc_drawing.start(self)
         super().invoke(context, event)
         ProductDecorator.install(context)
         self.tool_state.use_default_container = True
@@ -1856,6 +1887,10 @@ class DumbWallJoiner:
         tool.Model.recreate_wall(element1, wall1)
 
     def split(self, wall1: bpy.types.Object, target: Vector) -> "bpy.types.Object | None":
+        from bonsai.bim.module.model import curved_wall  # fork
+
+        if curved_wall.refuses(wall1):
+            return
         unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
 
         element1 = tool.Ifc.get_entity(wall1)
@@ -2003,6 +2038,10 @@ class DumbWallJoiner:
             or usage.LayerSetDirection != "AXIS2"
         ):
             return
+        from bonsai.bim.module.model import curved_wall  # fork
+
+        if curved_wall.is_curved(element1):
+            return curved_wall.flip(element1, wall1)
 
         thickness = sum([l.LayerThickness for l in usage.ForLayerSet.MaterialLayers])
         if usage.DirectionSense == "POSITIVE":
@@ -2020,6 +2059,10 @@ class DumbWallJoiner:
         tool.Model.recreate_wall(element1, wall1)
 
     def merge(self, wall1: bpy.types.Object, wall2: bpy.types.Object) -> None:
+        from bonsai.bim.module.model import curved_wall  # fork
+
+        if curved_wall.refuses(wall1) or curved_wall.refuses(wall2):
+            return
         if tool.Ifc.is_moved(wall1):
             bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=wall1)
         if tool.Ifc.is_moved(wall2):
@@ -2123,6 +2166,10 @@ class DumbWallJoiner:
             ifcopenshell.api.geometry.assign_representation(tool.Ifc.get(), product=wall, representation=rep)
 
     def extend(self, wall1, target, connection=False):
+        from bonsai.bim.module.model import curved_wall  # fork
+
+        if curved_wall.refuses(wall1):
+            return
         if tool.Ifc.is_moved(wall1):
             bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=wall1)
         element1 = tool.Ifc.get_entity(wall1)
@@ -2142,6 +2189,10 @@ class DumbWallJoiner:
         tool.Model.recreate_wall(element1, wall1)
 
     def set_length(self, wall1: bpy.types.Object, si_length: float) -> None:
+        from bonsai.bim.module.model import curved_wall  # fork
+
+        if curved_wall.refuses(wall1):
+            return
         element1 = tool.Ifc.get_entity(wall1)
         assert element1
         if tool.Ifc.is_moved(wall1):
@@ -2162,6 +2213,11 @@ class DumbWallJoiner:
             bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj1)
         if tool.Ifc.is_moved(obj2):
             bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj2)
+        from bonsai.bim.module.model import curved_wall  # fork
+
+        if curved_wall.is_curved(wall1) or curved_wall.is_curved(wall2):
+            curved_wall.connect(self, obj1, obj2)
+            return
         ifcopenshell.api.geometry.connect_wall(tool.Ifc.get(), wall1=wall1, wall2=wall2)
         tool.Model.recreate_wall(wall1, obj1)
         tool.Model.recreate_wall(wall2, obj2)
@@ -3293,87 +3349,19 @@ def _walls_have_zero_slope_for_fillet(operator: bpy.types.Operator, *walls: bpy.
     return True
 
 
-def _build_curved_corner_body_representation(
-    ifc_file: ifcopenshell.file,
-    body_context: ifcopenshell.entity_instance,
-    arc_center_local: tuple[float, float, float],
-    chord_length_si: float,
-    radius_si: float,
-    r_outer_si: float,
-    r_inner_si: float,
-    height_si: float,
-) -> ifcopenshell.entity_instance:
-    """Build an ``IfcShapeRepresentation`` with a banana (annular sector)
-    ``IfcExtrudedAreaSolid``.
-
-    Local frame: origin at ``tangent_a``, +X along the chord to ``tangent_b``,
-    +Z vertical. ``r_outer_si`` / ``r_inner_si`` come from wall A's
-    ``IfcMaterialLayerSetUsage`` so the cross-section matches A at
-    ``tangent_a`` rather than centring on the reference arc."""
-    unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
-
-    cx_si, cy_si, _ = arc_center_local
-    dir_a = (-cx_si / radius_si, -cy_si / radius_si)
-    dir_b = ((chord_length_si - cx_si) / radius_si, -cy_si / radius_si)
-
-    # Tessellate the banana profile as an IfcIndexedPolyCurve of straight
-    # IfcLineIndex segments rather than analytical trimmed-circle arcs:
-    # IfcOpenShell's geometry kernel and tool.Model.import_profile's edit-mode
-    # importer both handle polyline segments unconditionally; trimmed-circle
-    # alternatives fall through both paths to a coarse fallback or a hard error.
-    # 24 chord segments per arc is visually smooth and round-trip-stable.
-    arc_resolution = 24
-    cross_z = dir_a[0] * dir_b[1] - dir_a[1] * dir_b[0]
-    theta_a = math.atan2(dir_a[1], dir_a[0])
-    theta_b = math.atan2(dir_b[1], dir_b[0])
-    # Take the SHORT angular sweep from theta_a to theta_b. CCW (positive
-    # signed cross product) means walking in increasing-theta direction.
-    sweep = theta_b - theta_a
-    if cross_z >= 0:
-        if sweep < 0:
-            sweep += 2 * math.pi
-    else:
-        if sweep > 0:
-            sweep -= 2 * math.pi
-
-    def _arc_points(radius: float) -> list[tuple[float, float]]:
-        out = []
-        for i in range(arc_resolution + 1):
-            theta = theta_a + sweep * (i / arc_resolution)
-            out.append((cx_si + radius * math.cos(theta), cy_si + radius * math.sin(theta)))
-        return out
-
-    # Closed loop in counter-clockwise order: outer arc, radial step to inner
-    # arc, inner arc walked backwards, radial step back to outer start. The
-    # outer-to-inner and inner-to-outer steps are pure radial lines because
-    # the arcs share their endpoint angles.
-    outer_points = _arc_points(r_outer_si)
-    inner_points_reversed = list(reversed(_arc_points(r_inner_si)))
-    raw_points = outer_points + inner_points_reversed
-    points_ifc = [(x / unit_scale, y / unit_scale) for x, y in raw_points]
-
-    point_list = ifc_file.createIfcCartesianPointList2D(points_ifc)
-    # Indices are 1-based per IFC schema. The curve auto-closes by referencing
-    # the first point as the next-segment start; the explicit closing segment
-    # survives writers that don't honour implicit close.
-    n = len(points_ifc)
-    segments = [ifc_file.createIfcLineIndex((i + 1, ((i + 1) % n) + 1)) for i in range(n)]
-    curve = ifc_file.createIfcIndexedPolyCurve(point_list, segments, False)
-    profile = ifc_file.createIfcArbitraryClosedProfileDef("AREA", None, curve)
-
-    extrusion = ifc_file.createIfcExtrudedAreaSolid(
-        profile,
-        ifc_file.createIfcAxis2Placement3D(
-            ifc_file.createIfcCartesianPoint((0.0, 0.0, 0.0)),
-            ifc_file.createIfcDirection((0.0, 0.0, 1.0)),
-            ifc_file.createIfcDirection((1.0, 0.0, 0.0)),
-        ),
-        ifc_file.createIfcDirection((0.0, 0.0, 1.0)),
-        height_si / unit_scale,
-    )
-    return ifc_file.createIfcShapeRepresentation(
-        body_context, body_context.ContextIdentifier, "SweptSolid", [extrusion]
-    )
+def _fillet_corner_radii(geom: dict, wall_a_obj: bpy.types.Object) -> tuple[float, float] | None:
+    """fork: (outer, inner) radius of the corner's body so that it continues wall A's body: on the same side of the
+    reference line, also for a wall whose layers run to the negative side (F while drawing). None when the wall is
+    thicker than the radius allows on the inside of the curve."""
+    tangent_a, arc_center = Vector(geom["tangent_a"]), Vector(geom["arc_center"])
+    # +Y of wall A points away from the arc center (1) or towards it (-1)
+    side = 1.0 if wall_a_obj.matrix_world.col[1].to_3d().dot(tangent_a - arc_center) >= 0.0 else -1.0
+    # ``arc_radius`` is signed (negative = inverted fillet): the sign only says on which side the arc center lies
+    radius = abs(geom["arc_radius"])
+    near = geom["profile_offset"] or 0.0
+    far = near + geom.get("profile_sense", 1.0) * geom["profile_thickness"]
+    inner, outer = sorted((radius + side * near, radius + side * far))
+    return (outer, inner) if inner > 1e-4 else None
 
 
 def _apply_fillet_corner_geometry(
@@ -3395,6 +3383,8 @@ def _apply_fillet_corner_geometry(
     chord = tangent_b - tangent_a
     chord_length_si = chord.length
     if chord_length_si < 1e-6:
+        return None
+    if _fillet_corner_radii(geom, wall_a_obj) is None:
         return None
     body_context = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
     if body_context is None:
@@ -3429,40 +3419,22 @@ def _apply_fillet_corner_geometry(
     v_world = arc_center_world - tangent_a
     arc_center_local = (v_world.dot(x_dir), v_world.dot(y_dir), v_world.dot(z_dir))
 
-    # Banana cross-section side: ``side_sign`` picks whether the body endpoints
-    # extend toward the arc center (s = -1) or away from it (s = +1), so the
-    # cross-section at tangent_a matches wall A's body span instead of being
-    # centred on the reference arc.
-    radial_a_world = tangent_a - arc_center_world
-    if radial_a_world.length > 1e-6:
-        radial_a_world = radial_a_world.normalized()
-        wall_a_y_world = wall_a_obj.matrix_world.col[1].to_3d().normalized()
-        side_sign = 1.0 if wall_a_y_world.dot(radial_a_world) >= 0.0 else -1.0
-    else:
-        side_sign = -1.0
+    # fork 2026-12-22: the corner is an ordinary curved wall (curved_wall.py): arc axis, wall A's type and layers.
+    # Bonsai gave it a straight axis and a single material, because its layers can only be cut straight.
+    from bonsai.bim.module.model import curved_wall
 
-    # ``arc_radius`` is signed (negative = inverted fillet); banana radii use
-    # the magnitude — the sign only flips which side of A's reference line
-    # the arc center sits on, not the curve radii themselves.
-    radius_si = abs(geom["arc_radius"])
-    offset_si = geom["profile_offset"] or 0.0
-    thickness_si = geom["profile_thickness"]
-    r_endpoint_1 = abs(radius_si + side_sign * offset_si)
-    r_endpoint_2 = abs(radius_si + side_sign * (offset_si + thickness_si))
-    r_outer_si = max(r_endpoint_1, r_endpoint_2)
-    r_inner_si = min(r_endpoint_1, r_endpoint_2)
-
-    new_body = _build_curved_corner_body_representation(
-        ifc_file,
-        body_context,
-        arc_center_local=arc_center_local,
-        chord_length_si=chord_length_si,
-        radius_si=radius_si,
-        r_outer_si=r_outer_si,
-        r_inner_si=r_inner_si,
-        height_si=geom["height"] or 3.0,
-    )
-    tool.Model.replace_object_ifc_representation(body_context, corner_obj, new_body)
+    middle = Vector((chord_length_si / 2 - arc_center_local[0], -arc_center_local[1]))
+    if middle.length < 1e-6:
+        return None
+    middle = Vector(arc_center_local[:2]) + middle.normalized() * abs(geom["arc_radius"])
+    arc = curved_wall.ArcAxis.from_points((0.0, 0.0), middle, (chord_length_si, 0.0))
+    if arc is None:
+        return None
+    corner = tool.Ifc.get_entity(corner_obj)
+    curved_wall.set_axis(corner, arc)
+    curved_wall.adopt_wall_layers(corner, tool.Ifc.get_entity(wall_a_obj))
+    if not curved_wall.build_body(corner, corner_obj, geom["height"] or 3.0, keep_clips=False):
+        return None
     return x_dir, y_dir, z_dir, chord_length_si
 
 
@@ -3490,32 +3462,6 @@ def _resolve_two_walls(context: bpy.types.Context) -> tuple[bpy.types.Object, bp
             # reference line and produce nonsense geometry.
             return None
     return active, other
-
-
-def _pick_dominant_wall_material(
-    element: ifcopenshell.entity_instance,
-) -> Optional[ifcopenshell.entity_instance]:
-    """Return a single ``IfcMaterial`` representative of ``element``'s effective
-    material — the thickest layer's material when the element resolves to a
-    layer set / usage, the material itself when it is already plain, or
-    ``None`` for unsupported set kinds and elements with no material."""
-    material = tool.Material.get_material(element, should_inherit=True)
-    if material is None:
-        return None
-    if material.is_a("IfcMaterial"):
-        return material
-    layer_set = None
-    if material.is_a("IfcMaterialLayerSetUsage"):
-        layer_set = material.ForLayerSet
-    elif material.is_a("IfcMaterialLayerSet"):
-        layer_set = material
-    if layer_set is None:
-        return None
-    layers_with_material = [layer for layer in (layer_set.MaterialLayers or ()) if layer.Material is not None]
-    if not layers_with_material:
-        return None
-    thickest = max(layers_with_material, key=lambda layer: layer.LayerThickness or 0.0)
-    return thickest.Material
 
 
 def regenerate_fillet_corner_wall(element: ifcopenshell.entity_instance, obj: bpy.types.Object) -> None:
@@ -3552,11 +3498,21 @@ def regenerate_fillet_corner_wall(element: ifcopenshell.entity_instance, obj: bp
     geom = tool.Wall.compute_wall_fillet_geometry(wall_a_obj, wall_b_obj, float(radius_si))
     if geom is None or not geom["valid"]:
         return
+    if _fillet_corner_radii(geom, wall_a_obj) is None:
+        from bonsai.bim.module.model import curved_wall
+
+        curved_wall.warn(obj, "The rounded corner could not be redrawn: its walls are too thick for the radius.")
+        return
 
     # Re-anchors the corner's ObjectPlacement at the new tangent_a and rebuilds
     # the banana body. If a neighbour moved, the new placement follows; if
     # neither moved, the new matrix equals the old within floating-point noise.
-    _apply_fillet_corner_geometry(ifc_file, obj, geom, wall_a_obj)
+    from bonsai.bim.module.model import curved_wall  # fork
+
+    with curved_wall.KeepFillings(element, obj):  # fork: doors and windows follow the curve
+        _apply_fillet_corner_geometry(ifc_file, obj, geom, wall_a_obj)
+    if element.HasOpenings:
+        tool.Geometry.reload_representation(obj)
     # The body rebuild swaps the wall's representation, so any prior underside
     # clip is gone. Re-clip from the surviving TOP rels so an extend-to-slab
     # applied to a fillet wall isn't silently wiped on the next neighbour
@@ -3841,6 +3797,9 @@ class CreateWallFillet(bpy.types.Operator, tool.Ifc.Operator):
             reason = geom.get("reason") if geom else "unknown"
             self.report({"ERROR"}, f"Fillet geometry rejected (reason: {reason}).")
             return {"CANCELLED"}
+        if _fillet_corner_radii(geom, wall_a_obj) is None:
+            self.report({"ERROR"}, "The radius is too small for the thickness of the wall. Use a larger radius.")
+            return {"CANCELLED"}
         if geom["wall_type_id"] is None:
             self.report({"ERROR"}, "Active wall has no IfcWallType to inherit.")
             return {"CANCELLED"}
@@ -3855,10 +3814,9 @@ class CreateWallFillet(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"ERROR"}, "Tangent points coincide — invalid fillet geometry.")
             return {"CANCELLED"}
 
-        # Pen-icon re-edit path: remove the existing fillet corner + its two
-        # path connections to A and B before recreating. The deletion +
-        # recreation runs in the same tool.Ifc.Operator transaction, so a
-        # single undo restores the pre-re-edit state.
+        # Pen-icon re-edit path: remove the existing fillet corner's two path
+        # connections to A and B; they are made again below.
+        old_corner = None
         if self.editing_corner_id:
             try:
                 old_corner = ifc_file.by_id(self.editing_corner_id)
@@ -3870,10 +3828,7 @@ class CreateWallFillet(bpy.types.Operator, tool.Ifc.Operator):
                 ):
                     if rel.is_a("IfcRelConnectsPathElements"):
                         bonsai.core.geometry.remove_connection(tool.Geometry, connection=rel)
-                old_corner_obj = tool.Ifc.get_object(old_corner)
-                ifcopenshell.api.root.remove_product(ifc_file, product=old_corner)
-                if old_corner_obj is not None:
-                    bpy.data.objects.remove(old_corner_obj)
+                # fork: the corner itself stays, with its GlobalId, doors and windows; only its curve changes below
 
         # Drop any existing direct connection between A and B before
         # retopologising — the corner wall will own the new connections at
@@ -3895,8 +3850,10 @@ class CreateWallFillet(bpy.types.Operator, tool.Ifc.Operator):
 
         # Instantiate the corner wall from A's wall type so it inherits the
         # material layer set, height, x_angle, and IfcWallType.
-        bpy.ops.bim.add_occurrence(relating_type_id=geom["wall_type_id"])
-        corner_obj = bpy.context.active_object
+        corner_obj = tool.Ifc.get_object(old_corner) if old_corner is not None else None
+        if corner_obj is None:
+            bpy.ops.bim.add_occurrence(relating_type_id=geom["wall_type_id"])
+            corner_obj = bpy.context.active_object
         if corner_obj is None:
             self.report({"ERROR"}, "Failed to instantiate the corner wall.")
             return {"CANCELLED"}
@@ -3905,51 +3862,20 @@ class CreateWallFillet(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"ERROR"}, "Corner wall has no IFC entity after creation.")
             return {"CANCELLED"}
 
-        # IfcMaterialLayerSetUsage on a wall contracts that the body is
-        # derived from the Axis swept along the layer-set thicknesses;
-        # spec-honouring importers discard an explicit body when they see a
-        # usage. The corner's defining geometry IS the explicit banana body,
-        # so neither the usage form nor the owning IfcWallType may stay
-        # associated. A plain IfcMaterial carries no swept-layer contract —
-        # the corner inherits a single material from the dominant (thickest)
-        # layer of wall A's effective material set for QTO / colour /
-        # reporting purposes without putting the explicit body at risk.
-        ifcopenshell.api.material.unassign_material(ifc_file, products=[corner_elem])
-        ifcopenshell.api.type.unassign_type(ifc_file, related_objects=[corner_elem])
+        from bonsai.bim.module.model import curved_wall  # fork
 
-        dominant_material = _pick_dominant_wall_material(elem_a)
-        if dominant_material is not None:
-            ifcopenshell.api.material.assign_material(
-                ifc_file,
-                products=[corner_elem],
-                type="IfcMaterial",
-                material=dominant_material,
-            )
-
-        placement = _apply_fillet_corner_geometry(ifc_file, corner_obj, geom, wall_a_obj)
+        with curved_wall.KeepFillings(corner_elem, corner_obj):
+            placement = _apply_fillet_corner_geometry(ifc_file, corner_obj, geom, wall_a_obj)
         if placement is None:
             self.report({"ERROR"}, "Could not apply fillet corner geometry (degenerate chord or missing body context).")
             return {"CANCELLED"}
-        _, _, _, chord_length_si = placement
-
-        # Axis: 2-point straight chord polyline from (0,0) to (chord_length,0)
-        # in wall-local IFC units. The body curves while the axis stays
-        # straight — IFC viewers and downstream Bonsai code that read the
-        # reference line via get_reference_line get a usable 2-point result
-        # instead of partial samples off a 3-point arc.
-        unit_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
-        joiner.set_axis(
-            corner_elem,
-            Vector((0.0, 0.0)),
-            Vector((chord_length_si / unit_scale, 0.0)),
-        )
 
         # Mark the corner wall BEFORE the downstream recalculate so
         # tool.Model.recreate_wall short-circuits and preserves the curved
         # geometry. The pset also gates the enable poll. FilletRadius is
         # stored alongside IsFilletCorner so the corner can be rebuilt later
         # (neighbour move, layer-thickness edit, pen-icon re-edit).
-        pset = ifcopenshell.api.pset.add_pset(ifc_file, product=corner_elem, name="BBIM_Wall")
+        pset = ifcopenshell.api.pset.add_pset(ifc_file, product=corner_elem, name="BBIM_Wall")  # reuses an existing one
         ifcopenshell.api.pset.edit_pset(
             ifc_file,
             pset=pset,
