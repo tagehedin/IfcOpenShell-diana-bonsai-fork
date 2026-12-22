@@ -643,6 +643,18 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
 
     n_blocks, n_inserts = _write_blocks(group, blocks, to_paper, svg_scale, operator.drawing_name)
 
+    # fork: Areor - area plan fills, labels and sums under the lines (areor/fills.py)
+    try:
+        from bonsai.bim.module.areor import fills as area_fills
+
+        n_area = area_fills.write(operator, root, group, to_paper, svg_scale, width_mm, height_mm)
+        if n_area:
+            print(f"[CAD2] area plan: {n_area} area fills", flush=True)
+    except Exception:  # an area plan must never stop a drawing
+        import traceback
+
+        traceback.print_exc()
+
     # fork 7b-19: Färgschema - rooms filled by a property under the lines, plus a legend (colour_scheme/fills.py)
     try:
         from bonsai.bim.module.colour_scheme import fills
