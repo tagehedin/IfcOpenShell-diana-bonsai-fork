@@ -143,6 +143,14 @@ class BIM_PT_type_tools(Panel):
             row.label(text="Shape not linked to its type. Run Check Type Links.", icon="ERROR")
         elif element_type.RepresentationMaps:
             col.label(text="This copy has its own shape, not its type's.", icon="UNLINKED")
+        from bonsai.bim.module.littera import logic as littera_logic
+
+        if littera_logic.applies_to(element_type):
+            row = layout.row(align=True)
+            if not littera_logic.has_valid_littera(element_type):
+                row.alert = True
+                row.label(text="Littera saknas", icon="ERROR")
+            row.operator("bim.littera_wizard", icon="SORTALPHA")
         row = layout.row(align=True)
         row.operator("bim.edit_type_shape", icon="EDITMODE_HLT")
         row.operator("bim.type_from_copy", icon="DUPLICATE")
