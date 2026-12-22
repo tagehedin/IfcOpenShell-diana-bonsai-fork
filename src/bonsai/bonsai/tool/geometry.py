@@ -3005,7 +3005,7 @@ class Geometry(bonsai.core.tool.Geometry):
 
         # Recreate aggregate relationship
         for old in old_to_new.keys():
-            if old.is_a("IfcElementAssembly"):
+            if tool.Aggregate.is_copied_with_parts(old):  # fork: curtain walls too
                 tool.Root.recreate_aggregate(old_to_new)
 
         # Remove connections with old objects and recreates paths
@@ -3071,7 +3071,7 @@ class Geometry(bonsai.core.tool.Geometry):
                     new_obj.matrix_world = world_matrix
 
         for old in old_to_new.keys():
-            if old.is_a("IfcElementAssembly"):
+            if tool.Aggregate.is_copied_with_parts(old):  # fork: curtain walls too
                 tool.Root.recreate_aggregate(old_to_new)
 
         cls.remove_old_connections(old_to_new)

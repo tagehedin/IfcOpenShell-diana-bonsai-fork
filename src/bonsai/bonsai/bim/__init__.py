@@ -117,6 +117,7 @@ modules = {
     "rumsuppstallning": None,  # fork: Rumsuppställning, room plan + wall views on sheets (bim/module/rumsuppstallning)
     "areor": None,  # fork: Areor, SS 21054 areas per storey + area plans (bim/module/areor)
     "schakt": None,  # fork: Schakt, one shaft cutting every slab between two storeys (bim/module/schakt)
+    "curtain_wall": None,  # fork: Curtain wall / glasparti as IfcCurtainWall with parts (bim/module/curtain_wall)
     "underlag": None,  # fork: Underlägg, DXF references under the model, outside the IFC (bim/module/underlag)
     "colour_scheme": None,  # fork: Färgschema - rooms coloured by a property on drawings (bim/module/colour_scheme)
     "drawing_template": None,  # fork: Vymallar - view templates for drawings (bim/module/drawing_template)

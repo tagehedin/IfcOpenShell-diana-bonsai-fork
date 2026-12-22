@@ -1,0 +1,106 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2026 diana-bonsai-fork
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+"""Curtain wall / glasparti (fork): draw a line, get posts, rails, glass and doors as one IfcCurtainWall."""
+
+import bpy
+
+import bonsai.tool as tool
+
+from . import builder as builder
+from . import operator
+
+
+class BIM_PT_fork_curtain_wall(bpy.types.Panel):
+    bl_label = "Curtain Wall"
+    bl_idname = "BIM_PT_fork_curtain_wall"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Bonsai"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context):
+        return tool.Ifc.get() is not None
+
+    def draw(self, context):
+        wall = operator.active_wall(context) if context.selected_objects else None
+        if wall is not None:
+            self.draw_wall(context, wall)
+        else:
+            self.draw_new(context)
+
+    def draw_new(self, context):
+        props = operator.settings_of(context)
+        self.layout.operator("bim.fork_curtain_wall_draw", icon="GREASEPENCIL")
+        self.layout.prop(props, "wall_name")
+        props.draw_settings(self.layout)
+        self.layout.prop(props, "base_offset")
+
+    def draw_wall(self, context, wall):
+        layout = self.layout
+        row = layout.row(align=True)
+        row.label(text=wall.Name or "Curtain Wall", icon="MOD_LATTICE")
+        row.operator("bim.fork_curtain_wall_select", text="", icon="RESTRICT_SELECT_OFF")
+        row.operator("bim.fork_curtain_wall_rebuild", text="", icon="FILE_REFRESH")
+        row.operator("bim.fork_curtain_wall_remove", text="", icon="X")
+        layout.operator("bim.fork_curtain_wall_edit", icon="GREASEPENCIL", text="Edit Size and Grid")
+
+        chosen = operator.selected_panels(context)
+        n = sum(len(keys) for _, keys in chosen.values())
+        box = layout.box()
+        if not n:
+            box.label(text="Click a panel to change it", icon="INFO")
+        else:
+            box.label(text=f"{n} panel{'s' if n > 1 else ''} selected")
+            grid = box.grid_flow(columns=2, align=True, even_columns=True)
+            for kind, label, _ in operator.KIND_ITEMS:
+                grid.operator("bim.fork_curtain_wall_panel", text=label).kind = kind
+            row = box.row(align=True)
+            row.operator("bim.fork_curtain_wall_merge", icon="FULLSCREEN_EXIT")
+            row.operator("bim.fork_curtain_wall_split", icon="MESH_GRID")
+            active = tool.Ifc.get_entity(context.active_object)
+            if active is not None and active.is_a() in ("IfcDoor", "IfcWindow"):
+                row = box.row(align=True)
+                if active.is_a("IfcDoor"):
+                    row.operator("bim.fork_curtain_wall_flip", text="Flip Hinge Side").what = "HAND"
+                row.operator("bim.fork_curtain_wall_flip", text="Flip Opening Side").what = "SIDE"
+        layout.operator("bim.fork_curtain_wall_close", icon="MESH_PLANE")
+
+
+classes = (
+    operator.ForkCurtainWallProperties,
+    operator.DrawCurtainWall,
+    operator.EditCurtainWall,
+    operator.SetPanelKind,
+    operator.MergePanels,
+    operator.SplitPanels,
+    operator.FlipPanel,
+    operator.CloseOpenPanels,
+    operator.RebuildCurtainWall,
+    operator.SelectCurtainWall,
+    operator.RemoveCurtainWall,
+    BIM_PT_fork_curtain_wall,
+)
+
+
+def register():
+    bpy.types.WindowManager.fork_curtain_wall = bpy.props.PointerProperty(type=operator.ForkCurtainWallProperties)
+
+
+def unregister():
+    del bpy.types.WindowManager.fork_curtain_wall

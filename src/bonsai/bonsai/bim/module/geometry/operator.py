@@ -1127,6 +1127,11 @@ class OverrideDelete(bpy.types.Operator):
 
         objects_to_remove = anchor_delete.before_delete(self, objects_to_remove)
 
+        # fork: a curtain wall takes its posts and glass along instead of leaving them without a storey.
+        from bonsai.bim.module.curtain_wall import builder as curtain_wall
+
+        objects_to_remove = curtain_wall.with_parts(objects_to_remove)
+
         # fork: never delete a container on its own if that would leave its elements uncontained.
         if blocked := container_delete.blocking_containers(objects_to_remove, skip_locked=True):
             self.report({"ERROR"}, container_delete.refused_message(blocked))
@@ -1502,7 +1507,7 @@ class OverrideDuplicateMove(bpy.types.Operator):
 
         for obj in objects_to_duplicate:
             element = tool.Ifc.get_entity(obj)
-            if element and element.is_a("IfcElementAssembly"):
+            if element and tool.Aggregate.is_copied_with_parts(element):  # fork: curtain walls too
                 parts = tool.Aggregate.get_parts_recursively(element)
                 for part in parts:
                     part_obj = tool.Ifc.get_object(part)
@@ -1557,7 +1562,7 @@ class OverrideDuplicateMove(bpy.types.Operator):
                     all_objects_to_select.add(new_obj)
 
                     # If it's an aggregate, also select all its parts
-                    if new_elem.is_a("IfcElementAssembly"):
+                    if tool.Aggregate.is_copied_with_parts(new_elem):  # fork: curtain walls too
                         parts = tool.Aggregate.get_parts_recursively(new_elem)
                         for part in parts:
                             part_obj = tool.Ifc.get_object(part)

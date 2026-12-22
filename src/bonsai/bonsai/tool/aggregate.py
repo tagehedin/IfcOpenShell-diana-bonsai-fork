@@ -139,6 +139,12 @@ class Aggregate(bonsai.core.tool.Aggregate):
         return parts
 
     @classmethod
+    def is_copied_with_parts(cls, element: ifcopenshell.entity_instance) -> bool:
+        """fork: Shift+D on these takes the parts along (upstream: assemblies only; a curtain wall is nothing
+        without its posts and glass)."""
+        return element.is_a("IfcElementAssembly") or element.is_a("IfcCurtainWall")
+
+    @classmethod
     def get_higher_aggregate(cls) -> ifcopenshell.entity_instance:
         props = cls.get_aggregate_props()
         editing_aggregate = tool.Ifc.get_entity(props.editing_aggregate)
