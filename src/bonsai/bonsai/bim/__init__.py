@@ -105,7 +105,8 @@ modules = {
     "clip_box": None,
     "rooms": None,  # fork: rooms follow walls, Rumsdata, room numbering/function (bim/module/rooms)
     "apartment": None,
-    "littera": None,  # fork: littera wizard for door/window types (bim/module/littera)  # fork: Lägenheter - apartments as IfcZone, Lantmäteriet numbers (bim/module/apartment)
+    "littera": None,
+    "storey_height": None,  # fork: Ändra våningshöjd (bim/module/storey_height)  # fork: littera wizard for door/window types (bim/module/littera)  # fork: Lägenheter - apartments as IfcZone, Lantmäteriet numbers (bim/module/apartment)
     "colour_scheme": None,  # fork: Färgschema - rooms coloured by a property on drawings (bim/module/colour_scheme)
     "drawing_template": None,  # fork: Vymallar - view templates for drawings (bim/module/drawing_template)
     "revision": None,  # fork: Utgåvor - drawing issues and per-sheet revision letters (bim/module/revision)
