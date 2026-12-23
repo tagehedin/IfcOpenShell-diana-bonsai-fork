@@ -35,14 +35,17 @@ import bonsai.tool as tool
 from bonsai.bim.module.health.littera_bip import BIP_OPENING_CODES
 from bonsai.bim.module.littera import logic as littera_logic
 from bonsai.bim.module.type_legend.operator import _reference_document, refresh_sheet_sizes, write_svg
-from bonsai.bim.module.uppstallning import drawing, figure, gather, layout, linked
+from bonsai.bim.module.uppstallning import drawing, figure, gather, layered, layout, linked
 
-NAMES = {"DOORS": "dorrar", "WINDOWS": "fonster"}
+NAMES = {"DOORS": "dorrar", "WINDOWS": "fonster", "WALLS": "vaggar", "FLOORS": "golv", "CEILINGS": "undertak"}
 TITLE_BLOCK = "BEAst A1"
 # BIP 3.0, BSABe building part 41 and 42 for codes that do not start with Y
 ROOF = {"TF", "LUR", "LURT", "LUT"}
 OUTSIDE = {"F", "FD", "FF", "FL", "FO", "GF", "LU", layout.NO_LITTERA}
 SVG = "{http://www.w3.org/2000/svg}"
+
+OPENINGS = "IFCDOORTYPE|IFCWINDOWTYPE|IFCDOORSTYLE|IFCWINDOWSTYLE"
+LAYERED = "IFCWALLTYPE|IFCSLABTYPE|IFCCOVERINGTYPE"
 
 last_notes: list[str] = []
 unmarked: list[int] = []  # types in the open file without a type mark
@@ -56,15 +59,15 @@ def links() -> list[tuple[str, str, bool]]:
     return [(p.name, p.path, p.mirrored) for p in linked.placements()]
 
 
-def sources(with_links: bool) -> tuple[list[tuple[str, object, bool]], list[str]]:
+def sources(with_links: bool, classes: str = OPENINGS) -> tuple[list[tuple[str, object, bool]], list[str]]:
     """([(name, ifc file, mirrored)], what could not be read)"""
     files, problems = [("this file", tool.Ifc.get(), False)], []
     if with_links:
         for name, path, mirrored in links():
             try:
-                file = linked.open_file(path, "IFCDOORTYPE|IFCWINDOWTYPE|IFCDOORSTYLE|IFCWINDOWSTYLE")
+                file = linked.open_file(path, classes)
             except (OSError, RuntimeError) as e:
-                problems.append(f"{name} could not be read, its doors and windows are missing: {e}")
+                problems.append(f"{name} could not be read, its types are missing: {e}")
                 continue
             if file is not None:
                 files.append((name, file, mirrored))
@@ -91,6 +94,8 @@ def uri_of(kind: str, group: str, page: int) -> str:
 
 
 def name_of(kind: str, group: str, page: int) -> str:
+    if kind in layered.KINDS:
+        return layered.GROUPS[group] + (f" ({page})" if page > 1 else "")
     if group == layout.NO_LITTERA:
         what = ("DÖRRAR" if kind == "DOORS" else "FÖNSTER") + " UTAN LITTERA"
     else:
@@ -110,7 +115,9 @@ def number_of(kind: str, group: str, page: int) -> str:
         while f"{base}{n:0{len(digits)}d}" in used:
             n += 1
         return f"{base}{n:0{len(digits)}d}"
-    if group in ROOF:
+    if kind in layered.KINDS:
+        part = layered.PART.get(group, 43)
+    elif group in ROOF:
         part = 41
     elif kind == "WINDOWS" or group.startswith("Y") or group in OUTSIDE:
         part = 42
@@ -167,46 +174,81 @@ def put_on(sheet, info, uri: str, middle: tuple[float, float] | None = None):
     return reference
 
 
-def make(kinds: list[str], with_links: bool, title_block: str) -> tuple[int, int, list[str]]:
+def _openings(files, kind: str) -> tuple[list[tuple[str, list[str]]], list[str]]:
+    """([(group, the picture for each of its sheets)], what the user should know)"""
+    items = gather.gather(files, kind)
+    notes = [n for item in items for n in item.notes]
+    unmarked.extend(item.unmarked for item in items if item.unmarked)
+    notes += gather.left_out(files, kind)
+    groups: dict[str, list] = {}
+    for item in items:
+        groups.setdefault(layout.group_of(item.littera), []).append(item)
+    out = []
+    for group in sorted(groups, key=layout.group_key):
+        if group != layout.NO_LITTERA and group not in BIP_OPENING_CODES:
+            marks = ", ".join(item.littera for item in groups[group][:4])
+            notes.append(f"{group} is not a BIP code: {marks}")
+        figures = [figure.of(item, kind, turned=kind == "DOORS") for item in groups[group]]
+        notes += [f"{f.item.littera or f.item.name}: no 3D shape to draw" for f in figures if not len(f.front)]
+        pages = drawing.pages(kind, figures)
+        for page, rows in enumerate(pages, 1):
+            if rows[-1].bottom > layout.AREA[1]:
+                notes.append(f"{name_of(kind, group, page)}: the table goes below the drawing area")
+        out.append((group, [drawing.sheet(kind, rows) for rows in pages]))
+    return out, notes
+
+
+def _layered(files, kind: str, scale: float) -> tuple[list[tuple[str, list[str]]], list[str]]:
+    items, notes = layered.gather(files, kind)
+    out = []
+    for group in layered.GROUPS:
+        if mine := [i for i in items if i.group == group]:
+            out.append((group, [layered.sheet(page, scale) for page in layered.pages(mine, scale)]))
+    return out, notes
+
+
+def _show_scale(sheet, scale: float) -> None:
+    """Skala in the title block follows, unless the user has written something else there."""
+    from bonsai.bim.module.sheet_view import title_block
+
+    values = title_block.sheet_values(sheet)
+    if re.fullmatch(r"1:\d+", values.get("Skala") or "") and values["Skala"] != f"1:{scale:g}":
+        title_block.store(sheet, {}, {**values, "Skala": f"1:{scale:g}"})
+
+
+def make(kinds: list[str], with_links: bool, title_block: str, layer_scale: float = 20.0) -> tuple[int, int, list[str]]:
     """(new sheets, redrawn sheets, what the user should know)"""
     ifc_file = tool.Ifc.get()
-    files, notes = sources(with_links)
     new = redrawn = 0
+    notes: list[str] = []
     unmarked.clear()
     for kind in kinds:
-        items = gather.gather(files, kind)
-        notes += [n for item in items for n in item.notes]
-        unmarked.extend(item.unmarked for item in items if item.unmarked)
-        notes += gather.left_out(files, kind)
-        groups: dict[str, list] = {}
-        for item in items:
-            groups.setdefault(layout.group_of(item.littera), []).append(item)
+        is_layered = kind in layered.KINDS
+        scale = layer_scale if is_layered else layout.SCALE
+        files, problems = sources(with_links, LAYERED if is_layered else OPENINGS)
+        groups, more = _layered(files, kind, scale) if is_layered else _openings(files, kind)
+        notes += problems + more
         made = set()
-        for group in sorted(groups, key=layout.group_key):
-            if group != layout.NO_LITTERA and group not in BIP_OPENING_CODES:
-                marks = ", ".join(item.littera for item in groups[group][:4])
-                notes.append(f"{group} is not a BIP code: {marks}")
-            figures = [figure.of(item, kind, turned=kind == "DOORS") for item in groups[group]]
-            notes += [f"{f.item.littera or f.item.name}: no 3D shape to draw" for f in figures if not len(f.front)]
-            for page, rows in enumerate(drawing.pages(kind, figures), 1):
+        for group, pictures in groups:
+            for page, picture in enumerate(pictures, 1):
                 uri = uri_of(kind, group, page)
                 made.add(uri)
                 path = tool.Ifc.resolve_uri(uri)
-                write_svg(path, drawing.sheet(kind, rows))
+                write_svg(path, picture)
                 name = name_of(kind, group, page)
                 info = _reference_document(ifc_file, uri)
                 if info is None:
                     core.add_document(tool.Ifc, tool.Drawing, "REFERENCE", uri=uri)
                     info = _reference_document(ifc_file, uri)
                     info.Name = name.capitalize()
-                if sheet_with(uri) is None:
-                    put_on(new_sheet(number_of(kind, group, page), name, title_block), info, uri)
+                if (sheet := sheet_with(uri)) is None:
+                    put_on(new_sheet(number_of(kind, group, page), name, title_block, scale), info, uri)
                     new += 1
                 else:
                     refresh_sheet_sizes(ifc_file, uri, path)
+                    if is_layered:
+                        _show_scale(sheet, scale)
                     redrawn += 1
-                if rows[-1].bottom > layout.AREA[1]:
-                    notes.append(f"{name}: the table goes below the drawing area")
         for sheet in _sheets():
             for r in tool.Drawing.get_document_references(sheet):
                 location = r.Location or ""
@@ -219,23 +261,35 @@ def make(kinds: list[str], with_links: bool, title_block: str) -> tuple[int, int
 
 class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_type_sheets"
-    bl_label = "Door and Window Sheets"
+    bl_label = "Type Sheets"
     bl_description = (
-        "One sheet for every group of type marks: each type from the front and in plan, with dimensions, and a table "
-        "with counts. Press again to update the sheets; numbers, names and what you added stay"
+        "Doors and windows: a sheet for every group of type marks, each type from the front and in plan, with a table. "
+        "Walls, floors, roofs and ceilings: a piece of each type with its layers. Press again to update the sheets; numbers, names and what you added stay"
     )
     bl_options = {"REGISTER", "UNDO"}
 
     kinds: bpy.props.EnumProperty(
         name="Types",
-        items=[("DOORS", "Doors", "And hatches and glazed partitions with a door"), ("WINDOWS", "Windows", "")],
+        items=[
+            ("DOORS", "Doors", "And hatches and glazed partitions with a door"),
+            ("WINDOWS", "Windows", ""),
+            ("WALLS", "Walls", ""),
+            ("FLOORS", "Floors", "Floors, slabs and roofs"),
+            ("CEILINGS", "Ceilings", ""),
+        ],
         options={"ENUM_FLAG"},
         default={"DOORS", "WINDOWS"},
+    )
+    layer_scale: bpy.props.EnumProperty(
+        name="Scale",
+        items=[("10", "1:10", ""), ("20", "1:20", "")],
+        default="20",
+        description="For walls, floors and ceilings. Doors and windows are drawn at 1:50",
     )
     with_links: bpy.props.BoolProperty(
         name="Linked Models",
         default=True,
-        description="Include doors and windows of the linked models that are shown in drawings",
+        description="Include the types of the linked models that are shown in drawings",
     )
 
     @classmethod
@@ -249,7 +303,11 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
         return context.window_manager.invoke_props_dialog(self, width=360)
 
     def draw(self, context):
-        self.layout.row().prop(self, "kinds")
+        self.layout.column(align=True).prop(self, "kinds")
+        self.layout.label(text="Shift-click to choose several", icon="INFO")
+        row = self.layout.row()
+        row.active = bool(self.kinds & set(layered.KINDS))
+        row.prop(self, "layer_scale", expand=True)
         self.layout.prop(self, "with_links")
         names = []
         for name, times in Counter(name for name, *_ in links()).items():
@@ -265,11 +323,11 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         if not self.kinds:
-            self.report({"ERROR"}, "Choose doors, windows or both")
+            self.report({"ERROR"}, "Choose what to make sheets for")
             return {"CANCELLED"}
         kinds = [k for k in NAMES if k in self.kinds]
         try:
-            new, redrawn, notes = make(kinds, self.with_links, TITLE_BLOCK)
+            new, redrawn, notes = make(kinds, self.with_links, TITLE_BLOCK, float(self.layer_scale))
         except PermissionError as e:
             self.report(
                 {"ERROR"}, f"{os.path.basename(e.filename or '')} is open in another program. Close it and retry"
@@ -277,7 +335,7 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
         last_notes[:] = notes
         if not new and not redrawn:
-            self.report({"WARNING"}, "No door or window types are in use")
+            self.report({"WARNING"}, "No types of this kind are in use" + (f": {notes[0]}" if notes else ""))
             return {"FINISHED"}
         todo = len(notes) + len(unmarked)
         text = f"{new} new and {redrawn} updated sheets"
