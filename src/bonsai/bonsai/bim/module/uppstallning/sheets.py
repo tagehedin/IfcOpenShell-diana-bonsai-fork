@@ -242,6 +242,7 @@ def make(kinds: list[str], with_links: bool, title_block: str, layer_scale: floa
     """(new sheets, redrawn sheets, what the user should know)"""
     ifc_file = tool.Ifc.get()
     new = redrawn = 0
+    fresh, seen = [], []
     notes: list[str] = []
     unmarked.clear()
     for kind in kinds:
@@ -268,12 +269,14 @@ def make(kinds: list[str], with_links: bool, title_block: str, layer_scale: floa
                     info = _reference_document(ifc_file, uri)
                     info.Name = name.capitalize()
                 if (sheet := sheet_with(uri)) is None:
-                    put_on(new_sheet(number_of(kind, group, page), name, title_block, scale), info, uri)
+                    fresh.append(sheet := new_sheet(number_of(kind, group, page), name, title_block, scale))
+                    put_on(sheet, info, uri)
                     new += 1
                 else:
                     refresh_sheet_sizes(ifc_file, uri, path)
                     if is_layered:
                         _show_scale(sheet, scale)
+                    seen.append(sheet)
                     redrawn += 1
         for sheet in _sheets():
             for r in tool.Drawing.get_document_references(sheet):
@@ -281,8 +284,23 @@ def make(kinds: list[str], with_links: bool, title_block: str, layer_scale: floa
                 if location.startswith(f"references/uppstallning_{NAMES[kind]}_") and location not in made:
                     number = tool.Drawing.get_sheet_identification(sheet)
                     notes.append(f"Sheet {number} {sheet.Name} is out of date: its types are gone or have moved")
-    tool.Drawing.import_sheets()
+    list_and_choose(fresh or seen)
     return new, redrawn, list(dict.fromkeys(notes))
+
+
+def list_and_choose(sheets: list) -> None:
+    """Read the sheet list again with the first of these sheets selected, ready for Open Sheet View."""
+    tool.Drawing.import_sheets()
+    props = tool.Drawing.get_document_props()
+    ids = {s.id() for s in sheets}
+    for i, row in enumerate(props.sheets):
+        if row.is_sheet and row.ifc_definition_id in ids:
+            props.active_sheet_index = i
+            break
+
+
+def count(n: int, thing: str) -> str:
+    return f"{n} {thing}" + ("" if n == 1 else "s")
 
 
 class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
@@ -365,8 +383,9 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"WARNING"}, "No types of this kind are in use" + (f": {notes[0]}" if notes else ""))
             return {"FINISHED"}
         todo = len(notes) + len(unmarked)
-        text = f"{new} new and {redrawn} updated sheets"
-        self.report({"WARNING"} if todo else {"INFO"}, text + (f", {todo} things to check" if todo else ""))
+        parts = [count(n, f"{word} sheet") for n, word in ((new, "new"), (redrawn, "updated")) if n]
+        text = " and ".join(parts) + (f", {count(todo, 'thing')} to check" if todo else "")
+        self.report({"WARNING"} if todo else {"INFO"}, text)
         return {"FINISHED"}
 
 
@@ -402,6 +421,17 @@ class GiveTypeMark(bpy.types.Operator):
         return bpy.ops.bim.littera_wizard("INVOKE_DEFAULT")
 
 
+def draw_notes(box, context, notes: list[str]) -> None:
+    """The notes in full: a label cuts what is wider than the panel."""
+    from bonsai.bim.module.spatial.container_delete import wrapped_labels
+
+    width = max(24, int((context.region.width / context.preferences.system.ui_scale - 50) / 7))
+    for note in notes[:12]:
+        wrapped_labels(box, note, width)
+    if len(notes) > 12:
+        box.label(text=f"and {len(notes) - 12} more")
+
+
 def draw_panel(layout_, context) -> None:
     col = layout_.column(align=True)
     col.operator("bim.fork_type_sheets", icon="MESH_GRID")
@@ -415,10 +445,7 @@ def draw_panel(layout_, context) -> None:
             row.operator("bim.fork_type_sheets_mark", text="Give Type Mark").type_id = t.id()
         if len(missing) > 12:
             box.label(text=f"and {len(missing) - 12} more without a type mark")
-        for note in last_notes[:12]:
-            box.label(text=note)
-        if len(last_notes) > 12:
-            box.label(text=f"and {len(last_notes) - 12} more")
+        draw_notes(box, context, last_notes)
 
 
 @bpy.app.handlers.persistent

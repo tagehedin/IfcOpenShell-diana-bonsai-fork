@@ -59,9 +59,36 @@ put_back = ""
 
 
 def _tessellate(rings) -> np.ndarray:
-    points = np.concatenate(rings)
-    found = tessellate_polygon([[(x, y, 0.0) for x, y in ring] for ring in rings])
-    return points[np.asarray(found, int).reshape(-1)] if found else np.zeros((0, 2))
+    """Triangle corners. Blender's tessellate_polygon takes one outline and its holes, so the dots of an "ö" and
+    other separate parts go one by one."""
+    out = []
+    for part in _parts([r for r in rings if len(r) > 2]):
+        points = np.concatenate(part)
+        if found := tessellate_polygon([[(x, y, 0.0) for x, y in ring] for ring in part]):
+            out.append(points[np.asarray(found, int).reshape(-1)])
+    return np.concatenate(out) if out else np.zeros((0, 2))
+
+
+def _parts(rings: list) -> list[list]:
+    """[[outline, its holes]]: a ring inside an odd number of others is a hole in the smallest of them."""
+    if len(rings) < 2:
+        return [[r] for r in rings]
+    import shapely
+
+    areas = np.array([shapely.Polygon(r) for r in rings], object)
+    shapely.prepare(areas)
+    size = shapely.area(areas)
+    around: list[list[int]] = [[] for _ in rings]
+    ring_lines = shapely.boundary(areas)
+    for i, j in shapely.STRtree(areas).query(ring_lines).T:
+        if i != j and size[j] > size[i] and shapely.covers(areas[j], ring_lines[i]):
+            around[i].append(j)
+    parts = {i: [ring] for i, ring in enumerate(rings) if len(around[i]) % 2 == 0}
+    for i, ring in enumerate(rings):
+        if len(around[i]) % 2:
+            outside = [j for j in around[i] if j in parts]
+            parts[min(outside, key=lambda j: size[j])].append(ring)
+    return list(parts.values())
 
 
 def _font_folders() -> list[Path]:

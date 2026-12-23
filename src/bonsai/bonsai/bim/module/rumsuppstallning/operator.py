@@ -363,7 +363,10 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         series = {"KÖK/PENTRY" if g == "KÖK" else g: ids for g, ids in rooms.stored("Ark").items()}
         series = {g: [i for i in ids if self._is_sheet(i)] for g, ids in series.items()}
         ours = {i for ids in series.values() for i in ids}
+        from bonsai.bim.module.uppstallning.sheets import list_and_choose
+
         used, touched, new_sheets = set(), set(), 0
+        before = {d.id() for d in ifc_file.by_type("IfcDocumentInformation")}
         self._as_in_ifc(ours)
         for room in _job["rooms"]:
             key, label = room["key"], room["label"]
@@ -436,7 +439,7 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
             if self._overlaps(sheet):
                 number = tool.Drawing.get_sheet_identification(sheet)
                 notes.append(f"Sheet {number}: views lie on each other after the update, move them in the Sheet View")
-        tool.Drawing.import_sheets()
+        list_and_choose([ifc_file.by_id(i) for i in (used - before or used)])
         _job["sheets"], _job["new_sheets"] = len(used), new_sheets
 
     def _as_in_ifc(self, ids) -> None:

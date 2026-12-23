@@ -97,7 +97,7 @@ class OpenSheetView(bpy.types.Operator, tool.Ifc.Operator):
         elif display.problems:
             self.report({"WARNING"}, display.problems[0])
         else:
-            self.report({"INFO"}, f"{n} views on the sheet")
+            self.report({"INFO"}, f"{n} view{'' if n == 1 else 's'} on the sheet")
         return {"FINISHED"}
 
 
@@ -235,7 +235,7 @@ def _draw_open_sheet(layout, context) -> None:
         w, h = pictures.size(picture)
         box.label(text=f"{w:.0f} x {h:.0f} mm. S scales, X takes it away")
     else:
-        layout.label(text=f"{len(objects)} views. Click one and press G to move it")
+        layout.label(text=f"{len(objects)} view{'' if len(objects) == 1 else 's'}. Click one and press G to move it")
     layout.operator("bim.fork_sheet_view_use_layout", icon="FILE_REFRESH")
 
 

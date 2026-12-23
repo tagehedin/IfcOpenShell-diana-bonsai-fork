@@ -26,6 +26,8 @@ import ifcopenshell.util.element as ue
 
 import bonsai.tool as tool
 from bonsai.bim.module.rumsuppstallning import equipment, logic, operator, rooms
+from bonsai.bim.module.uppstallning import sheets
+from bonsai.bim.module.uppstallning.sheets import count
 
 last_notes: list[str] = []
 _items: list[tuple] = []  # Blender needs the texts of a menu to stay alive
@@ -227,7 +229,7 @@ class MakeRoomSheets(bpy.types.Operator):
         choices = _choices(context)
         bpy.ops.bim.fork_room_sheets_store()
         try:
-            done, sheets, new, notes = operator.make(context, chosen, choices)
+            done, on, new, notes = operator.make(context, chosen, choices)
         except PermissionError as e:
             self.report({"ERROR"}, f"{e.filename} is open in another program. Close it and retry")
             return {"CANCELLED"}
@@ -243,9 +245,9 @@ class MakeRoomSheets(bpy.types.Operator):
         if not done:
             self.report({"ERROR"}, "None of the rooms has a shape to work from")
             return {"CANCELLED"}
-        text = f"{done} rooms on {sheets} sheets ({new} new)"
+        text = f"{count(done, 'room')} on {count(on, 'sheet')} ({new} new)"
         todo = len(last_notes)
-        self.report({"WARNING"} if todo else {"INFO"}, text + (f", {todo} things to check" if todo else ""))
+        self.report({"WARNING"} if todo else {"INFO"}, text + (f", {count(todo, 'thing')} to check" if todo else ""))
         return {"FINISHED"}
 
 
@@ -464,10 +466,7 @@ class BIM_PT_room_sheets(bpy.types.Panel):
         if last_notes:
             box = layout.box().column(align=True)
             box.label(text="To Check", icon="ERROR")
-            for note in last_notes[:12]:
-                box.label(text=note)
-            if len(last_notes) > 12:
-                box.label(text=f"and {len(last_notes) - 12} more")
+            sheets.draw_notes(box, context, last_notes)
 
 
 @bpy.app.handlers.persistent
