@@ -2806,6 +2806,8 @@ class ActivateModel(bpy.types.Operator):
         time_status_filters = time.time() - t
 
         elements = {e for obj in context.visible_objects if (e := tool.Ifc.get_entity(obj))}
+        # fork: an object that was hidden while the drawing was open kept its plan symbol for good
+        elements |= tool.Drawing.get_hidden_plan_symbols(context)
 
         def refine_elements(
             elements_mutable: set[ifcopenshell.entity_instance],

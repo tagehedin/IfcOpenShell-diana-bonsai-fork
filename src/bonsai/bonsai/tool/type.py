@@ -41,7 +41,28 @@ class Type(bonsai.core.tool.Type):
 
     @classmethod
     def change_object_data(cls, obj: bpy.types.Object, data: bpy.types.ID, is_global: bool = False) -> None:
+        # fork: making a drawing leaves the type showing its plan symbol. Its copies must not take that over: an object
+        # keeps showing the kind of shape (3D body, plan) that it showed before.
+        before = cls._shown_context(obj.data)
         tool.Geometry.change_object_data(obj, data, is_global)
+        if is_global or before is None or cls._shown_context(data) in (None, before):
+            return
+        if (element := tool.Ifc.get_entity(obj)) is None:
+            return
+        representation = ifcopenshell.util.representation.get_representation(element, before)
+        if representation:
+            bonsai.core.geometry.switch_representation(tool.Ifc, tool.Geometry, obj=obj, representation=representation)
+
+    @classmethod
+    def _shown_context(cls, data: Union[bpy.types.ID, None]) -> Union[ifcopenshell.entity_instance, None]:
+        """The IFC context of the shape a Blender mesh was made from, if it still exists."""
+        if tool.Ifc.get() is None or not isinstance(data, tool.Geometry.TYPES_WITH_MESH_PROPERTIES):
+            return None
+        try:
+            representation = tool.Ifc.get().by_id(tool.Geometry.get_mesh_props(data).ifc_definition_id)
+        except RuntimeError:
+            return None
+        return getattr(representation, "ContextOfItems", None)
 
     @classmethod
     def disable_editing(cls, obj: bpy.types.Object) -> None:

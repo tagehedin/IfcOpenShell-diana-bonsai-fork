@@ -2620,6 +2620,22 @@ class Drawing(bonsai.core.tool.Drawing):
         return cls.get_drawing_subcontexts(target_view)
 
     @classmethod
+    def get_hidden_plan_symbols(cls, context: bpy.types.Context) -> set[ifcopenshell.entity_instance]:
+        """fork: the elements that are not visible now and still show a 2D shape from a drawing."""
+        visible, plan_meshes, elements = set(context.visible_objects), {}, set()
+        for obj in context.view_layer.objects:
+            if obj in visible or not isinstance(obj.data, bpy.types.Mesh):
+                continue
+            name = obj.data.name
+            if name not in plan_meshes:  # many copies share a mesh: look at each mesh once
+                shown = tool.Geometry.get_active_representation(obj)
+                in_context = getattr(shown, "ContextOfItems", None)
+                plan_meshes[name] = in_context is not None and in_context.ContextType == "Plan"
+            if plan_meshes[name] and (element := tool.Ifc.get_entity(obj)) and element.is_a("IfcElement"):
+                elements.add(element)
+        return elements
+
+    @classmethod
     def activate_drawing(cls, camera: bpy.types.Object) -> None:
         # Sync viewport objects visibility with selectors from EPset_Drawing/Include and /Exclude
         drawing = tool.Ifc.get_entity(camera)

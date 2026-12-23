@@ -883,6 +883,10 @@ class EditObjectUI:
         row.label(text="Operations") if ui_context != "TOOL_HEADER" else row
         cls.draw_regen_operations(row, ui_context)
 
+        if AuthoringData.data["active_class"] in ("IfcDoor", "IfcDoorStandardCase"):  # fork: only the selected doors
+            row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
+            row.operator("bim.fork_change_hinge_side", text="Hinge Side", icon="MOD_MIRROR")
+
         if AuthoringData.data["active_material_usage"] == "LAYER2":
             row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
             add_layout_hotkey_operator(row, "Extend", "S_E", "Extends/reduces element to 3D cursor", ui_context)

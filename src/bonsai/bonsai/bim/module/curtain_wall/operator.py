@@ -522,8 +522,8 @@ class FlipPanel(_PanelOperator, bpy.types.Operator):
         return flipped(layout, keys, self.what)
 
 
-def flip_in_grid(operator, context) -> list:
-    """Bonsai's Flip on doors and windows of curtain walls: flipped by their settings. Returns the other objects."""
+def flip_in_grid(operator, context, what: str = "SIDE") -> list:
+    """Flip (or Hinge Side) on doors and windows of curtain walls: changed in their settings. Returns the other objects."""
     objs = [o for o in context.selected_objects if not builder.is_own_filling(tool.Ifc.get_entity(o))]
     if len(objs) == len(context.selected_objects):
         return objs
@@ -536,7 +536,7 @@ def flip_in_grid(operator, context) -> list:
     for wall, keys in walls.values():
         try:
             data = builder.data_of(wall)
-            builder.rebuild(wall, dict(data, cells=flipped(builder.layout_of(data), keys, "SIDE")))
+            builder.rebuild(wall, dict(data, cells=flipped(builder.layout_of(data), keys, what)))
         except logic.LayoutError as error:
             operator.report({"ERROR"}, str(error))
     return objs

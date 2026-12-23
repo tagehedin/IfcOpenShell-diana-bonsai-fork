@@ -348,11 +348,14 @@ def run(context, settings: Settings, progress: Progress = print) -> Result:
     # ---- build: drawings
     camera = context.scene.camera
     original = tool.Ifc.get_entity(camera) if camera and tool.Drawing.is_drawing_active() else None
+    if original is not None and not tool.Drawing.get_document_props().active_drawing_id:
+        original = None  # the scene keeps the camera of the last drawing after going back to the model
     to_rebuild = []
     if settings.rebuild == "ALL":
         to_rebuild = list(drawings)
     elif settings.rebuild == "MISSING":
         to_rebuild = [d for d in drawings if not ((svg := drawing_svg(d)) and svg.exists())]
+    hidden = {obj.name for obj in context.view_layer.objects if obj.hide_get()}
     try:
         for i, drawing in enumerate(to_rebuild, 1):
             progress(f"Drawing {i} of {len(to_rebuild)}: {drawing.Name}")
@@ -364,9 +367,15 @@ def run(context, settings: Settings, progress: Progress = print) -> Result:
                 return result
             result.drawings_rebuilt += 1
     finally:
-        if original is not None and to_rebuild:
+        if to_rebuild:
             try:
-                bpy.ops.bim.activate_drawing(drawing=original.id(), should_view_from_camera=False)
+                if original is not None:
+                    bpy.ops.bim.activate_drawing(drawing=original.id(), should_view_from_camera=False)
+                else:  # back to the model, else everything outside the last drawing stays hidden
+                    bpy.ops.bim.activate_model()
+                    for obj in context.view_layer.objects:
+                        if obj.name in hidden:
+                            obj.hide_set(True)
             except Exception:
                 traceback.print_exc()
 
