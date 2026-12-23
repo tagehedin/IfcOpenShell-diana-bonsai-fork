@@ -619,6 +619,11 @@ class AddOccurrence(bpy.types.Operator, tool.Ifc.Operator):
 
         tool.Model.sync_object_ifc_position(obj)
 
+        if instance_class in ("IfcWindow", "IfcDoor"):  # fork: the first one placed gives its type a type mark
+            from bonsai.bim.module.littera import auto
+
+            auto.placed(self, context, relating_type, obj, building_element)
+
         for port in ifcopenshell.util.system.get_ports(relating_type):
             mat = Matrix(ifcopenshell.util.placement.get_placement(port.ObjectPlacement, should_return_si=True))
             mat = obj.matrix_world @ mat

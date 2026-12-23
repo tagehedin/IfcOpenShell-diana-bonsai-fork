@@ -626,6 +626,10 @@ class DuplicateType(bpy.types.Operator, tool.Ifc.Operator):
 
     @staticmethod
     def _copy_name(element: ifcopenshell.entity_instance) -> str:
+        from bonsai.bim.module.littera import auto  # fork: the copy of YDS10-1 is YDS10-2
+
+        if name := auto.next_name(tool.Ifc.get(), element):
+            return name
         base = (element.Name or "Unnamed") + " Copy"
         taken = {t.Name for t in tool.Ifc.get().by_type(element.is_a())}
         name, number = base, 2
@@ -648,6 +652,9 @@ class DuplicateType(bpy.types.Operator, tool.Ifc.Operator):
         new.Name = self.name or self._copy_name(element)
         if self.description:
             new.Description = self.description
+        from bonsai.bim.module.littera import auto
+
+        auto.follow_name(tool.Ifc.get(), new)
 
         # Update the Blender object name to match the IFC element name
         tool.Root.set_object_name(new_obj, new)

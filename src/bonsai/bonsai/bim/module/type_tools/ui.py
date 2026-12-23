@@ -151,6 +151,7 @@ class BIM_PT_type_tools(Panel):
                 row.alert = True
                 row.label(text="Type mark missing", icon="ERROR")
             row.operator("bim.littera_wizard", icon="SORTALPHA")
+            layout.prop(context.scene.BIMTypeToolsProperties, "auto_mark")
         row = layout.row(align=True)
         row.operator("bim.edit_type_shape", icon="EDITMODE_HLT")
         row.operator("bim.type_from_copy", icon="DUPLICATE")

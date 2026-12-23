@@ -77,6 +77,15 @@ class BIMTypeToolsProperties(PropertyGroup):
     )
     match_psets: CollectionProperty(type=BIMTypeToolsPset)
 
+    auto_mark: BoolProperty(
+        name="Give Type Marks Automatically",
+        default=True,
+        description=(
+            "The first time a door or window is placed, its type gets a type mark if it has none: "
+            "BIP code, module width and the next free number (YDS10-1)"
+        ),
+    )
+
     # Type link check
     include_unshared: BoolProperty(
         name="Also share identical copies",
@@ -96,6 +105,7 @@ class BIMTypeToolsProperties(PropertyGroup):
         match_type: bool
         match_material: bool
         match_status: bool
+        auto_mark: bool
         match_psets: bpy.types.bpy_prop_collection_idprop[BIMTypeToolsPset]
         include_unshared: bool
         findings: bpy.types.bpy_prop_collection_idprop[BIMTypeLinkFinding]

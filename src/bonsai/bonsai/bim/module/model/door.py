@@ -627,7 +627,12 @@ class FinishEditingDoor(_DoorEditMixin, bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def _execute(self, context: bpy.types.Context) -> set[str]:
-        return self._finish_targets(context)
+        from bonsai.bim.module.littera import auto  # fork: YDS9-1 made 1000 wide becomes YDS10-1
+
+        before = auto.widths_before(context)
+        result = self._finish_targets(context)
+        auto.widths_after(self, before)
+        return result
 
 
 class EnableEditingDoor(_DoorEditMixin, bpy.types.Operator, tool.Ifc.Operator):
