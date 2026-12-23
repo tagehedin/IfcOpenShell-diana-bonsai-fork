@@ -54,7 +54,7 @@ import numpy as np
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_keys, plot_styles, wall_layers
+from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_keys, plant_symbols, plot_styles, wall_layers
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 
 # Never shown as cut lines (spaces are drawn by the export as room polygons, not as cut elements).
@@ -607,6 +607,7 @@ def is_smooth_class(stem: str | None) -> bool:
 WELD_PER_M = 2000  # vertices closer than 0.5 mm (within one element) count as one
 # Projection lines are lifted this far towards the camera so they win the depth test against the
 # face they lie on, but stay behind the 2 mm near clip (they start 4 mm from the camera).
+PLANT_BELOW = 0.6  # m: the ground outdoors can lie this much below what the plan shows
 PROJECTION_LIFT = 0.001
 
 
@@ -1292,6 +1293,17 @@ def compute_drawing_lines(
             else:
                 elem = np.zeros(len(tris), np.int64)
             wco = co @ matrix[:3, :3].T + matrix[:3, 3]
+            if not is_link_chunk and normal[2] < -0.99 and hi <= depth + PLANT_BELOW:
+                # fork: a plant that stands on this storey is drawn whole, as its symbol (cad2/plant_symbols.py)
+                symbol = plant_symbols.lines(entity, matrix, point[2], point[2] - lo)
+                if symbol is not None:
+                    add(f"{stems[0]}-projection", symbol)
+                    shade = wco[tris].astype(np.float32)
+                    shade[:, :, 2] = (symbol[0, 0, 2] if len(symbol) else point[2]) - 0.01  # hides what is below it
+                    all_triangles.append(shade)
+                    if triangles_out is not None:
+                        triangles_out.append(shade)
+                    continue
             if any(boxed):
                 is_boxed = np.array(list(boxed) + [False] * (len(stems) + 1 - len(boxed)))
                 n_boxed += len(np.unique(elem[is_boxed[elem]]))
