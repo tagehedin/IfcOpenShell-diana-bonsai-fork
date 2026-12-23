@@ -49,6 +49,7 @@ import ifcopenshell.api.document
 import bonsai.tool as tool
 from bonsai.bim.module.drawing import sheeter, titleblock_data
 from bonsai.bim.module.drawing_publish import pdf, pdf_writer
+from bonsai.bim.module.sheet_view import placement
 
 LIST_NAME = "Ritningsförteckning"
 MERGED_NAME = "Ritningsuppsättning"
@@ -61,6 +62,7 @@ class Settings:
     pdf_per_sheet: bool = True
     merged_pdf: bool = True
     dxf: bool = False
+    dxf_sheets: bool = False
     file_list: bool = True
     folder: str = ""  # base folder; "" = "publish" next to the IFC file
 
@@ -473,6 +475,22 @@ def run(context, settings: Settings, progress: Progress = print) -> Result:
             except Exception as e:
                 traceback.print_exc()
                 result.errors.append(f"No DXF for drawing '{drawing.Name}': {type(e).__name__}: {e}.")
+
+    if settings.dxf_sheets:
+        from . import dxf_sheet
+
+        for i, info in enumerate(infos, 1):
+            target = folder / "DXF ark" / f"{info.svg.stem}.dxf"
+            progress(f"Sheet DXF {i} of {len(infos)}: {target.name}")
+            try:
+                notes = dxf_sheet.write(info.svg, placement.layout_path(info.sheet), target, info.identification)
+                result.files.append(target)
+                if notes:
+                    what = ", ".join(f"{n} {note}" for note, n in notes.items())
+                    result.errors.append(f"DXF of sheet '{info.identification}': {what}.")
+            except Exception as e:
+                traceback.print_exc()
+                result.errors.append(f"No DXF for sheet '{info.identification}': {type(e).__name__}: {e}.")
 
     if settings.file_list:
         progress(LIST_NAME)

@@ -30,7 +30,7 @@ class PublishDrawingSet(bpy.types.Operator, tool.Ifc.Operator):
     bl_label = "Publish Drawing Set"
     bl_description = (
         "Rebuild the drawings, build the sheets and write one PDF per sheet (with the drawing font), a merged "
-        "PDF, DXF per drawing and a drawing list into a new dated folder. "
+        "PDF, DXF per drawing or sheet, and a drawing list into a new dated folder. "
         "Blender is busy until it is done"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -69,6 +69,7 @@ class PublishDrawingSet(bpy.types.Operator, tool.Ifc.Operator):
         col.prop(props, "pdf_per_sheet")
         col.prop(props, "merged_pdf")
         col.prop(props, "dxf")
+        col.prop(props, "dxf_sheets")
         col.prop(props, "file_list")
         layout.prop(props, "folder")
         if not props.folder.strip():
@@ -80,12 +81,12 @@ class PublishDrawingSet(bpy.types.Operator, tool.Ifc.Operator):
             layout.label(text=f"{n_sheets} sheets with {n_drawings} drawings will be published.", icon="FILE")
         if props.rebuild == "ALL" and n_drawings:
             layout.label(text="Rebuilding every drawing can take several minutes.", icon="TIME")
-        if not (props.pdf_per_sheet or props.merged_pdf or props.dxf or props.file_list):
+        if not (props.pdf_per_sheet or props.merged_pdf or props.dxf or props.dxf_sheets or props.file_list):
             layout.label(text="Tick at least one kind of file.", icon="ERROR")
 
     def _execute(self, context):
         props = context.scene.BIMPublishSetProperties
-        if not (props.pdf_per_sheet or props.merged_pdf or props.dxf or props.file_list):
+        if not (props.pdf_per_sheet or props.merged_pdf or props.dxf or props.dxf_sheets or props.file_list):
             self.report({"WARNING"}, "Nothing to publish: tick at least one kind of file.")
             return {"CANCELLED"}
         if not tool.Drawing.get_document_props().is_editing_sheets:
@@ -96,6 +97,7 @@ class PublishDrawingSet(bpy.types.Operator, tool.Ifc.Operator):
             pdf_per_sheet=props.pdf_per_sheet,
             merged_pdf=props.merged_pdf,
             dxf=props.dxf,
+            dxf_sheets=props.dxf_sheets,
             file_list=props.file_list,
             folder=props.folder,
         )

@@ -63,6 +63,12 @@ class BIMPublishSetProperties(PropertyGroup):
         description="A DXF of every drawing on the chosen sheets, in real millimetres (DXF folder)",
         default=False,
     )
+    dxf_sheets: BoolProperty(
+        name="DXF per Sheet",
+        description="A DXF of every sheet: a layout with frame, title block, pictures and a viewport per view, and the "
+        "drawings in real millimetres in model space (DXF ark folder)",
+        default=False,
+    )
     file_list: BoolProperty(
         name="Drawing List",
         description="Sheet number, title, scale, format, revision, date and file, as CSV, HTML and PDF "
