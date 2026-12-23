@@ -219,6 +219,24 @@ def refresh_bim_tool_headers():
     _read_headers_into_props(obj, element)
 
 
+_tool_switch_owner = object()
+
+
+def _on_tool_switch() -> None:
+    """fork: an element selected first and the tool picked afterwards: the header still showed the storey and offset of
+    the element before it, and its buttons would have moved this one there."""
+    obj = tool.Blender.get_active_object()
+    if obj is not None and tool.Ifc.get() and obj.select_get():
+        refresh_bim_tool_headers()
+
+
+def subscribe_to_tool_switch() -> None:
+    bpy.msgbus.clear_by_owner(_tool_switch_owner)  # never two at once
+    bpy.msgbus.subscribe_rna(
+        key=(bpy.types.WorkSpace, "tools"), owner=_tool_switch_owner, args=(), notify=_on_tool_switch
+    )
+
+
 def _refresh_headers_after_undo() -> None:
     """fork: undo and redo also bring back the tool header's old numbers, which may belong to another element, and
     the active object does not change, so nothing read them again: "Set offset" would then have used the wrong one.
@@ -680,6 +698,7 @@ def _apply_user_preferences() -> None:
 
     # After appending the workspace to ensure BIM viewport is affected.
     subscribe_to_viewport_shading_changes()
+    subscribe_to_tool_switch()
 
     # To improve usability for new users, we hijack the scene properties
     # tab. We override default scene properties panels with our own poll

@@ -194,6 +194,7 @@ def _fmt(v: float) -> str:
 
 MIN_PAPER_LENGTH = 0.002  # mm on paper: only degenerate pieces. Small pipes are rings of 0.01-0.04 mm
 # edges at 1:50, so a larger limit erased their circles (tested 2026-12-09).
+CORD = 0.5  # mm on paper
 DEDUPE_GRID = 100  # 1/100 mm on paper: segments with the same ends at this precision are one line
 
 
@@ -473,6 +474,22 @@ def _polyline_paths(chains: list[np.ndarray]) -> tuple[list[str], list[tuple], i
     return paths, circles, n_arcs, n_lines
 
 
+def _drop_cords(paper: np.ndarray) -> np.ndarray:
+    """Cut lamp outlines (paper mm, (S,2,2)) without those smaller than CORD: the cord of a pendant that hangs through
+    the storey, which only gave a stray dot. Lamps only: the dot of a cut baluster is wanted."""
+    import shapely
+
+    if not len(paper):
+        return paper
+    # 0.02 mm: ends that meet, meet
+    groups = shapely.get_parts(shapely.union_all(shapely.buffer(shapely.linestrings(paper), 0.02)))
+    b = shapely.bounds(groups)
+    small = groups[np.maximum(b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]) < CORD]
+    if not len(small):
+        return paper
+    return paper[~shapely.intersects(shapely.points(paper.mean(axis=1)), shapely.union_all(small))]
+
+
 def _simplify_outlines(paper: np.ndarray) -> tuple[np.ndarray, list[tuple], list[tuple]]:
     """Join lines (paper mm, (S,2,2)) into chains through points shared by exactly two lines, and turn
     each chain into circles, arcs and fewer straight lines. Points shared by 1 or 3+ lines stay chain
@@ -607,6 +624,8 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         if not len(seg):
             continue
         paper = _clean(to_paper(seg.reshape(-1, 3)).reshape(-1, 2, 2))
+        if kind == "cut" and stem.startswith("IfcLightFixture"):
+            paper = _drop_cords(paper)
         n_round_in += len(paper)
         polylines: list[str] = []
         if key in silhouette_keys:
