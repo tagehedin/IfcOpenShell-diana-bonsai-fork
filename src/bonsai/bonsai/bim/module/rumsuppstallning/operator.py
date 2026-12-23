@@ -551,10 +551,11 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
             return
         references = tool.Drawing.get_document_references(sheet)
         reference = ifcopenshell.api.document.add_reference(self.ifc_file, information=sheet)
-        kinds = ("DRAWING", "SCHEDULE", "REFERENCE")
-        count = sum(tool.Drawing.get_reference_description(r) in kinds for r in references)
+        # after the last view: the equipment lists show no number, so they must not leave a gap in those of the views
+        views = [r for r in references if tool.Drawing.get_reference_description(r) == "DRAWING"]
+        last = max((int(i) for r in views if (i := str(r[1] or "")).isdigit()), default=0)
         attributes = tool.Drawing.generate_reference_attributes(
-            reference, Identification=str(count + 1), Location=location, Description="DRAWING"
+            reference, Identification=str(last + 1), Location=location, Description="DRAWING"
         )
         ifcopenshell.api.document.edit_reference(self.ifc_file, reference=reference, attributes=attributes)
         sheeter.SheetBuilder().add_drawing(reference, drawing, sheet)
