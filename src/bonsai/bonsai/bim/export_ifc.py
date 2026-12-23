@@ -46,6 +46,9 @@ class IfcExporter:
         self.file = tool.Ifc.get()
         self.set_header()
         self.sync_all_objects()
+        from bonsai.bim.module.sheet_view import session as sheet_view  # fork: view placements of an open sheet
+
+        sheet_view.on_project_save()
         extension = self.ifc_export_settings.output_file.split(".")[-1].lower()
         if extension == "ifczip":
             with tempfile.TemporaryDirectory() as unzipped_path:

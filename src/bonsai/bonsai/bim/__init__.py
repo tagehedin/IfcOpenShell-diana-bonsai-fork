@@ -109,6 +109,7 @@ modules = {
     "storey_height": None,  # fork: Ändra våningshöjd (bim/module/storey_height)
     "type_legend": None,  # fork: Teckenförklaring, type legends on sheets (bim/module/type_legend)
     "callout": None,  # fork: Utsnitt, detail callouts from plans (bim/module/callout)
+    "sheet_view": None,  # fork: open a sheet in the 3D view and place its views (bim/module/sheet_view)
     "sheet_series": None,  # fork: Planark i serie (bim/module/sheet_series)
     "dim_chain": None,  # fork: Måttkedja, automatic dimension chains (bim/module/dim_chain)
     "room_finish": None,  # fork: Ytskikt i rum, IfcCovering per room side (bim/module/room_finish)

@@ -1,0 +1,484 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+# This file was generated with the assistance of an AI coding tool.
+"""Draw the open sheet: paper, title block, views and view titles as they print, from cached GPU batches."""
+
+from __future__ import annotations
+
+import os
+import platform
+from pathlib import Path
+
+import bpy
+import gpu
+import ifcopenshell.util.geolocation
+import numpy as np
+from bpy_extras.view3d_utils import location_3d_to_region_2d
+from gpu_extras.batch import batch_for_shader
+from mathutils import Matrix, Vector
+from mathutils.geometry import tessellate_polygon
+
+import bonsai.tool as tool
+from bonsai.bim.module.sheet_view import placement, session, svg_scene
+
+MM = session.MM
+SELECTED = (0.10, 0.45, 0.95, 1.0)
+FRAME = (0.72, 0.74, 0.78, 1.0)
+DESK = (0.33, 0.34, 0.36, 1.0)
+TEXT_PIXELS = 6.0  # font size on screen below which a text is shown as a bar
+_handle = None
+_pictures: dict[str, Picture] = {}  # key -> what is on the graphics card
+_stamps: dict[str, tuple] = {}
+_fonts: dict[str, svg_scene.Font | None] = {}
+_entries: dict[int, placement.Entry] = {}
+_titleblock = ""
+problems: list[str] = []
+_last_centres: dict[int, tuple[float, float]] = {}  # to put back a view that was deleted
+put_back = ""
+
+
+# --- fonts -----------------------------------------------------------------------------------------------------
+
+
+def _tessellate(rings) -> np.ndarray:
+    points = np.concatenate(rings)
+    found = tessellate_polygon([[(x, y, 0.0) for x, y in ring] for ring in rings])
+    return points[np.asarray(found, int).reshape(-1)] if found else np.zeros((0, 2))
+
+
+def _font_folders() -> list[Path]:
+    home = Path.home()
+    return {
+        "Windows": [
+            Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts",
+            Path(os.environ.get("LOCALAPPDATA", str(home))) / "Microsoft" / "Windows" / "Fonts",
+        ],
+        "Darwin": [Path("/System/Library/Fonts/Supplemental"), Path("/Library/Fonts"), home / "Library/Fonts"],
+    }.get(platform.system(), [Path("/usr/share/fonts"), home / ".local/share/fonts"])
+
+
+def _font_file(family: str) -> Path | None:
+    from bonsai.bim.module.drawing import drawing_font
+
+    if family in drawing_font.FONTS:
+        return Path(tool.Blender.get_data_dir_path(Path("fonts") / drawing_font.FONTS[family]))
+    squeezed = family.replace(" ", "")
+    names = {
+        "Arial": ("arial.ttf", "Arial.ttf", "LiberationSans-Regular.ttf"),
+        "Helvetica": ("arial.ttf", "Arial.ttf", "LiberationSans-Regular.ttf"),
+        "sans-serif": ("arial.ttf", "Arial.ttf", "LiberationSans-Regular.ttf", "DejaVuSans.ttf"),
+        "Arial Narrow": ("arialn.ttf", "ARIALN.TTF", "Arial Narrow.ttf", "LiberationSansNarrow-Regular.ttf"),
+    }.get(family, (f"{squeezed}.ttf", f"{squeezed}-Regular.ttf", f"{squeezed.lower()}.ttf", f"{family}.ttf"))
+    for folder in _font_folders():
+        for name in names:
+            if (folder / name).is_file():
+                return folder / name
+            if platform.system() == "Linux" and folder.is_dir() and (hit := next(folder.glob(f"*/**/{name}"), None)):
+                return hit
+    return None
+
+
+def font_for(css: str) -> svg_scene.Font | None:
+    """The first font of a CSS list this computer has, else the drawing font Bonsai ships."""
+    if css not in _fonts:
+        _fonts[css] = None
+        for family in [*(f.strip().strip("'\"") for f in css.split(",")), "sans-serif", "OpenGost Type B TT"]:
+            path = _font_file(family) if family else None
+            if path is not None and path.is_file():
+                try:
+                    _fonts[css] = svg_scene.Font(str(path), _tessellate)
+                    _fonts[css].fallbacks = _fallback_fonts
+                    break
+                except Exception as e:  # a damaged font file must not stop the sheet
+                    print(f"Sheet View: cannot read the font {path}: {e}")
+    return _fonts[css]
+
+
+def _fallback_fonts() -> tuple:
+    """For a character the drawing font lacks (m\u00b2): the system's sans serif, then the font Blender ships."""
+    if "fallback" not in _fonts:
+        folder = Path(bpy.utils.system_resource("DATAFILES")) / "fonts"
+        paths = [_font_file("sans-serif"), *sorted(folder.glob("*.ttf"))]
+        found = []
+        for path in paths:
+            try:
+                found.append(svg_scene.Font(str(path), _tessellate))
+            except Exception:
+                continue  # no such font here
+        _fonts["fallback"] = tuple(found)
+    return _fonts["fallback"]
+
+
+# --- pictures: one SVG on the graphics card --------------------------------------------------------------------
+
+
+class Picture:
+    """An SVG in metres, y up, its top left corner in the origin."""
+
+    def __init__(self, scene: svg_scene.Scene):
+        self.scene: svg_scene.Scene | None = scene
+        self.notes = dict(scene.notes)
+        self.steps: list[tuple] = []  # ("fill", batch) or ("line", batch, colour, width mm)
+        self.images: list[tuple] = []
+
+    def _build(self) -> None:
+        scene, self.scene = self.scene, None
+        for path, (x0, y0, x1, y1) in scene.images:
+            try:
+                image = bpy.data.images.load(path, check_existing=False)
+            except RuntimeError:
+                continue
+            texture = gpu.texture.from_image(image)
+            bpy.data.images.remove(image)
+            corners = [(x0, y1), (x1, y1), (x1, y0), (x0, y1), (x1, y0), (x0, y0)]
+            batch = batch_for_shader(
+                gpu.shader.from_builtin("IMAGE"),
+                "TRIS",
+                {
+                    "pos": [(x * MM, -y * MM, 0) for x, y in corners],
+                    "texCoord": [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)],
+                },
+            )
+            self.images.append((batch, texture))
+        flat, thick = gpu.shader.from_builtin("FLAT_COLOR"), gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+        for level in sorted(set(scene.fills) | set(scene.lines) | set(scene.texts)):
+            if fills := scene.fills.get(level):
+                self.steps.append(("fill", _coloured(flat, fills)))
+            sizes: dict[float, list] = {}
+            for paint, size, corners, bar in scene.texts.get(level, ()):
+                sizes.setdefault(round(size, 1), []).append((paint, corners, bar))
+            for size, texts in sizes.items():
+                letters = _coloured(flat, [(p, c) for p, c, _b in texts])
+                bars = _coloured(flat, [((*p[:3], p[3] * 0.22), b) for p, _c, b in texts])
+                self.steps.append(("text", letters, bars, size))
+            for (paint, width), parts in scene.lines.get(level, {}).items():
+                seg = np.concatenate(parts).reshape(-1, 2)
+                self.steps.append(("line", batch_for_shader(thick, "LINES", {"pos": _metres(seg)}), paint, width))
+
+    def draw(self, at: Matrix, viewport, px_per_mm: float, weights: bool) -> None:
+        if self.scene is not None:
+            self._build()
+        with gpu.matrix.push_pop():
+            gpu.matrix.multiply_matrix(at)
+            for batch, texture in self.images:
+                shader = gpu.shader.from_builtin("IMAGE")
+                shader.bind()
+                shader.uniform_sampler("image", texture)
+                batch.draw(shader)
+            for step in self.steps:
+                if step[0] in ("fill", "text"):
+                    shader = gpu.shader.from_builtin("FLAT_COLOR")
+                    shader.bind()
+                    # Letters of a few pixels are only specks: show where the text is instead, as CAD programs do.
+                    too_small = step[0] == "text" and step[3] * px_per_mm < TEXT_PIXELS
+                    step[2 if too_small else 1].draw(shader)
+                else:
+                    shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+                    shader.bind()
+                    shader.uniform_float("viewportSize", viewport)
+                    shader.uniform_float("lineWidth", max(1.0, step[3] * px_per_mm) if weights else 1.0)
+                    shader.uniform_float("color", step[2])
+                    step[1].draw(shader)
+
+
+def _coloured(shader, parts: list[tuple]) -> gpu.types.GPUBatch:
+    """Triangles of [(colour, corners)] in one batch."""
+    colours = np.repeat(np.array([p for p, _c in parts], np.float32), [len(c) for _p, c in parts], axis=0)
+    return batch_for_shader(shader, "TRIS", {"pos": _metres(np.concatenate([c for _p, c in parts])), "color": colours})
+
+
+def _metres(p: np.ndarray) -> np.ndarray:
+    out = np.zeros((len(p), 3), np.float32)
+    out[:, 0], out[:, 1] = p[:, 0] * MM, -p[:, 1] * MM
+    return out
+
+
+# --- loading ---------------------------------------------------------------------------------------------------
+
+
+def _stamp(path: str) -> tuple | None:
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
+def _picture(key: str, path: str, data: dict | None = None) -> None:
+    """Read an SVG again only when the file or the texts put into it have changed."""
+    stamp = (path, _stamp(path), repr(sorted(data.items(), key=str)) if data else None)
+    if _stamps.get(key) == stamp:
+        return
+    _stamps[key] = stamp
+    _pictures.pop(key, None)
+    if stamp[1] is None:
+        return
+    text = Path(path).read_text(encoding="utf-8")
+    if data is not None:
+        import pystache
+
+        text = pystache.render(text, data)
+    if key == "titleblock":
+        text = _turn_north(text)
+    _pictures[key] = Picture(svg_scene.read_svg(text, os.path.dirname(path), font_for, _tessellate))
+
+
+def _turn_north(text: str) -> str:
+    if "-north" not in text:
+        return text
+    root = svg_scene.ET.fromstring(text)
+    for kind, turn in (
+        ("grid-north", ifcopenshell.util.geolocation.get_grid_north),
+        ("true-north", ifcopenshell.util.geolocation.get_true_north),
+    ):
+        for arrow in root.iterfind(f'.//{svg_scene.SVG}g[@data-type="{kind}"]'):
+            arrow.set("transform", f"rotate({-turn(tool.Ifc.get())})")
+    return svg_scene.ET.tostring(root, encoding="unicode")
+
+
+def _title_data(the_sheet, entry: placement.Entry, name: str) -> dict:
+    """The words of a view title, as SheetBuilder.build_drawings puts them in."""
+    reference = tool.Ifc.get().by_id(entry.ref)
+    data = {k: v for k, v in reference.get_info(recursive=False).items() if isinstance(v, (str, int, float))}
+    data.update(
+        {f"Sheet{k}": v for k, v in the_sheet.get_info(recursive=False).items() if isinstance(v, (str, int, float))}
+    )
+    data["Name"] = data.get("Name") or name
+    if entry.drawing:
+        try:
+            drawing = tool.Ifc.get().by_guid(entry.drawing)
+            data["Scale"] = tool.Drawing.get_drawing_human_scale(drawing)
+        except Exception:
+            pass  # a perspective has no scale
+    return data
+
+
+def load() -> None:
+    """Bring what is shown in line with the files. Cheap when nothing has changed."""
+    global _titleblock
+    from bonsai.bim.module.drawing import titleblock_data
+
+    the_sheet = session.sheet()
+    problems.clear()
+    if the_sheet is None:
+        forget()
+        return
+    path = placement.layout_path(the_sheet)
+    if not os.path.exists(path):
+        problems.append(f"The layout file is missing: {path}")
+        return
+    _w, _h, _titleblock, entries = placement.read_layout(path)
+    _stamps["layout"] = (path, _stamp(path))
+    _picture("titleblock", _titleblock, titleblock_data.collect(the_sheet))
+    if "titleblock" not in _pictures:
+        problems.append(f"The title block is missing: {os.path.basename(_titleblock)}")
+    _entries.clear()
+    for entry in entries:
+        try:
+            name = session.view_name(entry.ref)
+        except RuntimeError:
+            continue
+        _entries[entry.ref] = entry
+        _picture(f"view{entry.ref}", entry.path)
+        if f"view{entry.ref}" not in _pictures:
+            problems.append(f"{name}: not created yet")
+        if entry.title_path:
+            _picture(f"title{entry.ref}", entry.title_path, _title_data(the_sheet, entry, name))
+    wanted = {"titleblock", *(f"{k}{ref}" for ref in _entries for k in ("view", "title"))}
+    for key in [k for k in _pictures if k not in wanted]:
+        del _pictures[key]
+        _stamps.pop(key, None)
+    notes: dict[str, int] = {}
+    for picture in _pictures.values():
+        for note, n in picture.notes.items():
+            notes[note] = notes.get(note, 0) + n
+    problems.extend(f"Not shown: {note} ({n})" for note, n in notes.items())
+
+
+def changed() -> bool:
+    """Has a file of the open sheet changed on disk since it was read?"""
+    for key, stamp in list(_stamps.items()):
+        if _stamp(stamp[0]) != stamp[1]:
+            return True
+    return False
+
+
+def forget() -> None:
+    global put_back
+    put_back = ""
+    _last_centres.clear()
+    _pictures.clear()
+    _stamps.clear()
+    _entries.clear()
+
+
+def drawn_at(ref: int) -> float | None:
+    entry = _entries.get(ref)
+    stamp = _stamp(entry.path) if entry else None
+    return stamp[0] / 1e9 if stamp else None
+
+
+# --- drawing ---------------------------------------------------------------------------------------------------
+
+
+def _rectangle(x0, y0, x1, y1, paint) -> None:
+    shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+    shader.bind()
+    shader.uniform_float("color", paint)
+    corners = [(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)]
+    batch_for_shader(shader, "TRI_FAN", {"pos": corners}).draw(shader)
+
+
+def _outline(points, paint, width, viewport) -> None:
+    shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+    shader.bind()
+    shader.uniform_float("viewportSize", viewport)
+    shader.uniform_float("lineWidth", width)
+    shader.uniform_float("color", paint)
+    batch_for_shader(shader, "LINES", {"pos": points}).draw(shader)
+
+
+def draw() -> None:
+    if session.collection() is None:
+        return
+    context = bpy.context
+    space, region, r3d = context.space_data, context.region, context.region_data
+    if space is None or r3d is None or not session.is_shown(space):
+        return
+    width, height = session.paper_size()
+    a = location_3d_to_region_2d(region, r3d, Vector((0, 0, 0)))
+    b = location_3d_to_region_2d(region, r3d, Vector((0.1, 0, 0)))
+    if a is None or b is None:
+        return
+    px_per_mm = (b - a).length / 100
+    viewport = (region.width, region.height)
+    weights = context.window_manager.fork_sheet_view.line_weights
+    gpu.state.depth_test_set("NONE")
+    gpu.state.depth_mask_set(False)
+    gpu.state.blend_set("ALPHA")
+    big = 100 * max(width, height) * MM
+    _rectangle(-big, -big, big, big, DESK)
+    _rectangle(0, 0, width * MM, height * MM, (1, 1, 1, 1))
+    if "titleblock" in _pictures:
+        _pictures["titleblock"].draw(Matrix.Translation((0, height * MM, 0)), viewport, px_per_mm, weights)
+    for ref, obj in session.view_objects().items():
+        entry = _entries.get(ref)
+        if entry is None or not obj.visible_get(viewport=space):
+            continue
+        middle = obj.matrix_world.translation
+        w, h = entry.width * MM / 2, entry.height * MM / 2
+        corners = [Vector((middle.x + x, middle.y + y, 0)) for x, y in ((-w, -h), (w, -h), (w, h), (-w, h))]
+        frame = [p for i in range(4) for p in (corners[i], corners[(i + 1) % 4])]
+        if picture := _pictures.get(f"view{ref}"):
+            picture.draw(Matrix.Translation((middle.x - w, middle.y + h, 0)), viewport, px_per_mm, weights)
+        else:
+            _outline([*frame, corners[0], corners[2], corners[1], corners[3]], FRAME, 1.0, viewport)
+        if title := _pictures.get(f"title{ref}"):
+            dx, dy = entry.title_offset
+            title.draw(Matrix.Translation((middle.x + dx * MM, middle.y - dy * MM, 0)), viewport, px_per_mm, weights)
+        if obj.select_get():
+            _outline(frame, SELECTED, 2.0, viewport)
+        elif context.window_manager.fork_sheet_view.view_frames:
+            _outline(frame, FRAME, 1.0, viewport)
+    gpu.state.depth_mask_set(True)
+    gpu.state.blend_set("NONE")
+
+
+def _put_back_deleted() -> None:
+    """X takes the object but not the view: it would still be on the sheet in the IFC and come back in the export.
+    So it returns at once, and the panel says how to really remove it."""
+    global put_back
+    missing = _entries.keys() - session.centres().keys()
+    stored = placement.stored(session.sheet()) if missing and session.sheet() else {}
+    for ref in missing:
+        obj = session.add_view(
+            _entries[ref], session.view_name(ref), _last_centres.get(ref) or stored.get(ref, _entries[ref].centre)
+        )
+        for _window, _area, _region, space in session._views():
+            if space.local_view is not None:
+                obj.local_view_set(space, True)
+        put_back = obj.name
+        redraw()
+    _last_centres.clear()
+    _last_centres.update(session.centres())
+
+
+def watch() -> float | None:
+    """Runs only while a sheet is open: picks up redrawn views, and tidies up when the user left the sheet."""
+    if session.collection() is None:
+        session.restore_snap()
+        session.leave()  # Ctrl+Z took the sheet away: back to the model
+        forget()
+        return None
+    if not session.shown_views():
+        bpy.ops.bim.fork_sheet_view_close("EXEC_DEFAULT")  # left with numpad /
+        return None
+    if changed():
+        load()
+        redraw()
+    _put_back_deleted()
+    return 1.0
+
+
+def _open_again() -> None:
+    """Ctrl+Z just after Close Sheet brings the paper back: show it again instead of leaving it in the model."""
+    if session.collection() is None or bpy.app.timers.is_registered(watch):
+        return
+    if session.sheet() is None:
+        session.close()
+        return
+    load()
+    session.snap_to_corners()
+    if session.show(bpy.context):
+        start()
+        _put_back_deleted()
+        global put_back
+        put_back = ""
+        redraw()
+
+
+@bpy.app.handlers.persistent
+def undo_post(*_args) -> None:
+    if session.collection() is not None and not bpy.app.timers.is_registered(watch):
+        if not bpy.app.timers.is_registered(_open_again):
+            bpy.app.timers.register(_open_again, first_interval=0.05)  # Blender is not ready inside the handler
+
+
+def start() -> None:
+    global _handle
+    if _handle is not None:
+        bpy.types.SpaceView3D.draw_handler_remove(_handle, "WINDOW")
+    _handle = bpy.types.SpaceView3D.draw_handler_add(draw, (), "WINDOW", "POST_VIEW")  # last added = drawn on top
+    if not bpy.app.timers.is_registered(watch):
+        bpy.app.timers.register(watch, first_interval=1.0)
+
+
+def stop() -> None:
+    global _handle
+    if _handle is not None:
+        bpy.types.SpaceView3D.draw_handler_remove(_handle, "WINDOW")
+        _handle = None
+    if bpy.app.timers.is_registered(watch):
+        bpy.app.timers.unregister(watch)
+    forget()
+
+
+def redraw() -> None:
+    for _window, area, _region, _space in session._views():
+        area.tag_redraw()

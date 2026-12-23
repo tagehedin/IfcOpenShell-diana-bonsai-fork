@@ -289,6 +289,9 @@ class SheetBuilder:
         title.attrib["height"] = str(self.convert_to_mm(title_root.attrib["height"]))
 
     def build(self, sheet: ifcopenshell.entity_instance) -> dict[str, str]:
+        from bonsai.bim.module.sheet_view import placement  # fork: views sit where the IFC metadata says
+
+        placement.bring_layout_in_line(sheet)
         layout_path = tool.Drawing.get_document_uri(sheet, "LAYOUT")
         assert layout_path
         self.layout_dir = os.path.dirname(layout_path)
