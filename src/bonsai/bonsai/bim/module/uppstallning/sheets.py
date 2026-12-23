@@ -35,9 +35,16 @@ import bonsai.tool as tool
 from bonsai.bim.module.health.littera_bip import BIP_OPENING_CODES
 from bonsai.bim.module.littera import logic as littera_logic
 from bonsai.bim.module.type_legend.operator import _reference_document, refresh_sheet_sizes, write_svg
-from bonsai.bim.module.uppstallning import drawing, figure, gather, layered, layout, linked
+from bonsai.bim.module.uppstallning import drawing, figure, gather, layered, layout, linked, partitions
 
-NAMES = {"DOORS": "dorrar", "WINDOWS": "fonster", "WALLS": "vaggar", "FLOORS": "golv", "CEILINGS": "undertak"}
+NAMES = {
+    "DOORS": "dorrar",
+    "WINDOWS": "fonster",
+    "WALLS": "vaggar",
+    "FLOORS": "golv",
+    "CEILINGS": "undertak",
+    "PARTITIONS": "glaspartier",
+}
 TITLE_BLOCK = "BEAst A1"
 # BIP 3.0, BSABe building part 41 and 42 for codes that do not start with Y
 ROOF = {"TF", "LUR", "LURT", "LUT"}
@@ -46,6 +53,7 @@ SVG = "{http://www.w3.org/2000/svg}"
 
 OPENINGS = "IFCDOORTYPE|IFCWINDOWTYPE|IFCDOORSTYLE|IFCWINDOWSTYLE"
 LAYERED = "IFCWALLTYPE|IFCSLABTYPE|IFCCOVERINGTYPE"
+CURTAIN = "IFCCURTAINWALL"
 
 last_notes: list[str] = []
 unmarked: list[int] = []  # types in the open file without a type mark
@@ -97,7 +105,7 @@ def name_of(kind: str, group: str, page: int) -> str:
     if kind in layered.KINDS:
         return layered.GROUPS[group] + (f" ({page})" if page > 1 else "")
     if group == layout.NO_LITTERA:
-        what = ("DÖRRAR" if kind == "DOORS" else "FÖNSTER") + " UTAN LITTERA"
+        what = {"DOORS": "DÖRRAR", "WINDOWS": "FÖNSTER"}.get(kind, "GLASPARTIER") + " UTAN LITTERA"
     else:
         what = f"{group} {BIP_OPENING_CODES.get(group, '')}".strip().upper()
     return f"UPPSTÄLLNING {what}" + (f" ({page})" if page > 1 else "")
@@ -207,6 +215,20 @@ def _layered(files, kind: str, scale: float) -> tuple[list[tuple[str, list[str]]
     return out, notes
 
 
+def _partitions(files) -> tuple[list[tuple[str, list[str]]], list[str]]:
+    items, notes = partitions.gather(files)
+    groups: dict[str, list] = {}
+    for item in items:
+        groups.setdefault(layout.group_of(item.littera), []).append(partitions.figure_of(item))
+    out = []
+    for group in sorted(groups, key=layout.group_key):
+        for f in groups[group]:
+            if f.width > layout.GRID_WIDTH:
+                notes.append(f"{f.item.littera or f.item.name}: too long for the sheet in 1:{layout.SCALE:g}")
+        out.append((group, [partitions.sheet(rows) for rows in partitions.pages(groups[group])]))
+    return out, notes
+
+
 def _show_scale(sheet, scale: float) -> None:
     """Skala in the title block follows, unless the user has written something else there."""
     from bonsai.bim.module.sheet_view import title_block
@@ -225,8 +247,12 @@ def make(kinds: list[str], with_links: bool, title_block: str, layer_scale: floa
     for kind in kinds:
         is_layered = kind in layered.KINDS
         scale = layer_scale if is_layered else layout.SCALE
-        files, problems = sources(with_links, LAYERED if is_layered else OPENINGS)
-        groups, more = _layered(files, kind, scale) if is_layered else _openings(files, kind)
+        classes = CURTAIN if kind in partitions.KINDS else LAYERED if is_layered else OPENINGS
+        files, problems = sources(with_links, classes)
+        if kind in partitions.KINDS:
+            groups, more = _partitions(files)
+        else:
+            groups, more = _layered(files, kind, scale) if is_layered else _openings(files, kind)
         notes += problems + more
         made = set()
         for group, pictures in groups:
@@ -263,7 +289,7 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_type_sheets"
     bl_label = "Type Sheets"
     bl_description = (
-        "Doors and windows: a sheet for every group of type marks, each type from the front and in plan, with a table. "
+        "Doors and windows: a sheet for every group of type marks, each type from the front and in plan, with a table. Glazed partitions the same way. "
         "Walls, floors, roofs and ceilings: a piece of each type with its layers. Press again to update the sheets; numbers, names and what you added stay"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -273,6 +299,7 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
         items=[
             ("DOORS", "Doors", "And hatches and glazed partitions with a door"),
             ("WINDOWS", "Windows", ""),
+            ("PARTITIONS", "Glazed Partitions", "Curtain walls and glazed partitions, each design with its sides"),
             ("WALLS", "Walls", ""),
             ("FLOORS", "Floors", "Floors, slabs and roofs"),
             ("CEILINGS", "Ceilings", ""),
@@ -284,7 +311,7 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
         name="Scale",
         items=[("10", "1:10", ""), ("20", "1:20", "")],
         default="20",
-        description="For walls, floors and ceilings. Doors and windows are drawn at 1:50",
+        description="For walls, floors and ceilings. Doors, windows and glazed partitions are drawn at 1:50",
     )
     with_links: bpy.props.BoolProperty(
         name="Linked Models",
