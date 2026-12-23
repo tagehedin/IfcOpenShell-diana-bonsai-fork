@@ -255,16 +255,22 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         super().cleanup(context)
 
     def _create_in_wall(self, context) -> None:
+        from bonsai.bim.module.littera import auto
+
         name, location = self.wall_hit
         if (obj := bpy.data.objects.get(name)) is None:
             return
         tool.Blender.select_and_activate_single_object(context, obj)
         context.scene.cursor.location = location
         tool.Polyline.clear_polyline()
+        auto.given.clear()
         bpy.ops.bim.add_occurrence("INVOKE_DEFAULT")
+        auto.tell(self)
         obj.select_set(False)
 
     def create_occurrence(self, context, event):
+        from bonsai.bim.module.littera import auto
+
         if not self.relating_type:
             return {"FINISHED"}
 
@@ -301,7 +307,9 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         context.scene.cursor.location = Vector((point.x, point.y, point.z))
         tool.Polyline.clear_polyline()
 
+        auto.given.clear()
         bpy.ops.bim.add_occurrence("INVOKE_DEFAULT")
+        auto.tell(self)
 
         if snap_obj:
             snap_obj.select_set(False)

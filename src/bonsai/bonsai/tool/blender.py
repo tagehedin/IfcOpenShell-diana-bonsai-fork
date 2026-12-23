@@ -1613,6 +1613,12 @@ class Blender(bonsai.core.tool.Blender):
                 # Placed after the generic finish dispatch so the TAB toggle splits:
                 # wall already editing → finish above; wall not editing → enter here.
                 bpy.ops.bim.enable_editing_wall()
+            elif tool.Parametric.is_door(element):
+                # fork: Tab opens the sizes and the next Tab saves them. It went down into the loose solids, which
+                # the next change of size throws away. Edit Type Shape still goes there.
+                bpy.ops.bim.enable_editing_door()
+            elif tool.Parametric.is_window(element):
+                bpy.ops.bim.enable_editing_window()
             else:
                 return False
             return True

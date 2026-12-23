@@ -18,7 +18,7 @@
 """Type marks by themselves: a door or window type gets its mark the first time it is placed (fork, 2026-12-23).
 
 Martin: "om man skapar en utvändig ståldörr så blir littera YDS10-1 (om det är 10M och ingen tidigare typ finns, om -1
-och -2 är upptagna så blir det YDS10-3)". Outside: the type says so, or it is placed in an exterior wall. Steel, wood
+och -2 är upptagna så blir det YDS10-3)". Outside: the type says so, or most of its doors are in exterior walls. Steel, wood
 or aluminium: the type's name, else its leaf, else its frame. A type that has a valid mark keeps it. The mark belongs
 to the type: equal doors share it. Switched off with "Give Type Marks Automatically" in Type Tools."""
 
@@ -60,14 +60,26 @@ def material_letter(element_type) -> str:
     return _kind(leaf) or _kind(" ".join(m for name, m in parts if "gla" not in name))
 
 
-def code_for(element_type, wall=None) -> str:
+def _in_exterior_walls(element_type, wall) -> bool:
+    """Most of the type's doors decide, not only the one placed last."""
     from bonsai.bim.module.window_trim.logic import is_exterior_wall
 
+    hosts = [
+        rel.RelatingOpeningElement.VoidsElements[0].RelatingBuildingElement
+        for occurrence in ue.get_types(element_type)
+        for rel in getattr(occurrence, "FillsVoids", None) or ()
+        if rel.RelatingOpeningElement.VoidsElements
+    ]
+    said = [is_exterior_wall(w) for w in hosts or [wall] if w is not None and w.is_a("IfcWall")]
+    return 2 * sum(said) > len(said)
+
+
+def code_for(element_type, wall=None) -> str:
     code = logic.default_code(element_type)
     if code not in ("D", "YD"):  # the name already says a kind, or it is a window
         return code
     said = ue.get_pset(element_type, "Pset_DoorCommon", "IsExternal")
-    outside = code == "YD" or (said is None and wall is not None and wall.is_a("IfcWall") and is_exterior_wall(wall))
+    outside = code == "YD" or (said is None and _in_exterior_walls(element_type, wall))
     return ("YD" if outside else "D") + material_letter(element_type)
 
 
@@ -93,13 +105,18 @@ def ensure(ifc_file, element_type, wall=None, width: float = 0.0) -> str:
     """Give the type a mark when it has none. Returns the new mark, or ''."""
     if not logic.applies_to(element_type) or logic.has_valid_littera(element_type):
         return ""
-    for twin in logic.twins(ifc_file, element_type):  # hung the other way: one mark
+    twins = logic.twins(ifc_file, element_type)  # hung the other way: one mark
+    for twin in twins:
         if logic.has_valid_littera(twin):
             littera = logic.littera_of(twin)
-            logic.apply(ifc_file, element_type, littera, logic.description_of(element_type, ""))
+            description = _SIZE_WORD.sub("", logic.description_of(element_type, "")).strip()
+            logic.apply(ifc_file, element_type, littera, description)
             return littera
     code = code_for(element_type, wall)
-    return _give(ifc_file, element_type, code, number_for(ifc_file, element_type, code, width))
+    mark = _give(ifc_file, element_type, code, number_for(ifc_file, element_type, code, width))
+    for twin in twins if mark else ():
+        logic.apply(ifc_file, twin, mark, _SIZE_WORD.sub("", logic.description_of(twin, code)).strip())
+    return mark
 
 
 def next_name(ifc_file, element_type) -> str:
@@ -146,6 +163,9 @@ def follow_width(ifc_file, element_type, before: int) -> str:
 # --- Blender ---------------------------------------------------------------------------------------------------
 
 
+given: list[str] = []  # marks the draw tool has not told about yet
+
+
 def is_on(context) -> bool:
     props = getattr(context.scene, "BIMTypeToolsProperties", None)
     return props is None or props.auto_mark
@@ -171,10 +191,19 @@ def placed(operator, context, element_type, obj, wall) -> None:
 
     if not is_on(context):
         return
-    name = element_type.Name or "Unnamed"
+    names = {t: t.Name or "Unnamed" for t in [element_type, *logic.twins(tool.Ifc.get(), element_type)]}
     if mark := ensure(tool.Ifc.get(), element_type, wall, obj.dimensions.x * 1000.0):
-        _show(element_type, name)
+        for renamed, name in names.items():
+            _show(renamed, name)
         operator.report({"INFO"}, f"Type mark {mark} given")
+        given.append(mark)
+
+
+def tell(operator) -> None:
+    """Blender doesn't show what an operator reports when another one runs it: the draw tool says it again."""
+    if given:
+        operator.report({"INFO"}, f"Type mark {given[-1]} given")
+    given.clear()
 
 
 def widths_before(context) -> dict:

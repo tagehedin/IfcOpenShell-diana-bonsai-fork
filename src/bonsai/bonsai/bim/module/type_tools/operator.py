@@ -579,7 +579,11 @@ class EditTypeShape(bpy.types.Operator):
         link = shape_link_of(obj)
         tool.Blender.select_and_activate_single_object(context, obj)
         try:
-            bpy.ops.bim.override_mode_set_edit("INVOKE_DEFAULT")
+            element = tool.Ifc.get_entity(obj)
+            if tool.Parametric.is_door(element) or tool.Parametric.is_window(element):
+                bpy.ops.bim.import_representation_items()  # Tab opens the sizes, this the shape
+            else:
+                bpy.ops.bim.override_mode_set_edit("INVOKE_DEFAULT")
         except RuntimeError as e:
             self.report({"ERROR"}, f"Could not start editing: {e}")
             return {"CANCELLED"}

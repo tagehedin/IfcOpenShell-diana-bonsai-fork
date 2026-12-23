@@ -44,7 +44,14 @@ def _edited_object(context):
         return obj
     if context.mode == "EDIT_MESH":
         return context.edit_object
+    if _changes_sizes(obj := context.active_object):
+        return obj
     return None
+
+
+def _changes_sizes(obj) -> bool:
+    """A door or window with its sizes open (Tab)."""
+    return obj is not None and (tool.Parametric.DOOR.is_editing(obj) or tool.Parametric.WINDOW.is_editing(obj))
 
 
 def _banner(obj):
@@ -63,7 +70,7 @@ def _banner(obj):
         name = link.element_type.Name or link.element_type.is_a()[3:]
         if link.shared and link.linked_to_type:
             if link.copies > 1:
-                value = (f"Editing type '{name}': all {link.copies} copies change", True)
+                value = (f"All {link.copies} copies of '{name}' change", True)
             else:
                 value = (f"Editing type '{name}' (its only copy)", False)
         elif link.shared:
@@ -73,7 +80,12 @@ def _banner(obj):
             )
         elif link.element_type.RepresentationMaps:
             value = ("This copy has its own shape: only it changes", False)
-        if value is not None and link.linked_to_type and _has_generated_trim(link.element_type):
+        if (
+            value is not None
+            and link.linked_to_type
+            and not _changes_sizes(obj)
+            and _has_generated_trim(link.element_type)
+        ):
             value = (*value, "The trim is not rebuilt after a hand edit")
     _banner_cache.update(key=key, time=now, value=value)
     return value
