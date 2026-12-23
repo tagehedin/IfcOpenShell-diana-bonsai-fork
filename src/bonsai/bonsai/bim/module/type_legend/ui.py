@@ -21,7 +21,7 @@ import bonsai.tool as tool
 
 
 class BIM_PT_type_legends(bpy.types.Panel):
-    bl_label = "Legends"
+    bl_label = "Legends and Type Sheets"
     bl_idname = "BIM_PT_type_legends"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
@@ -37,10 +37,7 @@ class BIM_PT_type_legends(bpy.types.Panel):
         col = self.layout.column(align=True)
         col.operator("bim.type_legend_place", text="Wall Types", icon="MOD_SOLIDIFY").kind = "WALLS"
         col.operator("bim.type_legend_place", text="Doors and Windows", icon="MESH_PLANE").kind = "OPENINGS"
-        col = self.layout.column(align=True)
-        col.label(text="Door/Window Elevations")
-        col.operator("bim.fork_uppstallning_place", text="Doors", icon="MESH_PLANE").kind = "DOORS"
-        col.operator(
-            "bim.fork_uppstallning_place", text="Windows and Glazed Partitions", icon="MESH_GRID"
-        ).kind = "WINDOWS"
+        from bonsai.bim.module.uppstallning import sheets
+
+        sheets.draw_panel(self.layout, context)
         self.layout.label(text="Run again to update.", icon="INFO")

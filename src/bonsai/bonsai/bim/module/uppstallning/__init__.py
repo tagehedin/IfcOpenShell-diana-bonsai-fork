@@ -17,14 +17,16 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 """Uppställningar: door/window schedules with elevations for sheets (fork)."""
 
-from . import operator
+import bpy
 
-classes = (operator.PlaceUppstallning,)
+from . import operator, sheets
+
+classes = (operator.PlaceUppstallning, sheets.MakeTypeSheets)
 
 
 def register():
-    pass
+    bpy.app.handlers.load_post.append(sheets.forget)
 
 
 def unregister():
-    pass
+    bpy.app.handlers.load_post.remove(sheets.forget)
