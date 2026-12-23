@@ -69,10 +69,10 @@ class ToggleDrawingWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
 
 class ToggleDrawingVoidCrosses(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.cad2_toggle_void_crosses"
-    bl_label = "Void Crosses in Plan"
+    bl_label = "Voids and Lines Above Cut"
     bl_description = (
-        "Draw a cross where the floor of this plan is open to the storey below, and a dashed cross where the floor "
-        "above is open. Found from the walls and slabs each time the drawing is created. "
+        "Draw a cross where the floor of this plan is open to the storey below. What lies above the cut is "
+        "dash-dotted: the edges of the floor above, a cross in its openings and the rest of a cut stair. Found from the walls and slabs each time the drawing is created. "
         "Stored on the drawing (AS_Ritning VisaTomrum)"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -89,4 +89,4 @@ class ToggleDrawingVoidCrosses(bpy.types.Operator, tool.Ifc.Operator):
         drawing = tool.Ifc.get_entity(context.scene.camera)
         shown = not void_symbols.is_shown(drawing)
         void_symbols.set_shown(drawing, shown)
-        self.report({"INFO"}, f"Void crosses {'on' if shown else 'off'}: create the drawing to see it")
+        self.report({"INFO"}, f"Voids and lines above the cut {'on' if shown else 'off'}: create the drawing to see it")

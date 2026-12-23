@@ -191,6 +191,10 @@ class AddDrawing(bpy.types.Operator, tool.Ifc.Operator):
             for drawing in tool.Ifc.get().by_type("IfcAnnotation"):
                 if drawing.id() not in before and drawing.ObjectType == "DRAWING":
                     view_framing.set_scale(drawing, props.new_drawing_scale)
+                    if props.target_view == "PLAN_VIEW":  # a new plan shows them; existing ones are left alone
+                        from bonsai.bim.module.cad2 import void_symbols
+
+                        void_symbols.set_shown(drawing, True)
 
         # TODO: Why need to resync active drawing, if it wasn't changed.
         drawing = props.get_active_drawing()

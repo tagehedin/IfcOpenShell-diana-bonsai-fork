@@ -19,7 +19,8 @@
 # This file was generated with the assistance of an AI coding tool.
 
 """Void crosses in CAD2 plans (fork, 2026-12-23): where a floor is open to the storey below, the plan gets a cross
-from corner to corner; where the floor above is open, a dashed cross and the dashed edge of that opening.
+from corner to corner; where the floor above is open, a dash-dotted cross. The edges of the floor above, round its
+openings and outside the walls, are dash-dotted too.
 
 A void is what the walls of a storey enclose and its floor does not cover, so nothing has to be drawn or kept up to
 date by hand. Stairs are taken out: a stairwell shows its stair. Outdoors is not enclosed and gets nothing, and a
@@ -38,7 +39,7 @@ from lxml import etree
 SVG_NS = "http://www.w3.org/2000/svg"
 PSET, PROP = "AS_Ritning", "VisaTomrum"
 STROKE = 0.13  # mm
-DASHES = "2, 1"  # mm, above the cut
+DASHES = "6, 1, 1, 1"  # mm: dash-dotted, as everything above the cut (CENTER in drawing/operator.py)
 EYE = 1.2  # m above a floor: where its walls are looked for
 SLAB_BELOW, SLAB_ABOVE = 0.45, 0.15  # m: a slab whose top is this near the storey level is its floor
 MIN_AREA, MIN_WIDTH = 1.0, 0.5  # smaller openings are shafts and gaps, not rooms open to each other
@@ -126,8 +127,8 @@ def _coords(geometries) -> list[np.ndarray]:
     return [np.array(p.coords) for p in parts if p.geom_type == "LineString" and p.length > 0.05]
 
 
-def collect(cut_z: float) -> tuple[list, list]:
-    """(voids in this plan's floor, voids in the floor above with their edges off the walls)."""
+def collect(cut_z: float) -> tuple[list, list, list]:
+    """(voids in this plan's floor, voids in the floor above, edges of the floor above that are not along a wall)."""
     import shapely
 
     import bonsai.tool as tool
@@ -143,7 +144,7 @@ def collect(cut_z: float) -> tuple[list, list]:
     )
     below = [z for z in levels if z < cut_z]
     if not below:
-        return [], []
+        return [], [], []
     wanted = {"here": below[-1] if len(below) > 1 else None}  # nothing lies under the lowest floor
     wanted["above"] = next((z for z in levels if z >= cut_z), None)
 
@@ -161,7 +162,9 @@ def collect(cut_z: float) -> tuple[list, list]:
         shapes = [_world_mesh(o) for k, o, a, b in solids if k == kind and near(a, b)]
         return shapely.union_all([footprint(s, lo, hi) for s in shapes if s is not None])
 
-    found = {}
+    found, edges = {}, []
+    # the walls that this plan itself shows: an edge along them would only double their line
+    shown = union("wall", lambda a, b: a < cut_z < b).buffer(0.05)
     for name, level in wanted.items():
         if level is None:
             found[name] = []
@@ -171,13 +174,14 @@ def collect(cut_z: float) -> tuple[list, list]:
         floors = union("floor", lambda a, b: b > lo and a < hi, lo, hi)
         stairs = union("stair", lambda a, b: a < level + EYE and b > level - EYE)
         found[name] = find_voids(walls, floors, stairs)
-    # the edge of the floor above, except along the walls that this plan itself shows
-    shown = union("wall", lambda a, b: a < cut_z < b).buffer(0.05)
-    return found["here"], [(v, _coords(v.exterior.difference(shown))) for v in found["above"]]
+        if name == "above" and not floors.is_empty:
+            whole = floors.buffer(0.02, join_style="mitre").buffer(-0.02, join_style="mitre").simplify(0.005)
+            edges = _coords(shapely.line_merge(whole.boundary.difference(shown)))
+    return found["here"], found["above"], edges
 
 
 def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
-    """Add the crosses to the plan's SVG. Returns the number of voids."""
+    """Add the crosses to the plan's SVG. Returns the number of voids and edges."""
     import bonsai.tool as tool
 
     camera = drawing_operator.camera
@@ -186,7 +190,7 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
     if drawing is None or m[2, 2] < 0.99 or not is_shown(drawing):
         return 0
     cut_z = float(m[2, 3])
-    here, above = collect(cut_z)
+    here, above, edges = collect(cut_z)
     raw_w, raw_h = drawing_operator.get_camera_dimensions()
     corners = np.array([(-1, -1), (1, -1), (1, 1), (-1, 1)]) * (raw_w / 2, raw_h / 2)
     import shapely
@@ -195,10 +199,7 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
     g = etree.Element(f"{{{SVG_NS}}}g")
     g.set("class", "annotation PredefinedType-VOID")
     n = 0
-    for void, lines, dashes in (
-        *((v, cross(v), "none") for v in here),
-        *((v, cross(v) + edge, DASHES) for v, edge in above),
-    ):
+    for lines, dashes in (*((cross(v), "none") for v in here), *((cross(v), DASHES) for v in above), (edges, DASHES)):
         lines = _coords([shapely.LineString(line).intersection(frame) for line in lines])
         for line in lines:
             pts = to_paper(np.column_stack((line, np.full(len(line), cut_z))))

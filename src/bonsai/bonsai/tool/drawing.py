@@ -847,6 +847,8 @@ class Drawing(bonsai.core.tool.Drawing):
         matrix.col[1][:3] = up
         matrix.col[2][:3] = camera_dir
 
+    PLAN_CUT_HEIGHT = 1.2  # m above the floor. Fork: Swedish practice (Martin 2026-12-23); Bonsai has 1.6
+
     @classmethod
     def generate_drawing_matrix(
         cls,
@@ -867,10 +869,10 @@ class Drawing(bonsai.core.tool.Drawing):
                 z = storey.matrix_world.translation.z
                 if target_view == "PLAN_VIEW":
                     # Keep default camera direction - Z-.
-                    m.translation = (x, y, z + 1.6)
+                    m.translation = (x, y, z + cls.PLAN_CUT_HEIGHT)
                     return m
                 elif target_view == "REFLECTED_PLAN_VIEW":
-                    m.translation = (x, y, z + 1.6)
+                    m.translation = (x, y, z + cls.PLAN_CUT_HEIGHT)
                 else:
                     assert False, target_view
             return m

@@ -26,6 +26,8 @@ from __future__ import annotations
 import numpy as np
 from lxml import etree
 
+from bonsai.bim.module.cad2 import void_symbols
+
 SVG_NS = "http://www.w3.org/2000/svg"
 LAYER = "A-TRAPPA-SYMBOL"  # SVG layer name; the DXF puts it on IfcAnnotation-STAIRARROW, like Bonsai's arrows
 STROKE = 0.25  # mm
@@ -68,6 +70,8 @@ def flight_symbol(verts: np.ndarray, tris: np.ndarray, cut_z: float) -> dict | N
             s = -s
         order = np.argsort(heights)
         hs, ss = np.array(heights)[order], s[order]
+        if len(c) >= 4 and np.abs((c - mean) @ vt[1]).max() > 0.2:  # the treads do not lie in one line: it turns
+            return _turning_symbol(c[order], hs, t[up], h, cut_z)
         s_cut = float(np.interp(cut_z, hs, ss))
     else:
         mean = xy.mean(0)
@@ -107,6 +111,63 @@ def flight_symbol(verts: np.ndarray, tris: np.ndarray, cut_z: float) -> dict | N
     return {"break": np.array(brk), "walk": np.array([start, end]), "axis": axis}
 
 
+def _turning_symbol(centres, heights, faces, face_heights, cut_z: float) -> dict | None:
+    """A flight that turns: the walking line follows the treads up to the cut, the break line lies across the tread
+    that is cut."""
+    import shapely
+
+    below = int(np.searchsorted(heights, cut_z))
+    if below < 2 or below >= len(heights):
+        return None
+    f = (cut_z - heights[below - 1]) / (heights[below] - heights[below - 1])
+    at = centres[below - 1] + f * (centres[below] - centres[below - 1])
+    ahead = centres[below] - centres[below - 1]
+    ahead = ahead / np.linalg.norm(ahead)
+    across = np.array([-ahead[1], ahead[0]])
+    near = np.isin(face_heights, heights[below - 1 : below + 1])
+    treads = shapely.union_all(shapely.polygons(faces[near][:, :, :2]), grid_size=1e-4).buffer(0.01)
+    hit = shapely.LineString([at - across * 10, at + across * 10]).intersection(treads)
+    parts = [np.array(p.coords) for p in getattr(hit, "geoms", [hit]) if p.geom_type == "LineString" and p.length > 0]
+    if not parts:
+        return None
+    ends = min(parts, key=lambda p: np.linalg.norm(p.mean(0) - at))
+    a0, a1 = sorted(float((e - at) @ across) for e in ends[[0, -1]])
+    mid, z = (a0 + a1) / 2, min(0.15, (a1 - a0) / 6)
+    brk = [(0, a0 - 0.05), (0, mid - z), (z, mid - z / 3), (-z, mid + z / 3), (0, mid + z), (0, a1 + 0.05)]
+    walk = np.vstack((centres[:below], at - ahead * 0.02))
+    return {"break": np.array([at + ahead * s + across * a for s, a in brk]), "walk": walk, "axis": ahead}
+
+
+def upper_steps(verts: np.ndarray, tris: np.ndarray, cut_z: float, seen_below=None) -> list[np.ndarray]:
+    """Plan lines of the treads above the cut, each line once. Left out where another stair is seen below them: two
+    runs on top of each other cannot be read."""
+    import shapely
+
+    t = verts[tris]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    z = t[:, :, 2].mean(axis=1)
+    up = (n[:, 2] > 0.9 * np.maximum(np.linalg.norm(n, axis=1), 1e-12)) & (z > cut_z)
+    treads = [
+        shapely.union_all(shapely.polygons(t[up][np.abs(z[up] - h) < 5e-4][:, :, :2]), grid_size=1e-5).simplify(0.002)
+        for h in np.unique(np.round(z[up], 3))
+    ]
+    if not treads:
+        return []
+    # Seen from above a tread hides the edge of the one below it, under its nosing: one line per step, not two.
+    edges, higher = [], shapely.Polygon()
+    for tread in reversed(treads):
+        edges.append(tread.boundary.difference(higher.buffer(-0.002)))
+        higher = higher.union(tread, grid_size=1e-5)
+    lines = shapely.union_all(edges, grid_size=1e-3)
+    if seen_below is not None and not seen_below.is_empty:
+        lines = lines.difference(seen_below)
+    if lines.geom_type == "MultiLineString":
+        lines = shapely.line_merge(lines)
+    return [
+        np.array(p.coords) for p in getattr(lines, "geoms", [lines]) if p.geom_type == "LineString" and p.length > 0.02
+    ]
+
+
 def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
     """Add the symbols of every cut flight to the plan SVG. Plans only (the camera looks down)."""
     import bonsai.tool as tool
@@ -128,6 +189,14 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
     # The class is there for the layer; its CSS end marks (a large dot and arrow) would come on top of our own.
     style = f"fill: none; stroke: #000; stroke-width: {STROKE}; marker-start: none; marker-end: none"
     n = 0
+    show_above = void_symbols.is_shown(tool.Ifc.get_entity(camera))
+    meshes = {}
+    if show_above:
+        for flight in flights:
+            obj = tool.Ifc.get_object(flight)
+            if obj is not None and obj.type == "MESH" and (shape := _world_mesh(obj)) is not None:
+                meshes[flight] = shape
+    depth = drawing_operator.camera.data.clip_end
     for flight in flights:
         obj = tool.Ifc.get_object(flight)
         if obj is None or obj.type != "MESH" or obj.hide_get():
@@ -156,6 +225,22 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
         def paper(pts):
             return to_paper(np.column_stack((pts[:, 0], pts[:, 1], np.full(len(pts), cut_z))))
 
+        if show_above:
+            import shapely
+
+            others = [
+                void_symbols.footprint(o)
+                for f, o in meshes.items()
+                if f != flight and o["verts"][:, 2].min() < cut_z - 0.3 and o["verts"][:, 2].max() > cut_z - depth
+            ]
+            for line in upper_steps(shape["verts"], shape["faces"], cut_z, shapely.union_all(others)):
+                el = etree.SubElement(g, f"{{{SVG_NS}}}polyline")
+                el.set("points", " ".join(f"{x:.3f},{y:.3f}" for x, y in paper(line)))
+                el.set(
+                    "style",
+                    f"fill: none; stroke: #000; stroke-width: {void_symbols.STROKE}; "
+                    f"stroke-dasharray: {void_symbols.DASHES}; marker-start: none; marker-end: none",
+                )
         brk = paper(sym["break"])
         el = etree.SubElement(g, f"{{{SVG_NS}}}polyline")
         el.set("points", " ".join(f"{x:.3f},{y:.3f}" for x, y in brk))
@@ -169,12 +254,12 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
         dot.set("cy", f"{walk[0, 1]:.3f}")
         dot.set("r", f"{DOT:.2f}")
         dot.set("style", "fill: #000; stroke: none; marker-start: none; marker-end: none")
-        d = walk[1] - walk[0]
+        d = walk[-1] - walk[-2]
         length = np.linalg.norm(d)
         if length > 1e-6:
             d /= length
             q = np.array([-d[1], d[0]])
-            tip = walk[1]
+            tip = walk[-1]
             base = tip - d * ARROW
             arrow = [tip, base + q * ARROW / 3, base - q * ARROW / 3]
             el = etree.SubElement(g, f"{{{SVG_NS}}}polygon")

@@ -61,7 +61,7 @@ class BIM_PT_cad2_drawing_view(Panel):
                 crosses = void_symbols.is_shown(drawing)
                 layout.operator(
                     "bim.cad2_toggle_void_crosses",
-                    text="Void Crosses: Shown" if crosses else "Void Crosses: Hidden",
+                    text="Voids and Lines Above Cut: Shown" if crosses else "Voids and Lines Above Cut: Hidden",
                     icon="HIDE_OFF" if crosses else "HIDE_ON",
                     depress=crosses,
                 )
