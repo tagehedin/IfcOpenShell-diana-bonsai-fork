@@ -76,6 +76,7 @@ class Polyline(bonsai.core.tool.Polyline):
     @dataclass
     class ToolState:
         use_default_container: bool = None
+        free_points_on_level: bool = False  # fork: without a chosen plane, points land on the storey, see tool/snap.py
         snap_angle: float = None
         is_input_on: bool = None
         lock_axis: bool = False

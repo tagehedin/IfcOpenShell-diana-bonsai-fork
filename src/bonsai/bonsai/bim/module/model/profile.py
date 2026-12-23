@@ -1260,4 +1260,5 @@ class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operato
         ProductDecorator.install(context)
         self.tool_state.use_default_container = False
         self.tool_state.plane_method = None
+        self.tool_state.free_points_on_level = True  # fork
         return {"RUNNING_MODAL"}

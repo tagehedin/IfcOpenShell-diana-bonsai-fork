@@ -505,11 +505,21 @@ class Snap(bonsai.core.tool.Snap):
                 view_direction = Vector((0, 0, -1)) @ view_rotation.to_matrix().transposed()
                 plane_origin = view_location + view_direction * 10
                 plane_normal = view_direction.normalized()
+                if tool_state.free_points_on_level:
+                    # fork: the plane above lies 10 m into the view, so a beam's free points ended up far below the
+                    # floor. They land on the storey (or level with the last point); seen from the side, where that
+                    # level is a line, on the upright plane through the last point.
+                    if last_polyline_point:
+                        plane_origin = Vector((last_polyline_point.x, last_polyline_point.y, last_polyline_point.z))
+                    if abs(plane_normal.z) > 0.1:
+                        plane_normal = Vector((0, 0, 1))
+                        if not last_polyline_point:
+                            plane_origin = Vector((0, 0, elevation))
 
             if tool_state.plane_method == "XY" or (
                 not tool_state.plane_method and tool_state.axis_method in {"X", "Y"}
             ):
-                if tool_state.use_default_container:
+                if tool_state.use_default_container or tool_state.free_points_on_level and not last_polyline_point:
                     plane_origin = Vector((0, 0, elevation))
                 elif not last_polyline_point:
                     plane_origin = Vector((0, 0, 0))
