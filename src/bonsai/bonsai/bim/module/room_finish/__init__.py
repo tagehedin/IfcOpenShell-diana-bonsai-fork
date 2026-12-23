@@ -22,7 +22,7 @@ import ifcopenshell.util.unit
 
 import bonsai.tool as tool
 
-from . import floor_pattern, operator
+from . import floor_area, floor_pattern, operator
 
 
 class BIM_PT_room_finish(bpy.types.Panel):
@@ -41,6 +41,7 @@ class BIM_PT_room_finish(bpy.types.Panel):
         col = self.layout.column(align=True)
         col.operator("bim.fork_room_finish", icon="MOD_SOLIDIFY")
         col.operator("bim.fork_room_finish_schedule", icon="SPREADSHEET")
+        col.operator("bim.fork_floor_area", icon="SELECT_SET")
         col.operator("bim.fork_floor_pattern", icon="MESH_GRID")
         obj = context.active_object
         space = tool.Ifc.get_entity(obj) if obj else None
@@ -55,6 +56,8 @@ class BIM_PT_room_finish(bpy.types.Panel):
 classes = (
     operator.ApplyRoomFinish,
     operator.RoomFinishSchedule,
+    floor_area.FloorArea,
+    floor_area.DrawFloorArea,
     floor_pattern.SetFloorPattern,
     BIM_PT_room_finish,
 )

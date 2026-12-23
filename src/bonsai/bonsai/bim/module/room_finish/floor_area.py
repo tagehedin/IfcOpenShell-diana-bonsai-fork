@@ -1,0 +1,258 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+# This file was generated with the assistance of an AI coding tool.
+
+"""Draw Floor Area (fork, 2026-12-23): another floor finish in a part of a room, such as the tiles of a shower.
+
+Two clicks make a box, squared to the room. It is cut to the room's outline, so it can be drawn roughly over walls, and
+the part that is left is shown while drawing. The room's other floor finishes give way, so the areas in the room
+finish schedule add up."""
+
+from __future__ import annotations
+
+import bpy
+import ifcopenshell.api.pset
+import ifcopenshell.api.root
+import ifcopenshell.util.element
+import numpy as np
+
+import bonsai.tool as tool
+from bonsai.bim.module.cabinets.operator import TwoClicks
+from bonsai.bim.module.dim_chain.logic import footprint_all
+from bonsai.bim.module.model.polyline import PolylineOperator
+
+from . import operator as finish
+
+
+def direction(room) -> np.ndarray:
+    """Unit vector along the longest straight side of a room."""
+    from . import logic
+
+    a, b = max(logic.merge_collinear(logic.edges(room)), key=lambda e: float(np.linalg.norm(np.subtract(e[1], e[0]))))
+    d = np.subtract(b, a)[:2].astype(float)
+    return d / np.linalg.norm(d)
+
+
+def area_in_room(room, a, b):
+    """The box with opposite corners a and b, squared to the room and cut to it: its largest piece, or None."""
+    import shapely
+
+    u = direction(room)
+    v = np.array((-u[1], u[0]))
+    a, d = np.array(a[:2], float), np.subtract(b[:2], a[:2])
+    du, dv = u * (d @ u), v * (d @ v)
+    if min(np.linalg.norm(du), np.linalg.norm(dv)) < 0.05:
+        return None
+    parts = finish.polygons(shapely.Polygon((a, a + du, a + du + dv, a + dv)).intersection(room))
+    return max(parts, key=lambda p: p.area) if parts else None
+
+
+def rooms_of(storey) -> list[tuple]:
+    """(space, outline, floor level) of a storey's rooms."""
+    from bonsai.bim.module.rooms import rooms_core
+
+    out = []
+    for space in rooms_core.storey_spaces(storey) if storey is not None else []:
+        obj = tool.Ifc.get_object(space)
+        shape = finish._world_mesh(obj) if obj else None
+        room = footprint_all(shape) if shape else None
+        if room is not None and not room.is_empty:
+            out.append((space, max(getattr(room, "geoms", [room]), key=lambda p: p.area), shape["bottom_z"]))
+    return out
+
+
+def best(rooms: list[tuple], a, b):
+    """(space, floor level, area) of the room that the box covers most of, or None."""
+    found = [(space, z, shape) for space, room, z in rooms if (shape := area_in_room(room, a, b)) is not None]
+    return max(found, key=lambda f: f[2].area) if found else None
+
+
+def _floor_items(self, context):
+    file = tool.Ifc.get()
+    types = finish.finish_types(file, "FLOORING") if file else []
+    items = [(str(t.id()), t.Name or "-", "") for t in types]
+    items.append(("NEW", "New Finish Type ...", "Create a floor finish with the name below"))
+    _floor_items.cache = items  # Blender keeps only pointers to a dynamic enum's strings
+    return items
+
+
+class FloorArea(bpy.types.Operator):
+    bl_idname = "bim.fork_floor_area"
+    bl_label = "Draw Floor Area"
+    bl_description = (
+        "Give a part of a room another floor, such as tiles in a shower: choose the finish, then click two opposite "
+        "corners. The area is cut to the walls, and the room's other floor gives way"
+    )
+
+    finish: bpy.props.EnumProperty(name="Finish", items=_floor_items)
+    new_name: bpy.props.StringProperty(name="Name", default="Klinker 100x100")
+    thickness_mm: bpy.props.FloatProperty(name="Thickness (mm)", default=10.0, min=0.5, max=100.0)
+
+    @classmethod
+    def poll(cls, context):
+        from bonsai.bim.module.rooms import rooms_core
+        from bonsai.bim.module.rooms.operator import current_storey
+
+        if tool.Ifc.get() is None:
+            cls.poll_message_set("Open an IFC project first.")
+            return False
+        storey = current_storey(context)
+        if storey is None or not rooms_core.storey_spaces(storey):
+            cls.poll_message_set("There are no rooms on this storey. Use Place Rooms first")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        choices = [item[0] for item in _floor_items(self, context)]
+        if self.finish not in choices:  # nothing chosen yet, or a finish of another project
+            self.finish = choices[0]
+        return context.window_manager.invoke_props_dialog(self, width=360, confirm_text="Draw")
+
+    def draw(self, context):
+        self.layout.prop(self, "finish")
+        if self.finish == "NEW":
+            self.layout.prop(self, "new_name")
+        self.layout.prop(self, "thickness_mm")
+
+    def execute(self, context):
+        bpy.ops.bim.fork_floor_area_draw(
+            "INVOKE_REGION_WIN", finish=self.finish, new_name=self.new_name, thickness_mm=self.thickness_mm
+        )
+        return {"FINISHED"}
+
+
+class DrawFloorArea(bpy.types.Operator, TwoClicks, finish.FinishBuilder, tool.Ifc.Operator):
+    prompts = ("Click a Corner of the Area", "Click the Opposite Corner")
+    bl_idname = "bim.fork_floor_area_draw"
+    bl_label = "Draw Floor Area"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    finish: bpy.props.StringProperty(options={"HIDDEN"})
+    new_name: bpy.props.StringProperty(options={"HIDDEN"})
+    thickness_mm: bpy.props.FloatProperty(default=10.0, options={"HIDDEN"})
+
+    def __init__(self, *args, **kwargs):
+        bpy.types.Operator.__init__(self, *args, **kwargs)
+        PolylineOperator.__init__(self)
+
+    def _invoke(self, context, event):
+        from bonsai.bim.module.rooms.operator import current_storey
+
+        self.rooms = rooms_of(current_storey(context))
+        self.outline: list = []
+        self.handler = bpy.types.SpaceView3D.draw_handler_add(self._draw_outline, (), "WINDOW", "POST_VIEW")
+        try:
+            return super()._invoke(context, event)
+        except Exception:
+            self._stop_drawing()
+            raise
+
+    def _modal(self, context, event):
+        result = {"CANCELLED"}  # also when an error stops the tool
+        try:
+            result = super()._modal(context, event)
+            points = self._points()
+            found = best(self.rooms, points[0], self.snapping_points[0]["point"]) if points else None
+            self.outline = []
+            if found and "RUNNING_MODAL" in result:
+                _, z, shape = found
+                for ring in (shape.exterior, *shape.interiors):
+                    line = [(x, y, z + 0.02) for x, y in ring.coords]
+                    self.outline += [p for pair in zip(line, line[1:]) for p in pair]
+        finally:
+            if not result & {"RUNNING_MODAL", "PASS_THROUGH"}:
+                self._stop_drawing()
+        return result
+
+    def _stop_drawing(self):
+        if self.handler is not None:
+            bpy.types.SpaceView3D.draw_handler_remove(self.handler, "WINDOW")
+            self.handler = None
+
+    def _draw_outline(self):
+        try:
+            outline = self.outline
+        except ReferenceError:  # the operator is gone
+            return
+        if not outline:
+            return
+        import gpu
+        from gpu_extras.batch import batch_for_shader
+
+        shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+        shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+        shader.uniform_float("lineWidth", 3.0)
+        shader.uniform_float("color", (0.2, 0.75, 1.0, 1.0))
+        gpu.state.depth_test_set("NONE")
+        batch_for_shader(shader, "LINES", {"pos": outline}).draw(shader)
+
+    def build(self, context, start, end):
+        found = best(self.rooms, start, end)
+        if found is None:
+            self.report({"ERROR"}, "The area lies outside the rooms of this storey, or is too small")
+            return {"CANCELLED"}
+        space, z, shape = found
+        file = tool.Ifc.get()
+        covering = self.make(context, file, space, z, shape, self._type(file, "FLOORING"), self.thickness_mm / 1000)
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        obj = tool.Ifc.get_object(covering)
+        if context.view_layer.objects.get(obj.name) and obj.visible_get():
+            obj.select_set(True)
+            context.view_layer.objects.active = obj
+        area = f"{shape.area:.1f}".replace(".", ",")
+        self.report({"INFO"}, f"{covering.Name}: {area} m² in room {space.Name or space.LongName or ''}")
+        return {"FINISHED"}
+
+    def make(self, context, file, space, z, shape, covering_type, t):
+        """The new area, after the room's other floors have given way to it."""
+        for old in finish.coverings_of(space, "FLOORING"):
+            before = finish.plan_shape(old)
+            if before is None or before.intersection(shape).area < 1e-4:
+                continue
+            self._cut(context, file, space, old, before.difference(shape))
+        (covering,) = self._place(context, file, space, covering_type, [_piece(shape, z, t)], t)
+        _mark(file, covering)
+        finish._drop_empty_rels(file)
+        return covering
+
+    def _cut(self, context, file, space, old, rest) -> None:
+        old_type, guid, area = ifcopenshell.util.element.get_type(old), old.GlobalId, finish.is_area(old)
+        obj = tool.Ifc.get_object(old)
+        mesh = finish._world_mesh(obj)
+        z, t = mesh["bottom_z"], mesh["top_z"] - mesh["bottom_z"]
+        if old_type is None:  # from another program: its shape is not ours to rebuild
+            self.report({"WARNING"}, f"{old.Name} has no type and still lies under the new area")
+            return
+        ifcopenshell.api.root.remove_product(file, product=old)
+        bpy.data.objects.remove(obj)
+        parts = sorted(finish.polygons(rest), key=lambda p: -p.area)
+        new = self._place(context, file, space, old_type, [_piece(p, z, t) for p in parts], t)
+        if new:
+            new[0].GlobalId = guid  # the same floor, smaller
+        for covering in new if area else ():
+            _mark(file, covering)
+
+
+def _piece(shape, z: float, t: float) -> tuple:
+    return shape, z, z + t, None, shape.area, shape.area
+
+
+def _mark(file, covering) -> None:
+    pset = ifcopenshell.api.pset.add_pset(file, product=covering, name=finish.AREA_PSET)
+    ifcopenshell.api.pset.edit_pset(file, pset=pset, properties={"Delyta": True})

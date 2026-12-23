@@ -40,6 +40,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.dim_chain.logic import footprint_all
 from bonsai.bim.module.room_finish import logic
 
+AREA_PSET = "AS_Golvyta"
 KINDS = {"WALLS": "CLADDING", "FLOOR": "FLOORING", "CEILING": "CEILING"}
 LABELS = {"CLADDING": "Wall", "FLOORING": "Floor", "CEILING": "Ceiling"}
 
@@ -83,6 +84,22 @@ def coverings_of(space, predefined: str) -> list:
     for rel in getattr(space, "HasCoverings", None) or []:
         out += [c for c in rel.RelatedCoverings if ifcopenshell.util.element.get_predefined_type(c) == predefined]
     return out
+
+
+def is_area(covering) -> bool:
+    """A floor area drawn by hand (a shower's tiles), not the finish of the whole room."""
+    return bool(ifcopenshell.util.element.get_pset(covering, AREA_PSET, "Delyta"))
+
+
+def plan_shape(covering):
+    obj = tool.Ifc.get_object(covering)
+    shape = _world_mesh(obj) if obj else None
+    return footprint_all(shape) if shape else None
+
+
+def polygons(shape, smallest: float = 0.01) -> list:
+    """The polygons of a shape without slivers (m²)."""
+    return [p for p in getattr(shape, "geoms", [shape]) if p.geom_type == "Polygon" and p.area > smallest]
 
 
 def _prism(name: str, polygon, z0: float, z1: float) -> bpy.types.Object:
@@ -155,12 +172,97 @@ def _type_items(self, context):
     return items
 
 
-class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
+class FinishBuilder:
+    """Makes the coverings of a room. The operator has the properties finish and new_name."""
+
+    def _type(self, ifc_file, predefined):
+        if self.finish != "NEW":
+            t = ifc_file.by_id(int(self.finish))
+            return t
+        for t in finish_types(ifc_file, predefined):
+            if t.Name == self.new_name.strip():
+                return t
+        t = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcCoveringType", predefined_type=predefined)
+        t.Name = self.new_name.strip() or "Ytskikt"
+        return t
+
+    def _clear(self, ifc_file, space, predefined):
+        for c in coverings_of(space, predefined):
+            if is_area(c):  # drawn by hand (Draw Floor Area): stays, the finish goes around it
+                continue
+            obj = tool.Ifc.get_object(c)
+            ifcopenshell.api.root.remove_product(ifc_file, product=c)
+            if obj is not None:
+                bpy.data.objects.remove(obj)
+
+    def _create(self, ifc_file, body, name, poly, za, zb, collection, unit):
+        """One covering, built directly (as autotag does) instead of through Bonsai's object-to-IFC conversion
+        (0.2 s per element on a large model): an extruded outline (IfcExtrudedAreaSolid, the outline with its holes)
+        placed at the outline's corner, and the same prism as its Blender mesh."""
+        ox, oy = poly.bounds[0], poly.bounds[1]
+        local = shapely.affinity.translate(poly, -ox, -oy)
+        obj = _prism(name, local, 0.0, zb - za)
+        obj.matrix_world = Matrix.Translation((ox, oy, za))
+        collection.objects.link(obj)
+        element = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcCovering", name=name)
+        tool.Root.set_object_name(obj, element)
+        tool.Ifc.link(element, obj)
+        builder = ShapeBuilder(ifc_file)
+        rings = [local.exterior, *local.interiors]
+        curves = [builder.polyline([(x / unit, y / unit) for x, y in list(r.coords)[:-1]], closed=True) for r in rings]
+        item = builder.extrude(builder.profile(curves[0], inner_curves=curves[1:]), magnitude=(zb - za) / unit)
+        representation = builder.get_representation(body, [item])
+        ifcopenshell.api.geometry.assign_representation(ifc_file, product=element, representation=representation)
+        bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+        obj.data.name = tool.Loader.get_mesh_name(representation)
+        tool.Ifc.link(representation, obj.data)
+        return element
+
+    def _place(self, context, ifc_file, space, covering_type, pieces, t) -> list:
+        """The coverings of one room. pieces: (polygon, za, zb, wall or None, gross area, net area)."""
+        from bonsai.bim.module.rooms import rooms_core
+
+        space_obj = tool.Ifc.get_object(space)
+        storey = rooms_core.get_storey(space)
+        collection = space_obj.users_collection[0] if space_obj.users_collection else context.scene.collection
+        body = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
+        unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)  # metres per project length unit
+        # fork review 12-22: areas go in the project's area unit (m² in nearly every file, but not always).
+        area_unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "AREAUNIT")
+        made = []
+        for poly, za, zb, wall, gross, net in pieces:
+            covering = self._create(ifc_file, body, covering_type.Name, poly, za, zb, collection, unit)
+            made.append(covering)
+            # The type carries PredefinedType (assign_type clears the occurrence's own, as IFC asks).
+            ifcopenshell.api.type.assign_type(ifc_file, related_objects=[covering], relating_type=covering_type)
+            home = (rooms_core.get_storey(wall) if wall is not None else None) or storey  # an upper wall's storey
+            if home is not None:
+                ifcopenshell.api.spatial.assign_container(ifc_file, products=[covering], relating_structure=home)
+            tool.Collector.assign(tool.Ifc.get_object(covering), should_clean_users_collection=True)
+            qto = ifcopenshell.api.pset.add_qto(ifc_file, product=covering, name="Qto_CoveringBaseQuantities")
+            ifcopenshell.api.pset.edit_qto(
+                ifc_file,
+                qto=qto,
+                properties={
+                    "GrossArea": round(gross / area_unit, 3),
+                    "NetArea": round(max(net, 0.0) / area_unit, 3),
+                    "Width": t / unit,
+                },
+            )
+            space_attr = "RelatedSpace" if ifc_file.schema == "IFC2X3" else "RelatingSpace"  # renamed in IFC4
+            _rel(ifc_file, "IfcRelCoversSpaces", space_attr, space, covering)
+            if wall is not None:
+                _rel(ifc_file, "IfcRelCoversBldgElements", "RelatingBuildingElement", wall, covering)
+        return made
+
+
+class ApplyRoomFinish(bpy.types.Operator, FinishBuilder, tool.Ifc.Operator):
     bl_idname = "bim.fork_room_finish"
     bl_label = "Apply Finish to Rooms"
     bl_description = (
         "Give the selected rooms a finish (paint, tiles, flooring ...): one IfcCovering per wall side, and/or the "
-        "floor or ceiling, tied to the wall and the room, with its net area. Replaces that surface's earlier finish"
+        "floor or ceiling, tied to the wall and the room, with its net area. Replaces that surface's earlier finish, "
+        "but goes around floor areas drawn with Draw Floor Area"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -191,17 +293,6 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
             self.layout.prop(self, "new_name")
         self.layout.prop(self, "thickness_mm")
 
-    def _type(self, ifc_file, predefined):
-        if self.finish != "NEW":
-            t = ifc_file.by_id(int(self.finish))
-            return t
-        for t in finish_types(ifc_file, predefined):
-            if t.Name == self.new_name.strip():
-                return t
-        t = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcCoveringType", predefined_type=predefined)
-        t.Name = self.new_name.strip() or "Ytskikt"
-        return t
-
     def _execute(self, context):
         ifc_file = tool.Ifc.get()
         predefined = KINDS[self.surface]
@@ -221,36 +312,6 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
             {"INFO"}, f"{made} {LABELS[predefined].lower()} finishes in {len(spaces)} rooms ({covering_type.Name})."
         )
         return {"FINISHED"}
-
-    def _clear(self, ifc_file, space, predefined):
-        for c in coverings_of(space, predefined):
-            obj = tool.Ifc.get_object(c)
-            ifcopenshell.api.root.remove_product(ifc_file, product=c)
-            if obj is not None:
-                bpy.data.objects.remove(obj)
-
-    def _create(self, ifc_file, body, name, poly, za, zb, collection, unit):
-        """One covering, built directly (as autotag does) instead of through Bonsai's object-to-IFC conversion
-        (0.2 s per element on a large model): an extruded outline (IfcExtrudedAreaSolid, the outline with its holes)
-        placed at the outline's corner, and the same prism as its Blender mesh."""
-        ox, oy = poly.bounds[0], poly.bounds[1]
-        local = shapely.affinity.translate(poly, -ox, -oy)
-        obj = _prism(name, local, 0.0, zb - za)
-        obj.matrix_world = Matrix.Translation((ox, oy, za))
-        collection.objects.link(obj)
-        element = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcCovering", name=name)
-        tool.Root.set_object_name(obj, element)
-        tool.Ifc.link(element, obj)
-        builder = ShapeBuilder(ifc_file)
-        rings = [local.exterior, *local.interiors]
-        curves = [builder.polyline([(x / unit, y / unit) for x, y in list(r.coords)[:-1]], closed=True) for r in rings]
-        item = builder.extrude(builder.profile(curves[0], inner_curves=curves[1:]), magnitude=(zb - za) / unit)
-        representation = builder.get_representation(body, [item])
-        ifcopenshell.api.geometry.assign_representation(ifc_file, product=element, representation=representation)
-        bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
-        obj.data.name = tool.Loader.get_mesh_name(representation)
-        tool.Ifc.link(representation, obj.data)
-        return element
 
     def _walls_near(self, ifc_file, room, z0, z1):
         """Walls and columns whose box touches the room's (plan + height), from any storey; footprints with their
@@ -347,37 +408,12 @@ class ApplyRoomFinish(bpy.types.Operator, tool.Ifc.Operator):
                 net = gross - logic.opening_area_on_edge(a, b, fillings.get(wall_id, []), za, zb)
                 pieces.append((logic.strip(a, b, room, t), za, zb, ifc_file.by_id(wall_id), gross, net))
         elif predefined == "FLOORING":
-            pieces.append((room, z0, z0 + t, None, room.area, room.area))
+            areas = [f for c in coverings_of(space, predefined) if (f := plan_shape(c)) is not None]
+            for part in polygons(room.difference(shapely.union_all(areas)) if areas else room):
+                pieces.append((part, z0, z0 + t, None, part.area, part.area))
         else:
             pieces.append((room, z1 - t, z1, None, room.area, room.area))
-        collection = space_obj.users_collection[0] if space_obj.users_collection else context.scene.collection
-        body = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
-        unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)  # metres per project length unit
-        # fork review 12-22: areas go in the project's area unit (m² in nearly every file, but not always).
-        area_unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "AREAUNIT")
-        for poly, za, zb, wall, gross, net in pieces:
-            covering = self._create(ifc_file, body, covering_type.Name, poly, za, zb, collection, unit)
-            # The type carries PredefinedType (assign_type clears the occurrence's own, as IFC asks).
-            ifcopenshell.api.type.assign_type(ifc_file, related_objects=[covering], relating_type=covering_type)
-            home = (rooms_core.get_storey(wall) if wall is not None else None) or storey  # an upper wall's storey
-            if home is not None:
-                ifcopenshell.api.spatial.assign_container(ifc_file, products=[covering], relating_structure=home)
-            tool.Collector.assign(tool.Ifc.get_object(covering), should_clean_users_collection=True)
-            qto = ifcopenshell.api.pset.add_qto(ifc_file, product=covering, name="Qto_CoveringBaseQuantities")
-            ifcopenshell.api.pset.edit_qto(
-                ifc_file,
-                qto=qto,
-                properties={
-                    "GrossArea": round(gross / area_unit, 3),
-                    "NetArea": round(max(net, 0.0) / area_unit, 3),
-                    "Width": t / unit,
-                },
-            )
-            space_attr = "RelatedSpace" if ifc_file.schema == "IFC2X3" else "RelatingSpace"  # renamed in IFC4
-            _rel(ifc_file, "IfcRelCoversSpaces", space_attr, space, covering)
-            if wall is not None:
-                _rel(ifc_file, "IfcRelCoversBldgElements", "RelatingBuildingElement", wall, covering)
-        return len(pieces)
+        return len(self._place(context, ifc_file, space, covering_type, pieces, t))
 
 
 def room_cells(space, area_unit: float = 1.0) -> list[str]:

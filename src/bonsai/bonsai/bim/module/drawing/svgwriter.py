@@ -457,6 +457,8 @@ class SvgWriter:
             # TODO: allow metric to be configurable
             def get_text():
                 z = (matrix_world @ points[0].co.xyz).z
+                if level := helper.metric_level(z):
+                    return level
                 rl = helper.format_distance(
                     z,
                     precision=self.precision,
@@ -1278,6 +1280,8 @@ class SvgWriter:
             def get_text():
                 abs_z = (matrix_world @ points[0].co.xyz).z
                 z = helper.get_relative_z(obj, element, abs_z)
+                if level := helper.metric_level(z):
+                    return level
 
                 rl = helper.format_distance(
                     z,

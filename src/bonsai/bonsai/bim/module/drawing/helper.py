@@ -621,6 +621,15 @@ def add_newline_between_words(text: str, newline_at: int) -> str:
     return "\n".join(result)
 
 
+def metric_level(z: float) -> str | None:
+    """fork: a height (metres) as on Swedish drawings: +3,500, ±0,000. None in imperial projects."""
+    unit = ifcopenshell.util.unit.get_project_unit(tool.Ifc.get(), "LENGTHUNIT") if tool.Ifc.get() else None
+    if unit is not None and unit.Name != "METRE":
+        return None
+    z = round(z, 3)
+    return (f"{z:+.3f}" if z else "±0.000").replace(".", ",")
+
+
 def get_relative_z(obj: bpy.types.Object, element, abs_z: float) -> float:
     """Return relative Z of an element, accounting for its spatial container.
 

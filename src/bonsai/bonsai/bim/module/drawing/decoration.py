@@ -1267,6 +1267,8 @@ class PlanLevelDecorator(BaseDecorator):
             def get_text():
                 abs_z = verts[0].z
                 z = helper.get_relative_z(obj, element, abs_z)
+                if level := helper.metric_level(z):
+                    return level
 
                 # Z is in meters (Blender world space), convert to project units (feet)
                 unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
@@ -1347,6 +1349,8 @@ class SectionLevelDecorator(BaseDecorator):
 
             def get_text():
                 z = verts[0].z
+                if level := helper.metric_level(z):
+                    return level
                 # Z is in meters (Blender world space), convert to project units (feet)
                 unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
                 z = z / unit_scale  # Convert meters to feet
