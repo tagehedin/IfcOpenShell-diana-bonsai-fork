@@ -42,6 +42,7 @@ from bonsai.bim.module.uppstallning import gather as openings
 KINDS = ("PARTITIONS",)
 KIND = layout.Kind(160.0, 36.0, 8, 10.0)  # narrow cells: every figure takes as many as it needs
 MM = 1.0 / layout.SCALE  # model mm -> mm on paper
+NO_MARK = "Curtain walls without a type mark"
 CUT = 1200.0  # the plan is cut here
 BETWEEN = 24.0  # on paper, between two sides: room for the next one's heights
 LEFT = 16.0  # and left of the first
@@ -85,6 +86,7 @@ class Item:
     description: str = ""
     frame: str = ""
     count: int = 0
+    walls: list = field(default_factory=list)
 
     @property
     def size(self) -> tuple[float, float]:
@@ -302,6 +304,10 @@ def _in_use(file) -> list:
     return out
 
 
+def unmarked_note(items: list[Item]) -> str:
+    return f"{NO_MARK}: " + ", ".join(i.name for i in items[:3]) + (" ..." if len(items) > 3 else "")
+
+
 def gather(sources: list[tuple]) -> tuple[list[Item], list[str]]:
     """([one per design], what the user should know). sources as for doors: (name, file, mirrored)"""
     import json
@@ -338,14 +344,13 @@ def gather(sources: list[tuple]) -> tuple[list[Item], list[str]]:
                 described = (element_type.Description if element_type else None) or wall.Description or ""
                 items[key] = Item(littera, name, sides, key[1], contents, psets, described, frame)
             items[key].count += 1
+            items[key].walls.append(wall)
     notes += [f"Curtain walls without a shape in {s}, not shown: {n}" for s, n in empty.items()]
     for littera, n in Counter(i.littera for i in items.values()).items():
         if littera and n > 1:
             notes.append(f"{littera}: {n} different designs have this type mark, all are shown")
-    without = [i for i in items.values() if not i.littera]
-    if without:
-        names = ", ".join(i.name for i in without[:3]) + (" ..." if len(without) > 3 else "")
-        notes.append(f"Curtain walls without a type mark (first in the name, as GP01 or YGP01): {names}")
+    if without := [i for i in items.values() if not i.littera]:
+        notes.append(unmarked_note(without))
     order = sorted(items.values(), key=lambda i: (layout.natural_key(i.littera or "~"), i.name, -i.size[0]))
     return order, notes
 

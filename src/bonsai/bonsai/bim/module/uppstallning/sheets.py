@@ -24,6 +24,7 @@ stay as the user left them. Doors and windows of linked models are included, and
 
 import os
 import re
+import xml.etree.ElementTree as ET
 from collections import Counter
 
 import bpy
@@ -54,6 +55,8 @@ SVG = "{http://www.w3.org/2000/svg}"
 OPENINGS = "IFCDOORTYPE|IFCWINDOWTYPE|IFCDOORSTYLE|IFCWINDOWSTYLE"
 LAYERED = "IFCWALLTYPE|IFCSLABTYPE|IFCCOVERINGTYPE"
 CURTAIN = "IFCCURTAINWALL"
+
+OUT_OF_DATE = " is out of date: its types are gone or have moved"
 
 last_notes: list[str] = []
 unmarked: list[int] = []  # types in the open file without a type mark
@@ -283,7 +286,7 @@ def make(kinds: list[str], with_links: bool, title_block: str, layer_scale: floa
                 location = r.Location or ""
                 if location.startswith(f"references/uppstallning_{NAMES[kind]}_") and location not in made:
                     number = tool.Drawing.get_sheet_identification(sheet)
-                    notes.append(f"Sheet {number} {sheet.Name} is out of date: its types are gone or have moved")
+                    notes.append(f"Sheet {number} {sheet.Name}{OUT_OF_DATE}")
     list_and_choose(fresh or seen)
     return new, redrawn, list(dict.fromkeys(notes))
 
@@ -421,6 +424,68 @@ class GiveTypeMark(bpy.types.Operator):
         return bpy.ops.bim.littera_wizard("INVOKE_DEFAULT")
 
 
+def left_behind() -> list:
+    """The sheets the notes call out of date that hold nothing but our own picture, so nothing of the user's is lost."""
+    names = {n.removesuffix(OUT_OF_DATE) for n in last_notes if n.endswith(OUT_OF_DATE)}
+    if not names or tool.Ifc.get() is None:
+        return []
+    return [
+        s for s in _sheets() if f"Sheet {tool.Drawing.get_sheet_identification(s)} {s.Name}" in names and _only_ours(s)
+    ]
+
+
+def _only_ours(sheet) -> bool:
+    from bonsai.bim.module.sheet_view import placement
+
+    ours = set()
+    for r in tool.Drawing.get_document_references(sheet):
+        description = tool.Drawing.get_reference_description(r)
+        if description in ("LAYOUT", "SHEET", "RASTER", "TITLEBLOCK"):
+            continue
+        if not (r.Location or "").startswith("references/uppstallning_"):  # a view, a picture, an issue
+            return False
+        ours.add(str(r.id()))
+    try:
+        root = ET.parse(placement.layout_path(sheet)).getroot()
+    except (OSError, ET.ParseError, TypeError):
+        return False
+    return all(e.tag == f"{SVG}g" and (e.get("data-type") == "titleblock" or e.get("data-id") in ours) for e in root)
+
+
+class RemoveLeftBehind(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_type_sheets_remove_old"
+    bl_label = "Remove Out-of-Date Sheets"
+    bl_description = (
+        "Remove the type sheets whose types are gone or have moved. Sheets you have added something to stay"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    def invoke(self, context, event):
+        numbers = ", ".join(tool.Drawing.get_sheet_identification(s) for s in left_behind())
+        return context.window_manager.invoke_confirm(
+            self,
+            event,
+            title="Remove Out-of-Date Sheets",
+            message=f"Remove {numbers}? Ctrl+Z does not bring the layout back",
+            confirm_text="Remove",
+        )
+
+    def _execute(self, context):
+        old = left_behind()
+        for sheet in old:
+            note = f"Sheet {tool.Drawing.get_sheet_identification(sheet)} {sheet.Name}{OUT_OF_DATE}"
+            for r in tool.Drawing.get_document_references(sheet):
+                location = r.Location or ""
+                if location.startswith("references/uppstallning_") and (
+                    info := _reference_document(tool.Ifc.get(), location)
+                ):
+                    core.remove_document(tool.Ifc, tool.Drawing, "REFERENCE", info)
+            core.remove_sheet(tool.Ifc, tool.Drawing, sheet=sheet)
+            last_notes[:] = [n for n in last_notes if n != note]
+        self.report({"INFO"}, f"{count(len(old), 'sheet')} removed")
+        return {"FINISHED"}
+
+
 def draw_notes(box, context, notes: list[str]) -> None:
     """The notes in full: a label cuts what is wider than the panel."""
     from bonsai.bim.module.spatial.container_delete import wrapped_labels
@@ -446,6 +511,10 @@ def draw_panel(layout_, context) -> None:
         if len(missing) > 12:
             box.label(text=f"and {len(missing) - 12} more without a type mark")
         draw_notes(box, context, last_notes)
+        if any(n.startswith(partitions.NO_MARK) for n in last_notes):
+            box.operator("bim.fork_curtain_wall_marks", text="Give Type Marks")
+        if any(n.endswith(OUT_OF_DATE) for n in last_notes):
+            box.operator("bim.fork_type_sheets_remove_old")
 
 
 @bpy.app.handlers.persistent

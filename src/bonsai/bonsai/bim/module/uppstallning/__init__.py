@@ -19,9 +19,16 @@
 
 import bpy
 
-from . import operator, sheets
+from . import marks, operator, sheets
 
-classes = (operator.PlaceUppstallning, sheets.MakeTypeSheets, sheets.GiveTypeMark)
+classes = (
+    operator.PlaceUppstallning,
+    sheets.MakeTypeSheets,
+    sheets.GiveTypeMark,
+    sheets.RemoveLeftBehind,
+    marks.MarkRow,
+    marks.MarkCurtainWalls,
+)
 
 
 def register():
