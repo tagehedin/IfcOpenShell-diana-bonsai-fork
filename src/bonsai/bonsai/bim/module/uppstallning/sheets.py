@@ -25,11 +25,13 @@ stay as the user left them. Doors and windows of linked models are included, and
 import mmap
 import os
 import re
+from collections import Counter
 
 import bpy
 import ifcopenshell
 import ifcopenshell.api.document
 import ifcopenshell.util.element as ue
+import numpy as np
 
 import bonsai.core.drawing as core
 import bonsai.tool as tool
@@ -40,6 +42,9 @@ from bonsai.bim.module.uppstallning import drawing, figure, gather, layout
 
 NAMES = {"DOORS": "dorrar", "WINDOWS": "fonster"}
 TITLE_BLOCK = "BEAst A1"
+# BIP 3.0, BSABe building part 41 and 42 for codes that do not start with Y
+ROOF = {"TF", "LUR", "LURT", "LUT"}
+OUTSIDE = {"F", "FD", "FF", "FL", "FO", "GF", "LU", layout.NO_LITTERA}
 SVG = "{http://www.w3.org/2000/svg}"
 
 _linked: dict[str, tuple] = {}  # path -> (stamp, file)
@@ -50,14 +55,24 @@ unmarked: list[int] = []  # types in the open file without a type mark
 # ---------------------------------------------------------------- where the doors are
 
 
-def links() -> list[tuple[str, str]]:
-    """[(name, path)] of the linked models that are drawn."""
+def links() -> list[tuple[str, str, bool]]:
+    """[(name, path, mirrored)] of the linked models that are drawn, one for every time a model is placed."""
     out = []
     for link in tool.Project.get_project_props().links:
         path = str(tool.Project.get_link_ifc_path(link.filepath))
         if link.include_in_drawings:
-            out.append((os.path.basename(path), path))
+            out.append((os.path.basename(path), path, _is_mirrored(link)))
     return out
+
+
+def _is_mirrored(link) -> bool:
+    reference = tool.Project.get_link_reference(link)
+    numbers = (reference[1] if reference is not None else link.transformation) or ""
+    try:
+        matrix = np.array([float(n) for n in numbers.split(",")]).reshape(4, 4)
+    except ValueError:  # not moved: no matrix, or the reference is only a number
+        return False
+    return bool(np.linalg.det(matrix[:3, :3]) < 0)
 
 
 def _open_link(path: str):
@@ -73,18 +88,18 @@ def _open_link(path: str):
     return _linked[path][1]
 
 
-def sources(with_links: bool) -> tuple[list[tuple[str, object]], list[str]]:
-    """([(name, ifc file)], what could not be read)"""
-    files, problems = [("this file", tool.Ifc.get())], []
+def sources(with_links: bool) -> tuple[list[tuple[str, object, bool]], list[str]]:
+    """([(name, ifc file, mirrored)], what could not be read)"""
+    files, problems = [("this file", tool.Ifc.get(), False)], []
     if with_links:
-        for name, path in links():
+        for name, path, mirrored in links():
             try:
                 file = _open_link(path)
             except (OSError, RuntimeError) as e:
                 problems.append(f"{name} could not be read, its doors and windows are missing: {e}")
                 continue
             if file is not None:
-                files.append((name, file))
+                files.append((name, file, mirrored))
     return files, problems
 
 
@@ -110,15 +125,14 @@ def uri_of(kind: str, group: str, page: int) -> str:
 def name_of(kind: str, group: str, page: int) -> str:
     if group == layout.NO_LITTERA:
         what = ("DÖRRAR" if kind == "DOORS" else "FÖNSTER") + " UTAN LITTERA"
-    elif group == "LUCKOR":
-        what = group
     else:
         what = f"{group} {BIP_OPENING_CODES.get(group, '')}".strip().upper()
     return f"UPPSTÄLLNING {what}" + (f" ({page})" if page > 1 else "")
 
 
 def number_of(kind: str, group: str, page: int) -> str:
-    """Each group has its own hundreds: 101, 102 ... 201 ... The first page's number decides for the others."""
+    """A-<building part>-4-: 41 roof, 42 outer walls, 43 inside, as BIP places the code. Each code has its own
+    hundreds: 101, 102 ... 201 ... The first page's number decides for the others."""
     used = {tool.Drawing.get_sheet_identification(s) or "" for s in _sheets()}
     first = sheet_with(uri_of(kind, group, 1)) if page > 1 else None
     number = re.fullmatch(r"(.*?)(\d+)", tool.Drawing.get_sheet_identification(first) or "") if first else None
@@ -128,8 +142,13 @@ def number_of(kind: str, group: str, page: int) -> str:
         while f"{base}{n:0{len(digits)}d}" in used:
             n += 1
         return f"{base}{n:0{len(digits)}d}"
-    inside = kind == "DOORS" and not group.startswith("Y") and group not in ("FD", "LUCKOR", layout.NO_LITTERA)
-    base = "A-43-4-" if inside else "A-42-4-"
+    if group in ROOF:
+        part = 41
+    elif kind == "WINDOWS" or group.startswith("Y") or group in OUTSIDE:
+        part = 42
+    else:
+        part = 43
+    base = f"A-{part}-4-"
     hundred = 1
     while any(u.startswith(f"{base}{hundred}") and len(u) == len(base) + len(str(hundred)) + 2 for u in used):
         hundred += 1
@@ -194,6 +213,9 @@ def make(kinds: list[str], with_links: bool, title_block: str) -> tuple[int, int
             groups.setdefault(layout.group_of(item.littera), []).append(item)
         made = set()
         for group in sorted(groups, key=layout.group_key):
+            if group != layout.NO_LITTERA and group not in BIP_OPENING_CODES:
+                marks = ", ".join(item.littera for item in groups[group][:4])
+                notes.append(f"{group} is not a BIP code: {marks}")
             figures = [figure.of(item, kind) for item in groups[group]]
             notes += [f"{f.item.littera or f.item.name}: no 3D shape to draw" for f in figures if not len(f.front)]
             for page, rows in enumerate(drawing.pages(kind, figures), 1):
@@ -222,7 +244,7 @@ def make(kinds: list[str], with_links: bool, title_block: str) -> tuple[int, int
                     number = tool.Drawing.get_sheet_identification(sheet)
                     notes.append(f"Sheet {number} {sheet.Name} is out of date: its types are gone or have moved")
     tool.Drawing.import_sheets()
-    return new, redrawn, notes
+    return new, redrawn, list(dict.fromkeys(notes))
 
 
 class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
@@ -259,7 +281,9 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
     def draw(self, context):
         self.layout.row().prop(self, "kinds")
         self.layout.prop(self, "with_links")
-        names = [name for name, _path in links()]
+        names = []
+        for name, times in Counter(name for name, *_ in links()).items():
+            names.append(name if times == 1 else f"{name}, placed {times} times")
         if self.with_links:
             col = self.layout.column(align=True)
             for name in names[:8]:

@@ -161,10 +161,14 @@ def _members(file, source: str, kind: str) -> list[Member]:
 
 
 def gather(sources: list[tuple[str, object]], kind: str) -> list[Item]:
-    """sources: [(name, ifc file)], the open file first."""
+    """sources: [(name, ifc file, mirrored)], the open file first. A model linked three times is there three times,
+    so its doors count three times; in a mirrored one left is right."""
     groups: dict[tuple, list[Member]] = {}
-    for source, file in sources:
+    for source, file, *mirrored in sources:
         for member in _members(file, source, kind):
+            if any(mirrored):
+                left, right = door_core.LEFT, door_core.RIGHT
+                member.hands = Counter({left: member.hands[right], right: member.hands[left]})
             code = littera_logic.littera_of(member.type)
             # without a littera, a door and its mirrored twin are still one
             name = SIDE_WORDS.sub("", member.type.Name or "").strip()
@@ -197,12 +201,11 @@ def gather(sources: list[tuple[str, object]], kind: str) -> list[Item]:
 
 def left_out(sources: list[tuple[str, object]], kind: str) -> list[str]:
     """Doors and windows no figure stands for: without a type."""
-    out = []
+    found = Counter()
     ifc_class, name = ("IfcDoor", "Doors") if kind == "DOORS" else ("IfcWindow", "Windows")
-    for source, file in sources:
-        if n := sum(ue.get_type(e) is None for e in file.by_type(ifc_class)):
-            out.append(f"{name} without a type in {source}, not shown: {n}")
-    return out
+    for source, file, *_mirrored in sources:
+        found[source] += sum(ue.get_type(e) is None for e in file.by_type(ifc_class))
+    return [f"{name} without a type in {source}, not shown: {n}" for source, n in found.items() if n]
 
 
 def _difference(shown: tuple, other: tuple) -> str:

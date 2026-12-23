@@ -43,10 +43,9 @@ LITTERA_OVER = 18.0  # and at least this much over the highest figure
 TEXT = 2.5
 
 GROUP_ORDER = (
-    "YD YDS YDT YDA YPO YPOM YGP YGPA YGPS YGPT YJR D DS DT DA FD PO POM GP GPA GPS GPT JR VR VRM "
+    "YD YDS YDT YDA YPO YPOM YGP YGPA YGPS YGPT YJ YJR D DS DT DA FD PO POM GP GPA GPS GPT J JR VR VRM "
     "F FO FF FL TF LU LUI LUR LURT LUT LUB YLU YLUI GR YGR GF"
 ).split()
-HATCHES = {"LU", "LUI", "LUR", "YLU", "YLUI", "GR", "YGR", "GF"}
 NO_LITTERA = "(utan littera)"
 
 
@@ -80,19 +79,17 @@ def natural_key(text: str) -> tuple:
 
 
 def group_of(littera: str) -> str:
-    """All letters before the first digit. The longest known code would turn BD10 into B."""
+    """The BIP code: one drawing for each (Martin 2026-12-23). All letters before the first digit, since the longest
+    known code would turn BD10 into B."""
     letters = re.match(r"[^\W\d_]+", littera or "")
     if not letters:
         return NO_LITTERA
-    group = letters.group().upper()
-    return "LUCKOR" if group in HATCHES else group
+    return letters.group().upper()
 
 
 def group_key(group: str) -> tuple:
     if group == NO_LITTERA:
         return 3, 0, ""
-    if group == "LUCKOR":
-        return 1, 0, ""
     return (0, GROUP_ORDER.index(group), "") if group in GROUP_ORDER else (2, 0, group)
 
 

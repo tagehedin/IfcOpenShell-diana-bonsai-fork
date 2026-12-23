@@ -76,6 +76,8 @@ BIP_OPENING_CODES: dict[str, str] = {
     "YPO": "Port, ytter",
     "POM": "Port, maskindriven",
     "YPOM": "Port, maskindriven, ytter",
+    "J": "Jalusi, invändig",
+    "YJ": "Jalusi, utvändig",
     "JR": "Jalusi för speciell användning, invändig",
     "YJR": "Jalusi för speciell användning, utvändig",
     "HF": "Hissfront",
