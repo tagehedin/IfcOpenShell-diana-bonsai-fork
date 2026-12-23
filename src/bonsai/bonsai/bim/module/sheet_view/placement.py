@@ -127,11 +127,65 @@ def move_in_layout(path: str, centres: dict[int, tuple[float, float]]) -> int:
     return moved
 
 
+def reconcile(sheet) -> int:
+    """The layout file holds the drawings that the IFC has on this sheet. They differ after Ctrl+Z, which takes back
+    the IFC but not a file, and when the file was made with other ids. Returns the number of corrections."""
+    from bonsai.bim.module.drawing import sheeter
+
+    path = layout_path(sheet)
+    folder = os.path.dirname(path)
+    references = {
+        r.id(): os.path.normpath(tool.Drawing.get_document_uri(r) or "")
+        for r in tool.Drawing.get_document_references(sheet)
+        if tool.Drawing.get_reference_description(r) == "DRAWING"
+    }
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    tree = ET.parse(path)
+    root = tree.getroot()
+    groups = []
+    for group in root.findall(f"{SVG}g"):
+        main, _title = _images(group)
+        if group.get("data-type") == "drawing" and main is not None:
+            groups.append((group, _href(main, folder)))
+    found, astray = set(), []
+    for group, file in groups:
+        ref = int(group.get("data-id")) if (group.get("data-id") or "").isdigit() else 0
+        if references.get(ref) == file and ref not in found:
+            found.add(ref)
+        else:
+            astray.append((group, file))
+    for group, file in astray:
+        ref = next((r for r, f in references.items() if f == file and r not in found), None)
+        if ref is None:
+            root.remove(group)
+        else:  # the same drawing under another id: it keeps its place
+            group.set("data-id", str(ref))
+            found.add(ref)
+    if astray:
+        tree.write(f"{path}.part", encoding="utf-8")
+        os.replace(f"{path}.part", path)
+    back = 0
+    drawings = {}
+    if missing := [r for r in references if r not in found and os.path.exists(references[r])]:
+        for drawing in sheet.file.by_type("IfcAnnotation"):
+            if drawing.ObjectType == "DRAWING":
+                reference = tool.Drawing.get_drawing_reference(drawing)
+                drawings[os.path.normpath(tool.Drawing.get_document_uri(reference) or "")] = drawing
+    for ref in missing:
+        if (drawing := drawings.get(references[ref])) is not None:
+            sheeter.SheetBuilder().add_drawing(sheet.file.by_id(ref), drawing, sheet)
+            back += 1
+    if back and (centres := stored(sheet)):
+        move_in_layout(path, centres)
+    return len(astray) + back
+
+
 # --- the IFC ---------------------------------------------------------------------------------------------------
 
 
-def _all(ifc_file) -> dict:
-    raw = ifcopenshell.util.element.get_pset(ifc_file.by_type("IfcProject")[0], PSET, PROPERTY)
+def _all(ifc_file, name: str = PROPERTY) -> dict:
+    raw = ifcopenshell.util.element.get_pset(ifc_file.by_type("IfcProject")[0], PSET, name)
     try:
         data = json.loads(raw) if raw else {}
     except ValueError:
@@ -184,10 +238,7 @@ def store(sheet, centres: dict[int, tuple[float, float]]) -> bool:
     old_key, _old = _record(data, sheet)
     if old_key is not None:
         del data[old_key]
-    sheets = [d for d in ifc_file.by_type("IfcDocumentInformation") if d.Scope == "SHEET"]
-    known = {tool.Drawing.get_sheet_identification(s) for s in sheets}
-    ids = {s.id() for s in sheets}
-    data = {k: v for k, v in data.items() if k in known or v.get("id") in ids}  # sheets that were removed
+    data = of_known_sheets(ifc_file, data)
     references = {r.id(): r for r in tool.Drawing.get_document_references(sheet)}
     data[tool.Drawing.get_sheet_identification(sheet) or ""] = {
         "id": sheet.id(),
@@ -197,12 +248,25 @@ def store(sheet, centres: dict[int, tuple[float, float]]) -> bool:
             if ref in references
         ],
     }
+    write(ifc_file, PROPERTY, data)
+    return True
+
+
+def of_known_sheets(ifc_file, data: dict) -> dict:
+    """Without the records of sheets that were removed."""
+    sheets = [d for d in ifc_file.by_type("IfcDocumentInformation") if d.Scope == "SHEET"]
+    known = {tool.Drawing.get_sheet_identification(s) for s in sheets}
+    ids = {s.id() for s in sheets}
+    return {k: v for k, v in data.items() if k in known or v.get("id") in ids}
+
+
+def write(ifc_file, name: str, data: dict) -> None:
+    """One JSON text on the project."""
     project = ifc_file.by_type("IfcProject")[0]
     pset = ifcopenshell.util.element.get_pset(project, PSET)
     pset = ifc_file.by_id(pset["id"]) if pset else ifcopenshell.api.pset.add_pset(ifc_file, product=project, name=PSET)
     text = json.dumps(data, ensure_ascii=False)
-    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={PROPERTY: ifc_file.createIfcText(text)})
-    return True
+    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={name: ifc_file.createIfcText(text)})
 
 
 def placed_sheets(ifc_file) -> list:

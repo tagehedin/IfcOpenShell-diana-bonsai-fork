@@ -8,6 +8,8 @@
 #   2. pset "Stämpel" on IfcProject (Projektnamn, Omrade, Projektnummer, Adress, Fastighet, Foretag, ...)
 #   3. pset "Stämpel" on the drawing (IfcAnnotation DRAWING): Status, Handling, Datum, System, Specifikation, ...
 #   4. the sheet's own attributes (Identification, Name, Revision, ...), as upstream
+#   5. what was filled in for the sheet with Edit Title Block (sheet_view/title_block.py)
+# With several drawings on a sheet: the storeys as a range (12-14), a scale only when they share it, no height.
 # Keys are plain ASCII so they work as mustache fields: {{Projektnamn}}.
 from __future__ import annotations
 
@@ -39,8 +41,9 @@ def _drawings_on_sheet(sheet: ifcopenshell.entity_instance) -> list[ifcopenshell
     return out
 
 
-def _derived(sheet, drawing) -> dict:
+def _derived(sheet, drawings) -> dict:
     data = {}
+    drawing = drawings[0] if drawings else None
     ifc_path = tool.Ifc.get_path()
     if ifc_path:
         data["Filnamn"] = ifc_path
@@ -53,6 +56,23 @@ def _derived(sheet, drawing) -> dict:
             data["Format"] = m.group(1)
     if not drawing:
         return data
+    data.update(_of_drawing(drawing))
+    others = [_of_drawing(d) for d in drawings[1:]]
+    if others:
+        every = [_of_drawing(drawing), *others]
+        for key in ("Skala", "Plushojd", "Vaningsplan"):
+            values = sorted({d[key] for d in every if key in d})
+            if len(values) == 1:
+                data[key] = values[0]
+            elif key == "Vaningsplan" and values:
+                data[key] = f"{values[0]}-{values[-1]}"
+            else:
+                data.pop(key, None)
+    return data
+
+
+def _of_drawing(drawing: ifcopenshell.entity_instance) -> dict:
+    data = {}
     pset = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing") or {}
     if pset.get("HumanScale"):
         data["Skala"] = pset["HumanScale"]
@@ -104,7 +124,7 @@ def _storey_below_plan_camera(drawing: ifcopenshell.entity_instance) -> ifcopens
 def collect(sheet: ifcopenshell.entity_instance) -> dict:
     drawings = _drawings_on_sheet(sheet)
     drawing = drawings[0] if drawings else None
-    data = _derived(sheet, drawing)
+    data = _derived(sheet, drawings)
     project = tool.Ifc.get().by_type("IfcProject")[0]
     for source in (project, drawing):
         if source is not None:
@@ -120,4 +140,7 @@ def collect(sheet: ifcopenshell.entity_instance) -> dict:
 
     if revision.supported(tool.Ifc.get()):
         data.update(revision.titleblock_fields(sheet))
+    from bonsai.bim.module.sheet_view import title_block
+
+    data.update(title_block.sheet_values(sheet))
     return data

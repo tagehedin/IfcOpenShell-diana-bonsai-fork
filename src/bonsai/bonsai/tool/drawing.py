@@ -453,6 +453,9 @@ class Drawing(bonsai.core.tool.Drawing):
         else:
             props.diagram_scale = "1:100|1/100"
         camera.matrix_world = matrix
+        from bonsai.bim.module.drawing import view_framing  # fork: frame the storey or the building
+
+        view_framing.frame(camera, target_view, location_hint)
         return camera
 
     @classmethod
@@ -1528,7 +1531,9 @@ class Drawing(bonsai.core.tool.Drawing):
                 target_view_ = target_view
                 if target_view == "REFLECTED_PLAN_VIEW":
                     target_view_ = "RCP_VIEW"
-                return (location.Name or "UNNAMED").upper() + " " + target_view_.split("_")[0]
+                name, suffix = (location.Name or "UNNAMED").upper(), target_view_.split("_")[0]
+                # fork: a storey called "Plan 10" gives "PLAN 10", not "PLAN 10 PLAN"
+                return name if suffix in name.split() else f"{name} {suffix}"
         elif target_view in ("SECTION_VIEW", "ELEVATION_VIEW") and location_hint:
             return location_hint + " " + target_view.split("_")[0]
         elif target_view == "MODEL_VIEW" and location_hint:
@@ -1853,6 +1858,9 @@ class Drawing(bonsai.core.tool.Drawing):
                 return
             for v in points:
                 v.z = 0
+            from bonsai.bim.module.drawing import view_framing  # fork: the end symbols whole, not cut in half
+
+            points = view_framing.inside_border(camera, points)
         elif target_view in ("ELEVATION_VIEW", "SECTION_VIEW"):
             # For section/elevation views, elevate the segment vertically
             if not (points := helper.elevate_segment(bounds, [v1, v2])):

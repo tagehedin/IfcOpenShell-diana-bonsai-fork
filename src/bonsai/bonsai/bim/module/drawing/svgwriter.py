@@ -448,6 +448,11 @@ class SvgWriter:
             text_position = projected_points_svg[0] - Vector((0, base_offset_y))
             vector = projected_points_svg[0] - projected_points_svg[1]
             angle = math.degrees(vector.angle_signed(Vector((1, 0))))
+            # fork: a storey line made for the view starts on its right border; its text began there and was cut away
+            at_border = text_position.x > self.raw_width * self.svg_scale - 25
+            alignment = "bottom-right" if at_border and abs(angle) < 1 else "bottom-left"
+            if alignment == "bottom-right":
+                text_position = text_position - Vector((8, 0))  # clear of the level mark
 
             # TODO: allow metric to be configurable
             def get_text():
@@ -462,7 +467,13 @@ class SvgWriter:
                 return text
 
             self.draw_dimension_text(
-                get_text, tag, dimension_data, text_position=text_position, angle=angle, class_str="SECTIONLEVEL"
+                get_text,
+                tag,
+                dimension_data,
+                text_position=text_position,
+                angle=angle,
+                class_str="SECTIONLEVEL",
+                box_alignment=alignment,
             )
 
     def draw_stair_annotation(self, obj: bpy.types.Object) -> None:

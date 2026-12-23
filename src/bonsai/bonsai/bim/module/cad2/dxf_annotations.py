@@ -292,7 +292,7 @@ class AnnotationWriter:
             v = [float(n) for n in re.findall(_NUMBER, el.get("points", ""))]
             pts = list(zip(v[0::2], v[1::2]))
             self._polyline(_apply(m, pts), tag == "polygon", layer)
-            if not in_marker:
+            if not in_marker and "marker-end: none" not in (el.get("style") or ""):
                 self._markers(kind, m, pts, layer)
         elif tag == "rect":
             x, y = float(el.get("x", 0) or 0), float(el.get("y", 0) or 0)

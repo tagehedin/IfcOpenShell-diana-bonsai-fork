@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="841mm" height="594mm" viewBox="0 0 841 594">
+<title>BEAst A1</title>
+<rect x="0" y="0" width="841" height="594" fill="#ffffff" stroke="none"/>
+<line x1="20" y1="10" x2="831" y2="10" stroke="#000000" stroke-width="0.7"/>
+<line x1="831" y1="10" x2="831" y2="584" stroke="#000000" stroke-width="0.7"/>
+<line x1="831" y1="584" x2="20" y2="584" stroke="#000000" stroke-width="0.7"/>
+<line x1="20" y1="584" x2="20" y2="10" stroke="#000000" stroke-width="0.7"/>
+<line x1="731" y1="380" x2="831" y2="380" stroke="#000000" stroke-width="0.5"/>
+<line x1="731" y1="380" x2="731" y2="584" stroke="#000000" stroke-width="0.5"/>
+<line x1="731" y1="390" x2="831" y2="390" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="382.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">INFORMATIONSKLASS</text>
+<text x="781" y="388.9" font-family="Arial, Helvetica, sans-serif" font-size="7.056" text-anchor="middle">{{Informationsklass}}</text>
+<line x1="731" y1="400" x2="831" y2="400" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="392.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">STATUS</text>
+<text x="781" y="398.9" font-family="Arial, Helvetica, sans-serif" font-size="7.056" text-anchor="middle">{{Status}}</text>
+<line x1="731" y1="410" x2="831" y2="410" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="402.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">HANDLING</text>
+<text x="781" y="408.9" font-family="Arial, Helvetica, sans-serif" font-size="7.056" text-anchor="middle">{{Handling}}</text>
+<line x1="731" y1="418" x2="831" y2="418" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="412.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">DATUM</text>
+<text x="732" y="416.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Datum}}</text>
+<line x1="765" y1="410" x2="765" y2="418" stroke="#000000" stroke-width="0.35"/>
+<text x="766" y="412.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">GODKÄND AV</text>
+<text x="766" y="416.9" font-family="Arial, Helvetica, sans-serif" font-size="3.528">{{GodkandAv}}</text>
+<line x1="731" y1="426" x2="831" y2="426" stroke="#000000" stroke-width="0.5"/>
+<text x="732" y="420.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">ÄNDRINGS PM</text>
+<text x="732" y="424.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{AndringsPM}}</text>
+<line x1="731" y1="466" x2="831" y2="466" stroke="#000000" stroke-width="0.5"/>
+<text x="732" y="428.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">BESTÄLLARE</text>
+<text x="781" y="450.5" font-family="Arial, Helvetica, sans-serif" font-size="7.056" text-anchor="middle">{{Bestallare}}</text>
+<line x1="731" y1="476" x2="831" y2="476" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="468.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">PROJEKTNAMN</text>
+<text x="781" y="474.9" font-family="Arial, Helvetica, sans-serif" font-size="7.056" text-anchor="middle">{{Projektnamn}}</text>
+<line x1="731" y1="486" x2="831" y2="486" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="478.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">OMRÅDE</text>
+<text x="781" y="484.9" font-family="Arial, Helvetica, sans-serif" font-size="7.056" text-anchor="middle">{{Omrade}}</text>
+<line x1="731" y1="494" x2="831" y2="494" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="488.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">PROJEKTNUMMER</text>
+<text x="732" y="492.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Projektnummer}}</text>
+<line x1="765" y1="486" x2="765" y2="494" stroke="#000000" stroke-width="0.35"/>
+<text x="766" y="488.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">ADRESS</text>
+<text x="766" y="492.9" font-family="Arial, Helvetica, sans-serif" font-size="3.528">{{Adress}}</text>
+<line x1="731" y1="502" x2="831" y2="502" stroke="#000000" stroke-width="0.5"/>
+<text x="732" y="496.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">DIARIENUMMER</text>
+<text x="732" y="500.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Diarienummer}}</text>
+<line x1="765" y1="494" x2="765" y2="502" stroke="#000000" stroke-width="0.35"/>
+<text x="766" y="496.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">FASTIGHET</text>
+<text x="766" y="500.9" font-family="Arial, Helvetica, sans-serif" font-size="3.528">{{Fastighet}}</text>
+<line x1="731" y1="510" x2="831" y2="510" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="504.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">DISCIPLIN</text>
+<text x="732" y="508.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Disciplin}}</text>
+<line x1="765" y1="502" x2="765" y2="510" stroke="#000000" stroke-width="0.35"/>
+<text x="766" y="504.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">FÖRETAG</text>
+<text x="766" y="508.9" font-family="Arial, Helvetica, sans-serif" font-size="3.528">{{Foretag}}</text>
+<line x1="731" y1="518" x2="831" y2="518" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="512.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">UPPDRAGSNUMMER</text>
+<text x="732" y="516.9" font-family="Arial, Helvetica, sans-serif" font-size="3.528">{{Uppdragsnummer}}</text>
+<line x1="765" y1="510" x2="765" y2="518" stroke="#000000" stroke-width="0.35"/>
+<text x="766" y="512.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">SKAPAD AV</text>
+<text x="766" y="516.9" font-family="Arial, Helvetica, sans-serif" font-size="3.528">{{SkapadAv}}</text>
+<line x1="731" y1="526" x2="831" y2="526" stroke="#000000" stroke-width="0.5"/>
+<text x="732" y="520.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">TELEFON</text>
+<text x="732" y="524.9" font-family="Arial, Helvetica, sans-serif" font-size="3.528">{{Telefon}}</text>
+<line x1="765" y1="518" x2="765" y2="526" stroke="#000000" stroke-width="0.35"/>
+<text x="766" y="520.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">KONTAKTPERSON</text>
+<text x="766" y="524.9" font-family="Arial, Helvetica, sans-serif" font-size="3.528">{{Kontaktperson}}</text>
+<line x1="731" y1="534" x2="831" y2="534" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="528.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">PLUSHÖJD (RH 2000)</text>
+<text x="732" y="532.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Plushojd}}</text>
+<line x1="765" y1="526" x2="765" y2="534" stroke="#000000" stroke-width="0.35"/>
+<text x="766" y="528.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">BYGGNADSVERK</text>
+<text x="766" y="532.9" font-family="Arial, Helvetica, sans-serif" font-size="3.528">{{Byggnadsverk}}</text>
+<line x1="731" y1="542" x2="831" y2="542" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="536.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">VÅNINGSPLAN</text>
+<text x="732" y="540.9" font-family="Arial, Helvetica, sans-serif" font-size="3.528">{{Vaningsplan}}</text>
+<line x1="748" y1="534" x2="748" y2="542" stroke="#000000" stroke-width="0.35"/>
+<text x="749" y="536.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">VÅNINGSDEL</text>
+<text x="749" y="540.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Vaningsdel}}</text>
+<line x1="765" y1="534" x2="765" y2="542" stroke="#000000" stroke-width="0.35"/>
+<text x="766" y="536.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">DELOMRÅDE</text>
+<text x="766" y="540.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Delomrade}}</text>
+<line x1="731" y1="550" x2="831" y2="550" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="544.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">SYSTEM</text>
+<text x="732" y="548.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{System}}</text>
+<line x1="731" y1="558" x2="831" y2="558" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="552.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">SPECIFIKATION</text>
+<text x="732" y="556.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Specifikation}}</text>
+<line x1="731" y1="566" x2="831" y2="566" stroke="#000000" stroke-width="0.35"/>
+<text x="732" y="560.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">RITNINGSKATEGORI</text>
+<text x="732" y="564.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Ritningskategori}}</text>
+<line x1="731" y1="574" x2="831" y2="574" stroke="#000000" stroke-width="0.5"/>
+<text x="732" y="568.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">SKALA</text>
+<text x="732" y="572.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Skala}}</text>
+<line x1="765" y1="566" x2="765" y2="574" stroke="#000000" stroke-width="0.35"/>
+<text x="766" y="568.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">FORMAT</text>
+<text x="766" y="572.9" font-family="Arial, Helvetica, sans-serif" font-size="4.939">{{Format}}</text>
+<text x="732" y="576.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">DOKUMENTNUMMER</text>
+<text x="732" y="582.7" font-family="Arial, Helvetica, sans-serif" font-size="7.056">{{Identification}}</text>
+<line x1="814" y1="574" x2="814" y2="584" stroke="#000000" stroke-width="0.35"/>
+<text x="815" y="576.1" font-family="Arial, Helvetica, sans-serif" font-size="1.764">ÄNDRING</text>
+<text x="815" y="582.7" font-family="Arial, Helvetica, sans-serif" font-size="7.056">{{Revision}}</text>
+</svg>

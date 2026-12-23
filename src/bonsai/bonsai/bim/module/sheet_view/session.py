@@ -118,6 +118,7 @@ def build(the_sheet) -> tuple[int, int]:
     """Create the paper and view objects of a sheet. Returns (views, views the IFC places elsewhere than the layout
     file does)."""
     remove_objects()
+    placement.reconcile(the_sheet)
     width, height, _titleblock, entries = placement.read_layout(placement.layout_path(the_sheet))
     col = bpy.data.collections.new(COLLECTION)
     bpy.context.scene.collection.children.link(col)
@@ -135,6 +136,17 @@ def build(the_sheet) -> tuple[int, int]:
         differs += max(abs(centre[0] - entry.centre[0]), abs(centre[1] - entry.centre[1])) > 0.05
         add_view(entry, name, centre)
     return len(view_objects()), differs
+
+
+def add_missing_views() -> None:
+    """Objects for the views that came onto the open sheet since it was opened."""
+    _w, _h, _titleblock, entries = placement.read_layout(placement.layout_path(sheet()))
+    there = view_objects()
+    for entry in entries:
+        if entry.ref not in there:
+            obj = add_view(entry, view_name(entry.ref), entry.centre)
+            for _window, _area, _region, space in shown_views():
+                obj.local_view_set(space, True)
 
 
 def snap_to_corners() -> None:
@@ -274,6 +286,11 @@ def show(context) -> bool:
     r3d.view_perspective = "ORTHO"
     r3d.view_rotation = Quaternion()
     r3d.lock_rotation = True
+    if (side := next((r for r in area.regions if r.type == "UI"), None)) is not None and side.width > 1:
+        try:
+            side.active_panel_category = "Sheet"  # its buttons, instead of the model's
+        except (AttributeError, TypeError):
+            pass
     frame(space, region)
     return True
 

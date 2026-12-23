@@ -62,6 +62,16 @@ def purge():
 
 def update_target_view_doc(self: "DocProperties", context: bpy.types.Context) -> None:
     DrawingsData.data["location_hint"] = DrawingsData.location_hint()
+    # fork: another kind of view has other hints; the old choice left an empty field and an error on Add
+    if not self.location_hint:
+        self.location_hint = DrawingsData.data["location_hint"][0][0]
+
+
+def get_new_drawing_scales(self: "DocProperties", context: bpy.types.Context) -> list[tuple[str, str, str]]:
+    return new_drawing_scales
+
+
+new_drawing_scales = [(f"1:{n}|1/{n}", f"1:{n}", "") for n in (1000, 500, 400, 200, 100, 50, 20, 10, 5, 2, 1)]
 
 
 def get_location_hint(self: "DocProperties", context: bpy.types.Context) -> list[tuple[str, str, str]]:
@@ -561,6 +571,9 @@ class DocProperties(PropertyGroup):
         update=update_target_view_doc,
     )
     location_hint: EnumProperty(items=get_location_hint, name="Location Hint")
+    new_drawing_scale: EnumProperty(  # fork
+        items=get_new_drawing_scales, name="Scale", default=4, description="Scale of the drawing you add"
+    )
     drawings: CollectionProperty(name="Drawings", type=Drawing)
     active_drawing_id: IntProperty(name="Active Drawing Id")
     active_drawing_index: IntProperty(name="Active Drawing Index")

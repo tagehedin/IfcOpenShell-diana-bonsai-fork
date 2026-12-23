@@ -443,6 +443,7 @@ def _open_again() -> None:
     if session.sheet() is None:
         session.close()
         return
+    placement.reconcile(session.sheet())
     load()
     session.snap_to_corners()
     if session.show(bpy.context):
@@ -455,9 +456,20 @@ def _open_again() -> None:
 
 @bpy.app.handlers.persistent
 def undo_post(*_args) -> None:
-    if session.collection() is not None and not bpy.app.timers.is_registered(watch):
-        if not bpy.app.timers.is_registered(_open_again):
-            bpy.app.timers.register(_open_again, first_interval=0.05)  # Blender is not ready inside the handler
+    if session.collection() is None:
+        return
+    again = _follow_undo if bpy.app.timers.is_registered(watch) else _open_again
+    if not bpy.app.timers.is_registered(again):
+        bpy.app.timers.register(again, first_interval=0.05)  # Blender is not ready inside the handler
+
+
+def _follow_undo() -> None:
+    """Ctrl+Z took back a view that was added or removed: the layout file, which it can't reach, follows."""
+    if (the_sheet := session.sheet()) is None:
+        return
+    placement.reconcile(the_sheet)
+    load()
+    redraw()
 
 
 def start() -> None:

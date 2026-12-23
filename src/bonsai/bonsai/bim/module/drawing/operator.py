@@ -176,6 +176,7 @@ class AddDrawing(bpy.types.Operator, tool.Ifc.Operator):
             hint = int(hint)
         else:
             assert hint in tool.Drawing.LOCATION_HINT_LITERALS
+        before = {a.id() for a in tool.Ifc.get().by_type("IfcAnnotation")}
         core.add_drawing(
             tool.Ifc,
             tool.Collector,
@@ -183,6 +184,13 @@ class AddDrawing(bpy.types.Operator, tool.Ifc.Operator):
             target_view=props.target_view,
             location_hint=hint,
         )
+        # fork: the scale is chosen when the view is made
+        if tool.Drawing.get_unit_system() == "METRIC" and props.target_view != "MODEL_VIEW":
+            from bonsai.bim.module.drawing import view_framing
+
+            for drawing in tool.Ifc.get().by_type("IfcAnnotation"):
+                if drawing.id() not in before and drawing.ObjectType == "DRAWING":
+                    view_framing.set_scale(drawing, props.new_drawing_scale)
 
         # TODO: Why need to resync active drawing, if it wasn't changed.
         drawing = props.get_active_drawing()
@@ -358,7 +366,10 @@ class CreateDrawing(bpy.types.Operator):
         if not tool.Ifc.get():
             return False
         if not tool.Drawing.is_drawing_active():
-            cls.poll_message_set("No active drawing.")
+            # fork: none is open, then the one chosen in the list (or with Shift the checked ones) can be made too
+            if tool.Drawing.get_active_drawing_item():
+                return True
+            cls.poll_message_set("Choose a drawing in the list first.")
             return False
         assert context.scene
         assert (camera_obj := context.scene.camera)
@@ -384,6 +395,15 @@ class CreateDrawing(bpy.types.Operator):
         # fork: a Work Area (Links > Link Speed) must not leave linked content out of a drawing (review WA-2)
         from bonsai.bim.module.project import work_area
 
+        if not tool.Drawing.is_drawing_active():
+            props = tool.Drawing.get_document_props()
+            item = tool.Drawing.get_active_drawing_item()
+            if self.print_all:
+                item = next((d for d in props.drawings if d.is_selected and d.is_drawing), None)
+            if item is None:
+                self.report({"ERROR"}, "Check the drawings to create in the list first")
+                return {"CANCELLED"}
+            bpy.ops.bim.activate_drawing(drawing=item.ifc_definition_id, should_view_from_camera=False)
         with work_area.suspended(context):
             return self._execute_drawing(context)
 

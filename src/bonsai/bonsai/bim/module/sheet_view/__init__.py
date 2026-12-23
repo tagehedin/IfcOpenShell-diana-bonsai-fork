@@ -21,6 +21,7 @@
 
 svg_scene.py  reads the SVGs            placement.py  where views sit: IFC metadata and layout file
 session.py    paper and view objects    display.py    draws the sheet
+title_block.py  the stamp's fields in a form
 """
 
 import datetime
@@ -29,7 +30,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import display, placement, session
+from . import add_views, display, placement, session, title_block
 
 
 class SheetViewProperties(bpy.types.PropertyGroup):
@@ -188,6 +189,8 @@ def _draw_open_sheet(layout, context) -> None:
     row = layout.row(align=True)
     row.operator("bim.fork_sheet_view_frame", icon="FULLSCREEN_ENTER")
     row.operator("bim.fork_sheet_view_close", icon="X")
+    layout.operator("bim.fork_sheet_view_add", icon="ADD")
+    layout.operator("bim.fork_title_block_edit", icon="TEXT")
     row = layout.row(align=True)
     row.prop(props, "line_weights", toggle=True)
     row.prop(props, "view_frames", toggle=True)
@@ -231,6 +234,7 @@ class BIM_PT_fork_sheet_view(bpy.types.Panel):
             row = self.layout.row(align=True)
             row.operator("bim.fork_sheet_view_open", text="Open Selected Sheet", icon="WINDOW")
             row.operator("bim.fork_sheet_view_close", icon="X")
+        self.layout.operator("bim.fork_title_block_edit", icon="TEXT")
 
 
 class BIM_PT_fork_sheet_view_side(bpy.types.Panel):
@@ -255,6 +259,9 @@ classes = (
     UseLayoutPlacement,
     RemoveView,
     FrameSheet,
+    title_block.EditTitleBlock,
+    add_views.ViewChoice,
+    add_views.AddViews,
     BIM_PT_fork_sheet_view,
     BIM_PT_fork_sheet_view_side,
 )

@@ -125,7 +125,8 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
     g = etree.Element(f"{{{SVG_NS}}}g")
     g.set("class", "annotation stair-symbols PredefinedType-STAIRARROW")  # Bonsai's own stair arrow layer in the DXF
     g.set("data-layer", LAYER)
-    style = f"fill: none; stroke: #000; stroke-width: {STROKE}"
+    # The class is there for the layer; its CSS end marks (a large dot and arrow) would come on top of our own.
+    style = f"fill: none; stroke: #000; stroke-width: {STROKE}; marker-start: none; marker-end: none"
     n = 0
     for flight in flights:
         obj = tool.Ifc.get_object(flight)
@@ -167,7 +168,7 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
         dot.set("cx", f"{walk[0, 0]:.3f}")
         dot.set("cy", f"{walk[0, 1]:.3f}")
         dot.set("r", f"{DOT:.2f}")
-        dot.set("style", "fill: #000; stroke: none")
+        dot.set("style", "fill: #000; stroke: none; marker-start: none; marker-end: none")
         d = walk[1] - walk[0]
         length = np.linalg.norm(d)
         if length > 1e-6:
@@ -178,7 +179,7 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
             arrow = [tip, base + q * ARROW / 3, base - q * ARROW / 3]
             el = etree.SubElement(g, f"{{{SVG_NS}}}polygon")
             el.set("points", " ".join(f"{x:.3f},{y:.3f}" for x, y in arrow))
-            el.set("style", "fill: #000; stroke: none")
+            el.set("style", "fill: #000; stroke: none; marker-start: none; marker-end: none")
         n += 1
     if n:
         root.append(g)  # with the annotations, so the DXF writes it as one too (like the colour legend)
