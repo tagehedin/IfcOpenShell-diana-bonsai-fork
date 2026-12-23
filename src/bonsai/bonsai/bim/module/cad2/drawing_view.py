@@ -1331,9 +1331,12 @@ def compute_drawing_lines(
                 if drawn is not None:
                     add(f"{stems[0]}-projection", drawn[0])
                     continue
-            if not is_link_chunk:
-                # fork: the joints of tiled and boarded surfaces, from their materials (surface_pattern)
-                seg = patterns.lines(entity, co, tris, matrix)
+            # fork: the joints of tiled and boarded surfaces, from their materials (surface_pattern)
+            for seg in (
+                patterns.linked(obj, co, tris, elem, matrix)
+                if is_link_chunk
+                else (patterns.lines(entity, co, tris, matrix),)
+            ):
                 seg, _ = clip_to_depth(seg, point, normal, depth)
                 add(surface_patterns.KEY, seg - normal * PROJECTION_LIFT)
             if any(boxed):

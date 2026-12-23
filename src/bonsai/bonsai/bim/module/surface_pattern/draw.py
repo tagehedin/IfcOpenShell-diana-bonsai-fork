@@ -8,7 +8,7 @@ from __future__ import annotations
 import ifcopenshell.util.element
 import numpy as np
 
-from bonsai.bim.module.surface_pattern import core
+from bonsai.bim.module.surface_pattern import core, linked
 
 STEM = "SurfacePattern"
 KEY = f"{STEM}-projection"
@@ -48,6 +48,16 @@ class View:
         if not out:
             return empty
         return (np.concatenate(out) @ matrix[:3, :3].T) + matrix[:3, 3]
+
+    def linked(self, obj, co: np.ndarray, tris: np.ndarray, elem: np.ndarray, matrix: np.ndarray):
+        """The same for each patterned element in a linked model's object, which holds many of them."""
+        if not self.shown:
+            return
+        for element, mine, turn in linked.pieces(obj, elem, tris):
+            into = matrix.copy()
+            into[:3, :3] = matrix[:3, :3] @ turn
+            used, mine = np.unique(mine, return_inverse=True)
+            yield self.lines(element, co[used] @ turn, mine.reshape(-1, 3), into)
 
 
 def _number(scale) -> float:

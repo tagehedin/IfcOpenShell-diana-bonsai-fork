@@ -16,7 +16,7 @@ from mathutils import Vector
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets.operator import TwoClicks
 from bonsai.bim.module.model.polyline import PolylineOperator
-from bonsai.bim.module.surface_pattern import core, texture
+from bonsai.bim.module.surface_pattern import core, linked, texture
 
 
 def selected(context) -> list:
@@ -404,7 +404,10 @@ class PatternsInDrawing(bpy.types.Operator, tool.Ifc.Operator):
         drawing = active_drawing(context)
         self.shown, hidden = core.is_shown(drawing), core.hidden_materials(drawing)
         self.materials.clear()
-        for name in sorted(m.Name for m in tool.Ifc.get().by_type("IfcMaterial") if core.of_material(m)):
+        names = {m.Name or "" for m in tool.Ifc.get().by_type("IfcMaterial") if core.of_material(m)}
+        links = tool.Project.get_project_props().links
+        names |= linked.materials(str(tool.Project.get_link_ifc_path(link.filepath)) for link in links)
+        for name in sorted(names - {""}):
             item = self.materials.add()
             item.name, item.shown = name, name not in hidden
         return context.window_manager.invoke_props_dialog(self, width=320)
