@@ -21,7 +21,7 @@ import bpy
 
 from . import operator, sheets
 
-classes = (operator.PlaceUppstallning, sheets.MakeTypeSheets)
+classes = (operator.PlaceUppstallning, sheets.MakeTypeSheets, sheets.GiveTypeMark)
 
 
 def register():

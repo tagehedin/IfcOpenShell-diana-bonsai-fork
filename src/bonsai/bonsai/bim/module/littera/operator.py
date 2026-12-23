@@ -104,6 +104,8 @@ class LitteraWizard(bpy.types.Operator, tool.Ifc.Operator):
         row.prop(self, "variant")
         row.prop(self, "sub_variant")
         layout.prop(self, "description")
+        for twin in logic.twins(tool.Ifc.get(), element_type):
+            layout.label(text=f"Its mirrored twin gets the same mark: {twin.Name}", icon="MOD_MIRROR")
         littera = logic.compose(self.code, self.number, self.variant, self.sub_variant)
         why = logic.problem(tool.Ifc.get(), element_type, littera)
         box = layout.box()
@@ -121,6 +123,11 @@ class LitteraWizard(bpy.types.Operator, tool.Ifc.Operator):
         if why:
             self.report({"ERROR"}, why)
             return {"CANCELLED"}
-        logic.apply(ifc_file, element_type, littera, self.description.strip())
+        description = self.description.strip()
+        plain = logic.SIDE_WORDS.sub("", description).strip()
+        for twin in logic.twins(ifc_file, element_type):
+            side = "".join(m.group() for m in logic.SIDE_WORDS.finditer(twin.Name or ""))
+            logic.apply(ifc_file, twin, littera, plain + side)
+        logic.apply(ifc_file, element_type, littera, description)
         self.report({"INFO"}, f"Type named {element_type.Name}.")
         return {"FINISHED"}

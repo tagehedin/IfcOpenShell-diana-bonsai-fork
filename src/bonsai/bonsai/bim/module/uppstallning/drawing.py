@@ -79,6 +79,9 @@ class Page:
         self.lines([(p - 0.8, p + 0.8) for p in ends], 0, 0, 0.25)
         for a, b, text in zip(ends, ends[1:], texts):
             x, y = (a + b) / 2
+            if vertical and abs(b[1] - a[1]) < measure(text) + 1.0:  # no room along the line: beside it
+                self.text(text, x - 1.4, -y + 0.7, "end")
+                continue
             self.text(text, x - 0.9 if vertical else x, -y if vertical else -y - 0.9, turn=vertical)
 
 

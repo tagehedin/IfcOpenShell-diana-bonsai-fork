@@ -82,6 +82,9 @@ def default_code(element_type) -> str:
         return "F"
     if element_type.is_a() == "IfcCurtainWallType":
         return "YGP" if _is_external(element_type) else "GP"
+    named = re.match(r"([A-ZÅÄÖ]+)\s?\d", element_type.Name or "")  # "YD9x21 Förråd"
+    if named and named.group(1) in BIP_OPENING_CODES and named.group(1) != "F":
+        return named.group(1)
     return "YD" if _is_external(element_type) else "D"
 
 
@@ -98,10 +101,28 @@ def width_mm(ifc_file, element_type) -> Optional[float]:
     return max(set(round(w) for w in widths), key=[round(w) for w in widths].count)
 
 
+# what tells a door type from its mirrored twin
+SIDE_WORDS = re.compile(r"\s*\(spegelvänd\)|\s*\b(vänster|höger)(hängd)?\b", re.IGNORECASE)
+
+
+def twins(ifc_file, element_type) -> list:
+    """The same type hung the other way: its own type in IFC, but one mark at the office (fork, 2026-12-23)."""
+    name = SIDE_WORDS.sub("", element_type.Name or "").strip()
+    return [
+        t
+        for t in ifc_file.by_type(element_type.is_a())
+        if name
+        and t != element_type
+        and t.Name != element_type.Name
+        and SIDE_WORDS.sub("", t.Name or "").strip() == name
+    ]
+
+
 def _all_litteras(ifc_file, exclude=None) -> list[str]:
     out = []
+    own = [exclude, *twins(ifc_file, exclude)] if exclude is not None else []
     for t in ifc_file.by_type("IfcTypeProduct"):
-        if t != exclude and (w := littera_of(t)):
+        if t not in own and (w := littera_of(t)):
             out.append(w)
     return out
 

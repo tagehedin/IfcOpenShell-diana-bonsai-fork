@@ -27,6 +27,7 @@ class BIM_PT_type_legends(bpy.types.Panel):
     bl_region_type = "WINDOW"
     bl_context = "scene"
     bl_parent_id = "BIM_PT_tab_sheets"
+    bl_order = 1  # its list of things to check must not push Sheet View off the screen
     bl_options = {"DEFAULT_CLOSED"}
 
     @classmethod

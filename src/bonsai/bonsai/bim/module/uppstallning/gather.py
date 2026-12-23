@@ -23,7 +23,6 @@ in size or class are never added up silently: the most used one is shown and the
 from __future__ import annotations
 
 import json
-import re
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -40,7 +39,7 @@ from bonsai.bim.module.uppstallning import layout
 
 CLASSES = {"DOORS": ("IfcDoorType", "IfcDoorStyle"), "WINDOWS": ("IfcWindowType", "IfcWindowStyle")}
 COMMON = {"DOORS": "Pset_DoorCommon", "WINDOWS": "Pset_WindowCommon"}
-SIDE_WORDS = re.compile(r"\s*\(spegelvänd\)|\s*\b(vänster|höger)(hängd)?\b", re.IGNORECASE)
+SIDE_WORDS = littera_logic.SIDE_WORDS
 
 
 @dataclass
@@ -100,6 +99,7 @@ class Item:
     members: list[Member]
     shown: Member
     notes: list[str] = field(default_factory=list)
+    unmarked: int = 0  # the type in the open file that needs a type mark
 
     @property
     def count(self) -> int:
@@ -186,7 +186,11 @@ def gather(sources: list[tuple[str, object]], kind: str) -> list[Item]:
                     f"{code or name}: {len(m.occurrences)} in {m.source} left out, same mark but {differs}"
                 )
         if not code:
-            item.notes.append(f"{name}: no type mark (littera)")
+            here = next((m.type for m in members if m.file == sources[0][1]), None)
+            if here is not None:
+                item.unmarked = here.id()
+            else:
+                item.notes.append(f"{name} in {shown.source}: no type mark (littera)")
         items.append(item)
     return sorted(items, key=lambda i: (layout.natural_key(i.littera or "~"), i.name))
 

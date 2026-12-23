@@ -29,10 +29,12 @@ import re
 import bpy
 import ifcopenshell
 import ifcopenshell.api.document
+import ifcopenshell.util.element as ue
 
 import bonsai.core.drawing as core
 import bonsai.tool as tool
 from bonsai.bim.module.health.littera_bip import BIP_OPENING_CODES
+from bonsai.bim.module.littera import logic as littera_logic
 from bonsai.bim.module.type_legend.operator import _reference_document, refresh_sheet_sizes, write_svg
 from bonsai.bim.module.uppstallning import drawing, figure, gather, layout
 
@@ -42,6 +44,7 @@ SVG = "{http://www.w3.org/2000/svg}"
 
 _linked: dict[str, tuple] = {}  # path -> (stamp, file)
 last_notes: list[str] = []
+unmarked: list[int] = []  # types in the open file without a type mark
 
 
 # ---------------------------------------------------------------- where the doors are
@@ -180,9 +183,11 @@ def make(kinds: list[str], with_links: bool, title_block: str) -> tuple[int, int
     ifc_file = tool.Ifc.get()
     files, notes = sources(with_links)
     new = redrawn = 0
+    unmarked.clear()
     for kind in kinds:
         items = gather.gather(files, kind)
         notes += [n for item in items for n in item.notes]
+        unmarked.extend(item.unmarked for item in items if item.unmarked)
         notes += gather.left_out(files, kind)
         groups: dict[str, list] = {}
         for item in items:
@@ -280,17 +285,57 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
         if not new and not redrawn:
             self.report({"WARNING"}, "No door or window types are in use")
             return {"FINISHED"}
+        todo = len(notes) + len(unmarked)
         text = f"{new} new and {redrawn} updated sheets"
-        self.report({"WARNING"} if notes else {"INFO"}, text + (f", {len(notes)} things to check" if notes else ""))
+        self.report({"WARNING"} if todo else {"INFO"}, text + (f", {todo} things to check" if todo else ""))
         return {"FINISHED"}
+
+
+def _without_mark(type_id: int):
+    """The type, while it still has no mark. The file may have changed since the sheets were made."""
+    try:
+        t = tool.Ifc.get().by_id(type_id)
+    except RuntimeError:
+        return None
+    return t if t.is_a("IfcTypeProduct") and not littera_logic.littera_of(t) else None
+
+
+class GiveTypeMark(bpy.types.Operator):
+    bl_idname = "bim.fork_type_sheets_mark"
+    bl_label = "Give Type Mark"
+    bl_description = "Select one of these doors or windows and choose the type mark. Make the sheets again afterwards"
+    bl_options = {"REGISTER"}
+
+    type_id: bpy.props.IntProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    def execute(self, context):
+        element_type = _without_mark(self.type_id)
+        objects = [tool.Ifc.get_object(e) for e in ue.get_types(element_type)] if element_type else []
+        objects = [o for o in objects if o is not None and o.name in context.view_layer.objects]
+        if not objects:
+            self.report({"WARNING"}, "This type is gone, or none of its objects are in the view")
+            return {"CANCELLED"}
+        for o in context.selected_objects:
+            o.select_set(False)
+        obj = next((o for o in objects if o.visible_get()), objects[0])
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        return bpy.ops.bim.littera_wizard("INVOKE_DEFAULT")
 
 
 def draw_panel(layout_, context) -> None:
     col = layout_.column(align=True)
     col.operator("bim.fork_type_sheets", icon="MESH_GRID")
-    if last_notes:
+    missing = [t for t in map(_without_mark, unmarked) if t is not None]
+    if last_notes or missing:
         box = layout_.box().column(align=True)
         box.label(text="To Check", icon="ERROR")
+        for t in missing[:12]:
+            row = box.row(align=True)
+            row.label(text=t.Name or "Unnamed")
+            row.operator("bim.fork_type_sheets_mark", text="Give Type Mark").type_id = t.id()
+        if len(missing) > 12:
+            box.label(text=f"and {len(missing) - 12} more without a type mark")
         for note in last_notes[:12]:
             box.label(text=note)
         if len(last_notes) > 12:
@@ -301,3 +346,4 @@ def draw_panel(layout_, context) -> None:
 def forget(*_args) -> None:
     _linked.clear()
     last_notes.clear()
+    unmarked.clear()
