@@ -135,6 +135,9 @@ def build(the_sheet) -> tuple[int, int]:
         centre = known.get(entry.ref, entry.centre)
         differs += max(abs(centre[0] - entry.centre[0]), abs(centre[1] - entry.centre[1])) > 0.05
         add_view(entry, name, centre)
+    from bonsai.bim.module.sheet_view import pictures
+
+    pictures.build(the_sheet)
     return len(view_objects()), differs
 
 
@@ -206,8 +209,12 @@ def remove_objects() -> None:
 
 
 def store() -> bool:
-    the_sheet = sheet()
-    return bool(the_sheet) and placement.store(the_sheet, centres())
+    from bonsai.bim.module.sheet_view import pictures
+
+    if (the_sheet := sheet()) is None:
+        return False
+    moved = placement.store(the_sheet, centres())
+    return pictures.store(the_sheet, pictures.placed()) or moved
 
 
 def store_if_open(the_sheet) -> None:
@@ -269,8 +276,9 @@ def show(context) -> bool:
     collection()[VIEW] = [
         float(r3d.view_perspective == "PERSP"), *r3d.view_rotation, *r3d.view_location, r3d.view_distance,
     ]  # fmt: skip
-    for obj in context.view_layer.objects.selected:
-        obj.select_set(False)
+    for obj in list(context.view_layer.objects.selected):
+        if obj is not None:  # a view of the sheet that was open before is gone, but still counted
+            obj.select_set(False)
     objects = list(collection().objects)
     for obj in objects:
         obj.hide_select = False
@@ -296,16 +304,24 @@ def show(context) -> bool:
 
 
 def frame(space, region) -> None:
+    """The whole sheet, in the part of the 3D view that the toolbar and the sidebar leave free."""
     width, height = paper_size()
+    left = right = 0
+    area = next((a for _w, a, r, _s in _views() if r == region), None)
+    for other in area.regions if area else ():
+        if other.type in ("TOOLS", "UI") and 1 < other.width and other.x < region.x + region.width:
+            if other.type == "TOOLS":
+                left = max(left, other.x + other.width - region.x)
+            else:
+                right = max(right, region.x + region.width - other.x)
+    free = region.width - left - right
+    if free < region.width / 3:  # a very narrow 3D view: then under the panels after all
+        left, right, free = 0, 0, region.width
+    metres = max(width / free, height / region.height) * MM * 1.06  # per pixel
     r3d = space.region_3d
-    r3d.view_location = (width * MM / 2, height * MM / 2, 0.0)
+    r3d.view_location = (width * MM / 2 + (right - left) / 2 * metres, height * MM / 2, 0.0)
     # In an orthographic view the longer side of the region shows distance * sensor / lens metres (sensor 72 there).
-    need = (
-        max(width, height * region.width / region.height)
-        if region.width >= region.height
-        else max(width * region.height / region.width, height)
-    )
-    r3d.view_distance = need * MM * 1.06 * space.lens / 72
+    r3d.view_distance = max(region.width, region.height) * metres * space.lens / 72
 
 
 def leave() -> None:

@@ -335,6 +335,7 @@ class Font:
     def __init__(self, path: str, tessellate):
         from fontTools.ttLib import TTFont
 
+        self.path = path
         font = TTFont(path, fontNumber=0, lazy=True)
         self.glyphs = font.getGlyphSet()
         self.cmap = font.getBestCmap() or {}
@@ -691,25 +692,29 @@ class Reader:
                 shift = {"middle": font.x_height / 2, "central": (font.ascent + font.descent) / 2,
                          "hanging": font.ascent * 0.8, "text-before-edge": font.ascent,
                          "text-after-edge": font.descent}.get(run_style.get("dominant-baseline") or "", 0) / font.em  # fmt: skip
-                laid.append((tri, x, y, size, shift, run_style, font))
+                laid.append((tri, x, y, size, shift, run_style, font, text))
                 x += advance * size
             anchor = chunk[0][4].get("text-anchor")
             start = chunk[0][0] - (x / 2 if anchor == "middle" else x if anchor == "end" else 0.0)
             if style.get("filter", "none") != "none" and laid:  # Bonsai's white box behind a text
-                _tri, _x, y, size, shift, _style, font = laid[0]
+                _tri, _x, y, size, shift, _style, font, _text = laid[0]
                 top, low = y - (font.ascent / font.em - shift) * size, y - (font.descent / font.em - shift) * size
                 box = np.array(
                     [(start, top), (start + x, top), (start + x, low), (start, top), (start + x, low), (start, low)]
                 )
                 self._triangles(box @ m[:2, :2].T + m[:2, 2], (1.0, 1.0, 1.0, 1.0))
-            for tri, at, y, size, shift, run_style, _font in laid:
+            for tri, at, y, size, shift, run_style, font, text in laid:
                 paint = self._paint(run_style, "fill")
-                if paint and len(tri):
+                if paint and len(tri) and not self._write(text, font, start + at, y + shift * size, size, paint, m):
                     flat = np.stack([tri[:, 0] * size + start + at, y - (tri[:, 1] - shift) * size], 1)
                     lo, hi = flat.min(0), flat.max(0)
                     bar = np.array([lo, (hi[0], lo[1]), hi, lo, hi, (lo[0], hi[1])])
                     scale = math.sqrt(abs(np.linalg.det(m[:2, :2])))
                     self._triangles(flat @ m[:2, :2].T + m[:2, 2], paint, (size * scale, bar @ m[:2, :2].T + m[:2, 2]))
+
+    def _write(self, text, font, x, baseline, size, paint, m) -> bool:
+        """For a reader that can write text as text (the PDF). False: draw the letters' outlines."""
+        return False
 
     @staticmethod
     def _clean(text: str, keep: bool) -> str:

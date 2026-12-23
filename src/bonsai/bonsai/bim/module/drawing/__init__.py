@@ -22,7 +22,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import decoration, gizmos, handler, operator, prop, ui, wall_dimension, workspace
+from . import decoration, gizmos, handler, operator, prop, ui, view_framing, wall_dimension, workspace
 
 classes = (
     operator.ActivateDrawing,
@@ -33,6 +33,7 @@ classes = (
     operator.AddAnnotation,
     operator.AddAnnotationType,
     operator.AddDrawing,
+    view_framing.FitDrawingToModel,  # fork
     operator.AddDrawingStyle,
     operator.AddDrawingToSheet,
     operator.AddReference,

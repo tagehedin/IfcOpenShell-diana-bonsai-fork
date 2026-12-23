@@ -313,6 +313,9 @@ class SheetBuilder:
         self.build_titleblock(root, sheet)
         self.build_drawings(root, sheet)
         self.build_documents(root, sheet)
+        from bonsai.bim.module.sheet_view import pictures  # fork: renderings and photos
+
+        pictures.add_to_svg(root, sheet, self.sheets_dir)
         self.add_font_faces(root)  # fork
 
         with open(sheet_path, "wb") as output:

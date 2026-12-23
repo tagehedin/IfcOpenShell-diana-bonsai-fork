@@ -343,6 +343,9 @@ class DecoratorData:
             },
             "connect_markers": pset_data["HasConnectedSectionLine"],
         }
+        from bonsai.bim.module.drawing import section_mark  # fork
+
+        display_data["labels"] = section_mark.labels(element)
 
         cls.data[obj.name] = display_data
         return display_data

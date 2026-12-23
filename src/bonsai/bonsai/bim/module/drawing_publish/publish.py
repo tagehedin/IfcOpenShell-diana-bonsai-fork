@@ -48,7 +48,7 @@ import ifcopenshell.api.document
 
 import bonsai.tool as tool
 from bonsai.bim.module.drawing import sheeter, titleblock_data
-from bonsai.bim.module.drawing_publish import pdf
+from bonsai.bim.module.drawing_publish import pdf, pdf_writer
 
 LIST_NAME = "Ritningsförteckning"
 MERGED_NAME = "Ritningsuppsättning"
@@ -425,7 +425,9 @@ def run(context, settings: Settings, progress: Progress = print) -> Result:
             target = folder / f"{info.svg.stem}.pdf"
             progress(f"PDF {i} of {len(infos)}: {target.name}")
             no_converter = False
-            if browser:
+            if _write_pdf([info.svg], target, f"{info.identification} {info.name}".strip(), result):
+                error = None
+            elif browser:
                 error = browser_print(pdf.print_sheets, [pages[info.sheet.id()]], target, target.stem)
             else:
                 error, no_converter = _pdf_without_browser(info.svg, target, result)
@@ -446,7 +448,9 @@ def run(context, settings: Settings, progress: Progress = print) -> Result:
     if settings.merged_pdf:
         target = folder / f"{MERGED_NAME}.pdf"
         progress(f"Merged PDF of {len(infos)} sheets")
-        if not browser:
+        if _write_pdf([i.svg for i in infos], target, project_name or MERGED_NAME, result):
+            result.files.append(target)
+        elif not browser:
             result.errors.append("No merged PDF: it needs Microsoft Edge or Google Chrome, and neither was found.")
         elif hung:
             pass  # said once above
@@ -500,6 +504,22 @@ _INKSCAPE_FONT_WARNING = (
 )
 
 
+def _write_pdf(svgs: list[Path], target: Path, title: str, result: Result) -> bool:
+    """Bonsai's own PDF writer. False when it failed: then a browser is tried, as before."""
+    try:
+        notes = pdf_writer.write_pdf(svgs, target, title)
+    except Exception as e:
+        traceback.print_exc()
+        text = (
+            f"Bonsai's own PDF writer failed on {target.name} ({type(e).__name__}: {e}), a browser was tried instead."
+        )
+        result.warnings.append(text)
+        return False
+    for note, count in notes.items():
+        result.warnings.append(f"{target.name}: {note} ({count})")
+    return True
+
+
 def _pdf_without_browser(svg: Path, target: Path, result: Result) -> tuple[Optional[str], bool]:
     """Bonsai's own route (Inkscape, else cairosvg). Returns (error, no converter at all)."""
     try:
@@ -520,7 +540,7 @@ def write_report(result: Result, infos: list[SheetInfo], settings: Settings, pub
         f"Publish Drawing Set, {published}",
         f"IFC: {tool.Ifc.get_path()}",
         f"Sheets: {len(infos)}   Drawings rebuilt: {result.drawings_rebuilt}   Time: {result.seconds:.1f} s",
-        f"PDF printer: {browser or 'none found (Inkscape tried)'}",
+        f"PDF: Bonsai's own writer (browser in reserve: {browser or 'none found'})",
         "",
         "Sheets in order:",
     ]

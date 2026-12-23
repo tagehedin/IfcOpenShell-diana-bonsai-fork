@@ -35,13 +35,15 @@ from mathutils import Matrix, Vector
 from mathutils.geometry import tessellate_polygon
 
 import bonsai.tool as tool
-from bonsai.bim.module.sheet_view import placement, session, svg_scene
+from bonsai.bim.module.sheet_view import pictures, placement, session, svg_scene
 
 MM = session.MM
 SELECTED = (0.10, 0.45, 0.95, 1.0)
 FRAME = (0.72, 0.74, 0.78, 1.0)
 DESK = (0.33, 0.34, 0.36, 1.0)
 TEXT_PIXELS = 6.0  # font size on screen below which a text is shown as a bar
+IMAGE_SHADER = "IMAGE_SCENE_LINEAR_TO_REC709_SRGB"  # a loaded picture is in Blender's linear colours
+SCREEN_PIXELS = 2048  # a picture on the sheet is shown with at most so many; the export has them all
 _handle = None
 _pictures: dict[str, Picture] = {}  # key -> what is on the graphics card
 _stamps: dict[str, tuple] = {}
@@ -144,11 +146,13 @@ class Picture:
                 image = bpy.data.images.load(path, check_existing=False)
             except RuntimeError:
                 continue
+            if (longest := max(image.size)) > SCREEN_PIXELS:  # a large rendering would fill the graphics card
+                image.scale(*(max(1, round(v * SCREEN_PIXELS / longest)) for v in image.size))
             texture = gpu.texture.from_image(image)
             bpy.data.images.remove(image)
             corners = [(x0, y1), (x1, y1), (x1, y0), (x0, y1), (x1, y0), (x0, y0)]
             batch = batch_for_shader(
-                gpu.shader.from_builtin("IMAGE"),
+                gpu.shader.from_builtin(IMAGE_SHADER),
                 "TRIS",
                 {
                     "pos": [(x * MM, -y * MM, 0) for x, y in corners],
@@ -176,11 +180,13 @@ class Picture:
             self._build()
         with gpu.matrix.push_pop():
             gpu.matrix.multiply_matrix(at)
+            gpu.state.blend_set("ALPHA_PREMULT")
             for batch, texture in self.images:
-                shader = gpu.shader.from_builtin("IMAGE")
+                shader = gpu.shader.from_builtin(IMAGE_SHADER)
                 shader.bind()
                 shader.uniform_sampler("image", texture)
                 batch.draw(shader)
+            gpu.state.blend_set("ALPHA")
             for step in self.steps:
                 if step[0] in ("fill", "text"):
                     shader = gpu.shader.from_builtin("FLAT_COLOR")
@@ -237,6 +243,20 @@ def _picture(key: str, path: str, data: dict | None = None) -> None:
     if key == "titleblock":
         text = _turn_north(text)
     _pictures[key] = Picture(svg_scene.read_svg(text, os.path.dirname(path), font_for, _tessellate))
+
+
+def _load_image(file: str) -> None:
+    """A picture of 1 x 1 mm around its centre; drawn in its object's size."""
+    key, path = f"image:{file}", pictures.absolute(file)
+    stamp = (path, _stamp(path))
+    if stamp[1] is None or pictures.pixels(path) is None:
+        problems.append(f"Picture missing: {file}")
+        _pictures.pop(key, None)
+    elif _stamps.get(key, ())[:2] != stamp:
+        scene = svg_scene.Scene(1, 1)
+        scene.images.append((path, (-0.5, -0.5, 0.5, 0.5)))
+        _pictures[key] = Picture(scene)
+    _stamps[key] = stamp
 
 
 def _turn_north(text: str) -> str:
@@ -300,7 +320,13 @@ def load() -> None:
             problems.append(f"{name}: not created yet")
         if entry.title_path:
             _picture(f"title{entry.ref}", entry.title_path, _title_data(the_sheet, entry, name))
-    wanted = {"titleblock", *(f"{k}{ref}" for ref in _entries for k in ("view", "title"))}
+    for file in {obj[pictures.FILE] for obj in pictures.objects()}:
+        _load_image(file)
+    wanted = {
+        *(k for k in _pictures if k.startswith("image:")),
+        "titleblock",
+        *(f"{k}{ref}" for ref in _entries for k in ("view", "title")),
+    }
     for key in [k for k in _pictures if k not in wanted]:
         del _pictures[key]
         _stamps.pop(key, None)
@@ -377,6 +403,20 @@ def draw() -> None:
     _rectangle(0, 0, width * MM, height * MM, (1, 1, 1, 1))
     if "titleblock" in _pictures:
         _pictures["titleblock"].draw(Matrix.Translation((0, height * MM, 0)), viewport, px_per_mm, weights)
+    for obj in pictures.objects():
+        if not obj.visible_get(viewport=space):
+            continue
+        middle, (w, h) = obj.matrix_world.translation, pictures.size(obj)
+        x, y = w * MM / 2, h * MM / 2
+        corners = [Vector((middle.x + a, middle.y + b, 0)) for a, b in ((-x, -y), (x, -y), (x, y), (-x, y))]
+        frame = [p for i in range(4) for p in (corners[i], corners[(i + 1) % 4])]
+        if picture := _pictures.get(f"image:{obj[pictures.FILE]}"):
+            at = Matrix.Translation((middle.x, middle.y, 0)) @ Matrix.Diagonal((w, h, 1, 1))
+            picture.draw(at, viewport, px_per_mm, weights)
+        else:
+            _outline([*frame, corners[0], corners[2], corners[1], corners[3]], FRAME, 1.0, viewport)
+        if obj.select_get():
+            _outline(frame, SELECTED, 2.0, viewport)
     for ref, obj in session.view_objects().items():
         entry = _entries.get(ref)
         if entry is None or not obj.visible_get(viewport=space):

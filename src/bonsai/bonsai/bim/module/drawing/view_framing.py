@@ -31,9 +31,12 @@ import ifcopenshell.util.element
 import numpy as np
 from mathutils import Vector
 
+import bonsai.core.drawing
 import bonsai.tool as tool
 
 MARGIN = 1.0  # metres around the building: room for grid bubbles and dimensions
+PAPER_MARGIN = 0.028  # a plan's margin is at least this on paper: a sheet number fits beside a section line's end
+renew_marks = False  # True: section lines get their full length again, also those shortened by hand
 STEP = 0.1  # the frame's size is a whole number of these
 
 
@@ -59,6 +62,11 @@ def _corners(storey) -> np.ndarray | None:
             continue
         points.extend(obj.matrix_world @ Vector(c) for c in obj.bound_box)
     return np.array(points) if points else None
+
+
+def _paper_ratio(camera: bpy.types.Object) -> float:
+    scale = tool.Drawing.get_diagram_scale(camera)
+    return tool.Drawing.get_scale_ratio(scale["Scale"]) if scale else 0
 
 
 def frame(camera: bpy.types.Object, target_view: str, location_hint) -> None:
@@ -89,7 +97,10 @@ def frame(camera: bpy.types.Object, target_view: str, location_hint) -> None:
         depth = back - low[2]  # down to the storey's own lowest part: no doors and lamps of the storeys below
     matrix.translation = Vector(middle[0] * axes[0] + middle[1] * axes[1] + back * axes[2])
     camera.matrix_world = matrix
-    width, height = (math.ceil(round((s + 2 * MARGIN) / STEP, 6)) * STEP for s in (high - low)[:2])
+    margin = MARGIN
+    if target_view in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW") and (ratio := _paper_ratio(camera)):
+        margin = max(margin, PAPER_MARGIN / ratio)
+    width, height = (math.ceil(round((s + 2 * margin) / STEP, 6)) * STEP for s in (high - low)[:2])
     props = tool.Drawing.get_camera_props(camera.data)
     props.width, props.height = width, height
     if depth is not None:
@@ -107,6 +118,7 @@ def set_scale(drawing, scale: str) -> None:
         props.diagram_scale = "CUSTOM"
         props.custom_scale_numerator, props.custom_scale_denominator = human_scale.split(":")
     props.update_camera_resolution()
+    fit(drawing)  # the margin is measured on paper
     pset = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing")
     ifcopenshell.api.pset.edit_pset(
         tool.Ifc.get(),
@@ -115,14 +127,77 @@ def set_scale(drawing, scale: str) -> None:
     )
 
 
-def inside_border(camera: bpy.types.Object, points: list[Vector], paper: float = 0.008) -> list[Vector]:
-    """A section line in a plan ends on the view's border, where half of its 10 mm circles would be cut away. Such an
-    end moves in along the line by this many metres on paper. An end inside the view stays."""
+def fit(drawing) -> None:
+    """Frame an existing view again, after the building has grown or the scale has changed."""
+    camera = tool.Ifc.get_object(drawing) or tool.Drawing.import_drawing(drawing)
+    target_view = tool.Drawing.get_drawing_target_view(drawing)
+    storey = None
+    if target_view in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW"):
+        # The storey it cuts through: the highest one that starts below the cut.
+        cut = camera.matrix_world.translation.z
+        storeys = [(o.matrix_world.translation.z, e.id()) for e in tool.Ifc.get().by_type("IfcBuildingStorey") if (o := tool.Ifc.get_object(e))]  # fmt: skip
+        up = target_view == "REFLECTED_PLAN_VIEW"
+        below = [s for s in storeys if s[0] <= cut + (0 if up else 1e-4)]
+        storey = max(below)[1] if below else None
+    frame(camera, target_view, storey)
+
+
+class FitDrawingToModel(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_fit_drawing"
+    bl_label = "Fit View to Model"
+    bl_description = (
+        "Frame the view on its storey (plans) or the whole building (sections and elevations) again, with room for "
+        "section marks. Section lines get their full length again. Create the drawing again afterwards.\n\nSHIFT+CLICK for all checked drawings"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    all_checked: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE", "HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Drawing.get_active_drawing_item():
+            cls.poll_message_set("No drawing selected.")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        self.all_checked = event.type == "LEFTMOUSE" and event.shift
+        return self.execute(context)
+
+    def _execute(self, context):
+        props = tool.Drawing.get_document_props()
+        if self.all_checked:
+            ids = [d.ifc_definition_id for d in props.drawings if d.is_drawing and d.is_selected]
+        else:
+            ids = [tool.Drawing.get_active_drawing_item().ifc_definition_id]
+        done = 0
+        for drawing in map(tool.Ifc.get().by_id, ids):
+            if tool.Drawing.get_drawing_target_view(drawing) == "MODEL_VIEW":
+                continue
+            fit(drawing)
+            camera = tool.Ifc.get_object(drawing)
+            tool.Drawing.sync_object_placement(camera)
+            bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
+            global renew_marks
+            renew_marks = True
+            try:
+                bonsai.core.drawing.sync_references(tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing)
+            finally:
+                renew_marks = False
+            done += 1
+        self.report({"INFO"}, f"{done} view{'' if done == 1 else 's'} fitted. Create the drawings again")
+
+
+def inside_border(camera: bpy.types.Object, points: list[Vector]) -> list[Vector]:
+    """A section line in a plan ends on the view's border, where its arrow and text would be cut away. Such an end moves
+    in along the line. An end inside the view stays."""
     a, b = points[0].copy(), points[-1].copy()
     props = tool.Drawing.get_camera_props(camera.data)
-    scale = tool.Drawing.get_diagram_scale(camera)
-    room = paper / tool.Drawing.get_scale_ratio(scale["Scale"]) if scale else 0
     length = (b - a).length
+    # Up the paper the text stands a little above the line's end; across, it lies beside the line.
+    paper = 0.008 if abs((b - a).y) > abs((b - a).x) else 0.002
+    ratio = _paper_ratio(camera)
+    room = paper / ratio if ratio else 0
     if not room or length < 3 * room:
         return points
     along = (b - a) / length

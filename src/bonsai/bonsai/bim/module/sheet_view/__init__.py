@@ -21,7 +21,7 @@
 
 svg_scene.py  reads the SVGs            placement.py  where views sit: IFC metadata and layout file
 session.py    paper and view objects    display.py    draws the sheet
-title_block.py  the stamp's fields in a form
+title_block.py  the stamp's fields in a form   pictures.py  renderings and photos
 """
 
 import datetime
@@ -30,7 +30,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import add_views, display, placement, session, title_block
+from . import add_views, display, pictures, placement, session, title_block
 
 
 class SheetViewProperties(bpy.types.PropertyGroup):
@@ -176,6 +176,11 @@ def _active_view(context):
     return active if active.name in col.objects else None
 
 
+def _active_picture(context):
+    active = context.view_layer.objects.active
+    return active if active in pictures.objects() and active.select_get() else None
+
+
 def _draw_open_sheet(layout, context) -> None:
     props = context.window_manager.fork_sheet_view
     sheet = session.sheet()
@@ -190,6 +195,9 @@ def _draw_open_sheet(layout, context) -> None:
     row.operator("bim.fork_sheet_view_frame", icon="FULLSCREEN_ENTER")
     row.operator("bim.fork_sheet_view_close", icon="X")
     layout.operator("bim.fork_sheet_view_add", icon="ADD")
+    row = layout.row(align=True)
+    row.operator("bim.fork_sheet_picture_add", icon="IMAGE_DATA")
+    row.operator("bim.fork_sheet_picture_paste", text="", icon="PASTEDOWN")
     layout.operator("bim.fork_title_block_edit", icon="TEXT")
     row = layout.row(align=True)
     row.prop(props, "line_weights", toggle=True)
@@ -210,6 +218,14 @@ def _draw_open_sheet(layout, context) -> None:
         if (at := display.drawn_at(active[session.REF])) is not None:
             box.label(text=f"Drawn {datetime.datetime.fromtimestamp(at):%Y-%m-%d %H:%M}")
         box.operator("bim.fork_sheet_view_remove_view", icon="REMOVE")
+    elif (picture := _active_picture(context)) is not None:
+        box = layout.box()
+        box.label(text=picture.name, icon="IMAGE_DATA")
+        col = box.column(align=True)
+        col.prop(picture, "location", index=0, text="X")
+        col.prop(picture, "location", index=1, text="Y")
+        w, h = pictures.size(picture)
+        box.label(text=f"{w:.0f} x {h:.0f} mm. S scales, X takes it away")
     else:
         layout.label(text=f"{len(objects)} views. Click one and press G to move it")
     layout.operator("bim.fork_sheet_view_use_layout", icon="FILE_REFRESH")
@@ -262,6 +278,9 @@ classes = (
     title_block.EditTitleBlock,
     add_views.ViewChoice,
     add_views.AddViews,
+    pictures.AddPicture,
+    pictures.PastePicture,
+    pictures.DropPicture,
     BIM_PT_fork_sheet_view,
     BIM_PT_fork_sheet_view_side,
 )

@@ -388,6 +388,7 @@ class BIM_PT_drawings(Panel):
                 row3 = row.row(align=True)
                 row3.alignment = "RIGHT"
 
+                row3.operator("bim.fork_fit_drawing", icon="SHADING_BBOX", text="")  # fork
                 row3.operator("bim.activate_model", icon="VIEW3D", text="")
 
                 row3.separator(factor=0.5, type="SPACE")

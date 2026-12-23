@@ -1803,7 +1803,8 @@ class Drawing(bonsai.core.tool.Drawing):
                 new_points = (Vector((xmax, y, 0.0)), Vector((xmin, y, 0.0)))
 
         if new_points:
-            if representation := ifcopenshell.util.representation.get_representation(annotation, context):
+            old_representation = ifcopenshell.util.representation.get_representation(annotation, context)
+            if representation := old_representation:
                 ifcopenshell.api.geometry.unassign_representation(
                     tool.Ifc.get(), product=annotation, representation=representation
                 )
@@ -1821,6 +1822,8 @@ class Drawing(bonsai.core.tool.Drawing):
                 )
             else:
                 ifcopenshell.api.geometry.edit_object_placement(tool.Ifc.get(), product=annotation, matrix=np.array(mw))
+            if old_representation:  # fork: it stayed behind in the file, unused, every time a line was drawn again
+                ifcopenshell.api.geometry.remove_representation(tool.Ifc.get(), representation=old_representation)
 
         annotation.Name = storey.Name or "Unnamed"
         return annotation
@@ -1908,6 +1911,8 @@ class Drawing(bonsai.core.tool.Drawing):
         section: ifcopenshell.entity_instance,
         context: ifcopenshell.entity_instance,
     ) -> ifcopenshell.entity_instance:
+        from bonsai.bim.module.drawing import view_framing
+
         if not (points := cls.generate_section_reference_points(drawing, section)):
             return
 
@@ -1922,7 +1927,7 @@ class Drawing(bonsai.core.tool.Drawing):
         new_points = None
         if not np.allclose(m, np.array(mw), atol=1e-4):
             new_points = points
-        elif len(existing_verts) != 2:
+        elif len(existing_verts) != 2 or view_framing.renew_marks:  # fork: Fit View to Model starts over
             new_points = points
         else:
             if not tool.Cad.are_edges_collinear(existing_verts, points):
@@ -1938,7 +1943,8 @@ class Drawing(bonsai.core.tool.Drawing):
                     new_points = points
 
         if new_points:
-            if representation := ifcopenshell.util.representation.get_representation(annotation, context):
+            old_representation = ifcopenshell.util.representation.get_representation(annotation, context)
+            if representation := old_representation:
                 ifcopenshell.api.geometry.unassign_representation(
                     tool.Ifc.get(), product=annotation, representation=representation
                 )
@@ -1955,6 +1961,8 @@ class Drawing(bonsai.core.tool.Drawing):
                 )
             else:
                 ifcopenshell.api.geometry.edit_object_placement(tool.Ifc.get(), product=annotation, matrix=np.array(mw))
+            if old_representation:  # fork: it stayed behind in the file, unused, every time a line was drawn again
+                ifcopenshell.api.geometry.remove_representation(tool.Ifc.get(), representation=old_representation)
         annotation.Name = section.Name or "Unnamed"
         return annotation
 
@@ -2108,7 +2116,8 @@ class Drawing(bonsai.core.tool.Drawing):
                     new_points = points
 
         if new_points:
-            if representation := ifcopenshell.util.representation.get_representation(annotation, context):
+            old_representation = ifcopenshell.util.representation.get_representation(annotation, context)
+            if representation := old_representation:
                 ifcopenshell.api.geometry.unassign_representation(
                     tool.Ifc.get(), product=annotation, representation=representation
                 )
@@ -2125,6 +2134,8 @@ class Drawing(bonsai.core.tool.Drawing):
                 )
             else:
                 ifcopenshell.api.geometry.edit_object_placement(tool.Ifc.get(), product=annotation, matrix=np.array(mw))
+            if old_representation:  # fork: it stayed behind in the file, unused, every time a line was drawn again
+                ifcopenshell.api.geometry.remove_representation(tool.Ifc.get(), representation=old_representation)
         annotation.Name = axis.AxisTag or "-"
         return annotation
 

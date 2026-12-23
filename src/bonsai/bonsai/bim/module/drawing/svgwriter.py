@@ -864,6 +864,13 @@ class SvgWriter:
         self.draw_text_annotation(obj, position)
 
     def draw_section_annotation(self, obj: bpy.types.Object) -> None:
+        from bonsai.bim.module.drawing import section_mark  # fork: arrow, sheet number and view name
+
+        display_data = DecoratorData.get_section_markers_display_data(obj)
+        if section_mark.applies(display_data):
+            section_mark.draw_svg(self, obj, display_data)
+            return
+
         x_offset = self.raw_width / 2
         y_offset = self.raw_height / 2
 

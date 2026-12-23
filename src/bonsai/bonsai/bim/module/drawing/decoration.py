@@ -1595,6 +1595,13 @@ class SectionDecorator(BaseDecorator):
         viewportDrawingScale = self.get_viewport_drawing_scale(context)
         winspace_verts = worldspace_to_winspace(verts, context)
 
+        from bonsai.bim.module.drawing import section_mark  # fork: arrow, sheet number and view name
+
+        display_data = DecoratorData.get_section_markers_display_data(obj)
+        if display_data and section_mark.applies(display_data):
+            section_mark.decorate(self, context, obj, winspace_verts, edges_original, display_data)
+            return
+
         # setup geometry parameters
         triangle_length = viewportDrawingScale * 22.63
         triangle_width = viewportDrawingScale * 11.31
