@@ -631,6 +631,17 @@ class RecalculateFill(bpy.types.Operator, tool.Ifc.Operator):
     def _execute(self, context):
         # N selected fillings × M voided host parts would fire N×M host recuts
         # without batching. Coalesce per host.
+        from bonsai.bim.module.curtain_wall import builder as curtain_wall  # fork: its grid places its doors
+
+        rest = curtain_wall.keep_in_grid(context.selected_objects)  # fork
+        if not rest:  # fork
+            return {"FINISHED"}  # fork
+        if len(rest) < len(context.selected_objects):  # fork
+            with context.temp_override(selected_objects=rest, active_object=rest[0], object=rest[0]):  # fork
+                return self._recalculate(bpy.context)  # fork
+        return self._recalculate(context)  # fork
+
+    def _recalculate(self, context):  # fork: upstream's _execute
         with tool.Geometry.batch_host_recut():
             from bonsai.bim.module.model import fill_noshape  # fork: a type without 3D shape keeps its hole
 
@@ -714,12 +725,16 @@ class FlipFill(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         # fork: a window whose type carries trim flips by its karm box, not by the trim (window_trim/karm_box.py)
+        from bonsai.bim.module.curtain_wall import operator as curtain_wall  # fork
         from bonsai.bim.module.window_trim import karm_box
 
-        objs = list(context.selected_objects)
+        objs = curtain_wall.flip_in_grid(self, context)  # a curtain wall's doors turn in its grid
+        if not objs:
+            return {"FINISHED"}
         before = karm_box.insets(objs)
         with karm_box.trimless_bounds(objs):
-            result = self._execute_flip(context)
+            with context.temp_override(selected_objects=objs):
+                result = self._execute_flip(bpy.context)
         karm_box.finish_flip(objs, before)  # fork: keep the Inset, write the turned placement to the IFC at once
         return result
 

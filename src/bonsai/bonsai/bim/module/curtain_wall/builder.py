@@ -15,14 +15,20 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""Curtain wall / glasparti: from the grid (logic.py) to IFC and Blender (fork, 2026-12-22).
+"""Curtain wall / glasparti: from the grid (logic.py) to IFC and Blender (fork, 2026-12-22; one object 2026-12-23).
 
-One IfcCurtainWall (no body of its own, as IFC asks of an assembly) made of real parts: IfcMember (posts, rails),
-IfcPlate (glass, solid panels), IfcDoor and IfcWindow. The settings, the line and the special panels are kept in the
-wall's pset AS_Glasparti (JSON, millimetres, in the wall's own frame, so the wall can be moved and turned freely).
-Every part carries its key in the grid (pset AS_GlaspartiDel): on an edit the parts that remain keep their GlobalId,
-psets and names, and only parts whose shape changed get new geometry. Parts without a key (added by hand) are left
-alone."""
+One IfcCurtainWall per storey with a body of its own: posts, rails, glass, solid panels, glass blocks and gratings, one
+surface style per material. IFC allows a curtain wall its own body only when it has no aggregated parts, so doors and
+opening windows are own IfcDoor/IfcWindow that fill an opening in it, exactly as in a wall: schedules, numbers and hands
+work on them. The opening lies where the body already has a hole, so cutting it changes nothing.
+
+The settings, the line and the special panels are kept in the wall's pset AS_Glasparti (JSON, millimetres, in the wall's
+own frame, so the wall can be moved and turned freely). Doors and windows carry their key in the grid (pset
+AS_GlaspartiDel): on an edit those that remain keep their GlobalId, psets and names.
+
+Walls from before 2026-12-23 were assemblies of IfcMember, IfcPlate, IfcDoor and IfcWindow (is_old). `rebuild` turns
+them into the new form, `convert` also divides them at the storeys. Parts added by hand (without a key) become free
+elements on the storey."""
 
 from __future__ import annotations
 
@@ -31,6 +37,7 @@ import math
 
 import bpy
 import ifcopenshell.api.aggregate
+import ifcopenshell.api.feature
 import ifcopenshell.api.geometry
 import ifcopenshell.api.material
 import ifcopenshell.api.pset
@@ -38,8 +45,10 @@ import ifcopenshell.api.root
 import ifcopenshell.api.spatial
 import ifcopenshell.api.style
 import ifcopenshell.util.element
+import ifcopenshell.util.placement
 import ifcopenshell.util.representation
 import ifcopenshell.util.unit
+import numpy as np
 from ifcopenshell.util.shape_builder import ShapeBuilder
 from mathutils import Matrix
 
@@ -50,6 +59,8 @@ from bonsai.bim.module.material.material_styles import link_style
 
 PSET = "AS_Glasparti"
 PART_PSET = "AS_GlaspartiDel"
+AMOUNTS = "AS_GlaspartiMängder"
+OPENINGS = (*logic.DOORS, "WINDOW")  # the panels that are elements of their own
 
 CLASSES = {
     "POST": ("IfcMember", "MULLION", "Post"),
@@ -133,27 +144,61 @@ def data_of(wall) -> dict | None:
     return data if isinstance(data, dict) and data.get("path") else None
 
 
+def host_of(element):
+    """The curtain wall (any) whose opening this door or window fills."""
+    for rel in getattr(element, "FillsVoids", None) or ():
+        for void in rel.RelatingOpeningElement.VoidsElements or ():
+            if void.RelatingBuildingElement.is_a("IfcCurtainWall"):
+                return void.RelatingBuildingElement
+    return None
+
+
 def wall_of(element):
-    """The curtain wall (made by this tool) this element is, or is part of."""
+    """The curtain wall (made by this tool) this element is, or is a door, window or (old walls) part of."""
     if element is None:
         return None
     if not element.is_a("IfcCurtainWall"):
-        element = ifcopenshell.util.element.get_aggregate(element) if element.is_a("IfcElement") else None
+        if not element.is_a("IfcElement"):
+            return None
+        element = host_of(element) or ifcopenshell.util.element.get_aggregate(element)
         if element is None or not element.is_a("IfcCurtainWall"):
             return None
     return element if ifcopenshell.util.element.get_pset(element, PSET, "Data") else None
+
+
+def is_old(wall) -> bool:
+    """Made before 2026-12-23: an assembly of loose parts."""
+    return bool(ifcopenshell.util.element.get_parts(wall))
 
 
 def key_of(element) -> str | None:
     return ifcopenshell.util.element.get_pset(element, PART_PSET, "Nyckel")
 
 
-def parts_of(wall) -> dict:
-    """key -> element. When a part was copied by hand (same key twice) the older one is the grid's."""
+def is_own_filling(element) -> bool:
+    """A door or window that stands in a curtain wall's grid: the grid decides its place and size."""
+    host = host_of(element) if element is not None else None
+    return host is not None and data_of(host) is not None and key_of(element) is not None
+
+
+def _loose_parts(wall) -> dict:
+    """key -> element of an old wall. When a part was copied by hand (same key twice) the older one is the grid's."""
     out = {}
     for part in sorted(ifcopenshell.util.element.get_parts(wall), key=lambda e: e.id()):
         if key := key_of(part):
             out.setdefault(key, part)
+    return out
+
+
+def parts_of(wall) -> dict:
+    """key -> door or window in the wall's grid (old walls: every part)."""
+    if is_old(wall):
+        return _loose_parts(wall)
+    out = {}
+    for rel in sorted(wall.HasOpenings or (), key=lambda r: r.id()):
+        for fill in rel.RelatedOpeningElement.HasFillings or ():
+            if key := key_of(fill.RelatedBuildingElement):
+                out.setdefault(key, fill.RelatedBuildingElement)
     return out
 
 
@@ -223,6 +268,7 @@ class Shapes:
         self.settings = dict(logic.DEFAULTS, **(settings or {}))
         self.mm = 0.001 / ifcopenshell.util.unit.calculate_unit_scale(ifc_file)  # project units per mm
         self.builder = ShapeBuilder(ifc_file)
+        self.directions: dict = {}
         self.plan = ifcopenshell.util.representation.get_context(ifc_file, "Plan", "Body", "PLAN_VIEW")
 
     def material_name(self, name):
@@ -248,6 +294,29 @@ class Shapes:
         profile = self.builder.profile(self._curve(box(outer)), inner_curves=[self._curve(box(hole))] if hole else [])
         kwargs = self.builder.extrude_kwargs("Y")
         return self.builder.extrude(profile, (y1 - y0) * self.mm, position=(0.0, y0 * self.mm, 0.0), **kwargs)
+
+    def placed(self, item, frame):
+        """The item, made in a part's own frame, put where the part stands in the wall."""
+        own = ifcopenshell.util.placement.get_axis2placement(item.Position) if item.Position else np.eye(4)
+        matrix = np.array(frame)
+        matrix[:3, 3] *= 1000 * self.mm  # metres -> project units
+        matrix = matrix @ own
+        left = item.Position
+        item.Position = self.file.createIfcAxis2Placement3D(
+            self.file.createIfcCartesianPoint([float(v) for v in matrix[:3, 3]]),
+            self._direction(matrix[:3, 2]),
+            self._direction(matrix[:3, 0]),
+        )
+        if left is not None and not self.file.get_total_inverses(left):
+            ifcopenshell.util.element.remove_deep2(self.file, left)
+        return item
+
+    def _direction(self, vector):
+        """One entity for all items that point the same way: a wall can have thousands of them."""
+        key = tuple(round(float(v), 12) + 0.0 for v in vector)
+        if key not in self.directions:
+            self.directions[key] = self.file.createIfcDirection(key)
+        return self.directions[key]
 
     def _represent(self, items):
         """Items as (item, material name)"""
@@ -279,7 +348,7 @@ class Shapes:
         for b in grid:
             profile = self.builder.profile(box(b))
             items.append((self.builder.extrude(profile, d * self.mm, **kwargs), "Glasblock"))
-        return self._represent(items)
+        return items
 
     def grating(self, w, h, d):
         """Upright bars in the back half of the panel, level ones in the front half: they touch and never overlap."""
@@ -288,7 +357,28 @@ class Shapes:
         xs, zs = logic.grating_bars(w, h, self.settings["grating_mesh"], bar)
         items = [self.front((x, 0, x + bar, h), y0, y0 + t / 2) for x in xs]
         items += [self.front((0, z, w, z + bar), y0 + t / 2, y0 + t) for z in zs]
-        return self._represent([(item, "Galvaniserat stål") for item in items])
+        return [(item, "Galvaniserat stål") for item in items]
+
+    def wall_body(self, layout):
+        """Everything but doors and windows, in the wall's own frame."""
+        items = []
+        for part in layout.parts:
+            if part.kind in (*OPENINGS, "OPEN"):
+                continue
+            height = part.z1 - part.z0
+            if part.kind in ("BLOCKS", "GRATING"):
+                make = self.blocks if part.kind == "BLOCKS" else self.grating
+                frame = _frame(layout, part)
+                items += [(self.placed(i, frame), m) for i, m in make(part.s1 - part.s0, height, layout.d)]
+                continue
+            up = Matrix.Translation((0, 0, part.z0 / 1000))
+            material = MATERIALS_OF.get(part.kind, (FRAME,))[0]
+            items += [(self.placed(self.prism(o, height), up), material) for o in part.outlines]
+        return self._represent(items)
+
+    def hole(self, w, h, d):
+        """The opening a door or window fills: its own outline, as deep as the frame."""
+        return self.builder.get_representation(self.body, [self.front((0, 0, w, h), 0, d)])
 
     def _leaf(self, x0, z0, x1, z1, y0, y1, frame, bottom):
         bottom = min(bottom, (z1 - z0) / 4)
@@ -380,27 +470,13 @@ def _frame(layout, part) -> Matrix:
     return Matrix.Translation((x / 1000, y / 1000, part.z0 / 1000)) @ Matrix.Rotation(angle, 4, "Z")
 
 
-def _local(outline, frame):
-    inverse = frame.inverted()
-    pts = [inverse @ Matrix.Translation((x / 1000, y / 1000, 0.0)).translation for x, y in outline]
-    return [(p.x * 1000, p.y * 1000) for p in pts]
-
-
-def _representations(shapes, layout, part, frame):
-    """(body, plan or None)"""
+def _representations(shapes, layout, part):
+    """(body, plan or None) of a door or window"""
     height, w, d = part.z1 - part.z0, part.s1 - part.s0, layout.d
-    if part.kind in logic.DOORS:
-        double = part.kind == "DOUBLE_DOOR"
-        solid = part.kind == "SOLID_DOOR"
-        return shapes.door(w, height, d, double, solid), shapes.door_plan(w, height, d, operation_type(part))
     if part.kind == "WINDOW":
         return shapes.window(w, height, d), None
-    if part.kind == "BLOCKS":
-        return shapes.blocks(w, height, d), None
-    if part.kind == "GRATING":
-        return shapes.grating(w, height, d), None
-    outlines = [_local(o, frame) for o in part.outlines]
-    return shapes.simple(outlines, height, MATERIALS_OF.get(part.kind, (FRAME,))[0]), None
+    double, solid = part.kind == "DOUBLE_DOOR", part.kind == "SOLID_DOOR"
+    return shapes.door(w, height, d, double, solid), shapes.door_plan(w, height, d, operation_type(part))
 
 
 def _set_pset(ifc_file, element, name, properties, qto=False):
@@ -413,34 +489,19 @@ def _set_pset(ifc_file, element, name, properties, qto=False):
         ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties=properties)
 
 
-def _describe(ifc_file, shapes, layout, part, element, new: bool):
-    """Attributes, sizes and quantities that follow the grid."""
+def _describe(ifc_file, shapes, part, element, new: bool):
+    """A door's or window's attributes, sizes and quantities, which follow the grid."""
     mm = shapes.mm
     area = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "AREAUNIT")
     w, h = part.s1 - part.s0, part.z1 - part.z0
-    if part.kind in (*logic.DOORS, "WINDOW"):
-        element.OverallWidth, element.OverallHeight = w * mm, h * mm
-        if part.kind in logic.DOORS and hasattr(element, "OperationType"):
-            element.OperationType = operation_type(part)
-        if part.kind == "WINDOW" and hasattr(element, "PartitioningType"):
-            element.PartitioningType = "SINGLE_PANEL"
-        qto = "Qto_DoorBaseQuantities" if part.kind in logic.DOORS else "Qto_WindowBaseQuantities"
-        _set_pset(
-            ifc_file, element, qto, {"Width": w * mm, "Height": h * mm, "Area": round(w * h / 1e6 / area, 4)}, qto=True
-        )
-    elif part.kind in PLATES:
-        depth = layout.d if part.kind == "BLOCKS" else layout.settings["glass_thickness"]
-        net = w * h
-        if part.kind == "GRATING":  # the bars only, as seen from the front
-            bar = layout.settings["grating_bar"]
-            xs, zs = logic.grating_bars(w, h, layout.settings["grating_mesh"], bar)
-            net -= (w - len(xs) * bar) * (h - len(zs) * bar)
-        values = {
-            "Width": depth * mm,  # Width is a plate's thickness in IFC
-            "GrossArea": round(w * h / 1e6 / area, 4),
-            "NetArea": round(net / 1e6 / area, 4),
-        }
-        _set_pset(ifc_file, element, "Qto_PlateBaseQuantities", values, qto=True)
+    element.OverallWidth, element.OverallHeight = w * mm, h * mm
+    if part.kind in logic.DOORS and hasattr(element, "OperationType"):
+        element.OperationType = operation_type(part)
+    if part.kind == "WINDOW" and hasattr(element, "PartitioningType"):
+        element.PartitioningType = "SINGLE_PANEL"
+    qto = "Qto_DoorBaseQuantities" if part.kind in logic.DOORS else "Qto_WindowBaseQuantities"
+    values = {"Width": w * mm, "Height": h * mm, "Area": round(w * h / 1e6 / area, 4)}
+    _set_pset(ifc_file, element, qto, values, qto=True)
     if new:
         _set_pset(ifc_file, element, PART_PSET, {"Nyckel": part.key})
         _assign_materials(ifc_file, shapes, part.kind, element)
@@ -469,7 +530,11 @@ def free_name(ifc_file, ifc_class: str, title: str) -> str:
 
 def _assign_materials(ifc_file, shapes, kind, element):
     """One material, or a constituent set (IFC2X3: a list) for a part made of several, such as a glazed door."""
-    names = [shapes.material_name(n) for n in MATERIALS_OF.get(kind, (FRAME,))]
+    assign_materials(ifc_file, shapes, MATERIALS_OF.get(kind, (FRAME,)), element)
+
+
+def assign_materials(ifc_file, shapes, names, element):
+    names = list(dict.fromkeys(shapes.material_name(n) for n in names))
     materials = [shapes.materials.get(n)[0] for n in names]
     if len(materials) == 1:
         ifcopenshell.api.material.assign_material(ifc_file, products=[element], material=materials[0])
@@ -488,6 +553,8 @@ def _assign_materials(ifc_file, shapes, kind, element):
 
 
 def _remove(ifc_file, element):
+    for rel in list(getattr(element, "FillsVoids", None) or ()):  # a door or window goes with its opening
+        _remove_opening(ifc_file, rel.RelatingOpeningElement)
     obj = tool.Ifc.get_object(element)
     ifcopenshell.api.root.remove_product(ifc_file, product=element)
     if obj is not None:
@@ -495,6 +562,14 @@ def _remove(ifc_file, element):
         bpy.data.objects.remove(obj)
         if mesh is not None and not mesh.users:
             bpy.data.meshes.remove(mesh)
+
+
+def _remove_opening(ifc_file, opening):
+    obj = tool.Ifc.get_object(opening)
+    if obj is not None:  # shown with Show Openings
+        tool.Ifc.unlink(element=opening)
+        bpy.data.objects.remove(obj)
+    ifcopenshell.api.feature.remove_feature(ifc_file, feature=opening)
 
 
 def _place(obj, matrix) -> bool:
@@ -535,14 +610,13 @@ def own_shape(element) -> None:
 def _follow_doors(ifc_file, existing: dict, before: dict, old_parts: dict, wanted: dict) -> None:
     """Parts are known by their column number, and doors and windows by their place. When the number of a door's column
     changes, the door goes along to its new number: it is the same door, with its name, data, type and room."""
-    openings = (*logic.DOORS, "WINDOW")
     pairs = []
     for key, element in existing.items():
         old = old_parts.get(key)
-        if old is None or old.kind not in openings:
+        if old is None or old.kind not in OPENINGS:
             continue
         for new_key, part in wanted.items():
-            if part.kind not in openings or part.seg != old.seg or CLASSES[part.kind][0] != element.is_a():
+            if part.kind not in OPENINGS or part.seg != old.seg or CLASSES[part.kind][0] != element.is_a():
                 continue
             across = min(old.s1, part.s1) - max(old.s0, part.s0)
             up = min(old.z1, part.z1) - max(old.z0, part.z0)
@@ -565,12 +639,111 @@ def _follow_doors(ifc_file, existing: dict, before: dict, old_parts: dict, wante
         _set_pset(ifc_file, element, PART_PSET, {"Nyckel": new_key})
 
 
-def rebuild(wall, data: dict, force: bool = False) -> list[str]:
-    """Make the wall's parts match `data` (raises LayoutError before touching anything when it can't be built).
-    Returns what was dropped, for the user."""
+def _body_signature(layout) -> tuple:
+    """What the wall's own body looks like: the same signature gives the same body."""
+    settings = layout.settings
+    kinds = {p.kind for p in layout.parts}
+    own = [settings[k] for kind, keys in OWN_SETTINGS.items() if kind in kinds for k in keys]
+    parts = [(p.key, p.signature()[:4]) for p in layout.parts if p.kind not in OPENINGS and p.kind != "OPEN"]
+    return tuple(parts), tuple(own), settings["frame_material"]
+
+
+def _commit(obj) -> None:
+    bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+
+
+def _set_opening(ifc_file, shapes, layout, part, wall, element, obj, reshape: bool) -> None:
+    """The door or window `element` fills an opening of its own outline in the wall."""
+    rels = element.FillsVoids or ()
+    opening = rels[0].RelatingOpeningElement if rels else None
+    if opening is None:
+        opening = ifcopenshell.api.root.create_entity(
+            ifc_file, ifc_class="IfcOpeningElement", predefined_type="OPENING", name="Opening"
+        )
+        ifcopenshell.api.feature.add_feature(ifc_file, feature=opening, element=wall)
+        reshape = True
+    if reshape:
+        for old in list(getattr(opening.Representation, "Representations", None) or ()):
+            ifcopenshell.api.geometry.unassign_representation(ifc_file, product=opening, representation=old)
+            ifcopenshell.api.geometry.remove_representation(ifc_file, representation=old)
+        hole = shapes.hole(part.s1 - part.s0, part.z1 - part.z0, layout.d)
+        ifcopenshell.api.geometry.assign_representation(ifc_file, product=opening, representation=hole)
+    _place_opening(ifc_file, opening, obj)
+    if not rels:
+        ifcopenshell.api.feature.add_filling(ifc_file, opening=opening, element=element)
+    _commit(obj)
+
+
+def _place_opening(ifc_file, opening, obj) -> None:
+    """The opening stands where its door or window does (which is committed after it, as its child)."""
+    tool.Geometry.get_blender_offset_type(obj)
+    matrix = tool.Surveyor.get_absolute_matrix(obj)
+    ifcopenshell.api.geometry.edit_object_placement(ifc_file, product=opening, matrix=matrix)
+
+
+def _as_mesh_object(wall, obj):
+    """An old wall is an Empty in Blender; an object with a body has to be a new, meshed one in its place."""
+    if obj.type == "MESH":
+        return obj
+    active = bpy.context.view_layer.objects.active == obj
+    selected = obj.select_get()
+    new = bpy.data.objects.new(obj.name, bpy.data.meshes.new("IfcCurtainWall"))
+    new.matrix_world = obj.matrix_world.copy()
+    tool.Ifc.unlink(element=wall)
+    bpy.data.objects.remove(obj)
+    tool.Ifc.link(wall, new)
+    tool.Root.set_object_name(new, wall)
+    tool.Collector.assign(new, should_clean_users_collection=True)
+    if bpy.context.view_layer.objects.get(new.name):
+        new.select_set(selected)
+        if active:
+            bpy.context.view_layer.objects.active = new
+    return new
+
+
+def _release_parts(ifc_file, wall, container) -> dict:
+    """Take an old wall's assembly apart. Returns its doors and windows by key; the posts, rails and panes are removed
+    (they become the wall's own body), parts added by hand become free elements on the storey."""
+    ours = _loose_parts(wall)
+    parts = list(ifcopenshell.util.element.get_parts(wall))
+    kept = {}
+    for key, element in ours.items():
+        if element.is_a("IfcDoor") or element.is_a("IfcWindow"):
+            kept[key] = element
+    gone = {e.id() for e in ours.values()} - {e.id() for e in kept.values()}
+    for part in parts:
+        if part.id() in gone:
+            _remove(ifc_file, part)
+    free = [p for p in parts if p.id() not in gone] if len(gone) < len(parts) else []
+    if free:
+        ifcopenshell.api.aggregate.unassign_object(ifc_file, products=free)
+        if container is not None:
+            ifcopenshell.api.spatial.assign_container(ifc_file, products=free, relating_structure=container)
+    ids = {e.id() for e in kept.values()}
+    for part in free:
+        obj = tool.Ifc.get_object(part)
+        if part.id() not in ids and (pset := ifcopenshell.util.element.get_pset(part, PART_PSET)):
+            ifcopenshell.api.pset.remove_pset(ifc_file, product=part, pset=ifc_file.by_id(pset["id"]))
+        if obj is not None:
+            _commit(obj)
+            tool.Collector.assign(obj, should_clean_users_collection=True)
+    return kept
+
+
+def _check_loaded(wall) -> None:
+    elements = [wall, *parts_of(wall).values(), *ifcopenshell.util.element.get_parts(wall)]
+    if any(tool.Ifc.get_object(e) is None for e in elements):
+        raise logic.LayoutError(
+            "Some parts of this curtain wall are not loaded in Blender. Load the whole model before changing it."
+        )
+
+
+def rebuild(wall, data: dict, force: bool = False, adopt: dict | None = None) -> list[str]:
+    """Make the wall match `data` (raises LayoutError before touching anything when it can't be built).
+    adopt: key -> door or window of another wall that now belongs to this one. Returns what was dropped, for the user."""
     ifc_file = tool.Ifc.get()
     layout = layout_of(data)
-    before, old_parts = {}, {}
+    before, old_parts, old_layout = {}, {}, None
     old = data_of(wall)
     if old is not None:
         try:
@@ -579,32 +752,28 @@ def rebuild(wall, data: dict, force: bool = False) -> list[str]:
             if not force:
                 before = {k: p.signature() + (_flat(_frame(old_layout, p)),) for k, p in old_parts.items()}
         except (logic.LayoutError, KeyError, TypeError):
-            before, old_parts = {}, {}
-    if any(tool.Ifc.get_object(e) is None for e in parts_of(wall).values()):
-        raise logic.LayoutError(
-            "Some parts of this curtain wall are not loaded in Blender. Load the whole model before changing it."
-        )
+            before, old_parts, old_layout = {}, {}, None
+    _check_loaded(wall)
     data = dict(data, cells=layout.stored_cells())
     body = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
     if body is None:
         raise logic.LayoutError("The project has no Model/Body/MODEL_VIEW context.")
-    materials = Materials(ifc_file, body)
-    shapes = Shapes(ifc_file, materials, body, layout.settings)
-    # settings that change parts without moving them
-    old_settings = dict(logic.DEFAULTS, **((old or {}).get("settings") or {}))
-    new_frame = old_settings["frame_material"] != layout.settings["frame_material"]
-    changed = {k for k in logic.DEFAULTS if old_settings[k] != layout.settings[k]}
+    was_old = is_old(wall)
     wall_obj = tool.Ifc.get_object(wall)
-    base = wall_obj.matrix_world.copy()
+    if was_old and wall_obj.get("bim_block_role"):
+        raise logic.LayoutError("This curtain wall is in a block. Dissolve the block before changing the wall.")
+    shapes = Shapes(ifc_file, Materials(ifc_file, body), body, layout.settings)
+    new_frame = old_layout is not None and old_layout.settings["frame_material"] != layout.settings["frame_material"]
+    container = ifcopenshell.util.element.get_container(wall)
     if tool.Ifc.is_moved(wall_obj):  # moved in the viewport, not yet written by Bonsai
-        bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=wall_obj)
+        _commit(wall_obj)
+    base = wall_obj.matrix_world.copy()
 
-    existing = parts_of(wall)
-    ours = {e.id() for e in existing.values()}
-    for extra in ifcopenshell.util.element.get_parts(wall):  # a panel copied by hand is the user's own part
-        if extra.id() not in ours and (pset := ifcopenshell.util.element.get_pset(extra, PART_PSET)):
-            ifcopenshell.api.pset.remove_pset(ifc_file, product=extra, pset=ifc_file.by_id(pset["id"]))
-    wanted = {p.key: p for p in layout.parts if p.kind != "OPEN"}
+    existing = _release_parts(ifc_file, wall, container) if was_old else parts_of(wall)
+    if was_old:
+        wall_obj = _as_mesh_object(wall, wall_obj)
+    existing.update(adopt or {})
+    wanted = {p.key: p for p in layout.parts if p.kind in OPENINGS}
     kinds_before = {e.id(): old_parts[k].kind for k, e in existing.items() if k in old_parts}
     _follow_doors(ifc_file, existing, before, old_parts, wanted)
     for key, element in list(existing.items()):
@@ -613,49 +782,40 @@ def rebuild(wall, data: dict, force: bool = False) -> list[str]:
             del existing[key]
 
     plan_open = _is_plan_open(ifc_file)
-    new = {}
-    for key, part in wanted.items():
-        if key in existing:
-            continue
-        ifc_class, predefined, name = CLASSES[part.kind]
-        element = ifcopenshell.api.root.create_entity(ifc_file, ifc_class=ifc_class, name=name)
-        if hasattr(element, "PredefinedType"):  # not in IFC2X3
-            element.PredefinedType = predefined
-        obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
-        tool.Ifc.link(element, obj)
-        tool.Root.set_object_name(obj, element)
-        new[key] = element
-    if new:
-        ifcopenshell.api.aggregate.assign_object(ifc_file, products=list(new.values()), relating_object=wall)
-
     external = bool(layout.settings["is_external"])
     was_external = bool(((old or {}).get("settings") or {}).get("is_external"))
     for key, part in wanted.items():
-        is_new = key in new
-        element = new[key] if is_new else existing[key]
+        element, is_new = existing.get(key), key not in existing
+        if is_new:
+            ifc_class, predefined, name = CLASSES[part.kind]
+            element = ifcopenshell.api.root.create_entity(ifc_file, ifc_class=ifc_class, name=name)
+            if hasattr(element, "PredefinedType"):  # not in IFC2X3
+                element.PredefinedType = predefined
+            obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+            tool.Ifc.link(element, obj)
+            tool.Root.set_object_name(obj, element)
+            if container is not None:
+                ifcopenshell.api.spatial.assign_container(ifc_file, products=[element], relating_structure=container)
         obj = tool.Ifc.get_object(element)
-        if obj is None:
-            continue
         frame = _frame(layout, part)
-        if _place(obj, base @ frame) or is_new or tool.Ifc.is_moved(obj):
-            bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+        remade = is_new or new_frame or before.get(key) != part.signature() + (_flat(frame),)
+        if _place(obj, base @ frame) or remade or was_old or not element.FillsVoids or tool.Ifc.is_moved(obj):
+            _set_opening(ifc_file, shapes, layout, part, wall, element, obj, remade)
         if is_new:
             tool.Collector.assign(obj, should_clean_users_collection=True)
         if is_new or external != was_external:
             _set_pset(ifc_file, element, COMMON_PSET[element.is_a()], {"IsExternal": external})
-        remade = new_frame and part.kind not in PLATES or bool(changed.intersection(OWN_SETTINGS.get(part.kind, ())))
-        if not is_new and not remade and before.get(key) == part.signature() + (_flat(frame),):
+        if not remade:
             continue
-        _describe(ifc_file, shapes, layout, part, element, is_new)
+        _describe(ifc_file, shapes, part, element, is_new)
         if not is_new and part.kind != "WINDOW":
             default = {c[2] for c in CLASSES.values()}
-            if element.Name in default and element.Name != CLASSES[part.kind][2]:  # glass <-> solid, door <-> double
+            if element.Name in default and element.Name != CLASSES[part.kind][2]:  # door <-> double door
                 element.Name = CLASSES[part.kind][2]
                 tool.Root.set_object_name(obj, element)
-        kind_before = kinds_before.get(element.id())
-        if not is_new and (new_frame and remade or kind_before != part.kind):
+        if not is_new and (new_frame or kinds_before.get(element.id(), part.kind) != part.kind):
             _assign_materials(ifc_file, shapes, part.kind, element)
-        body_rep, plan_rep = _representations(shapes, layout, part, frame)
+        body_rep, plan_rep = _representations(shapes, layout, part)
         own_shape(element)
         tool.Model.replace_object_ifc_representation(body, obj, body_rep)
         if plan_rep is not None:  # after the body: programs that take the first shape must get the 3D one
@@ -663,8 +823,46 @@ def rebuild(wall, data: dict, force: bool = False) -> list[str]:
             if plan_open:
                 bonsai.core.geometry.switch_representation(tool.Ifc, tool.Geometry, obj=obj, representation=plan_rep)
 
+    # The body last, when its openings stand where its holes will be
+    signature = _body_signature(layout)
+    if force or was_old or old_layout is None or signature != _body_signature(old_layout):
+        names = [
+            n for p in layout.parts if p.kind not in (*OPENINGS, "OPEN") for n in MATERIALS_OF.get(p.kind, (FRAME,))
+        ]
+        names = [shapes.material_name(n) for n in dict.fromkeys(names)]
+        if force or was_old or names != _material_names(wall):
+            assign_materials(ifc_file, shapes, names, wall)
+        own_shape(wall)
+        tool.Model.replace_object_ifc_representation(body, wall_obj, shapes.wall_body(layout))
     _store(ifc_file, wall, layout, data, shapes)
     return layout.dropped
+
+
+def _material_names(wall) -> list:
+    return [m.Name for m in ifcopenshell.util.element.get_materials(wall)]
+
+
+def reseat_fillings(wall) -> bool:
+    """Put the wall's doors and windows, and their openings, where the grid has them. True when one had to move
+    relative to the wall. For moves made outside this tool: the wall takes them along, they never move on their own."""
+    ifc_file, wall_obj, data = tool.Ifc.get(), tool.Ifc.get_object(wall), data_of(wall)
+    if wall_obj is None or data is None or is_old(wall):
+        return False
+    layout = layout_of(data)
+    parts = {p.key: p for p in layout.parts}
+    if tool.Ifc.is_moved(wall_obj):
+        _commit(wall_obj)
+    base, moved = wall_obj.matrix_world.copy(), False
+    for key, element in parts_of(wall).items():
+        obj = tool.Ifc.get_object(element)
+        if obj is None or key not in parts:
+            continue
+        place = base @ _frame(layout, parts[key])
+        moved |= max(abs(a - b) for ra, rb in zip(obj.matrix_world, place) for a, b in zip(ra, rb)) > 1e-3
+        _place(obj, place)
+        _place_opening(ifc_file, element.FillsVoids[0].RelatingOpeningElement, obj)
+        _commit(obj)
+    return moved
 
 
 def _flat(matrix):
@@ -686,20 +884,127 @@ def _store(ifc_file, wall, layout, data, shapes):
     _set_pset(ifc_file, wall, "Pset_CurtainWallCommon", {"IsExternal": bool(layout.settings["is_external"])})
     length = sum(cols[-1] for cols in layout.cols)
     area = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "AREAUNIT")
+    gross = length * layout.h
+    panels = {}
+    profile = 0.0
+    for part in layout.parts:
+        if part.key.startswith("cell:"):
+            panels.setdefault(part.kind, []).append((part.s1 - part.s0) * (part.z1 - part.z0))
+        elif part.kind == "POST":
+            profile += part.z1 - part.z0
+        else:
+            profile += sum(math.dist(o[0], o[1]) for o in part.outlines)
     values = {
         "Length": round(length * shapes.mm, 4),
         "Height": layout.h * shapes.mm,
         "Width": layout.d * shapes.mm,
-        "GrossSideArea": round(length * layout.h / 1e6 / area, 4),
+        "GrossSideArea": round(gross / 1e6 / area, 4),
+        "NetSideArea": round((gross - sum(panels.get("OPEN", ()))) / 1e6 / area, 4),
     }
     _set_pset(ifc_file, wall, "Qto_CurtainWallQuantities", values, qto=True)
+    # What the wall is made of, for schedules: the wall is one element, so its panes can't be counted as elements
+    amounts = {"Profillängd (m)": round(profile / 1000, 3)}
+    for kind in ("GLASS", *(k for k in PLATES if k != "GLASS")):
+        found = panels.get(kind, ())
+        name = CLASSES[kind][2]
+        amounts[f"{name} antal"] = len(found)
+        amounts[f"{name} area (m2)"] = round(sum(found) / 1e6, 3)
+    _set_pset(ifc_file, wall, AMOUNTS, amounts)
 
 
-# ---------------------------------------------------------------- whole walls
+def keep_in_grid(objects, stats: dict | None = None, messages: list | None = None) -> list:
+    """Bonsai's window and door rules (fill_autoregen, Regen) for objects standing in a curtain wall's grid: they follow
+    their wall and are put back when moved on their own. Returns the other objects."""
+    rest, walls, moved = [], {}, {}
+    for obj in objects:
+        element = tool.Ifc.get_entity(obj)
+        if element is not None and is_own_filling(element):
+            host = host_of(element)
+            walls[host.id()] = host
+            moved.setdefault(host.id(), obj.name)
+        else:
+            rest.append(obj)
+    for host in walls.values():
+        if reseat_fillings(host):
+            if stats is not None:
+                stats["kept in host"] = stats.get("kept in host", 0) + 1
+            if messages is not None:
+                messages.append(f"{moved[host.id()]} stands in a curtain wall: change the bay sizes to move it")
+    return rest
 
 
-def create(points_m, z_m: float, name: str, settings: dict, container=None):
-    """A curtain wall along world points (metres, Blender). Returns (wall, dropped)."""
+# ---------------------------------------------------------------- one object per storey
+
+MIN_PIECE = 300.0  # mm: a wall ending this close to a level isn't cut there (a parapet, a wall down past the slab)
+
+
+def storey_pieces(container, z_m: float, height: float) -> list[tuple]:
+    """[(storey, from, to)], mm above the wall's base: where a wall standing on this storey is divided."""
+    whole = [(container, 0.0, height)]
+    if container is None or not container.is_a("IfcBuildingStorey"):
+        return whole
+    own = tool.Ifc.get_object(container)
+    building = ifcopenshell.util.element.get_aggregate(container)
+    if own is None or building is None:
+        return whole
+    levels = []
+    for storey in ifcopenshell.util.element.get_parts(building):
+        obj = tool.Ifc.get_object(storey) if storey.is_a("IfcBuildingStorey") else None
+        if obj is None or obj.matrix_world.translation.z <= own.matrix_world.translation.z + 0.001:
+            continue
+        level = round((obj.matrix_world.translation.z - z_m) * 1000, 2)
+        if MIN_PIECE <= level <= height - MIN_PIECE:
+            levels.append((level, storey.id(), storey))
+    pieces, start, current = [], 0.0, container
+    for level, _, storey in sorted(levels, key=lambda v: v[:2]):
+        if level - start < MIN_PIECE:
+            continue
+        pieces.append((current, start, level))
+        start, current = level, storey
+    return [*pieces, (current, start, height)]
+
+
+def cut_data(data: dict, z0: float, z1: float) -> dict:
+    """The settings of the piece z0..z1 of a wall, with the same rows and panels as the whole wall had there."""
+    layout = layout_of(data)
+    margin = layout.w + logic.MIN_CLEAR
+    lines = [z0, *(r for r in layout.rows[1:-1] if z0 + margin < r < z1 - margin)]
+    sizes = ", ".join(f"{b - a:.3f}".rstrip("0").rstrip(".") for a, b in zip(lines, lines[1:]))
+    settings = dict(layout.settings, height=z1 - z0, rows="LIST", row_list=sizes)
+    cells = []
+    for cell in layout.stored_cells():
+        low, high = max(cell["z"][0], z0), min(cell["z"][1], z1)
+        if high - low < logic.MIN_CLEAR or cell["kind"] in logic.DOORS and cell["z"][0] < z0 - 1:
+            continue
+        cells.append(dict(cell, z=[low - z0, high - z0]))
+    return dict(data, settings=settings, cells=cells)
+
+
+def _same_place(wall, matrix, data) -> bool:
+    """Does another curtain wall already stand on this line at this height?"""
+    obj, other = tool.Ifc.get_object(wall), data_of(wall)
+    if obj is None or other is None or len(other["path"]) != len(data["path"]):
+        return False
+    if any(abs(a - b) > 0.002 for ra, rb in zip(obj.matrix_world, matrix) for a, b in zip(ra, rb)):
+        return False
+    return all(math.dist(a, b) < 2 for a, b in zip(other["path"], data["path"]))
+
+
+def _add_wall(ifc_file, name, matrix, container):
+    wall = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcCurtainWall", name=name or "Glasparti")
+    obj = bpy.data.objects.new("IfcCurtainWall", bpy.data.meshes.new("IfcCurtainWall"))
+    obj.matrix_world = matrix
+    tool.Ifc.link(wall, obj)
+    tool.Root.set_object_name(obj, wall)
+    if container is not None:
+        ifcopenshell.api.spatial.assign_container(ifc_file, products=[wall], relating_structure=container)
+    _commit(obj)
+    tool.Collector.assign(obj, should_clean_users_collection=True)
+    return wall
+
+
+def create(points_m, z_m: float, name: str, settings: dict, container=None, split: bool = True):
+    """Curtain walls along world points (metres, Blender), one per storey the height reaches. Returns (walls, dropped)."""
     ifc_file = tool.Ifc.get()
     pts, closed = logic.clean_path([(x * 1000, y * 1000) for x, y in points_m], False)
     angle = math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0])
@@ -709,31 +1014,123 @@ def create(points_m, z_m: float, name: str, settings: dict, container=None):
     for x, y in pts:
         dx, dy = x - pts[0][0], y - pts[0][1]
         local.append([round(dx * c + dy * s, 3), round(-dx * s + dy * c, 3)])
-    data = {"version": 1, "settings": settings, "path": local, "closed": closed, "cells": []}
+    data = {"version": 2, "settings": settings, "path": local, "closed": closed, "cells": [], "split": split}
     layout_of(data)  # raises before anything is made
-
-    wall = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcCurtainWall", name=name or "Glasparti")
-    obj = bpy.data.objects.new("IfcCurtainWall", None)
-    obj.matrix_world = base
-    tool.Ifc.link(wall, obj)
-    tool.Root.set_object_name(obj, wall)
     container = container or tool.Root.get_default_container()
-    if container is not None:
-        ifcopenshell.api.spatial.assign_container(ifc_file, products=[wall], relating_structure=container)
-    bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
-    tool.Collector.assign(obj, should_clean_users_collection=True)
-    return wall, rebuild(wall, data)
+    height = float(settings["height"])
+    pieces = storey_pieces(container, z_m, height) if split else [(container, 0.0, height)]
+    plans = []
+    for storey, z0, z1 in pieces:  # every storey gets the same rows, from its own floor up
+        piece = dict(data, settings=dict(settings, height=z1 - z0))
+        layout_of(piece)
+        plans.append((storey, Matrix.Translation((0, 0, z0 / 1000)) @ base, piece))
+    walls, dropped = [], []
+    for storey, matrix, piece in plans:
+        walls.append(_add_wall(ifc_file, name, matrix, storey))
+        dropped += rebuild(walls[-1], piece)
+    return walls, dropped
+
+
+def resize(wall, data: dict) -> tuple[list, list[str], list[str]]:
+    """`rebuild` for new settings that may reach the next storey: what stands above its level becomes a wall of its own
+    there. Returns (the new walls, dropped, notes for the user)."""
+    height = float(data["settings"]["height"])
+    base = tool.Ifc.get_object(wall).matrix_world.copy()
+    container = ifcopenshell.util.element.get_container(wall)
+    pieces = [(container, 0.0, height)]
+    if data.get("split", True):
+        pieces = storey_pieces(container, base.translation.z, height)
+    if len(pieces) == 1:
+        return [], rebuild(wall, data), []
+    first = dict(data, settings=dict(data["settings"], height=pieces[0][2]))
+    plans, notes = [], []
+    others = [w for w in tool.Ifc.get().by_type("IfcCurtainWall") if w != wall]
+    for storey, z0, z1 in pieces[1:]:
+        matrix = Matrix.Translation((0, 0, z0 / 1000)) @ base
+        piece = dict(data, settings=dict(data["settings"], height=z1 - z0), cells=[])
+        layout_of(piece)
+        if any(_same_place(w, matrix, piece) for w in others):
+            notes.append(f"A curtain wall already stands above it on {storey.Name}; that one is unchanged")
+            break
+        plans.append((storey, matrix, piece))
+    dropped = rebuild(wall, first)
+    new = []
+    for storey, matrix, piece in plans:
+        new.append(_add_wall(tool.Ifc.get(), wall.Name, matrix, storey))
+        rebuild(new[-1], piece)
+    return new, dropped, notes
+
+
+def convert(wall) -> tuple[list, list[str]]:
+    """An old wall of loose parts becomes one object per storey, with the same grid, panels, doors and windows (which
+    keep their GlobalId). Returns (all its walls, dropped)."""
+    data = data_of(wall)
+    if data is None:
+        raise logic.LayoutError("This curtain wall's settings can't be read.")
+    _check_loaded(wall)
+    layout = layout_of(data)
+    obj = tool.Ifc.get_object(wall)
+    if obj.get("bim_block_role"):
+        raise logic.LayoutError("This curtain wall is in a block. Dissolve the block before converting the wall.")
+    base = obj.matrix_world.copy()
+    pieces = storey_pieces(ifcopenshell.util.element.get_container(wall), base.translation.z, layout.h)
+    if len(pieces) == 1:
+        return [wall], rebuild(wall, data, force=True)
+    plans = [cut_data(data, z0, z1) for _, z0, z1 in pieces]
+    layouts = [layout_of(p) for p in plans]
+    ifc_file = tool.Ifc.get()
+    old_parts = {p.key: p for p in layout.parts}
+    elements = _release_parts(ifc_file, wall, ifcopenshell.util.element.get_container(wall))
+    _as_mesh_object(wall, obj)
+    # Doors and windows follow to the piece they now stand in
+    adopt = [{} for _ in pieces]
+    for key, element in elements.items():
+        old = old_parts.get(key)
+        for index, ((_, z0, _z1), piece) in enumerate(zip(pieces, layouts)):
+            for part in piece.parts if old is not None else ():
+                if (
+                    part.kind == old.kind
+                    and part.kind in OPENINGS
+                    and part.seg == old.seg
+                    and part.s0 < (old.s0 + old.s1) / 2 < part.s1
+                    and part.z0 + z0 < (old.z0 + old.z1) / 2 < part.z1 + z0
+                ):
+                    adopt[index][part.key] = element
+    taken = {e.id() for found in adopt for e in found.values()}
+    for element in elements.values():
+        if element.id() not in taken:
+            _remove(ifc_file, element)
+    walls, dropped = [wall], []
+    for (storey, z0, _), piece, found in zip(pieces, plans, adopt):
+        target = wall
+        if z0:
+            target = _add_wall(ifc_file, wall.Name, Matrix.Translation((0, 0, z0 / 1000)) @ base, storey)
+            walls.append(target)
+        if found and storey is not None:
+            ifcopenshell.api.spatial.assign_container(
+                ifc_file, products=list(found.values()), relating_structure=storey
+            )
+        for key, element in found.items():
+            _set_pset(ifc_file, element, PART_PSET, {"Nyckel": key})
+        dropped += rebuild(target, piece, force=True, adopt=found)
+        for element in found.values():
+            tool.Collector.assign(tool.Ifc.get_object(element), should_clean_users_collection=True)
+    return walls, dropped
+
+
+# ---------------------------------------------------------------- whole walls
 
 
 def with_parts(objects) -> list:
-    """The objects, plus every part of the curtain walls (made by this tool) among them. For Bonsai's Delete."""
+    """The objects, plus the doors and windows (old walls: every part) of the curtain walls (made by this tool) among
+    them. For Bonsai's Delete and Blocks."""
     out = list(objects)
     seen = {o.name for o in out}
     for obj in list(out):
         element = tool.Ifc.get_entity(obj)
         if element is None or not element.is_a("IfcCurtainWall") or data_of(element) is None:
             continue
-        for part in ifcopenshell.util.element.get_parts(element):
+        for part in [*parts_of(element).values(), *ifcopenshell.util.element.get_parts(element)]:
             part_obj = tool.Ifc.get_object(part)
             if part_obj is not None and part_obj.name not in seen:
                 seen.add(part_obj.name)
@@ -741,12 +1138,38 @@ def with_parts(objects) -> list:
     return out
 
 
-def remove(wall):
+def before_delete(objects) -> list:
+    """What Bonsai's Delete is to remove. A door or window deleted on its own leaves its panel as glass; without this
+    the wall would keep a hole, and the door would be back at the next change."""
+    objects = with_parts(objects)
+    order = [o.name for o in objects]
+    names = set(order)
+    walls: dict = {}
+    for obj in objects:
+        element = tool.Ifc.get_entity(obj)
+        host = host_of(element) if element is not None and is_own_filling(element) else None
+        host_obj = tool.Ifc.get_object(host) if host is not None else None
+        if host_obj is not None and host_obj.name not in names and not host_obj.get("bim_block_role"):
+            walls.setdefault(host.id(), (host, {}))[1][key_of(element)] = obj.name
+    for host, keys in walls.values():
+        try:
+            data = data_of(host)
+            cells = layout_of(data).with_kind(list(keys), "GLASS")
+            rebuild(host, dict(data, cells=cells))
+        except logic.LayoutError as error:
+            print(f"{host.Name}: {error}")
+            continue
+        order = [n for n in order if n not in keys.values()]
+    return [bpy.data.objects[n] for n in order if n in bpy.data.objects]
+
+
+def remove(wall) -> bool:
     ifc_file = tool.Ifc.get()
-    for part in list(ifcopenshell.util.element.get_parts(wall)):
-        if key_of(part):
-            _remove(ifc_file, part)
-    if not ifcopenshell.util.element.get_parts(wall):  # parts added by hand keep the assembly
-        _remove(ifc_file, wall)
-        return True
-    return False
+    for part in list(parts_of(wall).values()):
+        _remove(ifc_file, part)
+    if ifcopenshell.util.element.get_parts(wall):  # parts added by hand keep an old wall's assembly
+        return False
+    for rel in list(wall.HasOpenings or ()):  # openings made by hand; what fills them stays as a free element
+        _remove_opening(ifc_file, rel.RelatedOpeningElement)
+    _remove(ifc_file, wall)
+    return True

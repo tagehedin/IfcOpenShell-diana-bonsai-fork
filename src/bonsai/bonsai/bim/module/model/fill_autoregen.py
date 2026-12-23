@@ -486,8 +486,11 @@ def update_fillings(objs: list[bpy.types.Object], allow_rehost: bool = True) -> 
 
     stats = {"re-hosted": 0, "flipped": 0, "rotation restored": 0, "kept in host": 0, "regenerated": 0}
     fill_rehost.messages.clear()
+    from bonsai.bim.module.curtain_wall import builder as curtain_wall
+
     regen = []
     rehosted = []
+    objs = curtain_wall.keep_in_grid(objs, stats, fill_rehost.messages)  # a curtain wall's doors stand in its grid
     for obj in objs:
         element = tool.Ifc.get_entity(obj)
         if not element or not element.FillsVoids:

@@ -79,7 +79,7 @@ def _typed(*_args) -> None:
     objects = set(getattr(context, "selected_objects", None) or ())
     if active := context.view_layer.objects.active:
         objects.add(active)
-    objects = [o for o in objects if o.type == "EMPTY"]
+    objects = [o for o in objects if o.type == "EMPTY" or (e := tool.Ifc.get_entity(o)) and e.is_a("IfcCurtainWall")]
     if not objects:
         return
     context.view_layer.update()  # matrix_world still holds the old place

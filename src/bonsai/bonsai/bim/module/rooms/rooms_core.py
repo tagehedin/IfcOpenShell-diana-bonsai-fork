@@ -61,7 +61,7 @@ PSET_DATA = "AS_Rumsdata"
 PSET_STOREY = "AS_Våning"
 QTO = "Qto_SpaceBaseQuantities"
 
-BOUNDING_CLASSES = ("IfcWall", "IfcColumn", "IfcMember", "IfcVirtualElement", "IfcPlate")
+BOUNDING_CLASSES = ("IfcWall", "IfcColumn", "IfcMember", "IfcVirtualElement", "IfcPlate", "IfcCurtainWall")
 CEILING_CLASSES = ("IfcSlab", "IfcRoof", "IfcCovering")
 
 # A room's outline counts as unchanged when it is within these tolerances of its walls.

@@ -26,7 +26,7 @@ import ifcopenshell.util.element
 
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
-from bonsai.bim.module.curtain_wall import builder, logic
+from bonsai.bim.module.curtain_wall import builder, logic, panels
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 
@@ -44,6 +44,12 @@ KIND_ITEMS = [
 COLUMN_HELP = (
     "Bay sizes in mm along the line, e.g. 900, 3x1000, 900. The last bay takes what is left; end with * to repeat "
     "the last size. For a wall with corners, separate the sides with |"
+)
+
+
+SPLIT = (
+    "One Wall per Storey",
+    "A wall that reaches past the next storey's level is divided there: one curtain wall on each storey",
 )
 
 
@@ -145,6 +151,10 @@ class ForkCurtainWallProperties(CurtainWallSettings, bpy.types.PropertyGroup):
 
     wall_name: bpy.props.StringProperty(name="Name", default="Glasparti", description="Name or littera, e.g. GP17-1")
     base_offset: bpy.props.FloatProperty(name="Base Offset (mm)", default=0, precision=0)
+    split: bpy.props.BoolProperty(name=SPLIT[0], description=SPLIT[1], default=True)
+    # the panels picked with Edit Panels (panels.py): the wall's id and the panels' keys
+    picked_wall: bpy.props.IntProperty(options={"HIDDEN", "SKIP_SAVE"})
+    picked: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
 
 
 def settings_of(context) -> ForkCurtainWallProperties:
@@ -156,7 +166,14 @@ def _report_dropped(operator, dropped) -> None:
         operator.report({"WARNING"}, "Panels that no longer fit became glass: " + "; ".join(dropped))
 
 
-def active_wall(context):
+def _report_storeys(operator, walls) -> None:
+    if len(walls) > 1:
+        storeys = [c.Name or "?" for w in walls if (c := ifcopenshell.util.element.get_container(w))]
+        operator.report({"INFO"}, f"{len(walls)} curtain walls, one per storey: " + ", ".join(storeys))
+
+
+def any_wall(context):
+    """The curtain wall made by this tool that is active, or that the active door or window stands in."""
     obj = context.active_object
     if obj is None or tool.Ifc.get() is None:
         return None
@@ -166,54 +183,41 @@ def active_wall(context):
         return None
 
 
+def active_wall(context):
+    """As any_wall, but not a wall of loose parts from before 2026-12-23: that is converted first."""
+    wall = any_wall(context)
+    return None if wall is None or builder.is_old(wall) else wall
+
+
 def selected_panels(context) -> dict:
-    """wall id -> (wall, keys of its selected panels)"""
+    """wall id -> (wall, keys): the panels picked with Edit Panels, and the doors and windows that are selected."""
     out: dict = {}
-    for wall, key in _panels(context):
-        out.setdefault(wall.id(), (wall, []))[1].append(key)
+    wall = active_wall(context)
+    wall_obj = tool.Ifc.get_object(wall) if wall is not None else None
+    if wall_obj is not None and wall_obj.select_get() and (keys := panels.picked(wall)):
+        out[wall.id()] = (wall, list(keys))
+    for obj in context.selected_objects:
+        element = tool.Ifc.get_entity(obj)
+        host = builder.host_of(element) if element is not None else None
+        if host is None or (key := builder.key_of(element)) is None or panels.layout_of(host) is None:
+            continue
+        keys = out.setdefault(host.id(), (host, []))[1]
+        if key not in keys:
+            keys.append(key)
     return out
 
 
-def _any_panel(context) -> bool:
-    """For the buttons, which ask on every redraw: the walls' settings are not read."""
-    for obj in context.selected_objects:
-        element = tool.Ifc.get_entity(obj)
-        if element is None or not element.is_a("IfcElement") or element.is_a("IfcMember"):
-            continue
-        parent = ifcopenshell.util.element.get_aggregate(element)
-        if parent is not None and parent.is_a("IfcCurtainWall"):
-            if (builder.key_of(element) or "").startswith("cell:"):
-                return True
-    return False
-
-
-def _panels(context):
-    """(wall, key) of each selected panel. Drawn with every redraw, so each wall's settings are read only once."""
-    walls: dict = {}
-    for obj in context.selected_objects:
-        element = tool.Ifc.get_entity(obj)
-        if element is None or not element.is_a("IfcElement"):
-            continue
-        parent = ifcopenshell.util.element.get_aggregate(element)
-        if parent is None or not parent.is_a("IfcCurtainWall"):
-            continue
-        if parent.id() not in walls:
-            walls[parent.id()] = builder.wall_of(parent)
-        if walls[parent.id()] is None:
-            continue
-        key = builder.key_of(element)
-        if key and key.startswith("cell:"):
-            yield parent, key
-
-
-def _select(context, wall, keys=None) -> None:
-    """Select the wall (its assembly object), or the parts that now stand on these cells."""
+def _select(context, wall, keys=None, as_objects: bool = False) -> None:
+    """Select the wall and pick these panels, or select the doors and windows standing there (as_objects)."""
     for obj in context.selected_objects:
         obj.select_set(False)
     objs = [tool.Ifc.get_object(wall)]
-    if keys:
+    if keys and as_objects:
         parts = builder.parts_of(wall)
-        objs = [o for k in keys if k in parts and (o := tool.Ifc.get_object(parts[k]))] or objs
+        found = [o for k in keys if k in parts and (o := tool.Ifc.get_object(parts[k]))]
+        if len(found) == len(keys):
+            objs, keys = found, []
+    panels.pick(wall, keys or [])
     for obj in objs:
         if obj is not None and context.view_layer.objects.get(obj.name):
             obj.select_set(True)
@@ -223,12 +227,13 @@ def _select(context, wall, keys=None) -> None:
 def create_wall(operator, context, points, z) -> bool:
     props = settings_of(context)
     try:
-        wall, dropped = builder.create(points, z, props.wall_name.strip(), props.to_dict())
+        walls, dropped = builder.create(points, z, props.wall_name.strip(), props.to_dict(), split=props.split)
     except logic.LayoutError as error:
         operator.report({"ERROR"}, str(error))
         return False
     _report_dropped(operator, dropped)
-    _select(context, wall)
+    _report_storeys(operator, walls)
+    _select(context, walls[0])
     return True
 
 
@@ -285,6 +290,7 @@ class DrawCurtainWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             self.tool_state.plane_method = None
             self.cleanup(context)
             if len(points) < 2:
+                self.report({"WARNING"}, "No curtain wall was drawn: it needs at least two points.")
                 return {"CANCELLED"}
             z = tool.Root.get_default_container_elevation() + settings_of(context).base_offset / 1000
             return {"FINISHED"} if create_wall(self, context, points, z) else {"CANCELLED"}
@@ -354,6 +360,7 @@ class EditCurtainWall(CurtainWallSettings, bpy.types.Operator, tool.Ifc.Operator
     wall: bpy.props.IntProperty(options={"HIDDEN"})
     length_first: bpy.props.FloatProperty(name="First Side (mm)", min=0, precision=0)
     length_last: bpy.props.FloatProperty(name="Last Side (mm)", min=0, precision=0)
+    split: bpy.props.BoolProperty(name=SPLIT[0], description=SPLIT[1], default=True)
 
     @classmethod
     def poll(cls, context):
@@ -370,6 +377,7 @@ class EditCurtainWall(CurtainWallSettings, bpy.types.Operator, tool.Ifc.Operator
             return {"CANCELLED"}
         self.wall = wall.id()
         self.from_dict(data["settings"])
+        self.split = bool(data.get("split", True))
         sides = _free_sides(data)
         self.length_first = _side_length(data["path"], sides[0]) if sides else 0
         self.length_last = _side_length(data["path"], sides[1]) if len(sides) > 1 else 0
@@ -381,6 +389,7 @@ class EditCurtainWall(CurtainWallSettings, bpy.types.Operator, tool.Ifc.Operator
         if self.length_last:
             self.layout.prop(self, "length_last")
         self.draw_settings(self.layout)
+        self.layout.prop(self, "split")
 
     def _execute(self, context):
         wall = active_wall(context)
@@ -388,12 +397,16 @@ class EditCurtainWall(CurtainWallSettings, bpy.types.Operator, tool.Ifc.Operator
         if data is None or (self.wall and wall.id() != self.wall):
             self.report({"ERROR"}, "Select the curtain wall again.")
             return {"CANCELLED"}
-        data = dict(data, settings=self.to_dict())
+        data = dict(data, settings=self.to_dict(), split=self.split)
         for side, length in zip(_free_sides(data), (self.length_first, self.length_last)):
             if length:
                 data = set_side_length(data, side, length)
         try:
-            _report_dropped(self, builder.rebuild(wall, data))
+            new, dropped, notes = builder.resize(wall, data)
+            _report_dropped(self, dropped)
+            _report_storeys(self, [wall, *new] if new else [])
+            for note in notes:
+                self.report({"WARNING"}, note)
         except logic.LayoutError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -408,12 +421,13 @@ class _PanelOperator(tool.Ifc.Operator):
 
     @classmethod
     def poll(cls, context):
-        if tool.Ifc.get() is None or not _any_panel(context):
-            cls.poll_message_set("Select one or more panels of a curtain wall.")
+        if tool.Ifc.get() is None or not selected_panels(context):
+            cls.poll_message_set("Pick one or more panels first: Edit Panels, then click them.")
             return False
         return True
 
     def _execute(self, context):
+        picking = panels.is_running
         for wall, keys in selected_panels(context).values():
             data = builder.data_of(wall)
             if data is None:
@@ -429,7 +443,7 @@ class _PanelOperator(tool.Ifc.Operator):
             except logic.LayoutError as error:
                 self.report({"ERROR"}, str(error))
                 continue
-            _select(context, wall, self.keys_after(after, layout, keys))
+            _select(context, wall, self.keys_after(after, layout, keys), as_objects=not picking)
 
     def keys_after(self, after, layout, keys):
         """The cells now standing where the chosen ones stood."""
@@ -481,6 +495,23 @@ class SplitPanels(_PanelOperator, bpy.types.Operator):
         return layout.split(keys)
 
 
+def flipped(layout, keys, what: str) -> list[dict]:
+    parts = [p for k in keys if (p := layout.cell_part(k)) and p.kind in builder.OPENINGS]
+    if not parts:
+        raise logic.LayoutError("Select a door or window in the curtain wall.")
+    chosen = [p.cell for p in parts]
+    out = []
+    for cell in layout.placed:
+        new = {k: v for k, v in cell.items() if k != "span"}
+        if any(cell is c for c in chosen):
+            # Turned to the other side, a door keeps its hinges on the same post, so its hand changes too
+            new["hand"] = "V" if cell.get("hand", "H") == "H" else "H"
+            if what == "SIDE":
+                new["side"] = "LEFT" if cell.get("side", "RIGHT") == "RIGHT" else "RIGHT"
+        out.append(new)
+    return out
+
+
 class FlipPanel(_PanelOperator, bpy.types.Operator):
     bl_idname = "bim.fork_curtain_wall_flip"
     bl_label = "Flip Door"
@@ -488,20 +519,27 @@ class FlipPanel(_PanelOperator, bpy.types.Operator):
     what: bpy.props.EnumProperty(items=[("HAND", "Hinge Side", ""), ("SIDE", "Opening Side", "")])
 
     def change(self, layout, keys):
-        parts = [p for k in keys if (p := layout.cell_part(k)) and p.kind in (*logic.DOORS, "WINDOW")]
-        if not parts:
-            raise logic.LayoutError("Select a door or window in the curtain wall.")
-        chosen = [p.cell for p in parts]
-        out = []
-        for cell in layout.placed:
-            new = {k: v for k, v in cell.items() if k != "span"}
-            if any(cell is c for c in chosen):
-                # Turned to the other side, a door keeps its hinges on the same post, so its hand changes too
-                new["hand"] = "V" if cell.get("hand", "H") == "H" else "H"
-                if self.what == "SIDE":
-                    new["side"] = "LEFT" if cell.get("side", "RIGHT") == "RIGHT" else "RIGHT"
-            out.append(new)
-        return out
+        return flipped(layout, keys, self.what)
+
+
+def flip_in_grid(operator, context) -> list:
+    """Bonsai's Flip on doors and windows of curtain walls: flipped by their settings. Returns the other objects."""
+    objs = [o for o in context.selected_objects if not builder.is_own_filling(tool.Ifc.get_entity(o))]
+    if len(objs) == len(context.selected_objects):
+        return objs
+    walls: dict = {}
+    for obj in context.selected_objects:
+        element = tool.Ifc.get_entity(obj)
+        if builder.is_own_filling(element):
+            host = builder.host_of(element)
+            walls.setdefault(host.id(), (host, []))[1].append(builder.key_of(element))
+    for wall, keys in walls.values():
+        try:
+            data = builder.data_of(wall)
+            builder.rebuild(wall, dict(data, cells=flipped(builder.layout_of(data), keys, "SIDE")))
+        except logic.LayoutError as error:
+            operator.report({"ERROR"}, str(error))
+    return objs
 
 
 class _WallOperator(tool.Ifc.Operator):
@@ -534,9 +572,7 @@ class CloseOpenPanels(_WallOperator, bpy.types.Operator):
 class RebuildCurtainWall(_WallOperator, bpy.types.Operator):
     bl_idname = "bim.fork_curtain_wall_rebuild"
     bl_label = "Rebuild"
-    bl_description = (
-        "Build every part again from the settings: puts back parts that were moved, edited or deleted by hand"
-    )
+    bl_description = "Build the wall again from its settings: undoes changes made to its shape by hand"
 
     def _execute(self, context):
         wall = active_wall(context)
@@ -555,7 +591,7 @@ class RebuildCurtainWall(_WallOperator, bpy.types.Operator):
 class SelectCurtainWall(bpy.types.Operator):
     bl_idname = "bim.fork_curtain_wall_select"
     bl_label = "Select Whole Wall"
-    bl_description = "Select the curtain wall itself, to move, turn or copy it with all its parts"
+    bl_description = "Select the curtain wall this door or window stands in"
     bl_options = {"REGISTER", "UNDO"}
     poll = _WallOperator.poll
 
@@ -572,3 +608,47 @@ class RemoveCurtainWall(_WallOperator, bpy.types.Operator):
     def _execute(self, context):
         if not builder.remove(active_wall(context)):
             self.report({"WARNING"}, "The curtain wall has parts added by hand; those were kept.")
+
+
+class ConvertCurtainWall(tool.Ifc.Operator, bpy.types.Operator):
+    bl_idname = "bim.fork_curtain_wall_convert"
+    bl_label = "Make One Object"
+    bl_description = (
+        "This curtain wall was made of loose posts, rails and panes. Make it one object per storey, with the same grid; "
+        "doors and windows stay the same elements"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    every: bpy.props.BoolProperty(name="All in the Project", default=False, options={"SKIP_SAVE"})
+
+    @classmethod
+    def description(cls, context, properties):
+        return "Convert every curtain wall of loose parts in the project" if properties.every else cls.bl_description
+
+    @classmethod
+    def poll(cls, context):
+        return tool.Ifc.get() is not None
+
+    def _execute(self, context):
+        if self.every:
+            walls = [w for w in tool.Ifc.get().by_type("IfcCurtainWall") if builder.data_of(w)]
+        else:
+            walls = [w] if (w := any_wall(context)) else []
+        walls = [w for w in walls if builder.is_old(w)]
+        if not walls:
+            self.report({"INFO"}, "No curtain wall of loose parts here.")
+            return
+        chosen, done, dropped = any_wall(context), [], []
+        for wall in walls:
+            name = wall.Name or "Curtain wall"
+            try:
+                new, lost = builder.convert(wall)
+            except logic.LayoutError as error:
+                self.report({"WARNING"}, f"{name}: {error}")
+                continue
+            done += new
+            dropped += lost
+        _report_dropped(self, dropped)
+        if done:
+            self.report({"INFO"}, f"{len(done)} curtain wall{'s' if len(done) > 1 else ''}, each one object")
+            _select(context, chosen if chosen in done else done[0])

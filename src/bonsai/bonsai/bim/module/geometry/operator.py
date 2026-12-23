@@ -1127,10 +1127,10 @@ class OverrideDelete(bpy.types.Operator):
 
         objects_to_remove = anchor_delete.before_delete(self, objects_to_remove)
 
-        # fork: a curtain wall takes its posts and glass along instead of leaving them without a storey.
+        # fork: a curtain wall takes its doors and windows along; one of those deleted alone leaves glass, not a hole.
         from bonsai.bim.module.curtain_wall import builder as curtain_wall
 
-        objects_to_remove = curtain_wall.with_parts(objects_to_remove)
+        objects_to_remove = curtain_wall.before_delete(objects_to_remove)
         from bonsai.bim.module.turning_stair import builder as turning_stair
 
         objects_to_remove = turning_stair.with_parts(objects_to_remove)
@@ -1506,7 +1506,9 @@ class OverrideDuplicateMove(bpy.types.Operator):
 
         # Expand selection to include all parts of selected aggregates
         objects_to_duplicate = set(context.selected_objects) - objects_to_remove
-        expanded_objects = set(objects_to_duplicate)
+        from bonsai.bim.module.curtain_wall import builder as curtain_wall  # fork: its doors and windows come along
+
+        expanded_objects = set(curtain_wall.with_parts(objects_to_duplicate))
 
         for obj in objects_to_duplicate:
             element = tool.Ifc.get_entity(obj)
@@ -3097,6 +3099,11 @@ class OverrideModeSetEdit(bpy.types.Operator, tool.Ifc.Operator):
         selected_objs = context.selected_objects  # Purposely exclude active object
         aprops = tool.Aggregate.get_aggregate_props()
         nprops = tool.Nest.get_nest_props()
+
+        from bonsai.bim.module.curtain_wall import panels as curtain_wall_panels  # fork: Tab goes into its panels
+
+        if curtain_wall_panels.tab_into_wall(context):
+            return {"FINISHED"}
 
         if self.has_aggregates(selected_objs):
             bonsai.core.aggregate.enter_aggregate_mode(tool.Aggregate, context.active_object)

@@ -15,14 +15,14 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""Curtain wall / glasparti (fork): draw a line, get posts, rails, glass and doors as one IfcCurtainWall."""
+"""Curtain wall / glasparti (fork): draw a line, get posts, rails and glass as one IfcCurtainWall per storey."""
 
 import bpy
 
 import bonsai.tool as tool
 
 from . import builder as builder
-from . import follow, operator
+from . import follow, operator, panels
 
 
 class BIM_PT_fork_curtain_wall(bpy.types.Panel):
@@ -38,11 +38,20 @@ class BIM_PT_fork_curtain_wall(bpy.types.Panel):
         return tool.Ifc.get() is not None
 
     def draw(self, context):
-        wall = operator.active_wall(context) if context.selected_objects else None
-        if wall is not None:
+        wall = operator.any_wall(context) if context.selected_objects else None
+        if wall is not None and builder.is_old(wall):
+            self.draw_old(wall)
+        elif wall is not None:
             self.draw_wall(context, wall)
         else:
             self.draw_new(context)
+
+    def draw_old(self, wall):
+        self.layout.label(text=wall.Name or "Curtain Wall", icon="MOD_LATTICE")
+        box = self.layout.box()
+        box.label(text="Made of loose parts (older version)", icon="INFO")
+        box.operator("bim.fork_curtain_wall_convert").every = False
+        box.operator("bim.fork_curtain_wall_convert", text="Convert All in the Project").every = True
 
     def draw_new(self, context):
         props = operator.settings_of(context)
@@ -50,6 +59,7 @@ class BIM_PT_fork_curtain_wall(bpy.types.Panel):
         self.layout.prop(props, "wall_name")
         props.draw_settings(self.layout)
         self.layout.prop(props, "base_offset")
+        self.layout.prop(props, "split")
 
     def draw_wall(self, context, wall):
         layout = self.layout
@@ -60,23 +70,27 @@ class BIM_PT_fork_curtain_wall(bpy.types.Panel):
         row.operator("bim.fork_curtain_wall_remove", text="", icon="X")
         layout.operator("bim.fork_curtain_wall_edit", icon="GREASEPENCIL", text="Edit Size and Grid")
 
+        text = "Done with Panels" if panels.is_running else "Edit Panels"
+        layout.operator(
+            "bim.fork_curtain_wall_panels", icon="RESTRICT_SELECT_OFF", text=text, depress=panels.is_running
+        )
+
         chosen = operator.selected_panels(context)
+        kinds = {p.kind for w, keys in chosen.values() for k in keys if (p := panels.layout_of(w).cell_part(k))}
         n = sum(len(keys) for _, keys in chosen.values())
-        box = layout.box()
-        if not n:
-            box.label(text="Click a panel to change it", icon="INFO")
-        else:
-            box.label(text=f"{n} panel{'s' if n > 1 else ''} selected")
+        if n or panels.is_running:
+            box = layout.box()
+            box.label(text=f"{n} panel{'s' if n > 1 else ''} picked" if n else "Click a panel in the wall", icon="INFO")
+        if n:
             grid = box.grid_flow(columns=2, align=True, even_columns=True)
             for kind, label, _ in operator.KIND_ITEMS:
-                grid.operator("bim.fork_curtain_wall_panel", text=label).kind = kind
+                grid.operator("bim.fork_curtain_wall_panel", text=label, depress=kinds == {kind}).kind = kind
             row = box.row(align=True)
             row.operator("bim.fork_curtain_wall_merge", icon="FULLSCREEN_EXIT")
             row.operator("bim.fork_curtain_wall_split", icon="MESH_GRID")
-            active = tool.Ifc.get_entity(context.active_object)
-            if active is not None and active.is_a() in ("IfcDoor", "IfcWindow"):
+            if kinds and kinds <= set(builder.OPENINGS):
                 row = box.row(align=True)
-                if active.is_a("IfcDoor"):
+                if "WINDOW" not in kinds:
                     row.operator("bim.fork_curtain_wall_flip", text="Flip Hinge Side").what = "HAND"
                 row.operator("bim.fork_curtain_wall_flip", text="Flip Opening Side").what = "SIDE"
         layout.operator("bim.fork_curtain_wall_close", icon="MESH_PLANE")
@@ -94,6 +108,8 @@ classes = (
     operator.RebuildCurtainWall,
     operator.SelectCurtainWall,
     operator.RemoveCurtainWall,
+    operator.ConvertCurtainWall,
+    panels.EditPanels,
     BIM_PT_fork_curtain_wall,
 )
 
@@ -101,8 +117,10 @@ classes = (
 def register():
     bpy.types.WindowManager.fork_curtain_wall = bpy.props.PointerProperty(type=operator.ForkCurtainWallProperties)
     follow.register()
+    panels.register()
 
 
 def unregister():
+    panels.unregister()
     follow.unregister()
     del bpy.types.WindowManager.fork_curtain_wall

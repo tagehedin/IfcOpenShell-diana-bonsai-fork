@@ -1291,21 +1291,10 @@ def sync_block(
                 # (An equal shape is kept: re-copying it only made new entities and a recut of
                 # every copied wall with openings, review 2026-12-15.)
                 old_mesh = tgt_obj.data
-                ifc_file = tool.Ifc.get()
                 old_shape = element.Representation
                 copied = tool.Root.copy_representation(src_element, element)
                 if copied:
                     changed = True
-                    # copy_deep misses IfcStyledItem because StyledByItem is an inverse
-                    # attribute: transfer styled items from each source entity to its copy.
-                    for src_id, new_entity in copied.items():
-                        try:
-                            src_entity = ifc_file.by_id(src_id)
-                        except Exception:
-                            continue
-                        for si in getattr(src_entity, "StyledByItem", []):
-                            ifc_file.createIfcStyledItem(new_entity, list(si.Styles), si.Name)
-
                     new_data = tool.Geometry.duplicate_object_data(src_obj)
                     if new_data:
                         tool.Geometry.copy_data_links(new_data, copied)

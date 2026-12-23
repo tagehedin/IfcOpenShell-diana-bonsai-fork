@@ -59,6 +59,9 @@ class Root(bonsai.core.tool.Root):
         # Should this even be here? Should it be in the geometry tool?
         body = ifcopenshell.util.representation.get_representation(element, "Model", "Body", "MODEL_VIEW")
         if body:
+            items = ifcopenshell.util.representation.resolve_representation(body).Items
+            if all(item.StyledByItem for item in items):
+                return  # fork: each item has its own style (a copy of a shape with several)
             [
                 tool.Geometry.run_style_add_style(obj=mat)
                 for mat in tool.Geometry.get_object_materials_without_styles(obj)
@@ -115,7 +118,18 @@ class Root(bonsai.core.tool.Root):
                 )
                 for m in source.RepresentationMaps
             ]
+        cls.copy_item_styles(copied_entities)
         return copied_entities
+
+    @classmethod
+    def copy_item_styles(cls, copied_entities: dict[int, ifcopenshell.entity_instance]) -> None:
+        """fork: a style points at its item, so copy_deep leaves it behind, and a copied glass door became all frame."""
+        ifc_file = tool.Ifc.get()
+        for source_id, new in list(copied_entities.items()):
+            if not new.is_a("IfcRepresentationItem") or new.StyledByItem:
+                continue
+            for styled in ifc_file.by_id(source_id).StyledByItem or ():
+                ifc_file.create_entity("IfcStyledItem", Item=new, Styles=styled.Styles, Name=styled.Name)
 
     @classmethod
     def does_type_have_representations(cls, element: ifcopenshell.entity_instance) -> bool:
