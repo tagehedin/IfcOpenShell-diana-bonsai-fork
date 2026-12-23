@@ -1154,6 +1154,9 @@ def compute_drawing_lines(
     _set_phase(camera)
     n_objects = 0
     n_unmapped = 0
+    drawing = tool.Ifc.get_entity(camera) if tool.Ifc.get() else None
+    # fork: False on the wall views of a room sheet, where what stands behind the viewer only hides the wall
+    in_front = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "LinesInFront") if drawing else None
     link_settings = _link_drawing_settings()
     silhouette_links = _link_silhouettes()
     n_silhouette = 0
@@ -1210,6 +1213,7 @@ def compute_drawing_lines(
                     lo = point[2] - matrix[2, 3] - own_symbol[1]
                     hi = point[2] - matrix[2, 3] - own_symbol[0]
             is_above = hi <= 0 and lo > -above_cut.ABOVE_RANGE and obj.data is not None and "guids" not in obj
+            is_above = is_above and in_front is not False
             if getattr(inst, "only_above", False) and not is_above:
                 continue
             if (hi <= 0 and not is_above) or lo >= depth:

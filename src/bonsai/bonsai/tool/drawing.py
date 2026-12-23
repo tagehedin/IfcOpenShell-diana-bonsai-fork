@@ -1622,6 +1622,8 @@ class Drawing(bonsai.core.tool.Drawing):
         cls, drawing: ifcopenshell.entity_instance
     ) -> list[ifcopenshell.entity_instance]:
         elements = []
+        if ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "AutomaticMarks") is False:
+            return elements  # fork: a view on a room sheet has no section, grid or level marks
         existing_references = set(cls.get_group_elements(cls.get_drawing_group(drawing)))
         if exclude := ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Exclude"):
             existing_references.update(ifcopenshell.util.selector.filter_elements(tool.Ifc.get(), exclude))

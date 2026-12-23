@@ -12,6 +12,9 @@
     <g id="capsule-tag">
         <rect x="-6" y="-2.5" width="12" height="5" rx="2.5" ry="2.5" fill="white" stroke="black" style="stroke-width: 0.25;" />
     </g>
+    <g id="number-tag">
+        <circle r="2.2" fill="white" stroke="black" style="stroke-width: 0.18;" />
+    </g>
     <g id="circle-tag">
         <circle r="5" fill="white" stroke="black" style="stroke-width: 0.25;" />
     </g>

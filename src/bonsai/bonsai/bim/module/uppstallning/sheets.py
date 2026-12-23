@@ -22,23 +22,20 @@ in place: a sheet is recognised by its drawing, so its number, name, title block
 stay as the user left them. Doors and windows of linked models are included, and never changed.
 """
 
-import mmap
 import os
 import re
 from collections import Counter
 
 import bpy
-import ifcopenshell
 import ifcopenshell.api.document
 import ifcopenshell.util.element as ue
-import numpy as np
 
 import bonsai.core.drawing as core
 import bonsai.tool as tool
 from bonsai.bim.module.health.littera_bip import BIP_OPENING_CODES
 from bonsai.bim.module.littera import logic as littera_logic
 from bonsai.bim.module.type_legend.operator import _reference_document, refresh_sheet_sizes, write_svg
-from bonsai.bim.module.uppstallning import drawing, figure, gather, layout
+from bonsai.bim.module.uppstallning import drawing, figure, gather, layout, linked
 
 NAMES = {"DOORS": "dorrar", "WINDOWS": "fonster"}
 TITLE_BLOCK = "BEAst A1"
@@ -47,7 +44,6 @@ ROOF = {"TF", "LUR", "LURT", "LUT"}
 OUTSIDE = {"F", "FD", "FF", "FL", "FO", "GF", "LU", layout.NO_LITTERA}
 SVG = "{http://www.w3.org/2000/svg}"
 
-_linked: dict[str, tuple] = {}  # path -> (stamp, file)
 last_notes: list[str] = []
 unmarked: list[int] = []  # types in the open file without a type mark
 
@@ -57,35 +53,7 @@ unmarked: list[int] = []  # types in the open file without a type mark
 
 def links() -> list[tuple[str, str, bool]]:
     """[(name, path, mirrored)] of the linked models that are drawn, one for every time a model is placed."""
-    out = []
-    for link in tool.Project.get_project_props().links:
-        path = str(tool.Project.get_link_ifc_path(link.filepath))
-        if link.include_in_drawings:
-            out.append((os.path.basename(path), path, _is_mirrored(link)))
-    return out
-
-
-def _is_mirrored(link) -> bool:
-    reference = tool.Project.get_link_reference(link)
-    numbers = (reference[1] if reference is not None else link.transformation) or ""
-    try:
-        matrix = np.array([float(n) for n in numbers.split(",")]).reshape(4, 4)
-    except ValueError:  # not moved: no matrix, or the reference is only a number
-        return False
-    return bool(np.linalg.det(matrix[:3, :3]) < 0)
-
-
-def _open_link(path: str):
-    """The linked file, read once and again when it has changed. None when it has no door or window types."""
-    stat = os.stat(path)
-    stamp = stat.st_mtime_ns, stat.st_size
-    if path not in _linked or _linked[path][0] != stamp:
-        found = True
-        if path.lower().endswith(".ifc") and stat.st_size:
-            with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as text:
-                found = re.search(rb"IFC(?:DOOR|WINDOW)(?:TYPE|STYLE)\s*\(", text) is not None
-        _linked[path] = stamp, ifcopenshell.open(path) if found else None
-    return _linked[path][1]
+    return [(p.name, p.path, p.mirrored) for p in linked.placements()]
 
 
 def sources(with_links: bool) -> tuple[list[tuple[str, object, bool]], list[str]]:
@@ -94,7 +62,7 @@ def sources(with_links: bool) -> tuple[list[tuple[str, object, bool]], list[str]
     if with_links:
         for name, path, mirrored in links():
             try:
-                file = _open_link(path)
+                file = linked.open_file(path, "IFCDOORTYPE|IFCWINDOWTYPE|IFCDOORSTYLE|IFCWINDOWSTYLE")
             except (OSError, RuntimeError) as e:
                 problems.append(f"{name} could not be read, its doors and windows are missing: {e}")
                 continue
@@ -158,19 +126,20 @@ def number_of(kind: str, group: str, page: int) -> str:
 # ---------------------------------------------------------------- one sheet
 
 
-def _new_sheet(number: str, name: str, paper: str):
+def new_sheet(number: str, name: str, paper: str, scale: float = layout.SCALE):
     from bonsai.bim.module.sheet_view import title_block
 
     before = {s.id() for s in _sheets()}
     core.add_sheet(tool.Ifc, tool.Drawing, titleblock=paper)
     sheet = next(s for s in _sheets() if s.id() not in before)
     core.rename_sheet(tool.Ifc, tool.Drawing, sheet, number, name)
-    fields = {**title_block.suggested(sheet), "Ritningskategori": "UPPSTÄLLNING", "Skala": f"1:{layout.SCALE:.0f}"}
+    fields = {**title_block.suggested(sheet), "Ritningskategori": "UPPSTÄLLNING", "Skala": f"1:{scale:g}"}
     title_block.store(sheet, {}, fields)
     return sheet
 
 
-def _put_on(sheet, info, uri: str) -> None:
+def put_on(sheet, info, uri: str, middle: tuple[float, float] | None = None):
+    """Middle: on the paper, else that of the drawing area. Returns the sheet's reference."""
     import xml.etree.ElementTree as ET
 
     from bonsai.bim.module.drawing import sheeter
@@ -193,8 +162,9 @@ def _put_on(sheet, info, uri: str) -> None:
             for title in group.findall(f'{SVG}image[@data-type="view-title"]'):
                 group.remove(title)
     tree.write(path, encoding="utf-8", xml_declaration=True)
-    middle = tuple(o + a / 2 for o, a in zip(layout.ORIGIN, layout.AREA))
+    middle = middle or tuple(o + a / 2 for o, a in zip(layout.ORIGIN, layout.AREA))
     placement.move_in_layout(path, {reference.id(): middle})
+    return reference
 
 
 def make(kinds: list[str], with_links: bool, title_block: str) -> tuple[int, int, list[str]]:
@@ -230,7 +200,7 @@ def make(kinds: list[str], with_links: bool, title_block: str) -> tuple[int, int
                     info = _reference_document(ifc_file, uri)
                     info.Name = name.capitalize()
                 if sheet_with(uri) is None:
-                    _put_on(_new_sheet(number_of(kind, group, page), name, title_block), info, uri)
+                    put_on(new_sheet(number_of(kind, group, page), name, title_block), info, uri)
                     new += 1
                 else:
                     refresh_sheet_sizes(ifc_file, uri, path)
@@ -368,6 +338,6 @@ def draw_panel(layout_, context) -> None:
 
 @bpy.app.handlers.persistent
 def forget(*_args) -> None:
-    _linked.clear()
+    linked.forget()
     last_notes.clear()
     unmarked.clear()

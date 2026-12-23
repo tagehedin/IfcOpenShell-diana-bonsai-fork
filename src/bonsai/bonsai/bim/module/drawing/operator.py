@@ -458,6 +458,10 @@ class CreateDrawing(bpy.types.Operator):
                         # Reassign props as data is recreated during the update.
                         self.cprops = tool.Drawing.get_camera_props(self.camera)
 
+                    # fork: several drawings made in one go: Blender has not told the new camera's proportions yet
+                    from bonsai.bim.module.drawing import handler
+
+                    handler.set_active_camera_resolution(context.scene)
                     camera_dims = self.get_camera_dimensions()
                     self.svg_writer = svgwriter.SvgWriter(
                         camera_width=camera_dims[0],

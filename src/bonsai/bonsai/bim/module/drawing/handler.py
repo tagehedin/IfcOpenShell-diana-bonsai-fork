@@ -46,7 +46,9 @@ def set_active_camera_resolution(scene: bpy.types.Scene) -> None:
     and prevent user from manually changing ``ortho_scale`` on IFC camera."""
     props = tool.Drawing.get_document_props()
     camera_obj = scene.camera
-    if not camera_obj or "/" not in camera_obj.name or not props.drawings:
+    # fork: a drawing's camera is known by its element. It was known by the "/" in its name, which a renamed drawing
+    # lost, and from then on the drawing got the proportions of the one before it
+    if not camera_obj or not props.drawings or not tool.Blender.get_ifc_definition_id(camera_obj):
         return
     assert isinstance((camera := camera_obj.data), bpy.types.Camera)
     props = tool.Drawing.get_camera_props(camera)

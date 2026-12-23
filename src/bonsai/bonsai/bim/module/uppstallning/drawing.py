@@ -44,8 +44,8 @@ def measure(text: str, size: float = layout.TEXT) -> float:
 
 
 class Page:
-    def __init__(self):
-        w, h = layout.AREA
+    def __init__(self, size: tuple[float, float] = layout.AREA):
+        w, h = size
         self.root = ET.Element(
             "svg",
             xmlns="http://www.w3.org/2000/svg",
@@ -97,8 +97,8 @@ def _rows(kind: str, items: list) -> tuple[list[float], list[list[list[str]]]]:
     return widths, [[layout.wrap(t, w - 1.9, measure) for t, w in zip(row, widths)] for row in rows]
 
 
-def _table(page: Page, top: float, widths: list[float], rows: list[list[list[str]]]) -> None:
-    edges = np.cumsum([layout.TABLE_LEFT, *widths])
+def table(page: Page, top: float, widths: list[float], rows: list[list[list[str]]], left=layout.TABLE_LEFT) -> None:
+    edges = np.cumsum([left, *widths])
     y, across = top, [top]
     for n, row in enumerate(rows):
         for x, lines in zip(edges, row):
@@ -147,7 +147,7 @@ def sheet(kind: str, rows: list[layout.Row]) -> str:
             x0, x1 = row.cells[0][0], sum(row.cells[-1])
             page.lines([((x0, 0.0), (x1, 0.0))], 0, row.floor, THICK)
         page.group("table")
-        _table(page, row.floor + row.table, *_rows(kind, [f.item for f in row.figures]))
+        table(page, row.floor + row.table, *_rows(kind, [f.item for f in row.figures]))
     ET.indent(page.root)
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(page.root, encoding="unicode")
 

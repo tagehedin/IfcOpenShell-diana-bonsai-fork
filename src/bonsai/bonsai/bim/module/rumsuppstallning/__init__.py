@@ -19,20 +19,18 @@
 
 import bpy
 
-from . import operator
+from . import operator, ui
 
-
-def _menu(self, context):
-    if operator._spaces(context):
-        self.layout.operator("bim.fork_rumsuppstallning", icon="HOME")
-
-
-classes = (operator.BuildViews, operator.PlaceOnSheets, operator.Rumsuppstallning)
+classes = (operator.BuildViews, operator.PlaceOnSheets, *ui.classes)
 
 
 def register():
-    bpy.types.VIEW3D_MT_object_context_menu.append(_menu)
+    bpy.types.Scene.BIMRoomSheetProperties = bpy.props.PointerProperty(type=ui.RoomSheetProperties)
+    bpy.types.VIEW3D_MT_object_context_menu.append(ui.menu)
+    bpy.app.handlers.load_post.append(ui.forget)
 
 
 def unregister():
-    bpy.types.VIEW3D_MT_object_context_menu.remove(_menu)
+    bpy.app.handlers.load_post.remove(ui.forget)
+    bpy.types.VIEW3D_MT_object_context_menu.remove(ui.menu)
+    del bpy.types.Scene.BIMRoomSheetProperties
