@@ -1652,6 +1652,32 @@ class Spatial(bonsai.core.tool.Spatial):
                     obj.hide_viewport = False
                 elif obj.hide_viewport is False and not is_visible:
                     obj.hide_viewport = True
+        # fork: the switches in the panels show what is so, whoever changed it
+        props = cls.get_spatial_props()
+        if props.is_visible != is_visible:
+            props.is_visible = is_visible
+        if is_visible:
+            cls.hide_rooms_of_hidden_storeys()
+
+    @classmethod
+    def hide_rooms_of_hidden_storeys(cls) -> None:
+        """fork: rooms lie in a collection of their own, so a hidden storey left its rooms behind, covering the storey
+        below. They are shown when rooms are switched on and their storey is."""
+        is_visible, storeys = cls.get_spatial_props().is_visible, {}
+        for space in tool.Ifc.get().by_type("IfcSpace"):
+            obj = tool.Ifc.get_object(space)
+            if not isinstance(obj, bpy.types.Object):
+                continue
+            above = ifcopenshell.util.element.get_aggregate(space)
+            while above is not None and not above.is_a("IfcBuildingStorey"):
+                above = ifcopenshell.util.element.get_aggregate(above)
+            if above is not None and above.id() not in storeys:
+                storey = tool.Ifc.get_object(above)
+                collection = tool.Blender.get_object_bim_props(storey).collection if storey else None
+                storeys[above.id()] = bool(collection and collection.hide_viewport)
+            hidden = not is_visible or (above is not None and storeys[above.id()])
+            if obj.hide_viewport != hidden:
+                obj.hide_viewport = hidden
 
     @classmethod
     def set_grid_visibility(cls, is_visible: bool) -> None:

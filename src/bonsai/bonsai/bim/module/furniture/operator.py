@@ -9,7 +9,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets import operator as cabinets
-from bonsai.bim.module.furniture import builder, logic
+from bonsai.bim.module.furniture import builder, logic, symbols
 
 
 def _usual(self, context):
@@ -181,4 +181,23 @@ class ChangeFurniture(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"INFO"}, f"Nothing to change: no other selected {logic.KINDS[props.kind][0].lower()}")
             return {"CANCELLED"}
         self.report({"INFO"}, f"Changed {changed}")
+        return {"FINISHED"}
+
+
+class StoreFurnitureShapes(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_furniture_shapes"
+    bl_label = "Add Missing 2D Shapes"
+    bl_description = (
+        "Store a light silhouette for drawings on every furniture, cabinet and plant type of these tools that has "
+        "none: in plans, and for plants in elevations and sections too. Shapes that are already there are kept"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    def _execute(self, context):
+        file = tool.Ifc.get()
+        added = sum(symbols.store(file, element_type) for element_type in file.by_type("IfcTypeProduct"))
+        if not added:
+            self.report({"INFO"}, "Every type has its 2D shapes already")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Added 2D shapes to {added} types")
         return {"FINISHED"}

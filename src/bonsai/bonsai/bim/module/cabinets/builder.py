@@ -114,6 +114,9 @@ class Maker:
         tool.Model.replace_object_ifc_representation(self.body, obj, representation)
         text = self.file.createIfcText(json.dumps(data, ensure_ascii=False))
         shared._set_pset(self.file, element, pset, {"Data": text})
+        from bonsai.bim.module.furniture import symbols
+
+        symbols.store(self.file, element)  # its 2D shapes for drawings
         return element
 
     def _element(self, name: str, matrix: Matrix, container, ifc_class: str = ""):

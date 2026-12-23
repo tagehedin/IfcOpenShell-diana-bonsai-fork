@@ -1006,6 +1006,7 @@ class SetContainerVisibility(bpy.types.Operator):
                     collection.hide_viewport = should_hide
             if self.should_include_children:
                 queue.extend(ifcopenshell.util.element.get_parts(container))
+        tool.Spatial.hide_rooms_of_hidden_storeys()  # fork
         return {"FINISHED"}
 
 

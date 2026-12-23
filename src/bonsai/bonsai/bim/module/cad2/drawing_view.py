@@ -54,8 +54,9 @@ import numpy as np
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_keys, plant_symbols, plot_styles, wall_layers
+from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_keys, plot_styles, wall_layers
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
+from bonsai.bim.module.furniture import symbols as furniture_symbols
 
 # Never shown as cut lines (spaces are drawn by the export as room polygons, not as cut elements).
 SKIP_CLASSES = frozenset(
@@ -607,7 +608,6 @@ def is_smooth_class(stem: str | None) -> bool:
 WELD_PER_M = 2000  # vertices closer than 0.5 mm (within one element) count as one
 # Projection lines are lifted this far towards the camera so they win the depth test against the
 # face they lie on, but stay behind the 2 mm near clip (they start 4 mm from the camera).
-PLANT_BELOW = 0.6  # m: the ground outdoors can lie this much below what the plan shows
 PROJECTION_LIFT = 0.001
 
 
@@ -1173,6 +1173,23 @@ def compute_drawing_lines(
             if sil and silhouette_keys_out is not None:
                 silhouette_keys_out.add(name)  # the export cleans these layers up (one line per profile)
 
+    def furniture_lines(entity, mesh, matrix):
+        """fork: the silhouette of a piece of furniture or a plant; what it hides goes into the triangles."""
+        if furniture_symbols.heights(entity) is None:
+            return None
+        stored = None if mesh is None else _wire_segments(mesh, np.eye(4))
+        if normal[2] < -0.99:
+            drawn = furniture_symbols.in_plan(entity, matrix, point[2], stored)
+        elif abs(normal[2]) < 0.01:
+            drawn = furniture_symbols.from_side(entity, matrix, point, normal, axis_x, depth, stored)
+        else:
+            return None
+        if drawn is not None and len(drawn[1]):
+            all_triangles.append(drawn[1])
+            if triangles_out is not None:
+                triangles_out.append(drawn[1])
+        return drawn
+
     try:
         for inst in itertools.chain(depsgraph.object_instances, _hidden_above_candidates(depsgraph)):
             obj = inst.object
@@ -1181,6 +1198,13 @@ def compute_drawing_lines(
             matrix = np.array(inst.matrix_world, np.float64)
             box = _box_mid_half(obj)  # perf round 2: bound box read once for the three axis tests
             lo, hi = _box_interval_of(box, matrix, normal, point)
+            own_symbol = None
+            if normal[2] < -0.99 and obj.data is not None and not len(obj.data.polygons) and "guids" not in obj:
+                # fork: furniture shown as its flat 2D shape reaches from its underside to its top all the same
+                own_symbol = furniture_symbols.heights(tool.Ifc.get_entity(inst.instance_object or obj))
+                if own_symbol:
+                    lo = point[2] - matrix[2, 3] - own_symbol[1]
+                    hi = point[2] - matrix[2, 3] - own_symbol[0]
             is_above = hi <= 0 and lo > -above_cut.ABOVE_RANGE and obj.data is not None and "guids" not in obj
             if getattr(inst, "only_above", False) and not is_above:
                 continue
@@ -1272,7 +1296,11 @@ def compute_drawing_lines(
                 # A 2D symbol (e.g. a door's plan representation: swing arc and leaf, lines only).
                 # The export puts these on "<class>-projection" (checked in a real exported DXF,
                 # 2026-12-09: the door symbols were on IfcDoor-projection).
-                if not is_link_chunk and len(mesh.edges):
+                drawn = None if is_link_chunk or not len(mesh.edges) else furniture_lines(entity, mesh, matrix)
+                if drawn is not None:
+                    add(f"{stems[0]}-projection", drawn[0])
+                    n_objects += 1
+                elif not is_link_chunk and len(mesh.edges):
                     kind = "-cut" if _symbol_is_cut(entity, lo) else "-projection"
                     if blocks_out is not None:
                         blocks_out.append(
@@ -1293,16 +1321,11 @@ def compute_drawing_lines(
             else:
                 elem = np.zeros(len(tris), np.int64)
             wco = co @ matrix[:3, :3].T + matrix[:3, 3]
-            if not is_link_chunk and normal[2] < -0.99 and hi <= depth + PLANT_BELOW:
-                # fork: a plant that stands on this storey is drawn whole, as its symbol (cad2/plant_symbols.py)
-                symbol = plant_symbols.lines(entity, matrix, point[2], point[2] - lo)
-                if symbol is not None:
-                    add(f"{stems[0]}-projection", symbol)
-                    shade = wco[tris].astype(np.float32)
-                    shade[:, :, 2] = (symbol[0, 0, 2] if len(symbol) else point[2]) - 0.01  # hides what is below it
-                    all_triangles.append(shade)
-                    if triangles_out is not None:
-                        triangles_out.append(shade)
+            if not is_link_chunk:
+                # fork: furniture and plants are drawn as their silhouette (furniture/symbols.py)
+                drawn = furniture_lines(entity, None, matrix)
+                if drawn is not None:
+                    add(f"{stems[0]}-projection", drawn[0])
                     continue
             if any(boxed):
                 is_boxed = np.array(list(boxed) + [False] * (len(stems) + 1 - len(boxed)))

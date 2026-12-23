@@ -19,6 +19,8 @@
 import bpy
 from bpy.app.handlers import persistent
 
+import bonsai.tool as tool
+
 from . import decorator, operator, prop, ui, workspace
 
 classes = (
@@ -71,6 +73,8 @@ def _get_storey_is_visible(self):
 
 def _set_storey_is_visible(self, value):
     self.hide_viewport = not value
+    if tool.Ifc.get():
+        tool.Spatial.hide_rooms_of_hidden_storeys()  # fork
     from bonsai.bim.module.project import visibility_why  # fork: the Show Hidden outlines follow
 
     visibility_why.invalidate()

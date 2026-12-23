@@ -39,12 +39,14 @@ class BIM_PT_fork_furniture(bpy.types.Panel):
         if "legs" in logic.KINDS[props.kind][5]:
             col.prop(props, "legs")
         layout.operator("bim.fork_furniture_change")
+        layout.operator("bim.fork_furniture_shapes", icon="MOD_OUTLINE")
 
 
 classes = (
     operator.ForkFurnitureProperties,
     operator.PlaceFurniture,
     operator.ChangeFurniture,
+    operator.StoreFurnitureShapes,
     BIM_PT_fork_furniture,
 )
 
