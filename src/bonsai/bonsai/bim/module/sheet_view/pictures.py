@@ -21,6 +21,7 @@
 A picture is copied into the project's "pictures" folder, so the project can be moved to another computer. The IFC
 keeps which file, where and how large (metadata on the project, as for the views); the picture itself never goes into
 the model. On the open sheet a picture is an object: G moves it, S scales it, X takes it away, Shift+D copies it.
+Its caption stands under it, at the left edge, always in the same text size.
 In the exported sheet pictures lie on the title block and under the views.
 """
 
@@ -43,6 +44,9 @@ from .svg_scene import SVG, XLINK
 PROPERTY = "Bilder"
 FILE = "sheet_view_picture"  # on an object: its file, relative to the IFC
 SIZE = "sheet_view_picture_size"  # its width and height in mm at scale 1
+CAPTION = "sheet_view_picture_caption"
+CAPTION_SIZE = 3.0  # text height on paper, mm
+CAPTION_SPACE = 7.0  # kept free under every picture
 FOLDER = "pictures"
 KINDS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp")
 
@@ -103,11 +107,22 @@ def size(obj) -> tuple[float, float]:
     return w * scale, h * scale
 
 
-def add_object(file: str, x: float, y: float, width: float, height: float) -> bpy.types.Object:
+def caption_svg(text: str, left: float, bottom: float) -> ET.Element:
+    """left, bottom: the picture's lower left corner on the paper, mm."""
+    style = {"font-family": "Arial, Liberation Sans, sans-serif"}  # the drawing font has no Swedish letters
+    at = {"x": f"{left:.3f}", "y": f"{bottom + CAPTION_SIZE * 1.4:.3f}"}
+    out = ET.Element(f"{SVG}text", {**at, "font-size": f"{CAPTION_SIZE}", "fill": "#000000", **style})
+    out.text = text
+    return out
+
+
+def add_object(file: str, x: float, y: float, width: float, height: float, caption: str = "") -> bpy.types.Object:
     """x, y: its centre on the paper, mm."""
     w, h = width * session.MM / 2, height * session.MM / 2
     obj = session._add(session.collection(), Path(file).stem, session._quad("Picture", -w, -h, w, h), FILE, file)
     obj[SIZE] = (width, height)
+    obj[CAPTION] = caption
+    obj.id_properties_ui(CAPTION).update(description="The text under the picture")
     obj.lock_scale = (False, False, False)
     obj.location = session.to_world(x, y)
     obj.matrix_world = Matrix.Translation(obj.location)  # known at once, for the next picture's free spot
@@ -116,7 +131,7 @@ def add_object(file: str, x: float, y: float, width: float, height: float) -> bp
 
 def build(the_sheet) -> None:
     for p in stored(the_sheet):
-        add_object(p["file"], p["x"], p["y"], p["w"], p["h"])
+        add_object(p["file"], p["x"], p["y"], p["w"], p["h"], p.get("text", ""))
 
 
 def placed() -> list[dict]:
@@ -126,6 +141,8 @@ def placed() -> list[dict]:
         x, y = session.to_paper(obj.matrix_world.translation)
         w, h = size(obj)
         out.append({"file": obj[FILE], **{k: round(v, 3) for k, v in zip("xywh", (x, y, w, h))}})
+        if text := str(obj.get(CAPTION, "")).strip():
+            out[-1]["text"] = text
     return out
 
 
@@ -138,6 +155,8 @@ def stored(the_sheet) -> list[dict]:
     for p in (record or {}).get("pictures", ()):
         try:
             out.append({"file": str(p["file"]), **{k: float(p[k]) for k in "xywh"}})
+            if p.get("text"):
+                out[-1]["text"] = str(p["text"])
         except (KeyError, TypeError, ValueError):
             continue
     return out
@@ -173,6 +192,8 @@ def add_to_svg(root: ET.Element, the_sheet, folder: str) -> None:
         box = {"x": p["x"] - p["w"] / 2, "y": p["y"] - p["h"] / 2, "width": p["w"], "height": p["h"]}
         image = ET.SubElement(group, f"{SVG}image", {k: f"{v:.3f}" for k, v in box.items()})
         image.set(XLINK, quote(path.replace("\\", "/"), safe="/:"))
+        if p.get("text"):
+            group.append(caption_svg(p["text"], box["x"], box["y"] + p["h"]))
         root.insert(at + i, group)
 
 
@@ -191,28 +212,67 @@ def _taken() -> list[tuple[float, float, float, float]]:
         taken.append((box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy))
     for obj in objects():
         (x, y), (w, h) = session.to_paper(obj.matrix_world.translation), size(obj)
-        taken.append((x - w / 2, y - h / 2, x + w / 2, y + h / 2))
+        taken.append((x - w / 2, y - h / 2, x + w / 2, y + h / 2 + CAPTION_SPACE))
     return taken
 
 
-def add(path: str) -> bpy.types.Object | None:
-    """As large as the free paper allows, at most half the sheet's width. None: not a picture."""
-    found = pixels(path)
-    if found is None:
+def _spots(shapes: list[float]) -> list[tuple[float, float, float, float]]:
+    """(x, y, width, height) for pictures with these height/width: all equally high, as large as the free paper allows,
+    but never more than half the sheet. In one row, unless that makes them much smaller than spread out. Where there is
+    no room they lie in the middle, to be moved by hand."""
+    paper, before, gap = session.paper_size(), _taken(), add_views.GAP
+
+    def row(height):
+        spot = add_views.free_spot(
+            (sum(height / s for s in shapes) + gap * (len(shapes) - 1), height + CAPTION_SPACE), before, paper
+        )
+        if spot is None:
+            return None
+        x, out = spot[0], []
+        for shape in shapes:
+            out.append((x + height / shape / 2, spot[1] + height / 2, height / shape, height))
+            x += height / shape + gap
+        return out
+
+    def spread(height):
+        taken, out = list(before), []
+        for shape in shapes:
+            width = height / shape
+            spot = add_views.free_spot((width, height + CAPTION_SPACE), taken, paper)
+            if spot is None:
+                return None
+            taken.append((spot[0], spot[1], spot[0] + width, spot[1] + height + CAPTION_SPACE))
+            out.append((spot[0] + width / 2, spot[1] + height / 2, width, height))
+        return out
+
+    def largest(way):
+        height = min(paper[1] - 30, paper[0] / 2 * min(shapes), paper[1] / (2 if len(shapes) > 1 else 1))
+        while height > 25:
+            if found := way(height):
+                return found
+            height *= 0.92
         return None
-    file, paper, taken = bring_into_project(path), session.paper_size(), _taken()
-    shape = found[1] / found[0]
-    width = min(paper[0] / 2, (paper[1] - 30) / shape)
-    spot = None
-    while width > 30 and (spot := add_views.free_spot((width, width * shape), taken, paper)) is None:
-        width *= 0.85
-    x, y = (spot[0] + width / 2, spot[1] + width * shape / 2) if spot else (paper[0] / 2, paper[1] / 2)
-    if spot is None:
-        width = paper[0] / 4
-    obj = add_object(file, x, y, width, width * shape)
-    for _window, _area, _region, space in session.shown_views():
-        obj.local_view_set(space, True)
-    return obj
+
+    in_row, spread_out = largest(row), largest(spread)
+    if in_row and in_row[0][3] >= 0.6 * spread_out[0][3]:
+        return in_row
+    if spread_out:
+        return spread_out
+    width = paper[0] / 4
+    return [(paper[0] / 2 + 10 * i, paper[1] / 2 + 10 * i, width, width * shape) for i, shape in enumerate(shapes)]
+
+
+def add(paths: list[str]) -> tuple[list[bpy.types.Object], list[str]]:
+    """The new pictures, and the names of the files that are no pictures."""
+    sizes = {path: pixels(path) for path in paths}
+    good = [path for path in paths if sizes[path]]
+    out = []
+    for path, (x, y, w, h) in zip(good, _spots([sizes[p][1] / sizes[p][0] for p in good]) if good else ()):
+        obj = add_object(bring_into_project(path), x, y, w, h)
+        for _window, _area, _region, space in session.shown_views(everywhere=True):
+            obj.local_view_set(space, True)
+        out.append(obj)
+    return out, [os.path.basename(path) for path in paths if not sizes[path]]
 
 
 def _select_only(context, chosen) -> None:
@@ -253,14 +313,11 @@ class AddPicture(bpy.types.Operator, ImportHelper):
 
 
 def _add_all(operator, context, paths):
-    done, failed = [], []
-    for path in paths:
-        try:
-            obj = add(path)
-        except OSError as e:  # no room, no right to write in the project's folder
-            operator.report({"ERROR"}, f"{os.path.basename(path)}: {e.strerror or e}")
-            return {"CANCELLED"}
-        (done if obj else failed).append(obj or os.path.basename(path))
+    try:
+        done, failed = add(paths)
+    except OSError as e:  # no room, no right to write in the project's folder
+        operator.report({"ERROR"}, f"{os.path.basename(e.filename or paths[0])}: {e.strerror or e}")
+        return {"CANCELLED"}
     if failed:
         operator.report({"WARNING"}, f"Not a picture that can be read: {', '.join(failed)}")
     if not done:

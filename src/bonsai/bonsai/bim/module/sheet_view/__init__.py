@@ -224,6 +224,8 @@ def _draw_open_sheet(layout, context) -> None:
         col = box.column(align=True)
         col.prop(picture, "location", index=0, text="X")
         col.prop(picture, "location", index=1, text="Y")
+        if pictures.CAPTION in picture:
+            box.prop(picture, f'["{pictures.CAPTION}"]', text="Caption")
         w, h = pictures.size(picture)
         box.label(text=f"{w:.0f} x {h:.0f} mm. S scales, X takes it away")
     else:
@@ -262,7 +264,7 @@ class BIM_PT_fork_sheet_view_side(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return session.collection() is not None
+        return session.collection() is not None and session.is_shown(context.space_data)
 
     def draw(self, context):
         _draw_open_sheet(self.layout, context)

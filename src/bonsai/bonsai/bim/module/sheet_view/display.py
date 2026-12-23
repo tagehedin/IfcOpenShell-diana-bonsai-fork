@@ -259,6 +259,21 @@ def _load_image(file: str) -> None:
     _stamps[key] = stamp
 
 
+def _caption(text: str) -> Picture | None:
+    """Made when first drawn: the text is typed while the sheet is open."""
+    key = f"caption:{text}"
+    if key not in _pictures:
+        for old in [k for k in _pictures if k.startswith("caption:")][:-50]:  # one for every letter typed
+            del _pictures[old]
+        root = svg_scene.ET.Element(
+            f"{svg_scene.SVG}svg", {"width": "2000mm", "height": "20mm", "viewBox": "0 0 2000 20"}
+        )
+        root.append(pictures.caption_svg(text, 0, 0))
+        svg = svg_scene.ET.tostring(root, encoding="unicode")
+        _pictures[key] = Picture(svg_scene.read_svg(svg, "", font_for, _tessellate))
+    return _pictures[key]
+
+
 def _turn_north(text: str) -> str:
     if "-north" not in text:
         return text
@@ -323,6 +338,7 @@ def load() -> None:
     for file in {obj[pictures.FILE] for obj in pictures.objects()}:
         _load_image(file)
     wanted = {
+        *(k for k in _pictures if k.startswith("caption:")),
         *(k for k in _pictures if k.startswith("image:")),
         "titleblock",
         *(f"{k}{ref}" for ref in _entries for k in ("view", "title")),
@@ -415,6 +431,8 @@ def draw() -> None:
             picture.draw(at, viewport, px_per_mm, weights)
         else:
             _outline([*frame, corners[0], corners[2], corners[1], corners[3]], FRAME, 1.0, viewport)
+        if text := str(obj.get(pictures.CAPTION, "")).strip():
+            _caption(text).draw(Matrix.Translation((middle.x - x, middle.y - y, 0)), viewport, px_per_mm, weights)
         if obj.select_get():
             _outline(frame, SELECTED, 2.0, viewport)
     for ref, obj in session.view_objects().items():
@@ -450,13 +468,21 @@ def _put_back_deleted() -> None:
         obj = session.add_view(
             _entries[ref], session.view_name(ref), _last_centres.get(ref) or stored.get(ref, _entries[ref].centre)
         )
-        for _window, _area, _region, space in session._views():
-            if space.local_view is not None:
-                obj.local_view_set(space, True)
+        for _window, _area, _region, space in session.shown_views(everywhere=True):
+            obj.local_view_set(space, True)
         put_back = obj.name
         redraw()
     _last_centres.clear()
     _last_centres.update(session.centres())
+
+
+def watch_tabs() -> float | None:
+    """Often, because the paper would otherwise lie in the model for a moment after a change of workspace tab."""
+    if session.collection() is None:
+        return None
+    if session.follow_tab():
+        redraw()
+    return 0.1
 
 
 def watch() -> float | None:
@@ -466,7 +492,7 @@ def watch() -> float | None:
         session.leave()  # Ctrl+Z took the sheet away: back to the model
         forget()
         return None
-    if not session.shown_views():
+    if not session.shown_views(everywhere=True):
         bpy.ops.bim.fork_sheet_view_close("EXEC_DEFAULT")  # left with numpad /
         return None
     if changed():
@@ -519,6 +545,8 @@ def start() -> None:
     _handle = bpy.types.SpaceView3D.draw_handler_add(draw, (), "WINDOW", "POST_VIEW")  # last added = drawn on top
     if not bpy.app.timers.is_registered(watch):
         bpy.app.timers.register(watch, first_interval=1.0)
+    if not bpy.app.timers.is_registered(watch_tabs):
+        bpy.app.timers.register(watch_tabs, first_interval=0.1)
 
 
 def stop() -> None:
@@ -528,6 +556,8 @@ def stop() -> None:
         _handle = None
     if bpy.app.timers.is_registered(watch):
         bpy.app.timers.unregister(watch)
+    if bpy.app.timers.is_registered(watch_tabs):
+        bpy.app.timers.unregister(watch_tabs)
     forget()
 
 

@@ -148,7 +148,7 @@ def add_missing_views() -> None:
     for entry in entries:
         if entry.ref not in there:
             obj = add_view(entry, view_name(entry.ref), entry.centre)
-            for _window, _area, _region, space in shown_views():
+            for _window, _area, _region, space in shown_views(everywhere=True):
                 obj.local_view_set(space, True)
 
 
@@ -172,6 +172,8 @@ def restore_snap() -> None:
     col = collection()
     saved = _snap_before or list(col.get(SNAP, ()) if col else ())
     _snap_before = []
+    if col and SNAP in col:
+        del col[SNAP]  # put back once: what the user sets after that is theirs
     if "|" not in saved:
         return
     settings, at = bpy.context.scene.tool_settings, saved.index("|")
@@ -235,9 +237,15 @@ def on_project_save() -> None:
 # --- the 3D view -----------------------------------------------------------------------------------------------
 
 
-def _views():
-    for window in bpy.context.window_manager.windows:
-        for area in window.screen.areas:
+def _views(everywhere: bool = False):
+    """The 3D views on screen now; everywhere: also those in the workspace tabs that are not in front."""
+    in_front = {window.screen: window for window in bpy.context.window_manager.windows}
+    screens = dict(in_front)
+    if everywhere:
+        first = next(iter(in_front.values()), None)
+        screens.update({s: first for s in bpy.data.screens if s not in in_front and first and not s.is_temporary})
+    for screen, window in screens.items():
+        for area in screen.areas:
             if area.type == "VIEW_3D":
                 region = next((r for r in area.regions if r.type == "WINDOW"), None)
                 if region:
@@ -246,15 +254,30 @@ def _views():
 
 def is_shown(space) -> bool:
     obj = paper()
-    return obj is not None and space.local_view is not None and obj.visible_get(viewport=space)
+    return obj is not None and space.local_view is not None and obj.local_view_get(space)
 
 
-def shown_views() -> list:
-    return [v for v in _views() if is_shown(v[3])]
+def shown_views(everywhere: bool = False) -> list:
+    return [v for v in _views(everywhere) if is_shown(v[3])]
+
+
+def follow_tab() -> bool:
+    """The sheet stays open in its workspace tab while the user models in another one. There the paper must not lie
+    in the model, and snapping must be as it was. True when something changed."""
+    col = collection()
+    away = not shown_views()
+    if col is None or col.hide_viewport == away:
+        return False
+    col.hide_viewport = away
+    if away:
+        restore_snap()
+    else:
+        snap_to_corners()
+    return True
 
 
 def _toggle_local_view(window, area, region) -> None:
-    with bpy.context.temp_override(window=window, area=area, region=region):
+    with bpy.context.temp_override(window=window, screen=area.id_data, area=area, region=region):
         bpy.ops.view3d.localview(frame_selected=False)
 
 
@@ -294,13 +317,29 @@ def show(context) -> bool:
     r3d.view_perspective = "ORTHO"
     r3d.view_rotation = Quaternion()
     r3d.lock_rotation = True
-    if (side := next((r for r in area.regions if r.type == "UI"), None)) is not None and side.width > 1:
-        try:
-            side.active_panel_category = "Sheet"  # its buttons, instead of the model's
-        except (AttributeError, TypeError):
-            pass
+    _show_buttons(area)
+    # Blender only knows the tab once the sidebar has been drawn with a sheet open, so ask again a moment later.
+    bpy.app.timers.register(_show_buttons_later, first_interval=0.2)
     frame(space, region)
     return True
+
+
+def _show_buttons(area) -> None:
+    """The sidebar on the Sheet tab: the sheet's buttons instead of the model's."""
+    side = next((r for r in area.regions if r.type == "UI"), None)
+    if side is not None and side.width > 1:
+        try:
+            side.active_panel_category = "Sheet"
+        except (AttributeError, TypeError):
+            pass
+
+
+def _show_buttons_later() -> None:
+    if sheet() is None:
+        return
+    for _window, area, _region, _space in _views():
+        _show_buttons(area)
+        area.tag_redraw()
 
 
 def frame(space, region) -> None:
@@ -326,7 +365,7 @@ def frame(space, region) -> None:
 
 def leave() -> None:
     """Back to the model in every 3D view that shows the sheet."""
-    for window, area, region, space in list(_views()):
+    for window, area, region, space in list(_views(everywhere=True)):
         saved = _before.pop(space.as_pointer(), None)
         if space.local_view is not None and (saved is not None or is_shown(space)):
             _toggle_local_view(window, area, region)
@@ -351,13 +390,12 @@ def load_post(*_args) -> None:
     _snap_before = []
     if collection() is None:
         return
-    for window, area, region, space in list(_views()):
+    for window, area, region, space in shown_views(everywhere=True):
         r3d = space.region_3d
         saved = list(collection().get(VIEW, ()))
-        if space.local_view is not None:
-            _toggle_local_view(window, area, region)
-            if len(saved) == 9:
-                r3d.view_perspective = "PERSP" if saved[0] else "ORTHO"
-                r3d.view_rotation, r3d.view_location, r3d.view_distance = saved[1:5], saved[5:8], saved[8]
+        _toggle_local_view(window, area, region)
+        if len(saved) == 9:
+            r3d.view_perspective = "PERSP" if saved[0] else "ORTHO"
+            r3d.view_rotation, r3d.view_location, r3d.view_distance = saved[1:5], saved[5:8], saved[8]
         r3d.lock_rotation = False
     close()
