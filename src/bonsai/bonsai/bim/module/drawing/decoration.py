@@ -2213,6 +2213,10 @@ class DecorationsHandler:
         prefs = tool.Blender.get_addon_preferences()
 
         if drawing_font := prefs.doc.drawing_font:
+            if drawing_font == "OpenGost Type B TT.ttf":  # fork: the same font with Swedish letters
+                from bonsai.bim.module.drawing.drawing_font import DRAWING_FONT
+
+                drawing_font = DRAWING_FONT
             # Try Blender addon font folder
             drawing_font_path = tool.Blender.get_data_dir_path(Path("fonts") / drawing_font)
 

@@ -505,7 +505,7 @@ def mtext_escape(text: str) -> str:
 
 
 TEXT_STYLE = "A-SIDAN"
-TEXT_FONT = "OpenGost Type B TT.ttf"
+TEXT_FONT = "Drafting B.ttf"
 
 
 def text_style(doc) -> str:

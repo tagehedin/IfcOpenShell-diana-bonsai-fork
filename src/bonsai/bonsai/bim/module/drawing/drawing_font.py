@@ -11,7 +11,11 @@ from typing import Optional
 
 import bonsai.tool as tool
 
-FONTS = {"OpenGost Type B TT": "OpenGost Type B TT.ttf"}
+# 2026-12-23: Drafting B is OpenGost Type B with the Swedish letters and the signs it lacked, drawn from its own parts.
+# It has its own name because the font's license reserves the old one. The stylesheets of existing projects ask for the
+# old name: they get the new file, which has the same letters otherwise.
+DRAWING_FONT = "Drafting B.ttf"
+FONTS = {"OpenGost Type B TT": DRAWING_FONT, "Drafting B": DRAWING_FONT}
 _cache: dict[str, Optional[str]] = {}
 
 
