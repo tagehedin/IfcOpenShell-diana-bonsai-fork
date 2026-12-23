@@ -667,6 +667,18 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
 
         traceback.print_exc()
 
+    # fork: joints of tiles and decking on floors that have a pattern (room_finish/floor_pattern.py)
+    try:
+        from bonsai.bim.module.room_finish import floor_pattern
+
+        n_floors = floor_pattern.write(operator, root, group, to_paper, svg_scale)
+        if n_floors:
+            print(f"[CAD2] floor patterns: {n_floors} floors", flush=True)
+    except Exception:  # a pattern must never stop a drawing
+        import traceback
+
+        traceback.print_exc()
+
     # fork: crosses where the floor, or the one above, is open (cad2/void_symbols.py)
     try:
         from bonsai.bim.module.cad2 import void_symbols

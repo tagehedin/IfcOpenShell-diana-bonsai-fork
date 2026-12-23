@@ -53,12 +53,12 @@ def get_props() -> BIMRoomsProperties:
 
 
 def current_storey(context) -> Optional[ifcopenshell.entity_instance]:
-    """The storey the Rooms tools work on: the active room's storey, else the default container."""
+    """The storey all Rooms buttons work on and the panel names: a selected room's storey, else the default container
+    (the storey in the tool header). Not the last clicked object's: it stays active when nothing is selected, and the
+    panel then named another storey than the one Place Rooms used."""
     obj = context.active_object
-    element = tool.Ifc.get_entity(obj) if obj else None
-    if element is not None and (element.is_a("IfcSpace") or element.is_a("IfcElement")):
-        storey = rc.get_storey(element)
-        if storey is not None:
+    for space in sorted(selected_spaces(context), key=lambda s: tool.Ifc.get_object(s) != obj):
+        if (storey := rc.get_storey(space)) is not None:
             return storey
     container = tool.Root.get_default_container()
     if container is not None and container.is_a("IfcBuildingStorey"):
@@ -503,14 +503,13 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
         if not tool.Ifc.get():
             cls.poll_message_set("Open or start an IFC project first.")
             return False
-        container = tool.Root.get_default_container()
-        if container is None or not container.is_a("IfcBuildingStorey"):
+        if current_storey(context) is None:
             cls.poll_message_set("Set a storey as the default container first.")
             return False
         return True
 
     def _execute(self, context):
-        storey = tool.Root.get_default_container()
+        storey = current_storey(context)
         ifc_file = tool.Ifc.get()
         geometry = StoreyGeometry(storey)
         taken = [outline for outline, _ in geometry.footprints.values() if outline is not None]

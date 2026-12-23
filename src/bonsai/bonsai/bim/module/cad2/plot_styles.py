@@ -68,7 +68,7 @@ OFFICE_PENS: dict[int, tuple[str | None, int, float | None]] = {
 
 
 # Annotations: the pen as heavy as the drawing's stylesheet draws them. Text in 3, as in Martin's Revit DXF.
-ANNOTATION_ACI = {"TEXT": 3, "DIMENSION": 141, "VOID": 4}
+ANNOTATION_ACI = {"TEXT": 3, "DIMENSION": 141, "VOID": 4, "FLOORPATTERN": 8}
 ANNOTATION_LINE_ACI = 1
 
 
