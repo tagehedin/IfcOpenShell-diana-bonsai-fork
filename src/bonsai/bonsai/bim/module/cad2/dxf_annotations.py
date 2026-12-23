@@ -181,15 +181,52 @@ def parse_css(root) -> tuple[dict[str, float], dict[str, dict[str, str]]]:
 # --- the walk ---------------------------------------------------------------------------------------------
 
 
+def parse_dashes(root) -> list[tuple[frozenset[str], str]]:
+    """The stylesheet's dashed lines: (classes the element must have, dashes), in the order of the stylesheet."""
+    css = "\n".join(style.text or "" for style in root.iter(f"{SVG}style"))
+    out = []
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
+        found = re.search(r"stroke-dasharray:\s*([^;]+)", body)
+        for selector in selectors.split(",") if found else ():
+            if re.fullmatch(r"(\.[\w-]+)+", selector.strip()):
+                out.append((frozenset(selector.strip()[1:].split(".")), found.group(1)))
+    return out
+
+
 class AnnotationWriter:
     def __init__(self, doc, msp, root, layer_for: Callable[[str, str | None], str]):
         self.doc, self.msp, self.root, self.layer_for = doc, msp, root, layer_for
+        self.dashes, self.linetypes = parse_dashes(root), {}
         self.ids = {el.get("id"): el for el in root.iter() if el.get("id")}
         self.heights, self.markers = parse_css(root)
         self.count = 0
         # diana-bonsai-fork 2026-12-11: dimension segments (paper mm, DXF y up), their layer and the figure the SVG
         # shows; written as real DIMENSION entities by add_dimensions() once the DXF is scaled to model millimetres.
         self.dims: list[tuple[tuple[float, float], tuple[float, float], str, str]] = []
+
+    def _linetype(self, el, kind: str) -> str | None:
+        """The DXF linetype of a dashed annotation line (a section line is dash-dotted), None for a solid one."""
+        dashes = el.get("stroke-dasharray") or ""
+        classes = set((el.get("class") or "").split())
+        for needed, value in self.dashes:
+            if needed <= classes:
+                dashes = value
+        if own := re.search(r"stroke-dasharray:\s*([^;]+)", el.get("style") or ""):
+            dashes = own.group(1)
+        parts = [float(v) for v in re.findall(_NUMBER, dashes)]
+        if not parts or sum(parts) <= 0:
+            return None
+        parts *= 1 + len(parts) % 2  # SVG repeats an odd list, so that dash and gap change places
+        pattern = [sum(parts), *(-v if i % 2 else v for i, v in enumerate(parts))]
+        if (name := self.linetypes.get(tuple(pattern))) is None:
+            base = name = re.sub(r"\W", "_", kind or "ANNOTATION")
+            number = 1
+            while name in self.doc.linetypes:
+                number += 1
+                name = f"{base}_{number}"
+            self.doc.linetypes.new(name, dxfattribs={"description": base.capitalize(), "pattern": pattern})
+            self.linetypes[tuple(pattern)] = name
+        return name
 
     # Each element knows its annotation type from its own class, or from the nearest group above it.
     @staticmethod
@@ -265,6 +302,7 @@ class AnnotationWriter:
                     kind, guid = inner_kind, self._guid(inner, guid)
                     break
         layer = self.layer_for(kind or "OTHER", guid)
+        lt = None if in_marker or tag in ("g", "a", "use", "text") else self._linetype(el, kind)
         if tag == "g" or tag == "a":
             self._walk_children(list(el), m, kind, guid, in_marker)
         elif tag == "use":
@@ -276,7 +314,7 @@ class AnnotationWriter:
                     self._walk(child, m @ t, kind, guid, in_marker)
         elif tag == "line":
             p = [(float(el.get(a, 0) or 0), float(el.get(b, 0) or 0)) for a, b in (("x1", "y1"), ("x2", "y2"))]
-            self._polyline(_apply(m, p), False, layer)
+            self._polyline(_apply(m, p), False, layer, lt)
             if not in_marker:
                 self._markers(kind, m, p, layer)
         elif tag == "path":
@@ -285,20 +323,20 @@ class AnnotationWriter:
                 if add_hatch(self.msp, rings, el.get("data-fill"), {"layer": layer}):
                     self.count += 1
             for pts, closed in parse_path(el.get("d", "")):
-                self._polyline(_apply(m, pts), closed, layer)
+                self._polyline(_apply(m, pts), closed, layer, lt)
                 if not in_marker:
                     self._markers(kind, m, pts, layer)
         elif tag in ("polyline", "polygon"):
             v = [float(n) for n in re.findall(_NUMBER, el.get("points", ""))]
             pts = list(zip(v[0::2], v[1::2]))
-            self._polyline(_apply(m, pts), tag == "polygon", layer)
+            self._polyline(_apply(m, pts), tag == "polygon", layer, lt)
             if not in_marker and "marker-end: none" not in (el.get("style") or ""):
                 self._markers(kind, m, pts, layer)
         elif tag == "rect":
             x, y = float(el.get("x", 0) or 0), float(el.get("y", 0) or 0)
             w, h = float(el.get("width", 0) or 0), float(el.get("height", 0) or 0)
             if w > 0 and h > 0:
-                self._polyline(_apply(m, [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]), True, layer)
+                self._polyline(_apply(m, [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]), True, layer, lt)
         elif tag in ("circle", "ellipse"):
             cx, cy = float(el.get("cx", 0) or 0), float(el.get("cy", 0) or 0)
             r = float(el.get("r", el.get("rx", 0)) or 0)
@@ -310,13 +348,14 @@ class AnnotationWriter:
         elif tag == "text":
             self._text(el, m, kind, layer)
 
-    def _polyline(self, pts: list[tuple[float, float]], closed: bool, layer: str) -> None:
+    def _polyline(self, pts: list[tuple[float, float]], closed: bool, layer: str, linetype: str | None = None) -> None:
         if len(pts) < 2:
             return
+        attribs = {"layer": layer, "linetype": linetype} if linetype else {"layer": layer}
         if len(pts) == 2 and not closed:
-            self.msp.add_line(pts[0], pts[1], dxfattribs={"layer": layer})
+            self.msp.add_line(pts[0], pts[1], dxfattribs=attribs)
         else:
-            self.msp.add_lwpolyline(pts, close=closed, dxfattribs={"layer": layer})
+            self.msp.add_lwpolyline(pts, close=closed, dxfattribs=attribs)
         self.count += 1
 
     def _markers(self, kind: str, m: np.ndarray, pts: list[tuple[float, float]], layer: str) -> None:

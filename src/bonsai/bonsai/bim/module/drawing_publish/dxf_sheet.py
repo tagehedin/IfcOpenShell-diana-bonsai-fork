@@ -32,6 +32,7 @@ from urllib.parse import unquote
 import numpy as np
 
 import bonsai.tool as tool
+from bonsai.bim.module.cad2 import plot_styles
 from bonsai.bim.module.sheet_view import placement, svg_scene
 from bonsai.bim.module.sheet_view.svg_scene import SVG, XLINK, number
 
@@ -66,8 +67,10 @@ class SheetReader(svg_scene.Reader):
 
         out = {"layer": layer}
         rgb = tuple(round(c * 255) for c in paint[:3])
-        if max(rgb) > 3:  # black stays the layer's own colour: black on paper, white on a dark screen
+        if max(rgb) > 3:
             out["true_color"] = rgb2int(rgb)
+        elif width is not None:  # black: the office pen of that weight, so it prints right with the CTB too
+            out["color"] = plot_styles.black_pen(width)
         if width is not None:
             out["lineweight"] = min((w for w in VALID_DXF_LINEWEIGHTS if w > 0), key=lambda w: abs(w - width * 100))
         return out
@@ -276,8 +279,8 @@ def write(sheet_svg: Path, layout_svg: str, target: Path, name: str) -> dict[str
         views.append((entry, *_paper_to_model(svg_scene.ET.parse(entry.path).getroot())))
 
     doc = ezdxf.new("R2010")
-    for layer, plot in ((FRAME, 1), (TEXT, 1), (PICTURES, 1), (VIEWPORTS, 0)):
-        doc.layers.add(layer).dxf.plot = plot
+    for layer, aci, plot in ((FRAME, 1, 1), (TEXT, 3, 1), (PICTURES, 7, 1), (VIEWPORTS, 8, 0)):
+        doc.layers.add(layer, color=aci).dxf.plot = plot
     doc.header["$INSUNITS"], doc.header["$MEASUREMENT"] = 4, 1
     base = max((k for _e, k, *_ in views), default=1.0)
     # The patterns are model size in the drawings, so they must not be scaled once more by the viewports.

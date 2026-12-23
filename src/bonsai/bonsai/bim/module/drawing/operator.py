@@ -1851,28 +1851,25 @@ class CreateDrawing(bpy.types.Operator):
             else:
                 continue
 
-            ls = styles.get(layer_name)
+            ls = layer_style(layer_name, styles)
             # diana-bonsai-fork 2026-12-09: a link's print colour (CAD2 sets data-aci) wins over the layer's.
             link_color = int(g.get("data-aci") or 0)
             # diana-bonsai-fork 2026-12-10: a layer of its own (data-layer-aci, e.g. fire lines) brings its own colour.
             layer_color = int(g.get("data-layer-aci") or 0)
-            if ls is None and not link_color and not layer_color:
-                continue
-
-            if ls is not None and not ls.visible:
+            if not ls.visible:
                 parent = g.getparent()
                 if parent is not None:
                     hidden_parents.append((parent, g))
                 continue
 
             parts = []
-            aci = link_color or layer_color or (ls.dxf_color if ls is not None else 256)
-            stroke, weight = plot_styles.resolve(aci, ls.line_weight if ls is not None else 0.25)
+            aci = link_color or layer_color or ls.dxf_color
+            stroke, weight = plot_styles.resolve(aci, ls.line_weight)
             parts.append(f"stroke:{stroke}")
-            dashes = _SVG_DASHES.get(g.get("data-layer-linetype", "") or ("CENTER" if "above" in classes else ""))
+            dashes = _SVG_DASHES.get(g.get("data-layer-linetype", "") or ls.linetype)
             if dashes:
                 parts.append(f"stroke-dasharray:{dashes}")
-            if ls is not None and ls.svg_fill:
+            if ls.svg_fill:
                 parts.append(f"fill:{ls.svg_fill}")
             if weight > 0:
                 # diana-bonsai-fork 2026-12-11: unitless - one drawing user unit is one paper mm (viewBox in mm);
@@ -5217,7 +5214,23 @@ def _is_element_class(name: str) -> bool:
 
 # diana-bonsai-fork 2026-12-10: dash patterns on paper (mm) for the CAD2 linetypes
 # (demolished elements dashed, lines above the cut dash-dotted).
-_SVG_DASHES = {"DASHED": "2,1", "CENTER": "6,1,1,1"}
+# The DXF takes its patterns from here too (dxf_pattern), so paper and CAD agree.
+_SVG_DASHES = {
+    "DASHED": "2,1",
+    "CENTER": "6,1,1,1",
+    "HIDDEN": "1,0.5",
+    "PHANTOM": "6,1,1,1,1,1",
+    "OVERHEAD": "4,1,1,1",
+}
+
+
+def dxf_pattern(linetype: str) -> list[float] | None:
+    """[total, dash, -gap, dash, -gap ...] in mm on paper."""
+    if (dashes := _SVG_DASHES.get(linetype)) is None:
+        return None
+    parts = [float(v) for v in dashes.split(",")]
+    return [sum(parts), *(-v if i % 2 else v for i, v in enumerate(parts))]
+
 
 # Cut-only layers (no projection variant makes sense)
 _CUT_ONLY_LAYERS = {"IfcMaterialLayer", "IfcOpeningElement"}
@@ -5229,10 +5242,17 @@ _LAYER_DEFAULTS: dict[str, dict] = {
     # intended weight: 3 = 0.35, 4 = 0.13, 1 = 0.25, 7 = 0.53.
     "-cut": {"dxf_color": 3, "line_weight": 0.35, "svg_color": "#000000"},
     "-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#888888"},
+    "-above": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#888888", "linetype": "CENTER"},
     # ── Exceptions ────────────────────────────────────────────────────────
     "IfcWall-cut": {"dxf_color": 1, "line_weight": 0.25, "svg_color": "#000000"},
     "IfcWallExternal-cut": {"dxf_color": 7, "line_weight": 0.53, "svg_color": "#000000"},
     "IfcWallExternalLoadBearing-cut": {"dxf_color": 7, "line_weight": 0.53, "svg_color": "#000000"},
+    # Loose furniture and plants grey, as in Martin's A-40 PDF: 8 prints #808080, 0.13 mm.
+    **{
+        f"{c}-projection": {"dxf_color": 8, "line_weight": 0.13, "svg_color": "#808080"}
+        for c in ("IfcFurniture", "IfcFurnishingElement", "IfcGeographicElement")
+    },
+    "IfcGeographicElement-cut": {"dxf_color": 8, "line_weight": 0.13, "svg_color": "#808080"},  # cut leaves
     "IfcSlab-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#aaaaaa"},
     "IfcFlowSegment-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#aaaaaa"},
     "IfcFlowFitting-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#aaaaaa"},
@@ -5243,14 +5263,28 @@ _LAYER_DEFAULTS: dict[str, dict] = {
 }
 
 
-def _apply_layer_defaults(item) -> None:
-    name = item.name
+def _layer_defaults(name: str) -> dict:
     # Specific layer name takes priority, then suffix fallback
     defaults = _LAYER_DEFAULTS.get(name)
     if defaults is None:
-        suffix = "-cut" if name.endswith("-cut") else "-projection"
+        suffix = next((s for s in ("-cut", "-above") if name.endswith(s)), "-projection")
         defaults = _LAYER_DEFAULTS.get(suffix, {})
-    for key, value in defaults.items():
+    return defaults
+
+
+def layer_style(name: str, styles: dict):
+    """The layer's row in Layer Properties, else what Populate Layers would give it. An empty list, or a class added
+    to the model later, then still gets the office pens (fork 2026-12-23: a whole DXF came out in colour 7)."""
+    if (ls := styles.get(name)) is not None:
+        return ls
+    from types import SimpleNamespace
+
+    plain = {"visible": True, "svg_fill": "", "dxf_layer_name": "", "dxf_color": 256, "line_weight": 0.25}
+    return SimpleNamespace(name=name, **{**plain, "linetype": "CONTINUOUS", **_layer_defaults(name)})
+
+
+def _apply_layer_defaults(item) -> None:
+    for key, value in _layer_defaults(item.name).items():
         setattr(item, key, value)
 
 
@@ -5294,9 +5328,7 @@ class RescanLayerStyles(bpy.types.Operator):
 
 def _layer_style_is_default(item) -> bool:
     """True when nothing on the layer differs from what Populate Layers would give it."""
-    defaults = _LAYER_DEFAULTS.get(item.name)
-    if defaults is None:
-        defaults = _LAYER_DEFAULTS.get("-cut" if item.name.endswith("-cut") else "-projection", {})
+    defaults = _layer_defaults(item.name)
     expected = {
         "visible": True,
         "svg_color": "#000000",

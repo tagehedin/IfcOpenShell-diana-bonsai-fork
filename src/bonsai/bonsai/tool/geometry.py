@@ -1306,8 +1306,9 @@ class Geometry(bonsai.core.tool.Geometry):
         settings.set("layerset-first", True)
         settings.set("keep-bounding-boxes", True)
         settings.set("dimensionality", ifcopenshell.ifcopenshell_wrapper.CURVES_SURFACES_AND_SOLIDS)
-        settings.set("mesher-linear-deflection", ifc_import_settings.deflection_tolerance)
-        settings.set("mesher-angular-deflection", ifc_import_settings.angular_tolerance)
+        tool.Loader.set_fineness(
+            settings, context, ifc_import_settings.deflection_tolerance, ifc_import_settings.angular_tolerance
+        )
         geometry_library = ifc_import_settings.geometry_library
 
         ifc_importer = bonsai.bim.import_ifc.IfcImporter(ifc_import_settings)

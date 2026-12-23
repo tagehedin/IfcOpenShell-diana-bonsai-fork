@@ -757,12 +757,20 @@ class Loader(bonsai.core.tool.Loader):
             return False
 
     @classmethod
+    def set_fineness(cls, settings, context: ifcopenshell.entity_instance, linear: float, angular: float) -> None:
+        """How finely curves are cut up. Fork: plan symbols finer than the 3D shape, whatever the project says: they
+        are what gets printed, and at the 3D default (0.5 rad) a door's swing had four corners. Few lines, no cost."""
+        if context.ContextType == "Plan":
+            linear, angular = min(linear, 0.002), min(angular, 0.09)
+        settings.set("mesher-linear-deflection", linear)
+        settings.set("mesher-angular-deflection", angular)
+
+    @classmethod
     def create_settings(cls, is_gross=False):
         results = []
         for context in cls.settings.contexts:
             settings = ifcopenshell.geom.settings()
-            settings.set("mesher-linear-deflection", cls.settings.deflection_tolerance)
-            settings.set("mesher-angular-deflection", cls.settings.angular_tolerance)
+            cls.set_fineness(settings, context, cls.settings.deflection_tolerance, cls.settings.angular_tolerance)
             settings.set("dimensionality", ifcopenshell.ifcopenshell_wrapper.CURVES_SURFACES_AND_SOLIDS)
             settings.set("context-ids", [context.id()])
             settings.set("apply-default-materials", False)

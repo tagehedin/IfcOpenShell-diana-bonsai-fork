@@ -1196,6 +1196,8 @@ def compute_drawing_lines(
                 stem = _layer_of_entity(entity) if above_cut.is_drawn_above(entity) else None
                 if stem and _is_left_out(entity):
                     stem = None
+                if stem and abs(normal[2]) > 0.99 and above_cut.stands_above(entity, point[2]):
+                    stem = None
                 if stem:
                     suffix = ""
                     tag = layer_keys.tag(_entity_tag(entity))
@@ -1500,20 +1502,22 @@ def _styles_fingerprint(styles: dict) -> tuple:
 
 
 def _fill_canvases(show_weights: bool, styles: dict) -> None:
+    from bonsai.bim.module.drawing.operator import layer_style
+
     _canvas.clear()
     _proj_canvas.clear()
     dark = _background_is_dark()
     for key, pts in _state["layers"].items():
         name, link_color = split_layer_key(key)
-        ls = styles.get(name)
-        if ls is not None and not ls.visible:
+        ls = layer_style(name, styles)
+        if not ls.visible:
             continue
         fixed = fixed_layer(key)
         office_aci = fixed[1][0] if fixed else 0
-        aci = link_color or office_aci or (ls.dxf_color if ls is not None else 256)
+        aci = link_color or office_aci or ls.dxf_color
         color = aci_rgba(aci, dark)
         # Printed weight from the office pen of this colour (plot_styles), so screen = paper.
-        weight = plot_styles.resolve(aci, ls.line_weight if ls is not None else 0.25)[1]
+        weight = plot_styles.resolve(aci, ls.line_weight)[1]
         width = max(1.0, weight * PX_PER_MM) if show_weights else 1.0
         canvas = _canvas if name.endswith("-cut") else _proj_canvas
         canvas.add_segments(pts.tolist(), color, width)

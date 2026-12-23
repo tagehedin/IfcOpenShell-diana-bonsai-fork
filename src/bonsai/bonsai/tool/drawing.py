@@ -3067,15 +3067,6 @@ class Drawing(bonsai.core.tool.Drawing):
             return
         drawing = drawing[0]
 
-        # DXF linetype patterns for standard types
-        _LINETYPES = {
-            "DASHED": [0.6, 0.5, -0.1],
-            "CENTER": [2.0, 1.25, -0.25, 0.25, -0.25],
-            "HIDDEN": [0.25, 0.125, -0.125],
-            "PHANTOM": [2.0, 1.25, -0.25, 0.25, -0.25, 0.25, -0.25],
-            "OVERHEAD": [1.0, 0.625, -0.125, 0.125, -0.125],
-        }
-
         def _dxf_lineweight(mm: float) -> int:
             # diana-bonsai-fork 2026-12-09: DXF only allows the standard weights (0.13, 0.18, 0.25 ...);
             # snap to the nearest instead of failing on e.g. 0.27.
@@ -3086,7 +3077,7 @@ class Drawing(bonsai.core.tool.Drawing):
         def _ensure_linetype(name: str) -> None:
             if name == "CONTINUOUS" or name in doc.linetypes:
                 return
-            pattern = _LINETYPES.get(name)
+            pattern = dxf_pattern(name)
             if not pattern:  # diana-bonsai-fork 2026-12-11: fire compartment boundaries (cad2/fire_lines.py)
                 from bonsai.bim.module.cad2 import fire_lines
 
@@ -3096,6 +3087,8 @@ class Drawing(bonsai.core.tool.Drawing):
                 doc.linetypes.new(name, dxfattribs={"description": name.capitalize(), "pattern": pattern})
 
         # Build layer style lookup from Blender props
+        from bonsai.bim.module.drawing.operator import dxf_pattern, layer_style
+
         layer_styles: dict = {}
         try:
             import bpy
@@ -3188,7 +3181,7 @@ class Drawing(bonsai.core.tool.Drawing):
             else:
                 suffix = ""
             layer_name = (ifc_class + suffix) if ifc_class else "0"
-            ls = layer_styles.get(layer_name)
+            ls = layer_style(layer_name, layer_styles) if ifc_class else None
             # diana-bonsai-fork 2026-12-10: a CAD2 group can carry a layer name of its own (data-layer) and, for
             # a layer of the office standard, its colour and linetype. A DXF name typed into the layer
             # list still wins (the user's explicit choice).
@@ -3272,6 +3265,7 @@ class Drawing(bonsai.core.tool.Drawing):
             if name in doc.layers:
                 return
             layer = doc.layers.add(name)
+            aci = plot_styles.ANNOTATION_ACI.get(name.rsplit("-", 1)[-1], plot_styles.ANNOTATION_LINE_ACI)
             layer.dxf.color = aci
             weight = plot_styles.resolve(aci, 0.25)[1]
             if weight > 0:

@@ -67,6 +67,16 @@ OFFICE_PENS: dict[int, tuple[str | None, int, float | None]] = {
 }
 
 
+# Annotations: the pen as heavy as the drawing's stylesheet draws them. Text in 3, as in Martin's Revit DXF.
+ANNOTATION_ACI = {"TEXT": 3, "DIMENSION": 141}
+ANNOTATION_LINE_ACI = 1
+
+
+def black_pen(width: float) -> int:
+    """The ACI whose office pen prints black closest to this width: with a CTB the colour decides, not the weight."""
+    return min((4, 141, 1, 3, 7, 6), key=lambda aci: abs(OFFICE_PENS[aci][2] - width))  # the ones the office uses
+
+
 def _screened(hex_color: str, screen: int) -> str:
     """Screening like AutoCAD: 100 = full colour, lower = mixed towards white paper."""
     if screen >= 100:

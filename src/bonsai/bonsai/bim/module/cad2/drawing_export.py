@@ -714,19 +714,10 @@ STATUS_CLASSES = {"E": "status-existing", "R": "status-demolish", "T": "status-t
 
 def _layer_aci(layer_name: str) -> int:
     """The DXF colour of a layer in the Layer Properties list, else its default colour there."""
-    try:
-        for ls in tool.Drawing.get_document_props().layer_styles:
-            if ls.name == layer_name and ls.dxf_color not in (0, 256):
-                return ls.dxf_color
-        # not in the list yet: the colour the list would give it (drawing/operator.py _LAYER_DEFAULTS)
-        from bonsai.bim.module.drawing.operator import _LAYER_DEFAULTS
+    from bonsai.bim.module.drawing.operator import layer_style
 
-        defaults = _LAYER_DEFAULTS.get(layer_name) or _LAYER_DEFAULTS.get(
-            "-cut" if layer_name.endswith("-cut") else "-projection", {}
-        )
-        return int(defaults.get("dxf_color", 7))
-    except Exception:
-        return 7
+    aci = layer_style(layer_name, {ls.name: ls for ls in tool.Drawing.get_document_props().layer_styles}).dxf_color
+    return aci if aci not in (0, 256) else 7
 
 
 def _layer_group(group, key: str, stem: str, kind: str, link_color) -> etree._Element:

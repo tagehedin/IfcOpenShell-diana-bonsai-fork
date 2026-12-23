@@ -24,6 +24,20 @@ def is_drawn_above(entity) -> bool:
     return any(entity.is_a(c) for c in ABOVE_CLASSES)
 
 
+def stands_above(entity, cut_height: float) -> bool:
+    """Furniture on a storey whose floor lies above the cut is not this plan's: a loft's armchair was drawn dash-dotted
+    in the hall below it. A wall cabinet belongs to the storey it hangs in, so it stays."""
+    if not entity.is_a("IfcFurnishingElement"):
+        return False
+    import ifcopenshell.util.element
+
+    import bonsai.tool as tool
+
+    storey = ifcopenshell.util.element.get_container(entity, ifc_class="IfcBuildingStorey")
+    obj = tool.Ifc.get_object(storey) if storey else None
+    return obj is not None and obj.matrix_world.translation.z >= cut_height
+
+
 def steps(
     wco: np.ndarray, tris: np.ndarray, point: np.ndarray, normal: np.ndarray, axis_x: np.ndarray, axis_y: np.ndarray
 ) -> np.ndarray:
