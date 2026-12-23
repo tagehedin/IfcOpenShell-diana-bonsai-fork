@@ -23,6 +23,7 @@ in size or class are never added up silently: the most used one is shown and the
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -58,6 +59,7 @@ class Member:
     mirrored: bool = False  # in a link that is placed mirrored
     left: float = 0.0  # m: where the opening starts in the shape's own axes
     _shape: tuple | None = None
+    glass: np.ndarray | None = None  # which of the shape's triangles are glass
 
     def shape(self) -> tuple[np.ndarray, np.ndarray]:
         """(points in metres, triangles): the type's shape, else that of the first one that has a shape of its own."""
@@ -73,6 +75,8 @@ class Member:
                 found = getattr(found, "geometry", found)
                 if len(found.faces):
                     self._shape = np.array(found.verts, float).reshape(-1, 3), np.array(found.faces).reshape(-1, 3)
+                    clear = np.array([_is_glass(x) for x in found.materials] + [False])  # -1: no material
+                    self.glass = clear[np.array(found.material_ids, int)]
                     break
         return self._shape
 
@@ -109,6 +113,43 @@ class Item:
     @property
     def hands(self) -> Counter:
         return sum((m.hands for m in self.members), Counter())
+
+
+def _is_glass(material) -> bool:
+    return material.transparency > 0.3 or bool(re.search(r"glas(s|\b)", (material.name or "").lower()))
+
+
+_NOT = re.compile(r"\b(ej|inte|icke|utan|inget)\s+(sg|hg|personsäker\w*|härda\w*)|\b(sg|hg)\b(\s+glas)?\s+(ej|inte)\b")
+_SAFE, _HARD = r"\bsg\b|personsäker\w*", r"\bhg\b|härda\w*"
+
+
+def glass_mark(texts: dict[str, list[str]]) -> str:
+    """SG, HG or SG/HG from a type's texts, {parameter name: values}. In a parameter about glass the word alone is
+    enough; in Övrigt it must be the code, or be about glass."""
+    found = set()
+    for name, values in texts.items():
+        about = "glas" in name.lower()
+        if not about and name.lower() not in ("övrigt", "description"):
+            continue
+        for value in values:
+            text = _NOT.sub(" ", value.lower())
+            loose = about or re.search(r"glas(?!ull|fiber|list)", text)
+            found |= {
+                code
+                for code, words in (("SG", _SAFE), ("HG", _HARD))
+                if re.search(words if loose else rf"\b{code.lower()}\b", text)
+            }
+    return "/".join(sorted(found, reverse=True))
+
+
+def mark_of(member: Member) -> str:
+    texts: dict[str, list[str]] = {"Description": [member.type.Description or ""]}
+    for source in (member.type, *member.occurrences[:1]):
+        for pset in ue.get_psets(source).values():
+            for name, value in pset.items():
+                if isinstance(value, str):
+                    texts.setdefault(name, []).append(value)
+    return glass_mark(texts)
 
 
 def _most(values, default=0.0):

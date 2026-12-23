@@ -124,11 +124,19 @@ def _figure(page: Page, f, x: float, row: layout.Row, kind: str) -> None:
     page.dimension([x - half, x + half], over - floor, [f"{m.width:.0f}"], False)
     if f.equal:
         page.dimension([x - half, x, x + half], f.top + 3.2 - floor, ["a", "a"], False)
+    left = min(-half, float(f.front[:, :, 0].min()) if len(f.front) else 0.0)
+    if f.frame:
+        x0, x1, y0, y1 = f.frame
+        page.dimension([x + x0, x + x1], f.top + 3.2 - floor, [f"{(x1 - x0) * layout.SCALE:.0f}"], False)
+        page.dimension([y0 - floor, y1 - floor], x + left - 2.4, [f"{(y1 - y0) * layout.SCALE:.0f}"], True)
     stops, texts = [0.0, top], [f"{m.height:.0f}"]
     if m.sill >= 1.0:
         stops, texts = [0.0, f.sill, top], [f"{m.sill:.0f}", f"{m.height:.0f}"]
-    left = min(-half, float(f.front[:, :, 0].min()) if len(f.front) else 0.0)
     page.dimension([s - floor for s in stops], x + left - 7.0, texts, True)
+    if f.mark and f.panes:
+        page.group("glass")
+        for px, py in f.panes:
+            page.text(f.mark, x + px + 0.5, floor - py - 4.4 + 0.72 * layout.TEXT, "start")
     page.group("littera")
     middle = floor - row.littera + 0.36 * layout.TEXT
     if f.item.littera:

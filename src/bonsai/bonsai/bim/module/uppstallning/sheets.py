@@ -201,6 +201,13 @@ def _openings(files, kind: str) -> tuple[list[tuple[str, list[str]]], list[str]]
             notes.append(f"{group} is not a BIP code: {marks}")
         figures = [figure.of(item, kind, turned=kind == "DOORS") for item in groups[group]]
         notes += [f"{f.item.littera or f.item.name}: no 3D shape to draw" for f in figures if not len(f.front)]
+        glazed = [f for f in figures if f.panes and not f.mark]
+        notes += [
+            f"{f.item.littera or f.item.name}: {f.mark} but no glass found" for f in figures if f.mark and not f.panes
+        ]
+        if kind == "DOORS" and glazed:
+            names = ", ".join(f.item.littera or f.item.name for f in glazed)
+            notes.append(f"Doors with glass but no SG or HG (write it in the type's Övrigt): {names}")
         pages = drawing.pages(kind, figures)
         for page, rows in enumerate(pages, 1):
             if rows[-1].bottom > layout.AREA[1]:

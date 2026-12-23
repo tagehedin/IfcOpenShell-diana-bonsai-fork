@@ -32,6 +32,8 @@ from bonsai.bim.module.uppstallning import gather, layout
 
 STUB = 0.23  # m of wall on each side
 PIXEL = 0.003  # m
+INSIDE = 0.06  # m: a frame's outside is at most this far inside the opening
+PANE = 0.1  # m: smaller pieces of glass get no mark
 MM = 1000.0 / layout.SCALE  # metres -> mm on paper
 
 
@@ -88,6 +90,9 @@ class Figure:
     plan: np.ndarray = field(default_factory=lambda: np.zeros((0, 2, 2)))
     wall: np.ndarray = field(default_factory=lambda: np.zeros((0, 2, 2)))
     equal: bool = False  # a double door with equal leaves
+    frame: tuple = ()  # (left, right, bottom, top) of the frame's outside where it is smaller than the opening
+    panes: list = field(default_factory=list)  # (left, bottom) of each piece of glass
+    mark: str = ""  # SG, HG
 
 
 def _front(member: gather.Member, turned: bool) -> np.ndarray:
@@ -103,6 +108,36 @@ def _front(member: gather.Member, turned: bool) -> np.ndarray:
     return flat[np.hypot(*(flat[:, 1] - flat[:, 0]).T) > 1e-4]
 
 
+def _frame(front: np.ndarray, half: float, sill: float, top: float) -> tuple:
+    """The outermost long lines a little inside the opening. A frame as wide as the opening has none."""
+
+    def edge(axis: int, at: float, inwards: float, long: float) -> float:
+        across = np.abs(front[:, 0, axis] - front[:, 1, axis]) < 0.01
+        lines = front[across & (np.abs(front[:, 0, 1 - axis] - front[:, 1, 1 - axis]) > long)][:, 0, axis]
+        inside = (lines - at) * inwards
+        inside = inside[(inside > -0.02) & (inside <= INSIDE * 1000 / layout.SCALE)]
+        return at + inwards * float(inside.min()) if len(inside) else at
+
+    wide, high = half, (top - sill) / 2
+    found = edge(0, -half, 1, high), edge(0, half, -1, high), edge(1, sill, 1, wide), edge(1, top, -1, wide)
+    gaps = np.abs(np.array(found) - (-half, half, sill, top)) * layout.SCALE
+    return found if gaps.max() >= 1.0 else ()
+
+
+def _panes(member: gather.Member, turned: bool) -> list:
+    """[(x0, z0, x1, z1)] in metres of the pieces of glass, seen from the front. Glass behind glass is one."""
+    import shapely
+
+    points, faces = member.shape()
+    if member.glass is None or not member.glass.any():
+        return []
+    flat = shapely.polygons((points * (-1.0 if turned else 1.0, 1.0, 1.0))[faces[member.glass]][:, :, (0, 2)])
+    whole = shapely.union_all(shapely.buffer(flat[shapely.area(flat) > 1e-6], 1e-4))
+    shift = member.width / 1000.0 + 2 * member.left if turned else 0.0
+    boxes = [shapely.bounds(p) + (shift, 0, shift, 0) for p in shapely.get_parts(whole)]
+    return [b for b in boxes if b[2] - b[0] >= PANE and b[3] - b[1] >= PANE]
+
+
 def of(item: gather.Item, kind: str, turned: bool = False) -> Figure:
     """turned: seen from the side it opens towards."""
     m = item.shown
@@ -114,6 +149,10 @@ def of(item: gather.Item, kind: str, turned: bool = False) -> Figure:
         out.front = (front - (m.left + width / 2, 0.0) + (0.0, sill)) * MM
         out.top = float(out.front[:, :, 1].max())
         out.width = max(out.width, 2 * float(np.abs(out.front[:, :, 0]).max()))
+        out.mark = gather.mark_of(m)
+        out.panes = [tuple((np.array(b[:2]) - (m.left + width / 2, -sill)) * MM) for b in _panes(m, turned)]
+        if kind == "WINDOWS" and m.width and m.height:
+            out.frame = _frame(out.front, width * MM / 2, out.sill, out.sill + out.height)
     out.top = max(out.top, out.height + out.sill)
     if (getattr(m.type, "OperationType", "") or "").startswith("DOUBLE_DOOR") and _equal_leaves(m.type):
         out.equal = True
@@ -136,6 +175,9 @@ def of(item: gather.Item, kind: str, turned: bool = False) -> Figure:
         out.wall = (np.array(lines, float) - move) * MM
         out.width = max(out.width, (width + 2 * STUB) * MM)
     if m.mirrored:
+        out.panes = [(-(b[2] - m.left - width / 2) * MM, (b[1] + sill) * MM) for b in _panes(m, turned)]
+        if out.frame:
+            out.frame = (-out.frame[1], -out.frame[0], *out.frame[2:])
         out.front, out.plan = out.front * (-1.0, 1.0), out.plan * (-1.0, 1.0)
     heights = np.concatenate([a[:, :, 1].reshape(-1) for a in (out.plan, out.wall)])
     if len(heights):
