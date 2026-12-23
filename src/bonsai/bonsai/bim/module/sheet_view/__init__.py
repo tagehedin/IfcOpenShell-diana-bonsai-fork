@@ -21,7 +21,7 @@
 
 svg_scene.py  reads the SVGs            placement.py  where views sit: IFC metadata and layout file
 session.py    paper and view objects    display.py    draws the sheet
-title_block.py  the stamp's fields in a form   pictures.py  renderings and photos
+title_block.py  the stamp's fields in a form (title_block_many.py: for all ticked sheets)   pictures.py  renderings and photos
 """
 
 import datetime
@@ -30,7 +30,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import add_views, display, pictures, placement, session, title_block
+from . import add_views, display, pictures, placement, session, title_block, title_block_many
 
 
 class SheetViewProperties(bpy.types.PropertyGroup):
@@ -253,6 +253,10 @@ class BIM_PT_fork_sheet_view(bpy.types.Panel):
             row.operator("bim.fork_sheet_view_open", text="Open Selected Sheet", icon="WINDOW")
             row.operator("bim.fork_sheet_view_close", icon="X")
         self.layout.operator("bim.fork_title_block_edit", icon="TEXT")
+        props = tool.Drawing.get_document_props()
+        n = sum(1 for s in props.sheets if s.is_sheet and s.is_selected) if props.is_editing_sheets else 0
+        text = f"Edit {n} Ticked Sheets" if n > 1 else "Edit Ticked Sheets"
+        self.layout.operator("bim.fork_title_block_edit_many", text=text, icon="CHECKBOX_HLT")
 
 
 class BIM_PT_fork_sheet_view_side(bpy.types.Panel):
@@ -278,6 +282,7 @@ classes = (
     RemoveView,
     FrameSheet,
     title_block.EditTitleBlock,
+    title_block_many.EditTickedSheets,
     add_views.ViewChoice,
     add_views.AddViews,
     pictures.AddPicture,
