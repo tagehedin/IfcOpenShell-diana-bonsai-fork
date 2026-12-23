@@ -1241,6 +1241,8 @@ class Geometry(bonsai.core.tool.Geometry):
                 if element_type := ifcopenshell.util.element.get_type(mapped_element):
                     element_types.add(element_type)
 
+        from bonsai.bim.module.surface_pattern import texture
+
         def change_data(obj: bpy.types.Object, element: ifcopenshell.entity_instance, data: bpy.types.ID) -> None:
             old_data = obj.data
             if type(old_data) == type(data):
@@ -1248,6 +1250,7 @@ class Geometry(bonsai.core.tool.Geometry):
             else:
                 obj = cls.recreate_object_with_data(obj, data, is_global=False)
             cls.record_object_materials(obj)
+            texture.after_rebuild(obj, element)  # fork: material patterns stay on a changed surface
             if not cls.has_data_users(old_data):
                 cls.delete_data(old_data)
             cls.clear_modifiers(obj)
@@ -1424,6 +1427,8 @@ class Geometry(bonsai.core.tool.Geometry):
         """
         ifc_file = tool.Ifc.get()
 
+        from bonsai.bim.module.surface_pattern import texture
+
         def change_data(obj: bpy.types.Object, element: ifcopenshell.entity_instance, data: bpy.types.ID) -> None:
             old_data = obj.data
             if type(old_data) == type(data):
@@ -1431,6 +1436,7 @@ class Geometry(bonsai.core.tool.Geometry):
             else:
                 obj = cls.recreate_object_with_data(obj, data, is_global=False)
             cls.record_object_materials(obj)
+            texture.after_rebuild(obj, element)  # fork: material patterns stay on a changed surface
             if not cls.has_data_users(old_data):
                 cls.delete_data(old_data)
             cls.clear_modifiers(obj)

@@ -45,6 +45,7 @@ from mathutils import Matrix
 
 import bonsai.tool as tool
 from bonsai.bim.module.cad2 import drawing_view, fire_lines, layer_keys, plot_styles
+from bonsai.bim.module.surface_pattern import draw as surface_patterns
 
 if TYPE_CHECKING:
     pass
@@ -686,18 +687,6 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
 
         traceback.print_exc()
 
-    # fork: joints of tiles and decking on floors that have a pattern (room_finish/floor_pattern.py)
-    try:
-        from bonsai.bim.module.room_finish import floor_pattern
-
-        n_floors = floor_pattern.write(operator, root, group, to_paper, svg_scale)
-        if n_floors:
-            print(f"[CAD2] floor patterns: {n_floors} floors", flush=True)
-    except Exception:  # a pattern must never stop a drawing
-        import traceback
-
-        traceback.print_exc()
-
     # fork: crosses where the floor, or the one above, is open (cad2/void_symbols.py)
     try:
         from bonsai.bim.module.cad2 import void_symbols
@@ -793,6 +782,11 @@ def _layer_group(group, key: str, stem: str, kind: str, link_color) -> etree._El
             f"stroke:{plot_styles.aci_hex(fixed[1][0])};stroke-width:{fire_lines.WEIGHT:.2f};"
             f"stroke-dasharray:{fire_lines.SVG_DASHES.get(fixed[1][1], '')};fill:none",
         )
+    if stem == surface_patterns.STEM:
+        # fork: joints of tiles and boards, thin and grey whatever the stylesheet has for lines without a class
+        colour, weight = plot_styles.resolve(surface_patterns.LAYER[1], 0.13)
+        g.set("data-layer-weight", f"{weight:.2f}")
+        g.set("style", f"stroke:{colour};stroke-width:{weight:.2f};fill:none")
     return g
 
 

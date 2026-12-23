@@ -34,6 +34,7 @@ Groups:
 - content: EPset_Drawing HasUnderlay/HasLinework/HasAnnotation
 - phase: EPset_Renovation.Phase (status/phase.py)
 - trim: AS_Ritning.VisaFönstertillbehör (cad2/drawing_trim.py)
+- patterns: AS_Ritning.VisaYtmönster/DoldaYtmönster (surface_pattern module)
 - colours: AS_Ritning.Färgschema (colour_scheme module)
 - exclude: one part of EPset_Drawing.Exclude owned by the template (parts are joined with " + ")
 Not in a template (names a limit): camera depth and the drawing's extent (they belong to each view's geometry),
@@ -52,13 +53,14 @@ DRAWING_PSET = "AS_Ritning"
 TEMPLATE_PROP = "Vymall"
 EXCLUDE_PROP = "VymallUtesluter"
 
-GROUPS = ("scale", "styles", "content", "phase", "trim", "colours", "exclude")
+GROUPS = ("scale", "styles", "content", "phase", "trim", "patterns", "colours", "exclude")
 GROUP_LABELS = {
     "scale": "Scale",
     "styles": "Styles",
     "content": "Content",
     "phase": "Phase",
     "trim": "Window Trim",
+    "patterns": "Material Patterns",
     "colours": "Colour Scheme",
     "exclude": "Exclude",
 }
@@ -170,6 +172,9 @@ def capture(drawing) -> dict[str, dict]:
     values = {group: {k: pset.get(k) for k in keys if pset.get(k) is not None} for group, keys in EPSET_KEYS.items()}
     values["phase"] = {"Phase": phase.get_phase(drawing)}
     values["trim"] = {"Shown": bool(drawing_trim.is_shown(drawing))}
+    from bonsai.bim.module.surface_pattern import core as patterns
+
+    values["patterns"] = {"Shown": patterns.is_shown(drawing), "Hidden": sorted(patterns.hidden_materials(drawing))}
     from bonsai.bim.module.colour_scheme import core as colour_scheme
 
     values["colours"] = {"Scheme": colour_scheme.scheme_of(drawing)}
@@ -206,6 +211,12 @@ def apply(ifc_file, drawing, name: str, data: dict) -> list[str]:
     if "trim" in controls and "Shown" in values.get("trim", {}):
         if drawing_trim.is_plan(drawing) and bool(drawing_trim.is_shown(drawing)) != bool(values["trim"]["Shown"]):
             drawing_trim.set_shown(drawing, bool(values["trim"]["Shown"]))
+    if "patterns" in controls and "Shown" in values.get("patterns", {}):
+        from bonsai.bim.module.surface_pattern import core as patterns
+
+        wanted = bool(values["patterns"]["Shown"]), set(values["patterns"].get("Hidden", ()))
+        if wanted != (patterns.is_shown(drawing), patterns.hidden_materials(drawing)):
+            patterns.set_shown(ifc_file, drawing, *wanted)
     if "colours" in controls and "Scheme" in values.get("colours", {}):
         from bonsai.bim.module.colour_scheme import core as colour_scheme
 

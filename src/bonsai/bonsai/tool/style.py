@@ -1037,6 +1037,9 @@ class Style(bonsai.core.tool.Style):
                     bsdf.inputs["Alpha"].default_value = a
                     if a < 1.0:
                         blender_material.blend_method = "BLEND"
+            from bonsai.bim.module.surface_pattern import texture
+
+            texture.restore(blender_material)  # fork: the nodes above are new, without the material's pattern
         else:
             assert False, f"Invalid style type found: {style_type}"
 

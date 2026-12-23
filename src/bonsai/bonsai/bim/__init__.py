@@ -121,6 +121,7 @@ modules = {
     "curtain_wall": None,  # fork: Curtain wall / glasparti as IfcCurtainWall with parts (bim/module/curtain_wall)
     "turning_stair": None,  # fork: L/U/round stairs with winders as IfcStair (bim/module/turning_stair)
     "cabinets": None,  # fork: kitchens and wardrobes in 600/400 modules (bim/module/cabinets)
+    "surface_pattern": None,  # fork: tiles and boards of materials in every view, texture and lines as one (bim/module/surface_pattern)
     "furniture": None,  # fork: simple furniture, sanitary ware and lamps in any size (bim/module/furniture)
     "underlag": None,  # fork: Underlägg, DXF references under the model, outside the IFC (bim/module/underlag)
     "colour_scheme": None,  # fork: Färgschema - rooms coloured by a property on drawings (bim/module/colour_scheme)

@@ -57,6 +57,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_keys, plot_styles, wall_layers
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 from bonsai.bim.module.furniture import symbols as furniture_symbols
+from bonsai.bim.module.surface_pattern import draw as surface_patterns
 
 # Never shown as cut lines (spaces are drawn by the export as room polygons, not as cut elements).
 SKIP_CLASSES = frozenset(
@@ -353,6 +354,8 @@ def fixed_layer(key: str) -> tuple[str, tuple[int, str]] | None:
     """(DXF layer name, (ACI, linetype)) of a layer key with a fixed layer of its own (fire compartment
     boundaries), None for the IFC class layers."""
     name, _ = split_layer_key(key)
+    if name == surface_patterns.KEY:
+        return surface_patterns.LAYER[0], (surface_patterns.LAYER[1], "")
     ei = fire_lines.ei_of_key(name)
     if ei:
         layer, aci, linetype = fire_lines.style(ei)
@@ -1165,6 +1168,7 @@ def compute_drawing_lines(
     n_elems = 0  # global element id offset, so ring matching never pairs an element with itself
     n_joint = 0
     suffix = ""  # "@<aci>" for lines of a link with a print colour
+    patterns = surface_patterns.View(tool.Ifc.get_entity(camera) if tool.Ifc.get() else None, point, normal)
 
     def add(name: str, seg: np.ndarray, sil: bool = False) -> None:
         name += suffix
@@ -1327,6 +1331,11 @@ def compute_drawing_lines(
                 if drawn is not None:
                     add(f"{stems[0]}-projection", drawn[0])
                     continue
+            if not is_link_chunk:
+                # fork: the joints of tiled and boarded surfaces, from their materials (surface_pattern)
+                seg = patterns.lines(entity, co, tris, matrix)
+                seg, _ = clip_to_depth(seg, point, normal, depth)
+                add(surface_patterns.KEY, seg - normal * PROJECTION_LIFT)
             if any(boxed):
                 is_boxed = np.array(list(boxed) + [False] * (len(stems) + 1 - len(boxed)))
                 n_boxed += len(np.unique(elem[is_boxed[elem]]))

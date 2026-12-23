@@ -34,6 +34,9 @@ def _refresh_active(drawings) -> None:
     active = _active_drawing()
     if active is not None and active in drawings and (obj := tool.Ifc.get_object(active)):
         tool.Drawing.import_camera_props(active, obj.data)
+        from bonsai.bim.module.cad2 import drawing_view
+
+        drawing_view.request_refresh()  # fork: what the template shows or hides, on the screen too
 
 
 def _template_items(self, context):
@@ -164,6 +167,7 @@ class EditTemplate(_Base, bpy.types.Operator, tool.Ifc.Operator):
     content: bpy.props.BoolProperty(name=core.GROUP_LABELS["content"])
     phase: bpy.props.BoolProperty(name=core.GROUP_LABELS["phase"])
     trim: bpy.props.BoolProperty(name=core.GROUP_LABELS["trim"])
+    patterns: bpy.props.BoolProperty(name=core.GROUP_LABELS["patterns"])
     colours: bpy.props.BoolProperty(name=core.GROUP_LABELS["colours"])
     exclude: bpy.props.BoolProperty(name=core.GROUP_LABELS["exclude"])
     exclude_part: bpy.props.StringProperty(
