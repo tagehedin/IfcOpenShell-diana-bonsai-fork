@@ -141,7 +141,7 @@ def text_of(value) -> str:
     return str(value)
 
 
-def _members(file, source: str, kind: str) -> list[Member]:
+def _members(file, source: str, kind: str, side: str) -> list[Member]:
     scale = ifcopenshell.util.unit.calculate_unit_scale(file) * 1000.0
     out = []
     for t, occurrences in legend._in_use(file, CLASSES[kind]).items():
@@ -149,7 +149,7 @@ def _members(file, source: str, kind: str) -> list[Member]:
             _most([round(float(v) * scale) for o in occurrences if (v := getattr(o, a, None))])
             for a in ("OverallWidth", "OverallHeight")
         ]
-        hands = Counter(h for o in occurrences if (h := door_core.door_hand(o))) if kind == "DOORS" else Counter()
+        hands = Counter(h for o in occurrences if (h := door_core.door_hand(o, side))) if kind == "DOORS" else Counter()
         sill = _most([_sill(o, scale) for o in occurrences]) if kind == "WINDOWS" else 0.0
         common = ue.get_pset(t, COMMON[kind]) or {}
         classes = tuple(text_of(common.get(k)) for k in ("FireRating", "AcousticRating", "SecurityRating"))
@@ -164,8 +164,9 @@ def gather(sources: list[tuple[str, object]], kind: str) -> list[Item]:
     """sources: [(name, ifc file, mirrored)], the open file first. A model linked three times is there three times,
     so its doors count three times; in a mirrored one left is right."""
     groups: dict[tuple, list[Member]] = {}
+    side = door_core.hand_side(sources[0][1])
     for source, file, *mirrored in sources:
-        for member in _members(file, source, kind):
+        for member in _members(file, source, kind, side):
             if any(mirrored):
                 left, right = door_core.LEFT, door_core.RIGHT
                 member.hands = Counter({left: member.hands[right], right: member.hands[left]})

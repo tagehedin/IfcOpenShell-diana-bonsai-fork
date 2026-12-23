@@ -78,6 +78,9 @@ PSET_DOOR = "AS_Dörr"
 PSET_WINDOW = "AS_Fönster"
 
 RIGHT, LEFT = "H", "V"  # Swedish: högerhängd / vänsterhängd
+# the project's own rule for H/V, in PSET_DOOR on IfcProject so that it follows the file
+HAND_SIDE = "Hängning sedd från"
+HINGE_SIDE, OTHER_SIDE = "Gångjärnssidan", "Motsatt sida"
 
 # Words that make a room a communication space (A-Sidan's Revit tool, editable there). A room
 # counts when its name or function *contains* a word; É compares as E.
@@ -195,11 +198,35 @@ def world_axes(element: ifcopenshell.entity_instance):
     return x / np.linalg.norm(x), y / np.linalg.norm(y)
 
 
-def door_hand(door: ifcopenshell.entity_instance) -> Optional[str]:
+def hand_side(ifc_file: ifcopenshell.file) -> str:
+    """From which side H and V are read in this project (Martin 2026-12-23: a setting)."""
+    projects = ifc_file.by_type("IfcProject")
+    value = ifcopenshell.util.element.get_pset(projects[0], PSET_DOOR, HAND_SIDE) if projects else None
+    return OTHER_SIDE if value == OTHER_SIDE else HINGE_SIDE
+
+
+def set_hand_side(ifc_file: ifcopenshell.file, side: str) -> None:
+    project = ifc_file.by_type("IfcProject")[0]
+    data = ifcopenshell.util.element.get_pset(project, PSET_DOOR)
+    pset = (
+        ifc_file.by_id(data["id"])
+        if data
+        else ifcopenshell.api.pset.add_pset(ifc_file, product=project, name=PSET_DOOR)
+    )
+    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={HAND_SIDE: side})
+
+
+def seen_from(side: str, hand: Optional[str]) -> Optional[str]:
+    """The hand read from that side; hand: as read from the hinge side."""
+    return {RIGHT: LEFT, LEFT: RIGHT}.get(hand) if side == OTHER_SIDE else hand
+
+
+def door_hand(door: ifcopenshell.entity_instance, side: Optional[str] = None) -> Optional[str]:
+    """side: the open project's rule, for a door of a linked file. Default: the rule of the door's own file."""
     x, y = world_axes(door)
     if x is None:
         return None
-    return hand_from_axes(x, y, operation_type(door))
+    return seen_from(side or hand_side(door.file), hand_from_axes(x, y, operation_type(door)))
 
 
 def has_hand(op_type: str) -> bool:
@@ -383,7 +410,7 @@ def analyse(
     if kind == "door":
         data.op_type = operation_type(element)
         if x_axis is not None:
-            data.hand = hand_from_axes(x_axis, y_axis, data.op_type)
+            data.hand = seen_from(hand_side(element.file), hand_from_axes(x_axis, y_axis, data.op_type))
         if has_hand(data.op_type) and data.hand is None:
             data.problems.append("Its hand could not be worked out from its placement.")
         elif not has_hand(data.op_type) and data.op_type not in NO_HAND_TYPES:

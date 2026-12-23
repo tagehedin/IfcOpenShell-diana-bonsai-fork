@@ -37,6 +37,7 @@ classes = (
     door_operator.CheckDoorData,
     door_operator.UpdateDoorData,
     door_operator.SelectDoorResult,
+    door_operator.SwitchDoorHandSide,
     prop.BIMRoomResult,
     prop.BIMRoomsProperties,
     ui.BIM_UL_room_results,

@@ -216,7 +216,7 @@ def make(kinds: list[str], with_links: bool, title_block: str) -> tuple[int, int
             if group != layout.NO_LITTERA and group not in BIP_OPENING_CODES:
                 marks = ", ".join(item.littera for item in groups[group][:4])
                 notes.append(f"{group} is not a BIP code: {marks}")
-            figures = [figure.of(item, kind) for item in groups[group]]
+            figures = [figure.of(item, kind, turned=kind == "DOORS") for item in groups[group]]
             notes += [f"{f.item.littera or f.item.name}: no 3D shape to draw" for f in figures if not len(f.front)]
             for page, rows in enumerate(drawing.pages(kind, figures), 1):
                 uri = uri_of(kind, group, page)

@@ -234,6 +234,34 @@ class UpdateDoorData(bpy.types.Operator, tool.Ifc.Operator):
         self.report({"INFO"}, text)
 
 
+class SwitchDoorHandSide(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.door_hand_side"
+    bl_label = "Door Hand Seen From"
+    bl_description = (
+        "Whether H (right) and V (left) are read from the hinge side or from the other side, in this project"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    side: bpy.props.EnumProperty(
+        name="Seen From",
+        items=[
+            ("HINGE", "Hinge Side", "Seen from the side the door opens towards"),
+            ("OTHER", "Other Side", "Seen from the side the door opens away from"),
+        ],
+    )
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Ifc.get():
+            cls.poll_message_set("Open or start an IFC project first.")
+            return False
+        return True
+
+    def _execute(self, context):
+        dc.set_hand_side(tool.Ifc.get(), dc.OTHER_SIDE if self.side == "OTHER" else dc.HINGE_SIDE)
+        self.report({"INFO"}, "Run Update Doors, and make the door sheets again, to use the new rule")
+
+
 class SelectDoorResult(bpy.types.Operator):
     bl_idname = "bim.door_data_select"
     bl_label = "Select Door or Window"

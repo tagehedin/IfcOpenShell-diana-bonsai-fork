@@ -182,6 +182,16 @@ DOOR_STATUS_ICONS = {
 }
 
 
+def draw_hand_side(layout) -> None:
+    from bonsai.bim.module.rooms import door_core as dc
+
+    other = dc.hand_side(tool.Ifc.get()) == dc.OTHER_SIDE
+    layout.label(text="Hand H (right) / V (left), seen from:")
+    row = layout.row(align=True)
+    row.operator("bim.door_hand_side", text="Hinge Side", depress=not other).side = "HINGE"
+    row.operator("bim.door_hand_side", text="Other Side", depress=other).side = "OTHER"
+
+
 class BIM_UL_door_results(UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname):
         row = layout.row(align=True)
@@ -217,7 +227,7 @@ class BIM_PT_door_data(Panel):
         col.prop(props, "door_lone_without_suffix")
         col.prop(props, "door_renumber_all")
         col.prop(props, "door_replace_typed")
-        layout.label(text="Hand H (right) / V (left): seen from the side the door opens towards.", icon="INFO")
+        draw_hand_side(layout)
 
         obj = context.active_object
         element = tool.Ifc.get_entity(obj) if obj else None
