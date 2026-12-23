@@ -667,6 +667,18 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
 
         traceback.print_exc()
 
+    # fork: crosses where the floor, or the one above, is open (cad2/void_symbols.py)
+    try:
+        from bonsai.bim.module.cad2 import void_symbols
+
+        n_voids = void_symbols.write(operator, root, group, to_paper, svg_scale)
+        if n_voids:
+            print(f"[CAD2] void crosses: {n_voids}", flush=True)
+    except Exception:  # a symbol must never stop a drawing
+        import traceback
+
+        traceback.print_exc()
+
     # fork: Areor - area plan fills, labels and sums under the lines (areor/fills.py)
     try:
         from bonsai.bim.module.areor import fills as area_fills

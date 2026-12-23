@@ -21,7 +21,7 @@
 from bpy.types import Panel
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import drawing_trim, drawing_view
+from bonsai.bim.module.cad2 import drawing_trim, drawing_view, void_symbols
 
 
 class BIM_PT_cad2_drawing_view(Panel):
@@ -57,6 +57,13 @@ class BIM_PT_cad2_drawing_view(Panel):
                     text="Window Trim: Shown" if shown else "Window Trim: Hidden",
                     icon="HIDE_OFF" if shown else "HIDE_ON",
                     depress=shown,
+                )
+                crosses = void_symbols.is_shown(drawing)
+                layout.operator(
+                    "bim.cad2_toggle_void_crosses",
+                    text="Void Crosses: Shown" if crosses else "Void Crosses: Hidden",
+                    icon="HIDE_OFF" if crosses else "HIDE_ON",
+                    depress=crosses,
                 )
             elif drawing is not None:
                 layout.label(text="Window trim is part of the window: always shown here", icon="INFO")

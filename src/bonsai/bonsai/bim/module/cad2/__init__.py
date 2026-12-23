@@ -33,6 +33,7 @@ classes = (
     prop.BIMCad2Properties,
     operator.RefreshCad2DrawingLines,
     operator.ToggleDrawingWindowTrim,
+    operator.ToggleDrawingVoidCrosses,
     aci_picker.Cad2AciPicker,
     aci_picker.Cad2SetAci,
     aci_picker.Cad2StepAci,

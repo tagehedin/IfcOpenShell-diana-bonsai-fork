@@ -20,7 +20,7 @@
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import drawing_trim, drawing_view
+from bonsai.bim.module.cad2 import drawing_trim, drawing_view, void_symbols
 
 
 class RefreshCad2DrawingLines(bpy.types.Operator):
@@ -65,3 +65,28 @@ class ToggleDrawingWindowTrim(bpy.types.Operator, tool.Ifc.Operator):
         drawing_trim.set_shown(drawing, not drawing_trim.is_shown(drawing))
         bpy.ops.bim.activate_drawing(drawing=drawing.id())  # apply the filter now
         drawing_view.request_refresh()
+
+
+class ToggleDrawingVoidCrosses(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.cad2_toggle_void_crosses"
+    bl_label = "Void Crosses in Plan"
+    bl_description = (
+        "Draw a cross where the floor of this plan is open to the storey below, and a dashed cross where the floor "
+        "above is open. Found from the walls and slabs each time the drawing is created. "
+        "Stored on the drawing (AS_Ritning VisaTomrum)"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        drawing = tool.Ifc.get_entity(context.scene.camera) if tool.Drawing.is_drawing_active() else None
+        if drawing is None or not drawing_trim.is_plan(drawing):
+            cls.poll_message_set("Activate a plan drawing first")
+            return False
+        return True
+
+    def _execute(self, context):
+        drawing = tool.Ifc.get_entity(context.scene.camera)
+        shown = not void_symbols.is_shown(drawing)
+        void_symbols.set_shown(drawing, shown)
+        self.report({"INFO"}, f"Void crosses {'on' if shown else 'off'}: create the drawing to see it")
