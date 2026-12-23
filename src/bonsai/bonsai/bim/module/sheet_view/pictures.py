@@ -172,8 +172,7 @@ def store(the_sheet, pictures: list[dict]) -> bool:
         del data[key]
     data = placement.of_known_sheets(the_sheet.file, data)
     if pictures:
-        number = tool.Drawing.get_sheet_identification(the_sheet) or ""
-        data[number] = {"id": the_sheet.id(), "pictures": pictures}
+        placement.put(data, the_sheet, {"pictures": pictures})
     placement.write(the_sheet.file, PROPERTY, data)
     return True
 

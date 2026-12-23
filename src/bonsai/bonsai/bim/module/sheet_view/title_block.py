@@ -24,7 +24,6 @@ titleblock_data has always read it. What belongs to one sheet is one JSON text o
 placements: a sheet (IfcDocumentInformation) can't have property sets of its own.
 """
 
-
 import bpy
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
@@ -139,7 +138,7 @@ def store(sheet, project_values: dict[str, str], values: dict[str, str]) -> bool
             del data[old_key]
         data = placement.of_known_sheets(ifc_file, data)
         if values:
-            data[tool.Drawing.get_sheet_identification(sheet) or ""] = {"id": sheet.id(), "fields": values}
+            placement.put(data, sheet, {"fields": values})
         placement.write(ifc_file, PROPERTY, data)
         changed = True
     return changed

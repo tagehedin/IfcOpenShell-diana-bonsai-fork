@@ -56,7 +56,11 @@ def _in_use(ifc_file, classes) -> dict:
     cache: dict = {}
     out = {}
     for cls in classes:
-        for t in ifc_file.by_type(cls):
+        try:
+            types = ifc_file.by_type(cls)
+        except RuntimeError:  # no such class in this file's schema: styles before IFC4, types after
+            continue
+        for t in types:
             occ = [o for o in ifcopenshell.util.element.get_types(t) if status.effective_status(o, cache) != "DEMOLISH"]
             if occ:
                 out[t] = occ

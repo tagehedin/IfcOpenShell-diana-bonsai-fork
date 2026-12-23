@@ -229,7 +229,7 @@ class DuplicateDrawing(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         props = tool.Drawing.get_document_props()
-        core.duplicate_drawing(
+        copy = core.duplicate_drawing(
             tool.Ifc,
             tool.Blender,
             tool.Drawing,
@@ -237,6 +237,9 @@ class DuplicateDrawing(bpy.types.Operator, tool.Ifc.Operator):
             drawing=tool.Ifc.get().by_id(self.drawing),
             should_duplicate_annotations=self.should_duplicate_annotations,
         )
+        from bonsai.bim.module.rumsuppstallning.operator import forget_tool
+
+        forget_tool(tool.Ifc.get(), copy)  # fork: the copy is the user's own, no tool updates it
 
 
 def get_copy_annotation_target_drawings(self, context):

@@ -30,7 +30,11 @@ PSET = "Stämpel"
 def _drawings_on_sheet(sheet: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:
     # A sheet's DRAWING reference points to the drawing's SVG by Location; the drawing (IfcAnnotation) has its own
     # document reference with the same Location.
-    locations = [r.Location for r in tool.Drawing.get_document_references(sheet) if r.Description == "DRAWING"]
+    locations = [
+        r.Location
+        for r in tool.Drawing.get_document_references(sheet)
+        if tool.Drawing.get_reference_description(r) == "DRAWING"
+    ]
     out = []
     for annotation in tool.Ifc.get().by_type("IfcAnnotation"):
         if annotation.ObjectType != "DRAWING":
@@ -48,7 +52,12 @@ def _derived(sheet, drawings) -> dict:
     if ifc_path:
         data["Filnamn"] = ifc_path
     layout = next(
-        (r.Location for r in tool.Drawing.get_document_references(sheet) if r.Description == "TITLEBLOCK"), ""
+        (
+            r.Location
+            for r in tool.Drawing.get_document_references(sheet)
+            if tool.Drawing.get_reference_description(r) == "TITLEBLOCK"
+        ),
+        "",
     )
     if layout:
         m = re.search(r"(\d?A\d)\b", os.path.basename(layout))
@@ -61,7 +70,7 @@ def _derived(sheet, drawings) -> dict:
     if others:
         every = [_of_drawing(drawing), *others]
         for key in ("Skala", "Plushojd", "Vaningsplan"):
-            values = sorted({d[key] for d in every if key in d})
+            values = sorted({d[key] for d in every if key in d}, key=_by_number)
             if len(values) == 1:
                 data[key] = values[0]
             elif key == "Vaningsplan" and values:
@@ -69,6 +78,11 @@ def _derived(sheet, drawings) -> dict:
             else:
                 data.pop(key, None)
     return data
+
+
+def _by_number(text: str) -> tuple:
+    """9, 10, 11"""
+    return (0, int(text), "") if text.isdigit() else (1, 0, text)
 
 
 def _of_drawing(drawing: ifcopenshell.entity_instance) -> dict:

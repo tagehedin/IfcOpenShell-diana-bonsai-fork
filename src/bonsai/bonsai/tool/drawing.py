@@ -3343,11 +3343,21 @@ class Drawing(bonsai.core.tool.Drawing):
         )
 
     @classmethod
+    def with_sheet_records(cls, sheet: ifcopenshell.entity_instance, change) -> None:
+        """fork: what Sheet View stores for a sheet follows its number, and goes when the sheet does."""
+        from bonsai.bim.module.sheet_view import placement
+
+        placement.renumbered(sheet, change)
+
+    @classmethod
     def remove_drawing_from_sheet(cls, reference: ifcopenshell.entity_instance) -> None:
         import bonsai.bim.module.drawing.sheeter as sheeter
 
         sheet = tool.Drawing.get_reference_document(reference)
 
+        from bonsai.bim.module.sheet_view import placement
+
+        placement.remember(reference, sheet)  # fork: Ctrl+Z can put it back where it was
         sheet_builder = sheeter.SheetBuilder()
         sheet_builder.remove_drawing(reference, sheet)
 

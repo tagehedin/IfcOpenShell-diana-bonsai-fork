@@ -239,18 +239,54 @@ class DrawFloorArea(bpy.types.Operator, TwoClicks, finish.FinishBuilder, tool.If
         if old_type is None:  # from another program: its shape is not ours to rebuild
             self.report({"WARNING"}, f"{old.Name} has no type and still lies under the new area")
             return
-        ifcopenshell.api.root.remove_product(file, product=old)
-        bpy.data.objects.remove(obj)
+        if not _is_flat(mesh):
+            self.report({"WARNING"}, f"{old.Name} is not a flat floor and still lies under the new area")
+            return
         parts = sorted(finish.polygons(rest), key=lambda p: -p.area)
         new = self._place(context, file, space, old_type, [_piece(p, z, t) for p in parts], t)
+        for covering in new:
+            _inherit(file, old, covering)
+        ifcopenshell.api.root.remove_product(file, product=old)
+        bpy.data.objects.remove(obj)
         if new:
             new[0].GlobalId = guid  # the same floor, smaller
         for covering in new if area else ():
-            _mark(file, covering)
+            if not finish.is_area(covering):
+                _mark(file, covering)
 
 
 def _piece(shape, z: float, t: float) -> tuple:
     return shape, z, z + t, None, shape.area, shape.area
+
+
+def _is_flat(mesh) -> bool:
+    """A slab of even thickness: what is left of it can be drawn again from its outline."""
+    v, f = mesh["verts"] - mesh["verts"].mean(0), mesh["faces"]
+    volume = abs(float(np.einsum("ij,ij->", v[f[:, 0]], np.cross(v[f[:, 1]], v[f[:, 2]])))) / 6
+    prism = footprint_all(mesh).area * (mesh["top_z"] - mesh["bottom_z"])
+    return abs(volume - prism) <= 0.02 * prism
+
+
+def _inherit(file, old, new) -> None:
+    """What the user or another program has written on the old floor goes on to each part that is left."""
+    for name in ("Name", "Description", "ObjectType", "Tag"):
+        if (value := getattr(old, name, None)) is not None:
+            setattr(new, name, value)
+    obj = tool.Ifc.get_object(new)
+    if obj is not None:
+        tool.Root.set_object_name(obj, new)
+    has = set(ifcopenshell.util.element.get_psets(new, should_inherit=False))
+    own_material = any(r.is_a("IfcRelAssociatesMaterial") for r in new.HasAssociations)
+    for rel in file.get_inverse(old):
+        if rel.is_a("IfcRelDefinesByProperties"):
+            if rel.RelatingPropertyDefinition.Name in has:
+                continue
+        elif rel.is_a("IfcRelAssociatesMaterial"):
+            if own_material:
+                continue
+        elif not rel.is_a("IfcRelAssociates") and not rel.is_a("IfcRelAssignsToGroup"):
+            continue
+        rel.RelatedObjects = [*rel.RelatedObjects, new]
 
 
 def _mark(file, covering) -> None:

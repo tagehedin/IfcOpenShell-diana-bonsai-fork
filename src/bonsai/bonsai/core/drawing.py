@@ -172,7 +172,7 @@ def remove_sheet(ifc: type[tool.Ifc], drawing: type[tool.Drawing], sheet: ifcope
             uri = ifc.resolve_uri(drawing.get_document_uri(reference))
             if drawing.does_file_exist(uri):
                 drawing.delete_file(uri)
-    ifc.run("document.remove_information", information=sheet)
+    drawing.with_sheet_records(sheet, lambda: ifc.run("document.remove_information", information=sheet))
     drawing.import_sheets()
 
 
@@ -187,7 +187,12 @@ def rename_sheet(
         attributes = {"DocumentId": identification, "Name": name}
     else:
         attributes = {"Identification": identification, "Name": name}
-    ifc.run("document.edit_information", information=sheet, attributes=attributes)
+
+    def change() -> bool:
+        ifc.run("document.edit_information", information=sheet, attributes=attributes)
+        return True
+
+    drawing.with_sheet_records(sheet, change)
     for reference in drawing.get_document_references(sheet):
         description = drawing.get_reference_description(reference)
         if description == "SHEET":

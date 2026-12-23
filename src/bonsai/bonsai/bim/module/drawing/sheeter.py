@@ -181,8 +181,13 @@ class SheetBuilder:
 
         for drawing_view in drawings_views:
             # find drawing in ifc file to get the drawing dimensions
-            drawing = ifc_file.by_guid(drawing_view.attrib.get("data-drawing"))
+            try:
+                drawing = ifc_file.by_guid(drawing_view.attrib.get("data-drawing"))
+            except RuntimeError:  # fork: the drawing is gone, the other views still get their sizes
+                continue
             drawing_path = tool.Drawing.get_document_uri(tool.Drawing.get_drawing_reference(drawing))
+            if not os.path.exists(drawing_path):
+                continue
             drawing_tree = ET.parse(drawing_path)
             drawing_root = drawing_tree.getroot()
             view_width = round(self.convert_to_mm(drawing_root.attrib.get("width")), 2)

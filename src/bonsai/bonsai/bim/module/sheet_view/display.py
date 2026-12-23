@@ -231,10 +231,11 @@ def _picture(key: str, path: str, data: dict | None = None) -> None:
     stamp = (path, _stamp(path), repr(sorted(data.items(), key=str)) if data else None)
     if _stamps.get(key) == stamp:
         return
-    _stamps[key] = stamp
     _pictures.pop(key, None)
     if stamp[1] is None:
+        _stamps[key] = stamp
         return
+    _stamps[key] = (path, "unread")  # until it has been read, so that a file being written is tried again
     text = Path(path).read_text(encoding="utf-8")
     if data is not None:
         import pystache
@@ -243,6 +244,7 @@ def _picture(key: str, path: str, data: dict | None = None) -> None:
     if key == "titleblock":
         text = _turn_north(text)
     _pictures[key] = Picture(svg_scene.read_svg(text, os.path.dirname(path), font_for, _tessellate))
+    _stamps[key] = stamp
 
 
 def _load_image(file: str) -> None:
@@ -495,9 +497,14 @@ def watch() -> float | None:
     if not session.shown_views(everywhere=True):
         bpy.ops.bim.fork_sheet_view_close("EXEC_DEFAULT")  # left with numpad /
         return None
-    if changed():
-        load()
+    try:
+        if changed():
+            load()
+            redraw()
+    except Exception as e:  # a file that another program is still writing: once more in a second
+        problems.append(f"Could not read a file, trying again: {e}")
         redraw()
+        return 1.0
     _put_back_deleted()
     return 1.0
 

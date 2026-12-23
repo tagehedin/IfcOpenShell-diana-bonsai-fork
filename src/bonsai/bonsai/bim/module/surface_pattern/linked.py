@@ -67,10 +67,14 @@ def patterned(path: str) -> tuple[dict, np.ndarray]:
     if (known := _known.get(path)) and known[0] == stamp:
         return known[1:3]
     found, file = {}, None
-    if stat.st_size and _has_marks(path):
-        file = ifcopenshell.open(path)
-        for ifc_class in (*core.CLASSES, "IfcFurnishingElement"):
-            found.update((e.GlobalId, e) for e in file.by_type(ifc_class) if core.sides(e))
+    try:
+        if stat.st_size and _has_marks(path):
+            file = ifcopenshell.open(path)
+            for ifc_class in (*core.CLASSES, "IfcFurnishingElement"):
+                found.update((e.GlobalId, e) for e in file.by_type(ifc_class) if core.sides(e))
+    except Exception as e:  # locked, half written or damaged: without patterns until the file changes
+        print(f"Material patterns: {path} could not be read: {e}")
+        found = {}
     _known[path] = stamp, found, _turn(path), file if found else None
     return _known[path][1:3]
 

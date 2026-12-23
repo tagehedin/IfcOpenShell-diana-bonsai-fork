@@ -225,11 +225,15 @@ def store_if_open(the_sheet) -> None:
 
 
 def on_project_save() -> None:
-    """Called while Bonsai writes the IFC: the open sheet's placements go along, and the layout files follow."""
+    """Called when the user saves the project: the open sheet's placements go along, and the layout files of sheets
+    that were arranged here follow. A layout file arranged in another program is left alone."""
     store()
     for the_sheet in placement.placed_sheets(tool.Ifc.get()):
+        if the_sheet.id() not in placement.moved_since_save:
+            continue
         try:
             placement.bring_layout_in_line(the_sheet)
+            placement.moved_since_save.discard(the_sheet.id())
         except Exception as e:  # a damaged or locked layout file must never stop the project from being saved
             print(f"Sheet View: could not update {placement.layout_path(the_sheet)}: {e}")
 

@@ -135,6 +135,8 @@ def of(item: gather.Item, kind: str, turned: bool = False) -> Figure:
         lines += [((x, faces[0]), (x, faces[-1])) for x in (0.0, width)]
         out.wall = (np.array(lines, float) - move) * MM
         out.width = max(out.width, (width + 2 * STUB) * MM)
+    if m.mirrored:
+        out.front, out.plan = out.front * (-1.0, 1.0), out.plan * (-1.0, 1.0)
     heights = np.concatenate([a[:, :, 1].reshape(-1) for a in (out.plan, out.wall)])
     if len(heights):
         out.plan_up, out.plan_down = max(0.0, float(heights.max())), max(0.0, -float(heights.min()))

@@ -1336,13 +1336,16 @@ def compute_drawing_lines(
                     add(f"{stems[0]}-projection", drawn[0])
                     continue
             # fork: the joints of tiled and boarded surfaces, from their materials (surface_pattern)
-            for seg in (
-                patterns.linked(obj, co, tris, elem, matrix)
-                if is_link_chunk
-                else (patterns.lines(entity, co, tris, matrix),)
-            ):
-                seg, _ = clip_to_depth(seg, point, normal, depth)
-                add(surface_patterns.KEY, seg - normal * PROJECTION_LIFT)
+            try:
+                for seg in (
+                    patterns.linked(obj, co, tris, elem, matrix)
+                    if is_link_chunk
+                    else (patterns.lines(entity, co, tris, matrix),)
+                ):
+                    seg, _ = clip_to_depth(seg, point, normal, depth)
+                    add(surface_patterns.KEY, seg - normal * PROJECTION_LIFT)
+            except Exception as e:  # a pattern must never stop a drawing
+                print(f"Material patterns: {obj.name}: {e!r}")
             if any(boxed):
                 is_boxed = np.array(list(boxed) + [False] * (len(stems) + 1 - len(boxed)))
                 n_boxed += len(np.unique(elem[is_boxed[elem]]))

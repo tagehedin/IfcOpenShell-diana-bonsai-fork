@@ -231,9 +231,13 @@ class Face:
         flat = self.from_pattern(np.array(lines))
         inner = shape.buffer(-0.001)  # a joint along the edge is the edge's own line
         shapely.prepare(inner)
-        parts = shapely.get_parts(shapely.intersection(shapely.linestrings(flat), inner))
+        strings = shapely.linestrings(flat)
+        whole = shapely.contains_properly(inner, strings)  # nearly all in a running bond, and quickly told
+        near = strings[~whole]
+        near = near[shapely.intersects(inner, near)]
+        parts = shapely.get_parts(shapely.intersection(near, inner))
         out = [np.array(p.coords)[[0, -1]] for p in parts if p.geom_type == "LineString" and p.length > 0.005]
-        return np.array(out) if out else np.empty((0, 2, 2))
+        return np.concatenate([flat[whole], np.array(out).reshape(-1, 2, 2)])
 
 
 def faces(element, co: np.ndarray, tris: np.ndarray) -> list[Face]:

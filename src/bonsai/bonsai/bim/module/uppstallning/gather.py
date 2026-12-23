@@ -55,6 +55,7 @@ class Member:
     height: float
     sill: float
     signature: tuple = ()
+    mirrored: bool = False  # in a link that is placed mirrored
     left: float = 0.0  # m: where the opening starts in the shape's own axes
     _shape: tuple | None = None
 
@@ -141,14 +142,30 @@ def text_of(value) -> str:
     return str(value)
 
 
+def _by_size(occurrences: list, scale: float) -> list[tuple[list[float], list]]:
+    """[([width, height] in mm, the ones of that size)], most first. Other programs may use one type in many sizes.
+    One that doesn't say its size has the most common."""
+
+    def size(o):
+        return tuple(float(getattr(o, a, None) or 0.0) * scale for a in ("OverallWidth", "OverallHeight"))
+
+    sizes = {o: size(o) for o in occurrences}
+    groups: dict[tuple, list] = {}
+    votes = Counter(tuple(round(v) for v in s) for s in sizes.values() if all(s))
+    common = [s for s, _n in votes.most_common()]
+    if not common:
+        return [([_most([round(s[i]) for s in sizes.values() if s[i]]) for i in (0, 1)], occurrences)]
+    for o, s in sizes.items():
+        near = (c for c in common if all(not v or abs(v - w) <= 2.0 for v, w in zip(s, c)))
+        groups.setdefault(next(near, common[0]), []).append(o)
+    return [(list(s), found) for s, found in sorted(groups.items(), key=lambda g: -len(g[1]))]
+
+
 def _members(file, source: str, kind: str, side: str) -> list[Member]:
     scale = ifcopenshell.util.unit.calculate_unit_scale(file) * 1000.0
     out = []
-    for t, occurrences in legend._in_use(file, CLASSES[kind]).items():
-        size = [
-            _most([round(float(v) * scale) for o in occurrences if (v := getattr(o, a, None))])
-            for a in ("OverallWidth", "OverallHeight")
-        ]
+    in_use = legend._in_use(file, CLASSES[kind])
+    for t, size, occurrences in ((t, *s) for t, all_ in in_use.items() for s in _by_size(all_, scale)):
         hands = Counter(h for o in occurrences if (h := door_core.door_hand(o, side))) if kind == "DOORS" else Counter()
         sill = _most([_sill(o, scale) for o in occurrences]) if kind == "WINDOWS" else 0.0
         common = ue.get_pset(t, COMMON[kind]) or {}
@@ -170,6 +187,7 @@ def gather(sources: list[tuple[str, object]], kind: str) -> list[Item]:
             if any(mirrored):
                 left, right = door_core.LEFT, door_core.RIGHT
                 member.hands = Counter({left: member.hands[right], right: member.hands[left]})
+                member.mirrored = True
             code = littera_logic.littera_of(member.type)
             # without a littera, a door and its mirrored twin are still one
             name = SIDE_WORDS.sub("", member.type.Name or "").strip()
@@ -182,7 +200,7 @@ def gather(sources: list[tuple[str, object]], kind: str) -> list[Item]:
         signature = votes.most_common(1)[0][0]
         same = [m for m in members if m.signature == signature]
         # drawn left-hung unless every one is right-hung
-        shown = max(same, key=lambda m: (bool(m.hands.get(door_core.LEFT)), len(m.occurrences)))
+        shown = max(same, key=lambda m: (bool(m.hands.get(door_core.LEFT)), not m.mirrored, len(m.occurrences)))
         item = Item(code, SIDE_WORDS.sub("", shown.type.Name or "").strip() or "-", same, shown)
         for m in members:
             if m.signature != signature:

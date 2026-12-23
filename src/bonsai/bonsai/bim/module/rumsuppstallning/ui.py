@@ -18,6 +18,9 @@
 """Room Sheets in the Sheets tab: a list of rooms to tick, and the choices (fork, Martin 2026-12-23: as in the office's
 Revit tool, "man väljer i lista")."""
 
+import os
+import re
+
 import bpy
 import ifcopenshell.util.element as ue
 
@@ -33,13 +36,27 @@ def props(context=None):
 
 
 def _store_room(self, _context) -> None:
-    data = rooms.stored("Rum")
-    about = data.setdefault(self.key, {})
     name = self.group.strip().upper()
-    about["grupp"] = "" if name == logic.group_of(self.label) else name
-    about["eget"] = self.own_sheet
-    data[self.key] = {k: v for k, v in about.items() if v}
-    rooms.store("Rum", {k: v for k, v in data.items() if v})
+    group = "" if name == logic.group_of(self.label) else name
+    bpy.ops.bim.fork_room_sheets_store_room(key=self.key, group=group, own_sheet=self.own_sheet)
+
+
+class StoreRoom(bpy.types.Operator, tool.Ifc.Operator):
+    """An operator, so that Ctrl+Z takes it back in the IFC too."""
+
+    bl_idname = "bim.fork_room_sheets_store_room"
+    bl_label = "Store Room Sheet"
+    bl_options = {"INTERNAL"}
+
+    key: bpy.props.StringProperty()
+    group: bpy.props.StringProperty()
+    own_sheet: bpy.props.BoolProperty()
+
+    def _execute(self, context):
+        data = rooms.stored("Rum")
+        about = {**data.get(self.key, {}), "grupp": self.group, "eget": self.own_sheet}
+        data[self.key] = {k: v for k, v in about.items() if v}
+        rooms.store("Rum", {k: v for k, v in data.items() if v})
 
 
 class RoomRow(bpy.types.PropertyGroup):
@@ -214,6 +231,13 @@ class MakeRoomSheets(bpy.types.Operator):
         except PermissionError as e:
             self.report({"ERROR"}, f"{e.filename} is open in another program. Close it and retry")
             return {"CANCELLED"}
+        except RuntimeError as e:  # what goes wrong in the steps inside comes as text
+            locked = re.search(r"PermissionError: .*?'(.+?)'", str(e))
+            if not locked:
+                raise
+            name = os.path.basename(locked[1].replace("\\\\", "/").replace("\\", "/"))
+            self.report({"ERROR"}, f"{name} is open in another program. Close it and make the sheets again")
+            return {"FINISHED"}  # what was made before it is there, and Ctrl+Z takes it back
         fill(context)
         last_notes[:] = problems + notes
         if not done:
@@ -465,6 +489,7 @@ classes = (
     TickRooms,
     MakeRoomSheets,
     StoreChoices,
+    StoreRoom,
     RemoveRoomSheets,
     AddColumn,
     EditColumn,

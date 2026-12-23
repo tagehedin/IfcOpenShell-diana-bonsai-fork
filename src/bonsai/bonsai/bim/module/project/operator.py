@@ -2990,6 +2990,9 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
         ifc_exporter = export_ifc.IfcExporter(settings)
         print("Starting export")
         settings.logger.info("Starting export")
+        from bonsai.bim.module.sheet_view import session as sheet_view  # fork: view placements of an open sheet
+
+        sheet_view.on_project_save()  # not in the exporter: an automatic backup must not touch the user's files
         ifc_exporter.export()
         settings.logger.info("Export finished in {:.2f} seconds".format(time.time() - start))
         print("Export finished in {:.2f} seconds".format(time.time() - start))

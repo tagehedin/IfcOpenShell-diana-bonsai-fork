@@ -51,12 +51,12 @@ _job: dict = {}
 def views_of(ifc_file, key: str) -> dict:
     """{'PLAN' or 'A-B': drawing} made by this tool for the room."""
     out = {}
-    for d in ifc_file.by_type("IfcAnnotation"):
+    for d in sorted(ifc_file.by_type("IfcAnnotation"), key=lambda e: e.id()):
         if d.ObjectType != "DRAWING":
             continue
         ps = ifcopenshell.util.element.get_pset(d, PSET)
         if ps and ps.get("Rum") == key and ps.get("Vy"):
-            out[ps["Vy"]] = d
+            out.setdefault(ps["Vy"], d)  # a later one is a copy
     return out
 
 
@@ -161,11 +161,15 @@ def duplicate_model_plan(ifc_file, model):
     plan = drawing_core.duplicate_drawing(
         tool.Ifc, tool.Blender, tool.Drawing, tool.Geometry, drawing=model, should_duplicate_annotations=False
     )
-    for name in FORK_DRAWING_PSETS:
-        ps = ifcopenshell.util.element.get_pset(plan, name)
-        if ps:
-            ifcopenshell.api.pset.remove_pset(ifc_file, product=plan, pset=ifc_file.by_id(ps["id"]))
+    forget_tool(ifc_file, plan)
     return plan
+
+
+def forget_tool(ifc_file, drawing) -> None:
+    """Without what says that a fork tool made this drawing."""
+    for name in FORK_DRAWING_PSETS:
+        if ps := ifcopenshell.util.element.get_pset(drawing, name):
+            ifcopenshell.api.pset.remove_pset(ifc_file, product=drawing, pset=ifc_file.by_id(ps["id"]))
 
 
 def _new_drawing(ifc_file, target_view, hint):
@@ -242,6 +246,9 @@ class BuildViews(bpy.types.Operator, tool.Ifc.Operator):
                     # out of the way of the letters that are in use
                     _edit_pset(ifc_file, gone, PSET, {"Vy": f"{name} (utgått)" if "utgått" not in name else name})
                 else:
+                    location = tool.Drawing.get_drawing_reference(gone).Location
+                    for sheet, r in sheets_of_views(ifc_file).get(location, ()):
+                        take_off(sheet, [r])
                     drawing_core.remove_drawing(tool.Ifc, tool.Drawing, drawing=gone)
             for name, did in made:
                 if name != "PLAN":
@@ -357,6 +364,7 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         series = {g: [i for i in ids if self._is_sheet(i)] for g, ids in series.items()}
         ours = {i for ids in series.values() for i in ids}
         used, touched, new_sheets = set(), set(), 0
+        self._as_in_ifc(ours)
         for room in _job["rooms"]:
             key, label = room["key"], room["label"]
             series_key = f"{room['group']}|{key}" if room["own_sheet"] else room["group"]
@@ -430,6 +438,16 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
                 notes.append(f"Sheet {number}: views lie on each other after the update, move them in the Sheet View")
         tool.Drawing.import_sheets()
         _job["sheets"], _job["new_sheets"] = len(used), new_sheets
+
+    def _as_in_ifc(self, ids) -> None:
+        """Ctrl+Z takes back the IFC but not the layout files: views that are gone would take up room."""
+        from bonsai.bim.module.sheet_view import placement
+
+        for sheet in map(self.ifc_file.by_id, ids):
+            try:
+                placement.reconcile(sheet)
+            except (OSError, ET.ParseError) as e:
+                print(f"Room sheets: {placement.layout_path(sheet)}: {e}")
 
     def _is_sheet(self, i) -> bool:
         try:
@@ -624,7 +642,7 @@ def make(context, chosen: list, choices: dict) -> tuple[int, int, int, list[str]
         for room in measured:
             room["rows"] = equipment.rows(equipment.in_room(room, pieces), columns)
     props = tool.Drawing.get_document_props()
-    active = props.get_active_drawing() if hasattr(props, "get_active_drawing") else None
+    active = props.active_drawing_id
     wm = context.window_manager
     _job.clear()
     _job.update(rooms=measured, notes=notes, scale=float(choices.get("skala", 50)), columns=columns)
@@ -634,15 +652,17 @@ def make(context, chosen: list, choices: dict) -> tuple[int, int, int, list[str]
         bpy.ops.bim.load_drawings()
         views = [did for made in _job["views"].values() for _name, did in made]
         wm.progress_begin(0, len(views))
-        for n, did in enumerate(views):
-            wm.progress_update(n)
-            bpy.ops.bim.activate_drawing(drawing=did, should_view_from_camera=False)
-            bpy.ops.bim.create_drawing()
-        wm.progress_end()
+        try:
+            for n, did in enumerate(views):
+                wm.progress_update(n)
+                bpy.ops.bim.activate_drawing(drawing=did, should_view_from_camera=False)
+                bpy.ops.bim.create_drawing()
+        finally:
+            wm.progress_end()
         bpy.ops.bim.load_sheets()
         bpy.ops.bim.fork_rumsupp_sheets()
-        if active is not None:
-            bpy.ops.bim.activate_drawing(drawing=active.id(), should_view_from_camera=False)
+        if active in {d.id() for d in tool.Ifc.get().by_type("IfcAnnotation")}:  # not one that was just removed
+            bpy.ops.bim.activate_drawing(drawing=active, should_view_from_camera=False)
         else:
             bpy.ops.bim.activate_model()
         return len(measured), _job["sheets"], _job["new_sheets"], list(dict.fromkeys(notes))

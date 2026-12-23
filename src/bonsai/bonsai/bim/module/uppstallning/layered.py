@@ -107,8 +107,18 @@ def _layers(element_type, occurrences, scale: float) -> list[Layer]:
                 if thickness := float(layer.LayerThickness or 0.0) * scale:
                     out.append(Layer(name, round(thickness, 2), look_of(name, category)))
             if out:
-                return out
+                return out[::-1] if _from_below(occurrences) else out
     return []
+
+
+def _from_below(occurrences) -> bool:
+    """The first layer is the lowest one, as many programs write floors. The sheets draw the upper side first."""
+    votes = Counter()
+    for e in occurrences:
+        usage = ue.get_material(e, should_skip_usage=False)
+        if usage is not None and usage.is_a("IfcMaterialLayerSetUsage") and usage.LayerSetDirection == "AXIS3":
+            votes[usage.DirectionSense] += 1
+    return votes["POSITIVE"] > votes["NEGATIVE"]
 
 
 def group_of(kind: str, element_type, littera: str) -> str:

@@ -79,8 +79,14 @@ class OpenSheetView(bpy.types.Operator, tool.Ifc.Operator):
         if session.collection() is not None:
             session.store()
             session.close()
-        n, differs = session.build(sheet)
-        display.load()
+        try:
+            n, differs = session.build(sheet)
+            display.load()
+        except Exception as e:  # never leave the paper lying in the model
+            session.close()
+            display.forget()
+            self.report({"ERROR"}, f"This sheet could not be opened: {e}")
+            return {"CANCELLED"}
         if not session.show(context):
             session.close()
             self.report({"ERROR"}, "Open a 3D view first")

@@ -30,7 +30,7 @@ import json
 import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
@@ -40,6 +40,7 @@ from bonsai.bim.module.sheet_view.svg_scene import SVG, XLINK, to_mm
 
 PSET = "AS_Arkvyer"
 PROPERTY = "Placeringar"
+RECORDS = (PROPERTY, "Bilder", "Stampelfalt")  # one JSON text each: views, pictures, title block fields
 
 
 @dataclass
@@ -127,18 +128,50 @@ def move_in_layout(path: str, centres: dict[int, tuple[float, float]]) -> int:
     return moved
 
 
+VIEWS = ("DRAWING", "SCHEDULE", "REFERENCE")
+moved_since_save: set[int] = set()  # sheets whose layout file has to follow when the project is saved
+_taken_off: dict[tuple[str, int], str] = {}  # (layout file, reference id) -> the view as it lay in the file
+
+
+def remember(reference, sheet) -> None:
+    """Before a view is taken off a sheet: Ctrl+Z brings back the IFC but not what was in the file."""
+    path = layout_path(sheet)
+    if not os.path.exists(path):
+        return
+    for group in ET.parse(path).getroot().findall(f"{SVG}g"):
+        if group.get("data-id") == str(reference.id()):
+            _taken_off[path, reference.id()] = ET.tostring(group, encoding="unicode")
+
+
+def _follow_rename(ifc_file, old: str, new: str) -> bool:
+    """Ctrl+Z after renaming a drawing: the IFC has the first name again (new here), its file still the later one."""
+    if os.path.exists(new) or not os.path.exists(old):
+        return False
+    for reference in ifc_file.by_type("IfcDocumentReference"):
+        if reference.Location and os.path.normpath(tool.Drawing.get_document_uri(reference) or "") == old:
+            return False  # another drawing's file
+    os.replace(old, new)
+    return True
+
+
 def reconcile(sheet) -> int:
-    """The layout file holds the drawings that the IFC has on this sheet. They differ after Ctrl+Z, which takes back
-    the IFC but not a file, and when the file was made with other ids. Returns the number of corrections."""
+    """The layout file holds the views that the IFC has on this sheet. They differ after Ctrl+Z, which takes back
+    the IFC but not a file, and when the file was made with other ids. A view whose reference is on the sheet is never
+    taken out of the file. Returns the number of corrections."""
     from bonsai.bim.module.drawing import sheeter
 
+    ifc_file = sheet.file
     path = layout_path(sheet)
     folder = os.path.dirname(path)
-    references = {
-        r.id(): os.path.normpath(tool.Drawing.get_document_uri(r) or "")
-        for r in tool.Drawing.get_document_references(sheet)
-        if tool.Drawing.get_reference_description(r) == "DRAWING"
-    }
+    references, kinds = {}, {}
+    for r in tool.Drawing.get_document_references(sheet):
+        if (kind := tool.Drawing.get_reference_description(r)) in VIEWS:
+            uri = os.path.normpath(tool.Drawing.get_document_uri(r) or "")
+            references[r.id()], kinds[r.id()] = uri if kind == "DRAWING" else f"{os.path.splitext(uri)[0]}.svg", kind
+    drawings = {}
+    for drawing in ifc_file.by_type("IfcAnnotation"):
+        if drawing.ObjectType == "DRAWING" and (reference := tool.Drawing.get_drawing_reference(drawing)):
+            drawings[os.path.normpath(tool.Drawing.get_document_uri(reference) or "")] = drawing
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
     tree = ET.parse(path)
@@ -146,39 +179,76 @@ def reconcile(sheet) -> int:
     groups = []
     for group in root.findall(f"{SVG}g"):
         main, _title = _images(group)
-        if group.get("data-type") == "drawing" and main is not None:
+        if (group.get("data-type") or "").upper() in VIEWS and main is not None:
             groups.append((group, _href(main, folder)))
-    found, astray = set(), []
+    found, astray, fixed = set(), [], 0
     for group, file in groups:
         ref = int(group.get("data-id")) if (group.get("data-id") or "").isdigit() else 0
         if references.get(ref) == file and ref not in found:
             found.add(ref)
         else:
-            astray.append((group, file))
-    for group, file in astray:
-        ref = next((r for r, f in references.items() if f == file and r not in found), None)
-        if ref is None:
-            root.remove(group)
-        else:  # the same drawing under another id: it keeps its place
+            astray.append((group, file, ref))
+    for group, file, old in astray:
+        fixed += 1
+        kind = group.get("data-type").upper()
+        ref = next((r for r, f in references.items() if f == file and r not in found and kinds[r] == kind), None)
+        if ref is not None:  # the same drawing under another id: it keeps its place
             group.set("data-id", str(ref))
             found.add(ref)
-    if astray:
+            continue
+        same = old in references and old not in found and kinds[old] == kind
+        if same and kind == "DRAWING":
+            drawing = drawings.get(references[old])
+            same = drawing is not None and group.get("data-drawing") in (None, drawing.GlobalId)
+        if not same:
+            if not old or (old in found and references[old] == file):
+                fixed -= 1  # not placed by us, or a copy the user made in another program: theirs to remove
+            else:
+                root.remove(group)
+            continue
+        found.add(old)  # the same view, whose file has another name
+        if os.path.exists(references[old]) or _follow_rename(ifc_file, file, references[old]):
+            for image in group.findall(f"{SVG}image"):
+                if _href(image, folder) == file:
+                    image.set(XLINK, quote(os.path.relpath(references[old], folder).replace("\\", "/")))
+        else:
+            fixed -= 1  # nothing to show under either name: left as it is
+    missing = [r for r in references if r not in found]
+    for ref in list(missing):
+        if kept := _taken_off.get((path, ref)):
+            group = ET.fromstring(kept)
+            main, _title = _images(group)
+            if main is not None and _href(main, folder) == references[ref]:
+                root.append(group)
+                missing.remove(ref)
+                fixed += 1
+    if fixed:
         tree.write(f"{path}.part", encoding="utf-8")
         os.replace(f"{path}.part", path)
     back = 0
-    drawings = {}
-    if missing := [r for r in references if r not in found and os.path.exists(references[r])]:
-        for drawing in sheet.file.by_type("IfcAnnotation"):
-            if drawing.ObjectType == "DRAWING":
-                reference = tool.Drawing.get_drawing_reference(drawing)
-                drawings[os.path.normpath(tool.Drawing.get_document_uri(reference) or "")] = drawing
     for ref in missing:
-        if (drawing := drawings.get(references[ref])) is not None:
-            sheeter.SheetBuilder().add_drawing(sheet.file.by_id(ref), drawing, sheet)
-            back += 1
+        if not os.path.exists(references[ref]):
+            continue
+        if kinds[ref] == "DRAWING":
+            if (drawing := drawings.get(references[ref])) is None:
+                continue
+            sheeter.SheetBuilder().add_drawing(ifc_file.by_id(ref), drawing, sheet)
+        else:
+            location = ifc_file.by_id(ref).Location
+            document = next((d for d in ifc_file.by_type("IfcDocumentInformation") if _shows(d, location)), None)
+            if document is None:
+                continue
+            sheeter.SheetBuilder().add_document(ifc_file.by_id(ref), document, sheet)
+        back += 1
     if back and (centres := stored(sheet)):
         move_in_layout(path, centres)
-    return len(astray) + back
+    return fixed + back
+
+
+def _shows(document, location: str) -> bool:
+    if document.Scope not in ("SCHEDULE", "REFERENCE"):
+        return False
+    return any(r.Location == location for r in tool.Drawing.get_document_references(document))
 
 
 # --- the IFC ---------------------------------------------------------------------------------------------------
@@ -193,15 +263,61 @@ def _all(ifc_file, name: str = PROPERTY) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _is_sheet(ifc_file, step_id, number) -> bool:
+    try:
+        found = ifc_file.by_id(step_id)
+    except (RuntimeError, TypeError):
+        return False
+    if not found.is_a("IfcDocumentInformation") or found.Scope != "SHEET":
+        return False
+    return (tool.Drawing.get_sheet_identification(found) or "") == number
+
+
 def _record(data: dict, sheet) -> tuple[str, dict] | tuple[None, None]:
-    """A sheet's record: by its number, or by its id when it was given another number since."""
+    """A sheet's record: the one with its id. Another program may have given the file new ids; then a record's id and
+    number no longer point to the same sheet, and the number decides. renumbered() keeps the numbers right."""
     number = tool.Drawing.get_sheet_identification(sheet) or ""
-    if number in data:
-        return number, data[number]
+    others = []
     for key, record in data.items():
-        if record.get("id") == sheet.id():
+        its = record.get("number", key)
+        if its == number and record.get("id") == sheet.id():
+            return key, record
+        others.append((key, record, its))
+    for key, record, its in others:
+        if its == number and not _is_sheet(sheet.file, record.get("id"), its):
+            return key, record
+    for key, record, its in others:  # the number was changed in the attributes, not with Rename Sheet
+        if record.get("id") == sheet.id() and not any(
+            d.Scope == "SHEET" and tool.Drawing.get_sheet_identification(d) == its
+            for d in sheet.file.by_type("IfcDocumentInformation")
+        ):
             return key, record
     return None, None
+
+
+def put(data: dict, sheet, record: dict) -> None:
+    """The record under the sheet's number. Two sheets may have the same number for a while."""
+    number = tool.Drawing.get_sheet_identification(sheet) or ""
+    key = number if number not in data else f"{number}#{sheet.id()}"
+    data[key] = {"id": sheet.id(), "number": number, **record}
+
+
+def renumbered(sheet, change) -> None:
+    """Run change() (the sheet gets another number, or is removed when it returns None) and let what is stored for
+    this sheet follow, so that it never ends up on the sheet that gets the number next."""
+    ifc_file = sheet.file
+    mine = {}
+    for name in RECORDS:
+        key, record = _record(_all(ifc_file, name), sheet)
+        if key is not None:
+            mine[name] = key, record
+    still_there = change()
+    for name, (key, record) in mine.items():
+        data = _all(ifc_file, name)
+        data.pop(key, None)
+        if still_there:
+            put(data, sheet, {k: v for k, v in record.items() if k not in ("id", "number")})
+        write(ifc_file, name, data)
 
 
 def stored(sheet) -> dict[int, tuple[float, float]]:
@@ -240,15 +356,14 @@ def store(sheet, centres: dict[int, tuple[float, float]]) -> bool:
         del data[old_key]
     data = of_known_sheets(ifc_file, data)
     references = {r.id(): r for r in tool.Drawing.get_document_references(sheet)}
-    data[tool.Drawing.get_sheet_identification(sheet) or ""] = {
-        "id": sheet.id(),
-        "views": [
-            {"ref": ref, "file": references[ref].Location, "x": round(x, 3), "y": round(y, 3)}
-            for ref, (x, y) in centres.items()
-            if ref in references
-        ],
-    }
+    views = [
+        {"ref": ref, "file": references[ref].Location, "x": round(x, 3), "y": round(y, 3)}
+        for ref, (x, y) in centres.items()
+        if ref in references
+    ]
+    put(data, sheet, {"views": views})
     write(ifc_file, PROPERTY, data)
+    moved_since_save.add(sheet.id())
     return True
 
 
@@ -257,7 +372,7 @@ def of_known_sheets(ifc_file, data: dict) -> dict:
     sheets = [d for d in ifc_file.by_type("IfcDocumentInformation") if d.Scope == "SHEET"]
     known = {tool.Drawing.get_sheet_identification(s) for s in sheets}
     ids = {s.id() for s in sheets}
-    return {k: v for k, v in data.items() if k in known or v.get("id") in ids}
+    return {k: v for k, v in data.items() if v.get("number", k) in known or v.get("id") in ids}
 
 
 def write(ifc_file, name: str, data: dict) -> None:
@@ -289,5 +404,7 @@ def bring_layout_in_line(sheet) -> int:
 
     session.store_if_open(sheet)
     path = layout_path(sheet)
+    if os.path.exists(path):
+        reconcile(sheet)  # nothing of what Ctrl+Z took off the sheet is printed
     centres = stored(sheet)
     return move_in_layout(path, centres) if centres and os.path.exists(path) else 0

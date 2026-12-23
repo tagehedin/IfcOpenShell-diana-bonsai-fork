@@ -69,16 +69,16 @@ def _paper_ratio(camera: bpy.types.Object) -> float:
     return tool.Drawing.get_scale_ratio(scale["Scale"]) if scale else 0
 
 
-def frame(camera: bpy.types.Object, target_view: str, location_hint) -> None:
-    """Move and size a new camera. Does nothing for a 3D view, or when the model is empty."""
+def frame(camera: bpy.types.Object, target_view: str, location_hint) -> bool:
+    """Move and size a new camera; True when its depth was set too. Does nothing for a 3D view, or when the model is empty."""
     if target_view not in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW", "SECTION_VIEW", "ELEVATION_VIEW"):
-        return
+        return False
     storey = tool.Ifc.get().by_id(location_hint) if isinstance(location_hint, int) and location_hint else None
     points = _corners(storey)
     if points is None and storey is not None:
         points = _corners(None)
     if points is None:
-        return
+        return False
     matrix = camera.matrix_world.copy()
     axes = np.array(matrix.to_3x3()).T  # right, up, and back towards the viewer
     along = points @ axes.T
@@ -105,6 +105,7 @@ def frame(camera: bpy.types.Object, target_view: str, location_hint) -> None:
     props.width, props.height = width, height
     if depth is not None:
         camera.data.clip_end = float(depth)
+    return depth is not None
 
 
 def set_scale(drawing, scale: str) -> None:
@@ -139,7 +140,13 @@ def fit(drawing) -> None:
         up = target_view == "REFLECTED_PLAN_VIEW"
         below = [s for s in storeys if s[0] <= cut + (0 if up else 1e-4)]
         storey = max(below)[1] if below else None
-    frame(camera, target_view, storey)
+    deep = frame(camera, target_view, storey)
+    # The view's own property set wins when the camera is read again, and only the active camera writes to it by itself
+    props = tool.Drawing.get_camera_props(camera.data)
+    size = {"Width": props.width, "Height": props.height, **({"Depth": camera.data.clip_end} if deep else {})}
+    pset = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing")
+    if pset:
+        ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=tool.Ifc.get().by_id(pset["id"]), properties=size)
 
 
 class FitDrawingToModel(bpy.types.Operator, tool.Ifc.Operator):

@@ -402,6 +402,7 @@ class Drawing:
     def import_drawing(cls, drawing): pass
     def import_drawings(cls): pass
     def import_sheets(cls): pass
+    def with_sheet_records(cls, sheet, change): pass
     def import_text_attributes(cls, obj): pass
     def is_active_drawing(cls, drawing): pass
     def is_annotation_object_type(cls, element, object_types): pass
