@@ -16,10 +16,12 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
+import re
 from typing import TYPE_CHECKING
 
 import bpy
 import ifcopenshell.api.grid
+import ifcopenshell.util.unit
 from bpy.props import FloatProperty, IntProperty, StringProperty
 from bpy.types import Operator
 from mathutils import Vector
@@ -32,7 +34,11 @@ import bonsai.tool as tool
 def parse_spacings(text: str) -> list[float] | None:
     """fork: "1365, 2730, 2x2275" as metres, None when it can't be read. Numbers without a unit are project units."""
     spacings = []
-    for part in text.replace(";", " ").replace(",", " ").split():
+    ifc_file = tool.Ifc.get()
+    in_metres = bool(ifc_file) and ifcopenshell.util.unit.calculate_unit_scale(ifc_file) > 0.1
+    # a comma between digits is a decimal comma (6,5), but 1365,2730 in millimetres is two distances
+    decimal = r"(?<=\d),(?=\d)" if in_metres else r"(?<=\d),(?=\d{1,2}(?!\d))"
+    for part in re.sub(decimal, ".", text).replace(";", " ").replace(",", " ").split():
         times, _, length = part.lower().rpartition("x")
         try:
             times = int(times) if times else 1

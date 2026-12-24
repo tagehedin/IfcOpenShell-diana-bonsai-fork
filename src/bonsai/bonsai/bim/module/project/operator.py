@@ -2809,7 +2809,15 @@ def first_blend_file(old_ifc: str, new_ifc: str, blend_file: str) -> str:
         return ""
     if os.path.realpath(os.path.dirname(blend_file)) == os.path.realpath(os.path.dirname(new_ifc)):
         return ""
-    return os.path.splitext(new_ifc)[0] + ".blend"
+    stem = os.path.splitext(new_ifc)[0]
+    blend, n = f"{stem}.blend", 2
+    while os.path.exists(blend):  # another project's
+        blend, n = f"{stem}-{n}.blend", n + 1
+    return blend
+
+
+# fork: the open .blend is a template that a new project was begun in, and the project's own could not be saved
+_template_blend_file = ""
 
 
 class ExportIFC(bpy.types.Operator, ExportHelper):
@@ -3013,10 +3021,12 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
         props = tool.Project.get_project_props()
         bim_props = tool.Blender.get_bim_props()
         # fork: a new project begun in an opened template must not overwrite the template
-        own_blend_file = first_blend_file(bim_props.ifc_file, output_file, bpy.data.filepath)
-        if props.use_relative_project_path and bpy.data.is_saved:
-            blend_folder = os.path.dirname(own_blend_file or bpy.data.filepath)
-            output_file = os.path.relpath(output_file, blend_folder)
+        global _template_blend_file
+        still_in_template = bool(bpy.data.filepath) and bpy.data.filepath == _template_blend_file
+        old_ifc = "" if still_in_template else bim_props.ifc_file
+        own_blend_file = first_blend_file(old_ifc, output_file, bpy.data.filepath)
+        if props.use_relative_project_path and bpy.data.is_saved and not own_blend_file:
+            output_file = os.path.relpath(output_file, os.path.dirname(bpy.data.filepath))
         if bim_props.ifc_file != output_file and extension not in ("ifczip", "ifcjson"):
             tool.Ifc.set_path(output_file)
         bim_props.is_dirty = False
@@ -3048,14 +3058,16 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
             save_blend_file = bool(bpy.data.is_saved and bpy.data.filepath)
             if save_blend_file:
                 try:
-                    if own_blend_file and os.path.exists(own_blend_file):
-                        raise RuntimeError(f"{os.path.basename(own_blend_file)} is there already, save it by hand")
-                    elif own_blend_file:
+                    if own_blend_file:
+                        if props.use_relative_project_path:  # relative to the new .blend, not to the open one
+                            bim_props.ifc_file = os.path.relpath(output_file, os.path.dirname(own_blend_file))
                         bpy.ops.wm.save_as_mainfile(filepath=own_blend_file)
                     else:
                         bpy.ops.wm.save_mainfile(filepath=bpy.data.filepath)
                 except RuntimeError as error:  # read-only, or its folder is gone. The IFC is already saved
                     save_blend_file = False
+                    if own_blend_file:  # the next save must not write over the template either
+                        _template_blend_file, bim_props.ifc_file = bpy.data.filepath, output_file
                     self.report({"WARNING"}, f"The IFC is saved, but the .blend file is not: {error}")
             self.report(
                 {"INFO"},

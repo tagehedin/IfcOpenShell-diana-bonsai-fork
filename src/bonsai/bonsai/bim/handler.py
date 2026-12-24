@@ -809,6 +809,9 @@ def load_post(scene):
     ifc_location.on_blend_opened()  # fork: before anything asks for the IFC
     _apply_save_file_invariants(scene)
     tool.Model.get_model_props().x_angle = 0  # fork: else new walls lean like the roof selected at the last save
+    from bonsai.bim.module.model import type_memory
+
+    type_memory.forget_slope()
     _apply_user_preferences()
     _install_viewport_overlays()
 

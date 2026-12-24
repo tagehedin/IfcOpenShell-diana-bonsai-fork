@@ -55,7 +55,7 @@ MIN_PIXEL = 0.005  # m: never finer than 5 mm
 # m: a line this close behind the nearest surface still counts as on it. It was 20 mm, and then a column behind
 # 15 mm of plaster (or a stud behind a plasterboard) was drawn through the facade.
 VISIBILITY_TOLERANCE = 0.003
-SYMBOL_COVER = 0.5  # m: a plan symbol with a surface at least this far above all of it is on a storey below
+SYMBOL_COVER = 1.5  # m: a plan symbol this far under a surface is on a storey below; a worktop is lower than that
 MAX_SAMPLES_PER_LINE = 4000
 
 SVG_NS = "http://www.w3.org/2000/svg"

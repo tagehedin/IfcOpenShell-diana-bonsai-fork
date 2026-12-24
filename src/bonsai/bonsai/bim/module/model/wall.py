@@ -867,6 +867,9 @@ class ChangeExtrusionXAngle(bpy.types.Operator, tool.Ifc.Operator):
         return True
 
     def _execute(self, context):
+        from bonsai.bim.module.model import type_memory  # fork
+
+        type_memory.slope_applied(self.x_angle)
         layer2_objs: list[bpy.types.Object] = []
         x_angle = 0 if tool.Cad.is_x(self.x_angle, 0, tolerance=0.001) else self.x_angle
         x_angle = 0 if tool.Cad.is_x(self.x_angle, pi, tolerance=0.001) else self.x_angle

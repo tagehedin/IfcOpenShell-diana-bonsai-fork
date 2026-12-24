@@ -58,6 +58,20 @@ def restore_slope() -> None:
     _slope = None
 
 
+def slope_applied(slope: float) -> None:
+    """Called when the selection got a slope. The typed one is theirs then, not that of new elements."""
+    global _slope
+    typed = tool.Model.get_model_props().x_angle
+    if _slope and abs(typed - slope) < 1e-5:
+        _slope = (typed, _slope[1])
+
+
+def forget_slope() -> None:
+    """Called when another file is opened."""
+    global _slope
+    _slope = None
+
+
 def remember(type_id: str) -> None:
     """Called when a type is chosen, by the user or by an operator."""
     ifc_file = tool.Ifc.get()

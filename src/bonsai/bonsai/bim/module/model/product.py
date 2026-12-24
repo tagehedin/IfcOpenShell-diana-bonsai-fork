@@ -212,7 +212,9 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         points = tool.Model.get_polyline_props().snap_mouse_point
         if not self._needs_wall() or not points:
             return
-        if event.ctrl and self.snapping_points[0]["type"] != "Face":  # snapped to a corner, midpoint or edge
+        snapped = self.snapping_points[0]
+        # to a corner, midpoint or edge. A grid line has no object: a wall that stands on it is still a wall
+        if event.ctrl and snapped["type"] != "Face" and snapped.get("object") is not None:
             return
         mouse = (event.mouse_region_x, event.mouse_region_y)
         origin, _, direction = tool.Raycast.get_viewport_ray_data(context, mouse)

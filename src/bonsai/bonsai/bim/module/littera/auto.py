@@ -101,11 +101,19 @@ def _give(ifc_file, element_type, code: str, number: str) -> str:
     return littera
 
 
+def has_other_mark(element_type) -> bool:
+    """A mark of another kind (D-101, ID-03): someone chose it, so it is never replaced. A bare number is Revit's id."""
+    tag = (element_type.Tag or "").strip()
+    return bool(tag) and not tag.isdigit() and not logic.has_valid_littera(element_type)
+
+
 def ensure(ifc_file, element_type, wall=None, width: float = 0.0) -> str:
     """Give the type a mark when it has none. Returns the new mark, or ''."""
     if not logic.applies_to(element_type) or logic.has_valid_littera(element_type):
         return ""
     twins = logic.twins(ifc_file, element_type)  # hung the other way: one mark
+    if any(has_other_mark(t) for t in (element_type, *twins)):
+        return ""
     for twin in twins:
         if logic.has_valid_littera(twin):
             littera = logic.littera_of(twin)
@@ -166,9 +174,23 @@ def follow_width(ifc_file, element_type, before: int) -> str:
 given: list[str] = []  # marks the draw tool has not told about yet
 
 
+_foreign: tuple[int, bool] = (0, False)  # (the open file, made in another program)
+
+
 def is_on(context) -> bool:
+    """Never in a model that another program made: its marks are its author's."""
+    global _foreign
+    import bonsai.tool as tool
+    from bonsai.bim.file_token import file_token
+    from bonsai.bim.module.project.bip_pset import is_foreign_model
+
     props = getattr(context.scene, "BIMTypeToolsProperties", None)
-    return props is None or props.auto_mark
+    if props is not None and not props.auto_mark:
+        return False
+    token = file_token(tool.Ifc.get())
+    if _foreign[0] != token:
+        _foreign = (token, bool(is_foreign_model(tool.Ifc.get())))
+    return not _foreign[1]
 
 
 def _show(element_type, old_name: str) -> None:

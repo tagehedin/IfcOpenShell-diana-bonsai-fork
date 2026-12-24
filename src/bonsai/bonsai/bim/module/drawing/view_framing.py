@@ -266,6 +266,12 @@ def _grid_lines(camera: bpy.types.Object, axis: int) -> list[float]:
         grid = next((g[0] for g in (line.PartOfU, line.PartOfV, line.PartOfW) if g), None)
         if grid is None or not line.AxisCurve.is_a("IfcPolyline"):
             continue
+        obj = tool.Ifc.get_object(line)
+        if obj is not None and obj.type == "MESH" and len(obj.data.vertices) == 2:  # right with a false origin too
+            ends = [inverse @ obj.matrix_world @ v.co for v in obj.data.vertices]
+            if abs(ends[0][axis] - ends[1][axis]) < 1e-3:
+                out.append(ends[0][axis])
+            continue
         place = ifcopenshell.util.placement.get_local_placement(grid.ObjectPlacement)
         ends = []
         for point in (line.AxisCurve.Points[0], line.AxisCurve.Points[-1]):
@@ -287,10 +293,12 @@ def _section_ends(camera: bpy.types.Object, axis: int, room: float) -> list[floa
         if pset.get("TargetView") != "SECTION_VIEW" or not pset.get("GlobalReferencing"):
             continue
         place = ifcopenshell.util.placement.get_local_placement(section.ObjectPlacement)
-        look = inverse.to_3x3() @ Vector(-place[:3, 2])
+        obj = tool.Ifc.get_object(section)
+        here = np.array(obj.matrix_world) if obj is not None else None  # right with a false origin too
+        look = inverse.to_3x3() @ Vector(-(place if here is None else here)[:3, 2])
         if abs(look[axis]) < 0.99:
             continue
-        at = (inverse @ Vector(place[:3, 3] * unit))[axis]
+        at = (inverse @ Vector(place[:3, 3] * unit if here is None else here[:3, 3]))[axis]
         out += [at + math.copysign(room, look[axis]) * i for i in (0, 1, 2)]
     return out
 

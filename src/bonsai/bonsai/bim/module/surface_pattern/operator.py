@@ -412,17 +412,19 @@ class BattensOnJoints(bpy.types.Operator, tool.Ifc.Operator):
         return context.window_manager.invoke_props_dialog(self)
 
     def _execute(self, context):
-        done = 0
+        done, changed = 0, False
         for element in selected(context):
             obj = tool.Ifc.get_object(element)
             if not _stands(element) or obj is None or obj.mode == "EDIT":
                 continue
+            changed = changed or bool(battens.battens_of(element))
             if self.width < 1:
                 done += battens.remove(element)
             elif any(p.material == self.material and not p.height for _, p in core.sides(element)):
                 done += battens.build(element, self.material, self.width, self.depth, self.ends) is not None
         self.report({"INFO"}, f"Battens {'removed from' if self.width < 1 else 'on'} {done} walls")
-        return {"FINISHED"} if done else {"CANCELLED"}
+        # also when old battens went and no joint is left for new ones: Blender keeps no undo step of a cancelled tool
+        return {"FINISHED"} if done or changed else {"CANCELLED"}
 
 
 class ToggleSurfaceTexture(bpy.types.Operator):
