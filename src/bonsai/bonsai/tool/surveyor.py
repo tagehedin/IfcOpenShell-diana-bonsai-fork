@@ -26,10 +26,22 @@ import bonsai.core.tool
 import bonsai.tool as tool
 
 
+def clean_position(matrix: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """fork: 1400 mm was written as 1399.99998, as Blender keeps positions as 32-bit numbers.
+
+    Each number becomes the shortest decimal that is the same 32-bit number, so nothing is lost."""
+    matrix = np.array(matrix, dtype=np.float64)
+    for row in range(3):
+        value = np.float32(matrix[row][3])
+        if value == matrix[row][3]:
+            matrix[row][3] = float(str(value))
+    return matrix
+
+
 class Surveyor(bonsai.core.tool.Surveyor):
     @classmethod
     def get_absolute_matrix(cls, obj: bpy.types.Object) -> npt.NDArray[np.float64]:
-        matrix = tool.Geometry.get_true_matrix_world(obj)
+        matrix = clean_position(tool.Geometry.get_true_matrix_world(obj))
         props = tool.Georeference.get_georeference_props()
         if props.has_blender_offset and tool.Blender.get_object_bim_props(obj).blender_offset_type != "NOT_APPLICABLE":
             unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
