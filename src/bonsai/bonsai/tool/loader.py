@@ -61,6 +61,16 @@ class Loader(bonsai.core.tool.Loader):
     @classmethod
     def set_unit_scale(cls, unit_scale: float) -> None:
         cls.unit_scale = unit_scale
+        cls._unit_scale_of = None
+
+    _unit_scale_of: Union[tuple[ifcopenshell.file, float], None] = None
+
+    @classmethod
+    def unit_scale_of(cls, ifc_file: ifcopenshell.file) -> float:
+        """fork: the file's own unit, whatever was imported last. Remembered, as it is asked for once per element."""
+        if cls._unit_scale_of is None or cls._unit_scale_of[0] is not ifc_file:
+            cls._unit_scale_of = ifc_file, ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
+        return cls._unit_scale_of[1]
 
     @classmethod
     def load_settings(cls) -> None:
@@ -1128,11 +1138,13 @@ class Loader(bonsai.core.tool.Loader):
         if props.has_blender_offset:
             if oprops.blender_offset_type == "NONE":
                 oprops.blender_offset_type = "OBJECT_PLACEMENT"
+            # fork: the offset is in the open project's unit, whatever was imported last
+            unit_scale = cls.unit_scale_of(tool.Ifc.get())
             matrix = ifcopenshell.util.geolocation.global2local(
                 matrix,
-                float(props.blender_offset_x) * cls.unit_scale,
-                float(props.blender_offset_y) * cls.unit_scale,
-                float(props.blender_offset_z) * cls.unit_scale,
+                float(props.blender_offset_x) * unit_scale,
+                float(props.blender_offset_y) * unit_scale,
+                float(props.blender_offset_z) * unit_scale,
                 float(props.blender_x_axis_abscissa),
                 float(props.blender_x_axis_ordinate),
             )
@@ -1193,7 +1205,8 @@ class Loader(bonsai.core.tool.Loader):
         elif material.is_a("IfcMaterialLayerSetUsage"):
             usage = material
             layer_set = material.ForLayerSet
-            offset = usage.OffsetFromReferenceLine * cls.unit_scale
+            unit_scale = cls.unit_scale_of(element.file)  # fork: a link may have set another
+            offset = usage.OffsetFromReferenceLine * unit_scale
             sense_factor = 1 if usage.DirectionSense == "POSITIVE" else -1
         else:
             return mesh
@@ -1244,7 +1257,7 @@ class Loader(bonsai.core.tool.Loader):
         for i, layer in enumerate(layers):
             if i != last_i:
                 prev_co = co.copy()
-                co += no * layer.LayerThickness * cls.unit_scale
+                co += no * layer.LayerThickness * unit_scale
                 bisect_geom = bmesh.ops.bisect_plane(
                     bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=0.0001, plane_co=co, plane_no=no
                 )

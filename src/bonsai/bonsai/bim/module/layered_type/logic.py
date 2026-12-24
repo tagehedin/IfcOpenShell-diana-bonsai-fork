@@ -1,0 +1,173 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2026 diana-bonsai-fork
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+# This file was generated with the assistance of an AI coding tool.
+from __future__ import annotations
+
+import re
+
+import ifcopenshell
+import ifcopenshell.api.material
+import ifcopenshell.api.pset
+import ifcopenshell.api.root
+import ifcopenshell.api.style
+import ifcopenshell.util.element
+import ifcopenshell.util.unit
+
+NUMBER = r"\d+(?:[.,]\d+)?"
+FIRST = re.compile(rf"^({NUMBER})\s*(?:mm)?\s+(.+)$")
+LAST = re.compile(rf"^(.+?)\s+({NUMBER})\s*(?:mm)?$")
+# a comma between two digits is a decimal comma: 12,5 Gips
+SEPARATOR = re.compile(r"\s*(?:[|;/\n]|,(?!\d)|(?<!\d),)\s*")
+
+# word in the material's name: colour. The first that fits is used, so colour words stand before materials.
+COLOURS = (
+    ("rödbrun", (0.33, 0.12, 0.07)),
+    ("silver", (0.55, 0.56, 0.55)),
+    ("svart", (0.05, 0.05, 0.05)),
+    ("vit", (0.86, 0.85, 0.82)),
+    ("röd", (0.45, 0.13, 0.09)),
+    ("grön", (0.20, 0.33, 0.18)),
+    ("blå", (0.15, 0.24, 0.42)),
+    ("gul", (0.78, 0.62, 0.22)),
+    ("brun", (0.27, 0.17, 0.10)),
+    ("mörkgrå", (0.18, 0.18, 0.18)),
+    ("ljusgrå", (0.68, 0.69, 0.69)),
+    ("grå", (0.42, 0.43, 0.43)),
+    ("luft", (0.80, 0.85, 0.88)),
+    ("isoler", (0.82, 0.76, 0.46)),
+    ("mineralull", (0.82, 0.76, 0.46)),
+    ("cellplast", (0.88, 0.89, 0.90)),
+    ("betong", (0.55, 0.55, 0.53)),
+    ("bruk", (0.62, 0.61, 0.58)),
+    ("tegel", (0.48, 0.20, 0.13)),
+    ("klinker", (0.42, 0.30, 0.24)),
+    ("kakel", (0.88, 0.88, 0.86)),
+    ("gips", (0.85, 0.85, 0.83)),
+    ("puts", (0.80, 0.78, 0.73)),
+    ("grus", (0.55, 0.52, 0.47)),
+    ("makadam", (0.48, 0.47, 0.45)),
+    ("jord", (0.24, 0.17, 0.11)),
+    ("gräs", (0.22, 0.36, 0.13)),
+    ("sedum", (0.36, 0.42, 0.20)),
+    ("duk", (0.10, 0.10, 0.11)),
+    ("papp", (0.10, 0.10, 0.11)),
+    ("tätskikt", (0.10, 0.10, 0.11)),
+    ("stål", (0.50, 0.51, 0.52)),
+    ("plåt", (0.45, 0.47, 0.48)),
+    ("zink", (0.42, 0.45, 0.48)),
+    ("ceder", (0.45, 0.24, 0.13)),
+    ("ek", (0.60, 0.43, 0.26)),
+    ("björk", (0.78, 0.65, 0.46)),
+    ("furu", (0.75, 0.56, 0.34)),
+    ("gran", (0.75, 0.58, 0.38)),
+    ("plywood", (0.68, 0.49, 0.30)),
+    ("regel", (0.78, 0.62, 0.40)),
+    ("limträ", (0.76, 0.58, 0.36)),
+    ("trä", (0.70, 0.52, 0.32)),
+    ("panel", (0.70, 0.52, 0.32)),
+    ("osb", (0.72, 0.56, 0.34)),
+    ("spån", (0.72, 0.58, 0.40)),
+)
+SHORT = ("ek", "vit", "gul", "blå", "röd", "osb", "duk", "grå")  # as whole words or at a word's start only
+KINDS = {
+    "EXTERIOR": ("IfcWallType", "SOLIDWALL", True),
+    "PARTITION": ("IfcWallType", "PARTITIONING", False),
+    "FLOOR": ("IfcSlabType", "FLOOR", False),
+    "GROUND": ("IfcSlabType", "BASESLAB", True),
+    "ROOF": ("IfcSlabType", "ROOF", True),
+}
+
+
+def parse(text: str) -> tuple[list[tuple[float, str]], list[str]]:
+    """([(thickness in mm, material)], [what could not be read])"""
+    layers, wrong = [], []
+    for part in SEPARATOR.split(text.strip()):
+        if not part:
+            continue
+        if match := FIRST.match(part):
+            number, name = match.groups()
+        elif match := LAST.match(part):
+            name, number = match.groups()
+        else:
+            wrong.append(part)
+            continue
+        thickness = float(number.replace(",", "."))
+        if thickness > 0:
+            layers.append((thickness, " ".join(name.split())))
+        else:
+            wrong.append(part)
+    return layers, wrong
+
+
+def find_material(ifc_file: ifcopenshell.file, name: str) -> ifcopenshell.entity_instance | None:
+    """An existing material of that name; capitals don't matter, so 'plywood' does not become a second one."""
+    materials = ifc_file.by_type("IfcMaterial")
+    return next((m for m in materials if m.Name == name), None) or next(
+        (m for m in materials if (m.Name or "").casefold() == name.casefold()), None
+    )
+
+
+def colour(name: str) -> tuple[float, float, float]:
+    lowered = name.casefold()
+    for word, rgb in COLOURS:
+        if re.search(rf"\b{word}", lowered) if word in SHORT else word in lowered:
+            return rgb
+    return (0.65, 0.65, 0.63)
+
+
+def get_material(ifc_file: ifcopenshell.file, name: str) -> ifcopenshell.entity_instance:
+    material = find_material(ifc_file, name)
+    if material is None:
+        material = ifcopenshell.api.material.add_material(ifc_file, name=name)
+        red, green, blue = colour(name)
+        rgb = {"Name": None, "Red": red, "Green": green, "Blue": blue}
+        style = ifcopenshell.api.style.add_style(ifc_file, name=name)
+        ifcopenshell.api.style.add_surface_style(
+            ifc_file,
+            style=style,
+            ifc_class="IfcSurfaceStyleRendering",
+            attributes={"SurfaceColour": rgb, "DiffuseColour": dict(rgb), "ReflectanceMethod": "NOTDEFINED"},
+        )
+    return material
+
+
+def make_type(
+    ifc_file: ifcopenshell.file, kind: str, name: str, layers: list[tuple[float, str]]
+) -> ifcopenshell.entity_instance:
+    ifc_class, predefined_type, is_external = KINDS[kind]
+    if ifc_file.schema == "IFC2X3" and ifc_class == "IfcWallType":
+        predefined_type = "STANDARD"
+    element_type = ifcopenshell.api.root.create_entity(
+        ifc_file, ifc_class=ifc_class, predefined_type=predefined_type, name=name
+    )
+    ifcopenshell.api.material.assign_material(ifc_file, products=[element_type], type="IfcMaterialLayerSet")
+    layer_set = ifcopenshell.util.element.get_material(element_type)
+    layer_set.LayerSetName = name
+    mm = 0.001 / ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
+    for thickness, material_name in layers:
+        material = get_material(ifc_file, material_name)
+        layer = ifcopenshell.api.material.add_layer(ifc_file, layer_set=layer_set, material=material)
+        attributes = {"LayerThickness": round(thickness * mm, 9)}
+        if material_name.casefold().startswith("luft"):
+            attributes["IsVentilated"] = True
+        ifcopenshell.api.material.edit_layer(ifc_file, layer=layer, attributes=attributes)
+    pset_name = "Pset_WallCommon" if ifc_class == "IfcWallType" else "Pset_SlabCommon"
+    pset = ifcopenshell.api.pset.add_pset(ifc_file, product=element_type, name=pset_name)
+    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={"IsExternal": is_external})
+    return element_type

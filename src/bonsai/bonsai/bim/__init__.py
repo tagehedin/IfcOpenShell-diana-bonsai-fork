@@ -105,6 +105,8 @@ modules = {
     "clip_box": None,
     "rooms": None,  # fork: rooms follow walls, Rumsdata, room numbering/function (bim/module/rooms)
     "apartment": None,  # fork: Lägenheter - apartments as IfcZone, Lantmäteriet numbers (bim/module/apartment)
+    "hip_roof": None,  # fork: a sloped roof from a slab drawn along the eaves (bim/module/hip_roof)
+    "layered_type": None,  # fork: wall and floor types from one line of text (bim/module/layered_type)
     "littera": None,  # fork: littera wizard for door/window types (bim/module/littera)
     "storey_height": None,  # fork: Ändra våningshöjd (bim/module/storey_height)
     "type_legend": None,  # fork: Teckenförklaring, type legends on sheets (bim/module/type_legend)

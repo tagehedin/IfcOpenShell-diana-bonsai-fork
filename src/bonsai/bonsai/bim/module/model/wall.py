@@ -474,6 +474,12 @@ class RegenerateWallToUnderside(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"ERROR"}, "Please select at least one LAYER2 element")
 
 
+def are_parallel_walls(a: bpy.types.Object, b: bpy.types.Object) -> bool:
+    """Within a tenth of a degree in plan. Straight walls run along their own X axis."""
+    x1, x2 = (o.matrix_world.col[0].to_2d().normalized() for o in (a, b))
+    return abs(x1.x * x2.y - x1.y * x2.x) < math.sin(math.radians(0.1))
+
+
 class ExtendWallsToWall(_CommitWallDraftsFirstMixin, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.extend_walls_to_wall"
     bl_label = "Extend Walls To Wall"
@@ -516,6 +522,9 @@ class ExtendWallsToWall(_CommitWallDraftsFirstMixin, bpy.types.Operator, tool.If
                 if curved_wall.is_curved(element) or curved_wall.is_curved(target_element):
                     if not curved_wall.connect(joiner, obj, target_obj, at_path=True):
                         self.report({"WARNING"}, f"{obj.name} does not reach {target_obj.name}")
+                    continue
+                if are_parallel_walls(obj, target_obj):  # fork: they meet nowhere, or kilometres away
+                    self.report({"WARNING"}, f"{obj.name} is parallel to {target_obj.name} and was left alone")
                     continue
                 ifcopenshell.api.geometry.connect_wall(
                     tool.Ifc.get(), wall1=element, wall2=target_element, is_atpath=True

@@ -2807,7 +2807,8 @@ class Model(bonsai.core.tool.Model):
     def create_axis_curve(cls, obj: bpy.types.Object, grid_axis: ifcopenshell.entity_instance) -> None:
         m = tool.Surveyor.get_absolute_matrix(obj)
         assert isinstance(obj.data, bpy.types.Mesh)
-        points = [m @ np.array(v.co.to_4d()) for v in obj.data.vertices[0:2]]
+        # fork: the shortest decimals of Blender's 32-bit numbers, or 1365 mm is written as 1365.00001
+        points = [m @ np.array([*(float(str(np.float32(c))) for c in v.co), 1.0]) for v in obj.data.vertices[0:2]]
         ifcopenshell.api.grid.create_axis_curve(
             tool.Ifc.get(), p1=np_to_3d(points[0]), p2=np_to_3d(points[1]), is_si=True, grid_axis=grid_axis
         )

@@ -29,6 +29,7 @@ import ifcopenshell.api
 import ifcopenshell.ifcopenshell_wrapper as ifcopenshell_wrapper
 import ifcopenshell.util.element
 import ifcopenshell.util.schema
+import ifcopenshell.util.unit
 import numpy as np
 
 import bonsai.bim.handler
@@ -104,6 +105,8 @@ class Ifc(bonsai.core.tool.Ifc):
     def after_file_loaded(cls) -> None:
         assert IfcStore.file
         bonsai.bim.schema.reload(IfcStore.file.schema_identifier)
+        # fork: only an import set the unit, so a project opened from its .blend was taken to be in metres
+        tool.Loader.set_unit_scale(ifcopenshell.util.unit.calculate_unit_scale(IfcStore.file))
         # Show the structural loads of the new file, once it is set up.
         from bonsai.bim.module.structural.decorator import show_loads_after_load
 

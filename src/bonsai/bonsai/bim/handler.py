@@ -61,6 +61,7 @@ from bonsai.bim.module.model.decorator import (
 )
 from bonsai.bim.module.model.wall import WallGizmoPreviewDecorator
 from bonsai.bim.module.nest.decorator import NestDecorator
+from bonsai.bim.module.spatial.decorator import GridDecorator
 from bonsai.bim.module.structural.decorator import LoadsDecorator, show_loads_after_load
 from bonsai.tool.spatial import install_geom_cache_handlers, uninstall_geom_cache_handlers
 
@@ -736,6 +737,7 @@ def _install_viewport_overlays() -> None:
     model_props = tool.Model.get_model_props()
     GeoreferenceDecorator.uninstall()
     AggregateDecorator.uninstall()
+    GridDecorator.uninstall()
     NestDecorator.uninstall()
     WallAxisDecorator.uninstall()
     SlabDirectionDecorator.uninstall()
@@ -758,6 +760,8 @@ def _install_viewport_overlays() -> None:
             bpy.app.timers.register(show_loads_after_load, first_interval=0.5)
         if georeference_props.should_visualise:
             GeoreferenceDecorator.install(bpy.context)
+        if len(tool.Spatial.get_grid_props().grid_axes):  # fork: the axis tags were gone until the grid was edited
+            GridDecorator.install(bpy.context)
         if aggregate_props.aggregate_decorator:
             AggregateDecorator.install(bpy.context)
         if nest_props.nest_decorator:

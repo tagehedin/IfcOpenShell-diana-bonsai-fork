@@ -40,6 +40,7 @@ from mathutils import Vector
 
 import bonsai
 import bonsai.tool as tool
+from bonsai.bim.module.model import fork_grid_snap
 from bonsai.bim.module.model.decorator import PolylineDecorator
 
 
@@ -212,11 +213,12 @@ class ForkPolylineSnap:
 
         cursor_2d = Vector((event.mouse_region_x, event.mouse_region_y))
         ring = None
+        grid = fork_grid_snap.nearest(context, cursor_2d)
         just_outside = not hit
         if just_outside:  # beside an outline: use the face next to the pointer
             ring = self._ring_hits(context, depsgraph, cursor_2d) if may_look_around else []
             if not ring:
-                self._run_plane_snap(context, event)
+                self._snap_to_grid(context, event, grid)
                 return
             nearest = self._closer_corner(context, depsgraph, ring, cursor_2d, 30)
             hit, location, face_normal, face_index, obj, matrix = nearest[2] if nearest else ring[0][1]
@@ -225,8 +227,8 @@ class ForkPolylineSnap:
         # (DXF underlays, labels); their evaluated data has no polygons. Snap to the hit point on them.
         eval_mesh = obj.evaluated_get(depsgraph).data
         if not isinstance(eval_mesh, bpy.types.Mesh) or not (0 <= face_index < len(eval_mesh.polygons)):
-            if just_outside:
-                self._run_plane_snap(context, event)
+            if just_outside or grid:
+                self._snap_to_grid(context, event, grid)
                 return
             self._finish_object_snap(context, event, obj, location, "Face", 9, face_index, face_normal.normalized())
             return
@@ -365,6 +367,14 @@ class ForkPolylineSnap:
                     best_e_dist, best_3d, best_type, best_dist = d, v1.lerp(v2, t), "Edge", d
                     best_edge_verts = (v1.copy(), v2.copy())
 
+        # A wall centred on an axis has its corners a few pixels from where the axes cross: that close, the grid wins
+        if grid and (
+            best_3d is None
+            or grid[2] == "Vertex"
+            and (best_type != "Vertex" or grid[0] < max(best_dist, fork_grid_snap.SURE))
+        ):
+            self._snap_to_grid(context, event, grid)
+            return
         if just_outside and best_3d is None:
             self._run_plane_snap(context, event)
             return
@@ -380,6 +390,13 @@ class ForkPolylineSnap:
             face_normal_world,
             best_edge_verts,
         )
+
+    def _snap_to_grid(self, context: bpy.types.Context, event: bpy.types.Event, grid: tuple | None) -> None:
+        if grid is None:
+            self._run_plane_snap(context, event)
+            return
+        distance, point, snap_type, ends = grid
+        self._finish_object_snap(context, event, None, point, snap_type, distance, None, Vector((0, 0, 1)), ends)
 
     def _finish_object_snap(
         self,

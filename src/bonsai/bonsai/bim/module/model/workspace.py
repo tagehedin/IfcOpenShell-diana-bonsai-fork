@@ -570,6 +570,13 @@ class CreateObjectUI:
                 text=f"Quick Create {AuthoringData.data['ifc_element_type']}",
             )
             op.ifc_element_type = AuthoringData.data["ifc_element_type"]
+            cls.draw_layered_type(row)
+
+    @classmethod
+    def draw_layered_type(cls, row: bpy.types.UILayout) -> None:
+        """fork: a type from one line of text (bim/module/layered_type)"""
+        if (ifc_class := AuthoringData.data["ifc_element_type"]) in ("IfcWallType", "IfcSlabType"):
+            row.operator("bim.fork_layered_type", text="", icon="ADD").ifc_class = ifc_class
 
     @classmethod
     def draw_add_object(cls, context: bpy.types.Context) -> None:
@@ -695,6 +702,7 @@ class CreateObjectUI:
             text="",
             emboss=False,
         )
+        cls.draw_layered_type(row)
 
         if ui_context == "TOOL_HEADER":
             return
@@ -836,6 +844,8 @@ class EditObjectUI:
             row.prop(data=cls.props, property="x_angle", text="Angle" if ui_context != "TOOL_HEADER" else "A")
             op = row.operator("bim.change_extrusion_x_angle", icon="FILE_REFRESH", text="")
             op.x_angle = cls.props.x_angle
+            if AuthoringData.data["active_class"] == "IfcSlab" and len(bpy.context.selected_objects) == 1:  # fork
+                row.operator("bim.fork_slope_into_roof", icon="MESH_CONE", text="Roof")
 
         elif AuthoringData.data["active_material_usage"] == "PROFILE":
             row.prop(data=cls.props, property="cardinal_point", text="Axis" if ui_context != "TOOL_HEADER" else "")
@@ -1321,7 +1331,8 @@ class Hotkey(bpy.types.Operator, tool.Ifc.Operator):
             [o.select_set(False) for o in selected_usages.get("LAYER2", []) if o != bpy.context.active_object]
             bpy.ops.bim.extend_profile(join_type="T")
 
-        elif self.active_material_usage == "LAYER2":
+        elif self.active_material_usage == "LAYER2" and not selected_usages.get("LAYER3"):
+            # fork: with a floor or roof in the selection the walls go up to it, whichever object is the active one
             bpy.ops.bim.extend_walls_to_wall()
 
         elif self.active_material_usage == "PROFILE":
