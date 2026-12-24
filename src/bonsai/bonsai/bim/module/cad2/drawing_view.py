@@ -43,6 +43,7 @@ crosses is shown), except a fixed list of classes that are never drawn as cut el
 from __future__ import annotations
 
 import itertools
+import json
 import os
 import sqlite3
 import time
@@ -606,6 +607,97 @@ SMOOTH_CLASS_PREFIXES = (
 
 def is_smooth_class(stem: str | None) -> bool:
     return bool(stem) and stem.startswith(SMOOTH_CLASS_PREFIXES)
+
+
+def _curve_step(role: str | None, data: str | None) -> float | None:
+    if role == "WATER":
+        return -1.0
+    if not data:
+        return None
+    try:
+        return float(json.loads(data).get("contours", 0)) / 1000
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def terrain_curves(entity) -> float | None:
+    """Metres between the height curves of a terrain (bim/module/terrain), -1 for its water, None for anything else."""
+    if entity is None or not entity.is_a() in ("IfcBuildingElementProxy", "IfcGeographicElement"):
+        return None
+    pset = ifcopenshell.util.element.get_pset(entity, "AS_Terrain") or {}
+    return _curve_step(pset.get("Role"), pset.get("Data"))
+
+
+def _link_terrain(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connection]) -> list[float | None]:
+    """terrain_curves for each GUID of a linked-model chunk."""
+    marks = ",".join("?" * len(guids))
+    found: dict[str, dict] = {}
+    for guid, name, value in cons[db_path].execute(
+        "SELECT e.global_id, p.name, p.value FROM properties p JOIN elements e ON e.id = p.element_id "
+        f"WHERE p.set_name = 'AS_Terrain' AND e.global_id IN ({marks})",
+        guids,
+    ):
+        found.setdefault(guid, {})[name] = value
+    return [_curve_step(v.get("Role"), v.get("Data")) if (v := found.get(g)) else None for g in guids]
+
+
+def terrain_lines(wco: np.ndarray, tris: np.ndarray, step: float) -> np.ndarray:
+    from bonsai.bim.module.terrain.logic import contour_lines
+
+    parts = [np.stack((c[:-1], c[1:]), axis=1) for c in contour_lines(wco, tris, step)]
+    return np.concatenate(parts) if parts else np.empty((0, 2, 3))
+
+
+def terrain_outline(wco: np.ndarray, tris: np.ndarray, normal: np.ndarray) -> np.ndarray:
+    """Where the ground turns away from the viewer, and the edges of water. A face counts as turned away only when it
+    clearly is: level ground seen from the side would otherwise give lines at random."""
+    _, weld = np.unique(np.round(wco * WELD_PER_M).astype(np.int64), axis=0, return_inverse=True)
+    corners = wco[tris]
+    across = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    size = np.linalg.norm(across, axis=1)
+    away = (across @ normal) > 0.06 * np.maximum(size, 1e-12)
+    ends = np.concatenate((tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]))
+    away = np.tile(away, 3)
+    key = np.sort(weld.reshape(-1)[ends], axis=1)
+    real = key[:, 0] != key[:, 1]
+    ends, away, key = ends[real], away[real], key[real]
+    _, first, edge, count = np.unique(key, axis=0, return_index=True, return_inverse=True, return_counts=True)
+    turned = np.bincount(edge.reshape(-1), weights=away, minlength=len(first))
+    return wco[ends[first[(count == 1) | ((turned > 0) & (turned < count))]]]
+
+
+def water_outline(wco: np.ndarray, tris: np.ndarray, normal: np.ndarray) -> np.ndarray:
+    """The banks of a stream, and the brink and foot of its falls. The pieces of a stream overlap where it bends, so an
+    open edge counts only when there is no other water behind it."""
+    import shapely
+
+    _, weld = np.unique(np.round(wco * WELD_PER_M).astype(np.int64), axis=0, return_inverse=True)
+    weld, corners = weld.reshape(-1), wco[tris]
+    across = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    size = np.linalg.norm(across, axis=1)
+    steep = np.tile(np.abs(across[:, 2]) < 0.82 * np.maximum(size, 1e-12), 3)  # falls: as logic.WHITE has it
+    ends = np.concatenate((tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]))
+    key = np.sort(weld[ends], axis=1)
+    _, first, edge, count = np.unique(key, axis=0, return_index=True, return_inverse=True, return_counts=True)
+    falls = np.bincount(edge.reshape(-1), weights=steep, minlength=len(first))
+    brink = wco[ends[first[(falls > 0) & (falls < count)]]]
+    banks = wco[ends[first[count == 1]]]
+    u = np.cross(normal, (0.0, 0.0, 1.0) if abs(normal[2]) < 0.9 else (0.0, 1.0, 0.0))
+    axes = np.stack((u / np.linalg.norm(u), np.cross(normal, u / np.linalg.norm(u))), axis=1)
+    flat = corners @ axes
+    a, b = flat[:, 1] - flat[:, 0], flat[:, 2] - flat[:, 0]
+    seen = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) > 1e-6
+    if seen.any() and len(banks):
+        inside = shapely.union_all(shapely.polygons(flat[seen]), grid_size=1e-4).buffer(-0.02)
+        shapely.prepare(inside)
+        # in short pieces, since an edge can lie half under other water; whole again where all of it shows
+        at = np.linspace(0, 1, 9)[None, :, None]
+        steps = banks[:, :1] + (banks[:, 1:] - banks[:, :1]) * at
+        pieces = np.stack((steps[:, :-1], steps[:, 1:]), axis=2)
+        shown = ~shapely.intersects(inside, shapely.points(pieces.mean(axis=2) @ axes))
+        whole = shown.all(axis=1)
+        banks = np.concatenate((banks[whole], pieces[~whole][shown[~whole]]))
+    return np.concatenate((banks, brink))
 
 
 WELD_PER_M = 2000  # vertices closer than 0.5 mm (within one element) count as one
@@ -1394,8 +1486,24 @@ def compute_drawing_lines(
             if triangles_out is not None:
                 triangles_out.append(world_tris)
             smooth = np.array([is_smooth_class(st) for st in stems] + [False])
+            # fork: ground and water have no corners to draw: height curves in plans, their outline in other views
+            curves = _link_terrain(list(obj["guids"]), obj["db"], cons) if is_link_chunk else [terrain_curves(entity)]
+            edge_tris, edge_elem = tris, elem
+            for e, step in enumerate(curves):
+                if step is None or not stems[e]:
+                    continue
+                mine = elem == e
+                if normal[2] < -0.99 and step >= 0:
+                    seg = terrain_lines(wco, tris[mine], step)
+                else:
+                    seg = (water_outline if step < 0 else terrain_outline)(wco, tris[mine], normal)
+                seg, _ = clip_to_depth(seg, point, normal, depth)
+                add(f"{stems[e]}-projection", seg - normal * PROJECTION_LIFT)
+                edge_tris, edge_elem = edge_tris[edge_elem != e], edge_elem[edge_elem != e]
+            if not len(edge_tris):
+                continue
             rings: list[dict] = []
-            seg, seg_elem, seg_ring = feature_edges(wco, tris, elem, normal, smooth, rings_out=rings)
+            seg, seg_elem, seg_ring = feature_edges(wco, edge_tris, edge_elem, normal, smooth, rings_out=rings)
             sil_job = (
                 (wco, tris, elem, as_silhouette, link_path) if as_silhouette else None
             )  # outlines: after the loop (visibility)

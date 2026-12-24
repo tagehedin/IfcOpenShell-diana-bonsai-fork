@@ -16,7 +16,7 @@ import numpy as np
 
 SOFT = ("SOFA", "L_SOFA", "ARMCHAIR", "CHAIR")
 FITTINGS = ("WC", "BASIN", "BATH")
-MANY_LEAVES = ("TREE", "SLIM_TREE", "FAN_PALM")  # small leaves: a calmer outline
+MANY_LEAVES = ("TREE", "SLIM_TREE", "FOREST_TREE", "BUSH", "FAN_PALM")  # small leaves: a calmer outline
 VIEWS = ("ELEVATION_VIEW", "SECTION_VIEW")
 BELOW_CUT = 0.002  # m
 CLOSES = 0.012  # m
@@ -186,10 +186,18 @@ def _segments(lines: Lines) -> np.ndarray:
 
 
 def _filled(flat: np.ndarray) -> np.ndarray:
-    """Triangles (T,3,2) covering what the lines (N,2,2) enclose: it hides what is behind the piece."""
+    """Triangles (T,3,2) covering what the lines (N,2,2) enclose: it hides what is behind the piece. Worked out once
+    per shape: it takes 0.1-0.2 s for a tree, and a wood has hundreds of the same few."""
+    flat = np.ascontiguousarray(flat, dtype=np.float64)
+    return _filled_shape(flat.shape, flat.tobytes())
+
+
+@functools.lru_cache(maxsize=512)
+def _filled_shape(size: tuple, numbers: bytes) -> np.ndarray:
     import shapely
     from mathutils.geometry import tessellate_polygon
 
+    flat = np.frombuffer(numbers).reshape(size)
     # lines that nearly meet count as closed: a cushion's outline stops 9 mm from the back it goes in under
     thick = shapely.union_all(shapely.linestrings(flat)).buffer(CLOSES, join_style="mitre")
     shapes = shapely.union_all([shapely.Polygon(g.exterior) for g in _polygons(thick)])

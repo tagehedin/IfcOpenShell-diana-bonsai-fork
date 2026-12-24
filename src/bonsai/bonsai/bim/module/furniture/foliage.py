@@ -312,7 +312,95 @@ def _fan(w: float, h: float, low: float, dice: random.Random):
     return leaves
 
 
-TREES = {"TREE": _tree, "SLIM_TREE": _slim}
+def _forest(w: float, h: float, dice: random.Random):
+    """A tall tree of the woods: a bare trunk, and leaves in clumps round the ends of its branches."""
+    leaves, wood, r = Mesh(), Mesh(), w / 2
+    thick = max(40.0, h * 0.0135)
+    bend = [(dice.uniform(-1, 1) * w * 0.035, dice.uniform(-1, 1) * w * 0.035) for _ in range(6)]
+    path = [((bend[i][0] * i / 3, bend[i][1] * i / 3, h * 0.84 * i / 5), thick * (1.25 - 0.2 * i)) for i in range(6)]
+    tube(wood, path, 7)
+    golden, clumps = math.pi * (3 - math.sqrt(5)), 13
+    for i in range(clumps):
+        t = (i + 0.5) / clumps  # from the lowest branch to the top
+        z0 = h * (0.36 + 0.42 * t)
+        k = min(4, int(z0 / (h * 0.84 / 5)))
+        f = z0 / (h * 0.84 / 5) - k
+        start = tuple(a + (b - a) * f for a, b in zip(path[k][0], path[k + 1][0]))
+        turn = i * golden + dice.uniform(-0.3, 0.3)
+        far = r * (0.72 * math.sin(math.pi * (0.22 + 0.7 * t)) + 0.05) * dice.uniform(0.75, 1.05)
+        end = (far * math.cos(turn), far * math.sin(turn), min(h * 0.93, z0 + h * dice.uniform(0.06, 0.13)))
+        tube(wood, ((start, thick * 0.42), (end, thick * 0.1)), 4)
+        ball = r * dice.uniform(0.34, 0.46)
+        long = 0.075 * w + 0.012 * h
+        for j in range(24):  # a flattened ball of leaves
+            z = 1 - 1.75 * (j + 0.5) / 24
+            a = j * golden + dice.uniform(-0.3, 0.3)
+            flat = math.sqrt(max(0.0, 1 - z * z))
+            at = (end[0] + ball * flat * math.cos(a), end[1] + ball * flat * math.sin(a), end[2] + ball * 0.62 * z)
+            size, way = long * dice.uniform(0.8, 1.25), a + dice.uniform(-0.9, 0.9)
+            pitch = -0.7 * (1 - z) + dice.uniform(-0.3, 0.45)
+            leaf(leaves, _along(at, _direction(way, pitch), -size / 2), way, pitch, size, size * 0.72, 0.5,
+                 ((0.45, 0.95),), 0.12)  # fmt: skip
+    return leaves, wood
+
+
+def _bush(w: float, h: float, dice: random.Random):
+    """A broad evergreen bush (like a rhododendron): stems from the ground, a rosette of long leaves at every tip."""
+    leaves, wood, tips = Mesh(), Mesh(), 34
+    golden = math.pi * (3 - math.sqrt(5))
+    for i in range(tips):
+        z = 1 - 0.95 * (i + 0.5) / tips
+        turn, flat = i * golden + dice.uniform(-0.25, 0.25), math.sqrt(max(0.0, 1 - z * z))
+        near = dice.uniform(0.72, 0.95)
+        tip = (
+            w * 0.42 * flat * near * math.cos(turn),
+            w * 0.42 * flat * near * math.sin(turn),
+            h * (0.12 + 0.74 * z * near),
+        )
+        if i % 4 == 0:
+            tube(wood, (((tip[0] * 0.12, tip[1] * 0.12, 0.0), w * 0.012), (tip, w * 0.005)), 4)
+        for j in range(7):
+            way = j * 2 * math.pi / 7 + dice.uniform(-0.25, 0.25)
+            long = (w * 0.11 + h * 0.04) * dice.uniform(0.85, 1.15)
+            leaf(leaves, tip, way, 0.55 * z + dice.uniform(-0.25, 0.2), long, long * 0.36, 0.7, ((0.45, 1.0),), 0.15)
+    return leaves, wood
+
+
+def _boulder(w: float, h: float, dice: random.Random):
+    """A rounded stone with a few flat sides, a little of it under the ground."""
+    stone, rings, sides = Mesh(), 6, 9
+    cuts = [(dice.uniform(0, 2 * math.pi), dice.uniform(-0.2, 0.9), dice.uniform(0.62, 0.85)) for _ in range(6)]
+    points = []
+    for i in range(rings + 1):
+        up = -math.pi / 2 + math.pi * i / rings
+        for j in range(sides):
+            turn = 2 * math.pi * (j + 0.5 * (i % 2)) / sides
+            p = [math.cos(up) * math.cos(turn), math.cos(up) * math.sin(turn), math.sin(up)]
+            for a, b, far in cuts:  # split along flat faces
+                n = _direction(a, b)
+                over = sum(x * y for x, y in zip(p, n)) - far
+                if over > 0:
+                    p = [x - y * over for x, y in zip(p, n)]
+            if 0 < i < rings:
+                p = [x * dice.uniform(0.95, 1.05) for x in p]
+            points.append((p[0] * w / 2, p[1] * w / 2, h * (0.5 + p[2] / 2)))
+    points = [points[0], *points[sides:-sides], points[-sides]]
+    triangles = [(0, 1 + (j + 1) % sides, 1 + j) for j in range(sides)]
+    for i in range(rings - 2):
+        for j in range(sides):
+            a, b = 1 + i * sides + j, 1 + i * sides + (j + 1) % sides
+            triangles += (
+                [(a, b, b + sides), (a, b + sides, a + sides)]
+                if i % 2
+                else [(a, b, a + sides), (b, b + sides, a + sides)]
+            )
+    last, top = 1 + (rings - 2) * sides, len(points) - 1
+    triangles += [(last + j, last + (j + 1) % sides, top) for j in range(sides)]
+    stone.add(points, triangles)
+    return stone, Mesh()
+
+
+TREES = {"TREE": _tree, "SLIM_TREE": _slim, "FOREST_TREE": _forest, "BUSH": _bush, "BOULDER": _boulder}
 PLANTS = {
     "PLANT": _broad,
     "LONG_LEAF": _long,

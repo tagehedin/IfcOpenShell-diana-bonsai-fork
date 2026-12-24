@@ -127,6 +127,7 @@ modules = {
     "cabinets": None,  # fork: kitchens and wardrobes in 600/400 modules (bim/module/cabinets)
     "surface_pattern": None,  # fork: tiles and boards of materials in every view, texture and lines as one (bim/module/surface_pattern)
     "furniture": None,  # fork: simple furniture, sanitary ware and lamps in any size (bim/module/furniture)
+    "terrain": None,  # fork: ground from height lines, streams, waterfalls and strewn nature (bim/module/terrain)
     "underlag": None,  # fork: Underlägg, DXF references under the model, outside the IFC (bim/module/underlag)
     "colour_scheme": None,  # fork: Färgschema - rooms coloured by a property on drawings (bim/module/colour_scheme)
     "drawing_template": None,  # fork: Vymallar - view templates for drawings (bim/module/drawing_template)

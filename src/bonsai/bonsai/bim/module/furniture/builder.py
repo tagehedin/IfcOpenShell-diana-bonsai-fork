@@ -95,7 +95,7 @@ class Maker(cabinets.Maker):
     def piece_type(self, kind: str, width: float, depth: float, height: float, cord: float = 0.0, pot: bool = True):
         _, name, _, predefined, _, _ = logic.KINDS[kind]
         ifc_class = logic.class_of(kind, pot)
-        if ifc_class == logic.LANDSCAPE and self.file.schema == "IFC4X3":
+        if ifc_class == logic.LANDSCAPE and self.file.schema == "IFC4X3" and kind != "BOULDER":
             predefined = "VEGETATION"
         ifc_class = self.type_class(ifc_class)
         solids = logic.solids(kind, width, depth, height, cord, pot)
