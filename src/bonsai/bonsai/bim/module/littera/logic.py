@@ -185,6 +185,12 @@ def apply(ifc_file, element_type, littera: str, description: str) -> None:
     classification = next((c for c in ifc_file.by_type("IfcClassification") if c.Name == CLASSIFICATION), None)
     if classification is None:
         classification = ifcopenshell.api.classification.add_classification(ifc_file, classification=CLASSIFICATION)
+    if ifc_file.schema == "IFC2X3":  # wants more fields than the API fills in, and no relation to the project
+        classification.Source = classification.Source or CLASSIFICATION
+        classification.Edition = classification.Edition or "-"
+        for rel in ifc_file.by_type("IfcRelAssociatesClassification"):
+            if rel.RelatingClassification == classification:
+                ifc_file.remove(rel)
     for ref in list(ifcopenshell.util.classification.get_references(element_type, should_inherit=False)):
         if ifcopenshell.util.classification.get_classification(ref) == classification:
             ifcopenshell.api.classification.remove_reference(ifc_file, reference=ref, products=[element_type])
