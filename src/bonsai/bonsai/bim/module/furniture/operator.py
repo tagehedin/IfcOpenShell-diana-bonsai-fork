@@ -121,6 +121,12 @@ class PlaceFurniture(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
             floor = cabinets.floor_under(context, out)
             if floor is None:  # outdoors the ground may lie further down
                 floor = cabinets.floor_under(context, out, below=1.5)
+        if floor is None and props.kind in logic.CENTRED and props.kind not in logic.HANGING:
+            from bonsai.bim.module.terrain import builder as terrain
+
+            floor = terrain.height_at(back)  # on a slope there is no floor
+            if floor is not None and abs(floor - back.z) > 1.5:
+                floor = None  # far below: something on a slab that was not found
         if floor is not None:
             back.z = floor
         walls = walls_near(context, back)

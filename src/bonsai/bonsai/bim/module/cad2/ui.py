@@ -81,12 +81,14 @@ class BIM_PT_cad2_drawing_view(Panel):
                     row.operator(
                         "bim.cad2_toggle_surface_colours", text="Shadows", icon="LIGHT_SUN", depress=shadows
                     ).shadows = True
-                    row.operator(
-                        "bim.cad2_toggle_presentation",
-                        text="Presentation",
-                        icon="BRUSH_DATA",
-                        depress=presentation.is_shown(drawing),
-                    )
+                    look, row = presentation.look_of(drawing), layout.row(align=True)
+                    for style, icon in (("PAINTED", "BRUSH_DATA"), ("COMPETITION", "MESH_CUBE")):
+                        row.operator(
+                            "bim.cad2_toggle_presentation",
+                            text=style.title(),
+                            icon=icon,
+                            depress=look == presentation.LOOKS[style],
+                        ).style = style
         if not props.show_drawing_lines:
             return
         if not tool.Drawing.is_drawing_active():

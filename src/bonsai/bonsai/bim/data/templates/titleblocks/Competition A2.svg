@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" id="root" version="1.1" width="594mm" height="420mm" viewBox="0 0 594 420">
+<rect x="0" y="0" width="594" height="420" fill="#ffffff"/>
+<line x1="14.141" y1="405.859" x2="579.859" y2="405.859" stroke="#000000" stroke-width="0.25"/>
+<text x="14.141" y="412.222" font-family="Arial, Liberation Sans, sans-serif" font-size="4.242" font-weight="bold" fill="#000000" text-anchor="start">{{Projektnamn}}</text>
+<text x="197.980" y="412.222" font-family="Arial, Liberation Sans, sans-serif" font-size="4.242" fill="#000000" text-anchor="start">{{Name}}</text>
+<text x="579.859" y="412.222" font-family="Arial, Liberation Sans, sans-serif" font-size="4.242" font-weight="bold" fill="#c0392b" text-anchor="end">{{Identification}}</text>
+</svg>

@@ -502,7 +502,32 @@ def _ledge(w: float, h: float, dice: random.Random):
     return stone, Mesh()
 
 
+def _person(w: float, h: float, dice: random.Random):
+    """Somebody for scale: standing or walking, by the size, so that a few sizes make a mixed company."""
+    body, k = Mesh(), h / 1750
+    step, swing = dice.choice(((60, 20), (230, 120), (300, 170))), dice.choice((-1, 1))
+    step, arm = step
+    for side in (-1, 1):
+        ahead = side * swing * step
+        knee = ahead * 0.35 + 25
+        leg = (((85 * side, ahead, 40), 42), ((88 * side, knee, 470), 58), ((90 * side, 0, 900), 88))
+        tube(body, [((x * k, y * k, z * k), r * k) for (x, y, z), r in leg], 8)
+        foot = (((85 * side, ahead + 45, 0), 62), ((85 * side, ahead + 30, 45), 48))
+        tube(body, [((x * k, y * k, z * k), r * k) for (x, y, z), r in foot], 8)
+        hand = -ahead * arm / max(step, 1)
+        limb = (((255 * side, hand, 800), 30), ((250 * side, hand * 0.3 - 20, 1100), 40), ((195 * side, 0, 1410), 52))
+        tube(body, [((x * k, y * k, z * k), r * k) for (x, y, z), r in limb], 7)
+    first = len(body.points)
+    trunk = ((830, 150), (950, 165), (1100, 148), (1280, 178), (1400, 185), (1450, 120), (1480, 62), (1530, 58))
+    tube(body, [((0, 0, z * k), r * k) for z, r in trunk], 12)
+    body.points[first:] = [(x, y * 0.62, z) for x, y, z in body.points[first:]]
+    head = ((1505, 35), (1540, 72), (1600, 92), (1660, 95), (1715, 72), (1750, 25))
+    tube(body, [((0, 12 * k, z * k), r * k) for z, r in head], 10)
+    return body, Mesh()
+
+
 TREES = {
+    "PERSON": _person,
     "TREE": _tree,
     "SLIM_TREE": _slim,
     "FOREST_TREE": _forest,

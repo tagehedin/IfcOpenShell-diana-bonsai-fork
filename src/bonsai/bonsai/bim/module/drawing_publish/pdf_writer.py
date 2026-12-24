@@ -119,7 +119,7 @@ class Document:
                     pixels = np.repeat(pixels[..., None], 4, 2)
                     pixels[..., 3] = 255
                 else:
-                    if width * height > 1_000_000 and picture.mode == "RGB" and picture.getcolors(65536) is None:
+                    if width * height > 1_000_000 and picture.mode == "RGB" and picture.getcolors(8192) is None:
                         # A painting or a rendering: a tenth of the size, and no difference to see. Line work,
                         # logos and scans have few colours and stay exact.
                         packed = io.BytesIO()

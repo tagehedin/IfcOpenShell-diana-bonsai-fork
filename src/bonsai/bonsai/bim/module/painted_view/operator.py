@@ -22,7 +22,8 @@ import bpy
 import numpy as np
 
 import bonsai.tool as tool
-from bonsai.bim.module.painted_view import painter
+from bonsai.bim.module.cad2 import presentation
+from bonsai.bim.module.painted_view import exploded, painter
 
 
 class PaintView(bpy.types.Operator):
@@ -71,6 +72,7 @@ class PaintView(bpy.types.Operator):
             painter.is_indoors(context, eye),
             props.faded,
             props.sun,
+            presentation.LOOKS[props.look],
         )
         if image is None:
             self.report({"ERROR"}, "Nothing with faces is visible")
@@ -95,7 +97,57 @@ class PaintView(bpy.types.Operator):
         return path
 
 
+class PaintExploded(bpy.types.Operator):
+    bl_idname = "bim.fork_paint_exploded"
+    bl_label = "Paint Exploded View"
+    bl_description = (
+        "Save a picture of the storeys lifted apart, seen from above at the corner you look from now. "
+        "Trees are left out. It is put in the folder Views beside the project"
+    )
+    bl_options = {"REGISTER"}
+    filepath: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return PaintView.poll.__func__(cls, context)
+
+    def execute(self, context):
+        props = context.window_manager.fork_painted_view
+        found = exploded.gather(context, props.gap / 1000, props.around / 1000)
+        if found is None:
+            self.report({"ERROR"}, "No storeys with visible elements were found")
+            return {"CANCELLED"}
+        seen, frame = found
+        view = np.array(context.space_data.region_3d.view_matrix)
+        to_eye, projection, shape = exploded.camera(frame, -np.linalg.inv(view)[:3, 2])
+        width, height = PaintView._size(props.size, shape)
+        look = presentation.LOOKS[props.look]
+        image = painter.paint(context, to_eye, projection, width, height, False, False, props.sun, look, seen)
+        path = self.filepath or PaintView._new_path("Exploded")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        image.save(path, dpi=(300, 300))
+        self.report({"INFO"}, f"Saved {path}")
+        return {"FINISHED"}
+
+
 class ForkPaintedViewProperties(bpy.types.PropertyGroup):
+    look: bpy.props.EnumProperty(
+        name="Look",
+        items=[
+            ("PAINTED", "Painted", "Sky, stone, leaves and water in their colours"),
+            (
+                "COMPETITION",
+                "Competition",
+                "A pale model: only strong colours are kept, and the building shows through the trees",
+            ),
+        ],
+    )
+    gap: bpy.props.FloatProperty(
+        name="Between Storeys (mm)", default=4000, min=0, max=50000, precision=0, description="How far they are lifted"
+    )
+    around: bpy.props.FloatProperty(
+        name="Ground Around (mm)", default=5000, min=0, max=100000, precision=0, description="Outside the building"
+    )
     size: bpy.props.IntProperty(
         name="Longest Side (px)", default=2400, min=400, max=4096, description="The longer side of the picture"
     )

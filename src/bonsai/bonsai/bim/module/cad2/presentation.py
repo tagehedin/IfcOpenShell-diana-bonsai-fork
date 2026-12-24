@@ -26,12 +26,21 @@ import ifcopenshell.util.element
 import numpy as np
 
 SHOWN = "SurfacePresentation"  # in EPset_Drawing, and in the view templates' "content" group
+STYLE = "SurfacePresentationStyle"  # there too: one of LOOKS, painted when it is missing
+PAINTED, COMPETITION = 1, 2
+LOOKS = {"PAINTED": PAINTED, "COMPETITION": COMPETITION}
 PAPER = np.array((1.0, 1.0, 1.0), np.float32)
 HAZE = np.array((0.945, 0.948, 0.935), np.float32)
 SKY = np.array((0.74, 0.835, 0.89), np.float32), np.array((0.985, 0.968, 0.935), np.float32)  # above, at the horizon
 CUT = (0.23, 0.225, 0.22)
+BOARD_CUT = (0.07, 0.07, 0.075)  # competition: the cut is black, the earth a pale grey
+BOARD_EARTH = (0.60, 0.60, 0.585, 1.0)
+BOARD_HAZE = np.array((0.985, 0.988, 0.99), np.float32)
+BOARD_SKY = np.array((0.845, 0.875, 0.90), np.float32), np.array((0.995, 0.995, 0.993), np.float32)
+GHOST = 0.5  # how much is seen of trees and people in a competition picture: the building shows through
 NEAR, FAR = 6.0, 60.0  # m behind the cut: from here it pales, and here it is as pale as it gets
 MOST_HAZE = 0.62
+THIN = ("IfcCurtainWall", "IfcDoor", "IfcWindow", "IfcPlate", "IfcMember")
 PROJECTION_PEN = "0.45"  # opacity of the lines that are seen, not cut
 JOINT_PEN = "0.28"  # and of the joints of tiles and boards
 
@@ -40,6 +49,7 @@ LEAVES = ("blad", "barr", "leaf", "leaves")
 GROUND = ("mossa", "gräs", "lövt", "grus", "jord", "grass", "moss", "gravel", "soil")
 WATER = ("vatten", "water")
 FOAM = ("fors", "foam")
+PEOPLE = ("person", "people", "människ")
 # How stone, ground and falling water are painted: here and in painted_view. kind: see kind_of
 MATERIALS = (
     "float dice(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }"
@@ -75,20 +85,34 @@ MATERIALS = (
     "  return base;"
     "}"
     "vec3 falling(vec3 at, vec3 n, float sunny) {"
-    "    vec2 flat_n = normalize(n.xy + vec2(1e-4, 0.0)); float across = dot(at.xy, vec2(-flat_n.y, flat_n.x));"
-    "    float wander = across + 0.05 * grain(vec3(across * 2.0, at.z * 0.8, 3.0));"
-    "    float strand = 0.55 * grain(vec3(wander * 5.0, at.z * 0.30, 1.0)) + 0.45 * grain(vec3(wander * 19.0, at.z * 0.7, 5.0));"
+    "    float wander = 0.25 * grain(vec3(at.xy * 0.8, at.z * 0.6));"  # by the place, not the face: the strands run on
+    "    float strand = 0.55 * grain(vec3(at.xy * 4.5 + wander, at.z * 0.22)) + 0.45 * grain(vec3(at.xy * 17.0 + wander, at.z * 0.55));"
     "    if (abs(n.z) > 0.8) strand = 0.35 + 0.65 * grain(at * 3.5);"
     "    vec3 deep = vec3(0.47, 0.58, 0.60), white = vec3(0.97, 0.985, 0.98);"
     "    return mix(deep, white, smoothstep(0.22, 0.62, strand)) * mix(vec3(0.80, 0.85, 0.92), vec3(1.04, 1.02, 0.98), sunny);"
+    "}"
+    # Competition: a pale model. Only strong colours are kept, as the accent
+    "vec3 board(vec3 base, float kind, vec3 at, vec3 n, float sunny) {"
+    "  float high = max(base.r, max(base.g, base.b)), low = min(base.r, min(base.g, base.b));"
+    "  float grey = dot(base, vec3(0.30, 0.59, 0.11));"
+    "  float accent = kind == 0.0 ? smoothstep(0.42, 0.50, (high - low) / max(high, 0.01)) * smoothstep(0.12, 0.25, high) : 0.0;"
+    "  vec3 c = vec3(mix(0.80, 0.985, smoothstep(0.15, 0.75, grey)));"
+    "  if (kind == 1.0) { float m = dot(material(vec3(1.0), 1.0, at, n), vec3(0.333)); c = vec3(0.90, 0.895, 0.88) * mix(1.0, m, 0.28); }"
+    "  if (kind == 2.0) c = vec3(0.70, 0.76, 0.70) * (0.90 + 0.2 * grain(at * 2.5));"
+    "  if (kind == 3.0) c = vec3(0.70, 0.81, 0.86);"
+    "  if (kind == 4.0) c = mix(vec3(0.76, 0.86, 0.90), vec3(1.0), 0.25 + 0.75 * smoothstep(0.45, 0.98, falling(at, n, 1.0).r));"
+    "  if (kind == 5.0) c = vec3(0.925, 0.925, 0.905);"
+    "  if (kind == 6.0) return vec3(0.20, 0.22, 0.25);"
+    "  c = mix(c, mix(vec3(grey), base, 1.35) * 1.1, accent);"
+    "  return c * mix(vec3(0.735, 0.765, 0.81) * (0.96 + 0.08 * n.z), vec3(1.03, 1.025, 1.01), sunny);"
     "}"
 )
 
 
 def kind_of(name: str) -> float:
-    """0 plain, 1 stone, 2 leaves, 3 water, 4 foam, 5 ground, by the name of a material."""
+    """0 plain, 1 stone, 2 leaves, 3 water, 4 foam, 5 ground, 6 people, by the name of a material."""
     name = name.lower()
-    for value, words in ((5.0, GROUND), (4.0, FOAM), (3.0, WATER), (2.0, LEAVES), (1.0, STONE)):
+    for value, words in ((6.0, PEOPLE), (5.0, GROUND), (4.0, FOAM), (3.0, WATER), (2.0, LEAVES), (1.0, STONE)):
         if any(word in name for word in words):
             return value
     return 0.0
@@ -100,7 +124,16 @@ def is_shown(drawing) -> bool:
     return bool(drawing and ifcopenshell.util.element.get_pset(drawing, surface_colours.PSET, SHOWN))
 
 
-def set_shown(ifc_file, drawing, shown: bool) -> None:
+def look_of(drawing) -> int:
+    """0: not for presentation, else PAINTED or COMPETITION."""
+    from bonsai.bim.module.cad2 import surface_colours
+
+    if not is_shown(drawing):
+        return 0
+    return LOOKS.get(ifcopenshell.util.element.get_pset(drawing, surface_colours.PSET, STYLE), PAINTED)
+
+
+def set_shown(ifc_file, drawing, shown: bool, style: str = "PAINTED") -> None:
     import ifcopenshell.api.pset
 
     from bonsai.bim.module.cad2 import surface_colours
@@ -108,7 +141,7 @@ def set_shown(ifc_file, drawing, shown: bool) -> None:
     name = surface_colours.PSET
     pset = ifcopenshell.util.element.get_pset(drawing, name)
     pset = ifc_file.by_id(pset["id"]) if pset else ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=name)
-    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={SHOWN: bool(shown)})
+    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={SHOWN: bool(shown), STYLE: style})
 
 
 def _blur(a: np.ndarray, radius: int) -> np.ndarray:
@@ -135,10 +168,19 @@ def _smooth(t: np.ndarray) -> np.ndarray:
 
 
 def finish(
-    picture: np.ndarray, depth: np.ndarray, per_pixel: float, from_above: bool, cut=None, near=NEAR, far=FAR, faded=True
+    picture: np.ndarray,
+    depth: np.ndarray,
+    per_pixel: float,
+    from_above: bool,
+    cut=None,
+    near=NEAR,
+    far=FAR,
+    faded=True,
+    look: int = PAINTED,
+    open_air: bool = False,
 ) -> np.ndarray:
     """picture: (H,W,3) 0-1. depth: (H,W) metres behind the cut, inf where there is nothing. per_pixel: metres.
-    cut: (H,W) true where the cut goes through something."""
+    cut: (H,W) true where the cut goes through something. open_air: a competition picture with a sky, not on paper."""
     out = picture.astype(np.float32).copy()
     h, w = depth.shape
     solid = np.isfinite(depth)
@@ -152,14 +194,19 @@ def finish(
         radius = max(1, round(metres / per_pixel / 2))
         behind = np.clip(level - _blur(level, radius), 0.0, reach) / reach
         dark += behind * strength
+    dark *= 1.0 if look == PAINTED else 0.6
     out *= np.where(solid & (depth > 0.01), 1.0 - np.minimum(dark, 0.36), 1.0)[:, :, None]
     # The air in between
     if from_above:
         near = float(np.quantile(depth[solid], 0.02)) + 0.5  # from the highest roof or tree
         far = near + 24.0
     haze = _smooth((np.where(solid, depth, 0.0) - near) / (far - near)) * (0.35 if from_above else MOST_HAZE)
-    out += (HAZE - out) * haze[:, :, None]
-    if not from_above:
+    out += ((HAZE if look == PAINTED else BOARD_HAZE) - out) * haze[:, :, None]
+    if look == COMPETITION:
+        down = _smooth(np.linspace(0.0, 1.45, h, dtype=np.float32))[:, None, None]
+        sky = BOARD_SKY[0] + (BOARD_SKY[1] - BOARD_SKY[0]) * down if open_air else PAPER
+        out = np.where(solid[:, :, None], out, sky)
+    elif not from_above:
         rows = np.linspace(0.0, 1.0, h, dtype=np.float32)
         ground = np.nonzero(solid.any(axis=1))[0]
         horizon = max(0.15, min(1.0, float(np.quantile(np.nonzero(solid)[0], 0.55)) / h)) if len(ground) else 1.0
@@ -181,21 +228,37 @@ def finish(
         out = np.where(solid[:, :, None], out, sky)
     if not faded:
         return np.clip(out, 0.0, 1.0)
-    # Out into the paper at the edges
+    return np.clip(PAPER + (out - PAPER) * _edges(h, w), 0.0, 1.0)
+
+
+def _edges(h: int, w: int) -> np.ndarray:
+    """How much is left of a picture that melts into the paper: 1 inside, 0 at its edges."""
     edge = max(2, round(min(h, w) * 0.07))
     across = np.minimum(np.arange(w), np.arange(w)[::-1]) / edge
     down = np.minimum(np.arange(h), np.arange(h)[::-1]) / edge
-    shown = (_smooth(across)[None, :] * _smooth(down)[:, None]).astype(np.float32)[:, :, None]
-    return np.clip(PAPER + (out - PAPER) * shown, 0.0, 1.0)
+    return (_smooth(across)[None, :] * _smooth(down)[:, None]).astype(np.float32)[:, :, None]
 
 
-def lighten_lines(root) -> None:
+def ghosts(finished: np.ndarray, without: np.ndarray, everything: np.ndarray, faded: bool) -> np.ndarray:
+    """Trees and people (and their shadows) laid thinly over the finished picture without them, so that the building
+    shows through. without, everything: the two pictures as the card drew them."""
+    laid = GHOST * (everything - without)
+    return np.clip(finished + (laid * _edges(*finished.shape[:2]) if faded else laid), 0.0, 1.0)
+
+
+def lighten_lines(root, look: int = PAINTED) -> None:
     """The drawing's groups of lines: what is seen gets a lighter pen than what is cut."""
     from bonsai.bim.module.surface_pattern import draw as surface_patterns
 
     for group in root.iter("{http://www.w3.org/2000/svg}g"):
         words = (group.get("class") or "").split()
         if "projection" in words:
-            group.set("opacity", JOINT_PEN if words[0] == surface_patterns.STEM else PROJECTION_PEN)
+            joints = words[0] == surface_patterns.STEM
+            if look == COMPETITION:  # the stone is painted: its joints as lines too would be too much
+                group.set("opacity", "0" if joints else "0.3")
+            else:
+                group.set("opacity", JOINT_PEN if joints else PROJECTION_PEN)
         elif "cut" in words and words[0].startswith("IfcGeographicElement"):
             group.set("opacity", "0.6")
+        elif "cut" in words and look == COMPETITION and words[0].startswith(THIN):  # its colour is to be seen
+            group.set("opacity", "0.3")

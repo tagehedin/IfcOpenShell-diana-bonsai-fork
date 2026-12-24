@@ -32,6 +32,7 @@ from bonsai.bim.module.cad2 import presentation
 
 PORTION = 150_000  # triangles at a time
 SHADOW_MAP = 4096
+PART = 2048  # pixels, drawn twice as large
 UNSTYLED = (0.8, 0.8, 0.8, 1.0)
 _shaders: dict = {}
 
@@ -56,7 +57,7 @@ def _shader(name: str):
         info.uniform_buf(0, "Light", "light")
         info.sampler(0, "FLOAT_2D", "shadowMap")
         info.vertex_in(1, "VEC4", "colour")
-        info.vertex_in(2, "VEC4", "facing")  # w: 0 plain, 1 stone, 2 leaves, 3 water, 4 foam, 5 ground
+        info.vertex_in(2, "VEC4", "facing")  # w: presentation.kind_of
         iface.smooth("VEC3", "at")
         iface.smooth("VEC4", "faceColour")
         iface.smooth("VEC4", "faceNormal")
@@ -86,7 +87,11 @@ def _shader(name: str):
             "  if (light.shade.w > 0.5) inShade = light.shade.rgb * (0.97 + 0.07 * n.z + 0.06 * dot(n.xy, light.sun.xy));"
             "  vec3 c = base * mix(inShade, vec3(1.10, 1.05, 0.96), sunny);"
             "  float alpha = faceColour.a;"
-            "  if (kind == 4.0 || (kind == 3.0 && abs(n.z) < 0.8)) {"  # falling water: strands that wander a little
+            "  if (light.sun.w > 1.5) {"  # competition
+            "    c = board(pow(max(faceColour.rgb, 0.0), vec3(1.0 / 2.4)), kind, at, n, sunny);"
+            "    if (light.shade.w > 0.5) c = mix(c, vec3(1.0), 0.45);"
+            "  }"
+            "  if (light.sun.w < 1.5 && (kind == 4.0 || (kind == 3.0 && abs(n.z) < 0.8))) {"  # falling water: strands that wander a little
             "    c = falling(at, n, sunny);"
             "    fragColor = vec4(min(c, 1.0), 1.0); return;"
             "  }"
@@ -106,15 +111,19 @@ def _shader(name: str):
 # ---------------------------------------------------------------- what is seen
 
 
-def gather(context):
-    """(triangles, colours, kinds) of every visible object with faces."""
+def gather(context, lifted=None):
+    """(triangles, colours, kinds, whether it is a tree or a person) of every visible object with faces.
+    lifted: object -> metres to raise it, None to leave it out."""
     graph = context.evaluated_depsgraph_get()
-    triangles, colours, kinds = [], [], []
+    triangles, colours, kinds, ghosts = [], [], [], []
     shapes: dict = {}
     for obj in context.visible_objects:
         if obj.type != "MESH" or not len(obj.data.polygons) or obj.display_type in {"WIRE", "BOUNDS"}:
             continue
         if obj.name.startswith(("IfcSpace", "IfcOpeningElement", "IfcVirtual", "IfcAnnotation", "IfcGrid", "IfcZone")):
+            continue
+        lift = lifted(obj) if lifted else 0.0
+        if lift is None:
             continue
         key = obj.data.name_full if not obj.modifiers else obj.name_full
         if key not in shapes:
@@ -138,34 +147,74 @@ def gather(context):
         if not len(local):
             continue
         m = np.array(obj.matrix_world, np.float32)
+        m[2, 3] += lift
         triangles.append(local @ m[:3, :3].T + m[:3, 3])
         if (kind == 2.0).any():  # no tree and no leaf quite like the next
             dice = np.random.default_rng(len(triangles))
             leaf = np.repeat(dice.uniform(0.72, 1.3, len(kind) // 2 + 1), 2)[: len(kind), None]
             tree = dice.uniform(0.85, 1.18, 3)
             tint = np.where((kind == 2.0)[:, None], leaf * tree, 1.0).astype(np.float32)
-            lift = np.where((kind == 2.0) & (colour[:, 1] > colour[:, 0]), 0.2, 0.0)[:, None].astype(np.float32)
-            rgb = colour[:, :3] * (1 - lift) + np.array((0.42, 0.52, 0.22), np.float32) * lift
+            brighter = np.where((kind == 2.0) & (colour[:, 1] > colour[:, 0]), 0.2, 0.0)[:, None].astype(np.float32)
+            rgb = colour[:, :3] * (1 - brighter) + np.array((0.42, 0.52, 0.22), np.float32) * brighter
             colour = np.column_stack((rgb * tint, colour[:, 3]))
         colours.append(colour)
         kinds.append(kind)
+        ghosts.append(np.full(len(kind), bool(((kind == 2.0) | (kind == 6.0)).any())))
     if not triangles:
         return None
-    return np.concatenate(triangles), np.concatenate(colours), np.concatenate(kinds)
+    return np.concatenate(triangles), np.concatenate(colours), np.concatenate(kinds), np.concatenate(ghosts)
 
 
 # ---------------------------------------------------------------- painting
 
 
 def paint(context, to_eye: np.ndarray, projection: np.ndarray, width: int, height: int, indoors: bool, faded: bool,
-          sun_from: str = "LEFT"):  # fmt: skip
-    """The view as a PIL image. to_eye: world to camera. projection: camera to clip."""
+          sun_from: str = "LEFT", look: int = presentation.PAINTED, seen=None):  # fmt: skip
+    """The view as a PIL image. to_eye: world to camera. projection: camera to clip. seen: from gather."""
     from PIL import Image
 
-    seen = gather(context)
+    seen = seen or gather(context)
     if seen is None:
         return None
-    tris, colours, kinds = seen
+    options = (to_eye, projection, width, height, indoors, sun_from, look)
+    ghosts = seen[3]
+    if look == presentation.COMPETITION and ghosts.any() and not ghosts.all():
+        without, depth, per_pixel = _paint([s[~ghosts] for s in seen], *options)
+        everything = _paint(seen, *options)[0]
+    else:
+        without, depth, per_pixel = _paint(seen, *options)
+        everything = None
+    air = projection[3, 3] == 0
+    near, far = (22.0, 110.0) if air else (1e5, 2e5)
+    image = presentation.finish(
+        without, depth, per_pixel, False, None, near=near, far=far, faded=faded, look=look, open_air=air
+    )
+    if everything is not None:
+        image = presentation.ghosts(image, without, everything, faded)
+    return Image.fromarray((image * 255 + 0.5).astype(np.uint8))
+
+
+def _paint(seen, to_eye, projection, width: int, height: int, indoors: bool, sun_from: str, look: int):
+    """What the card draws (H,W,3), the distances (H,W) and the size of a pixel in metres. In parts: a large picture
+    at once is more than a small graphics card has room for."""
+    picture, depth = np.empty((height, width, 3), np.float32), np.empty((height, width), np.float32)
+    for x0 in range(0, width, PART):
+        for y0 in range(0, height, PART):  # from the top
+            w, h = min(PART, width - x0), min(PART, height - y0)
+            part = np.eye(4)
+            part[0, 0], part[0, 3] = width / w, (width - 2 * x0) / w - 1
+            part[1, 1], part[1, 3] = height / h, 1 - (height - 2 * y0) / h
+            place = slice(y0, y0 + h), slice(x0, x0 + w)
+            picture[place], depth[place] = _paint_part(seen, to_eye, part @ projection, w, h, indoors, sun_from, look)
+    seen_at = float(np.median(depth[np.isfinite(depth)])) if np.isfinite(depth).any() else 10.0
+    per_pixel = 2 / projection[1, 1] / height * (seen_at if projection[3, 3] == 0 else 1.0)
+    return picture, depth, per_pixel
+
+
+def _paint_part(seen, to_eye, projection, width: int, height: int, indoors: bool, sun_from: str, look: int):
+    from PIL import Image
+
+    tris, colours, kinds = seen[:3]
     n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]).astype(np.float64)
     size = np.linalg.norm(n, axis=1)
     keep = size > 1e-10
@@ -241,7 +290,7 @@ def paint(context, to_eye: np.ndarray, projection: np.ndarray, width: int, heigh
         shade = (1.02, 1.0, 0.965) if indoors else (0.60, 0.655, 0.74)
         slack = 1.6 * float(max(half[:2])) * 2 / SHADOW_MAP / float(half[2])
         light = np.concatenate(
-            (to_sun.T.ravel(), (*sun, 1.0), (*eye, slack), (*shade, float(indoors)), (0.80, 0.87, 0.91, 1.0))
+            (to_sun.T.ravel(), (*sun, float(look)), (*eye, slack), (*shade, float(indoors)), (0.80, 0.87, 0.91, 1.0))
         ).astype(np.float32)
         light = gpu.types.GPUUniformBuf(light)
         picture = gpu.types.GPUOffScreen(square, square, format="RGBA8")
@@ -281,10 +330,7 @@ def paint(context, to_eye: np.ndarray, projection: np.ndarray, width: int, heigh
     depth = np.array(away, np.float32).reshape(square // larger, square // larger, 4)[::-1, :, 0]
     depth = depth[y : y + height, x : x + width]
     depth = np.where(depth < 1e5, depth, np.inf)
-    seen_at = float(np.median(depth[np.isfinite(depth)])) if np.isfinite(depth).any() else 10.0
-    per_pixel = 2 * seen_at / projection[1, 1] / height if projection[3, 3] == 0 else 2 / projection[1, 1] / height
-    image = presentation.finish(image, depth, per_pixel, False, None, near=22.0, far=110.0, faded=faded)
-    return Image.fromarray((image * 255 + 0.5).astype(np.uint8))
+    return image, depth
 
 
 def is_indoors(context, eye) -> bool:

@@ -114,6 +114,14 @@ KINDS = {
         (1800, 1500, 1000),
         {"main": "Berg", "legs": "Bark", "pot": "Betong"},
     ),
+    "PERSON": (
+        "Person",
+        "Person",
+        LANDSCAPE,
+        "USERDEFINED",
+        (560, 420, 1750),
+        {"main": "Person", "legs": "Person", "pot": "Betong"},
+    ),
     "PLANT": (
         "Broad-Leaf Plant",
         "Växt",

@@ -75,6 +75,7 @@ EPSET_KEYS = {
         "SurfaceColours",
         "SurfaceShadows",
         "SurfacePresentation",
+        "SurfacePresentationStyle",
     ),
 }
 

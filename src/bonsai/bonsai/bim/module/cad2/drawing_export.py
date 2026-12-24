@@ -561,7 +561,7 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     silhouette_image: list = []
     surfaces = None
     if surface_colours.is_shown(operator.drawing):
-        surfaces = surface_colours.Surfaces(presentation.is_shown(operator.drawing))
+        surfaces = surface_colours.Surfaces(presentation.look_of(operator.drawing))
     layers, _stats = drawing_view.compute_drawing_lines(
         camera,
         triangles_out=triangles,

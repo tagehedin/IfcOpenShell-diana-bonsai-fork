@@ -113,6 +113,8 @@ class Maker(cabinets.Maker):
         title = data["title"] = shared.free_name(self.file, ifc_class + "Type", title)
         shape = self._meshes(solids) if kind in foliage.KINDS else self._solids(solids)
         element = self.make_type(ifc_class + "Type", title, predefined, parts, shape, PSET, data)
+        if predefined == "USERDEFINED":  # has to be said what it is
+            element.ElementType = kind
         add_uvs(element)
         return element
 

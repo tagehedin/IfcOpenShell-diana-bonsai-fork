@@ -255,6 +255,27 @@ def views() -> list[tuple]:
     return out
 
 
+def height_at(point) -> float | None:
+    """The ground's height (metres) at a place in plan, None outside every terrain of this file."""
+    for terrain in terrains():
+        obj = tool.Ifc.get_object(terrain)
+        if obj is None:
+            continue
+        ground, matrix = ground_of(terrain), np.array(obj.matrix_world)
+        x, y = (np.linalg.inv(matrix) @ (point[0], point[1], 0.0, 1.0))[:2] * 1000
+        if 0 <= x <= ground.data["size"][0] and 0 <= y <= ground.data["size"][1]:
+            z = float(ground.standing(np.array([[x, y]]))[0])
+            return float((matrix @ (x / 1000, y / 1000, z / 1000, 1.0))[2])
+    return None
+
+
+def sunk(kind: str | None, height: float) -> float:
+    """How deep a piece stands in the ground (mm), so that no root or stone hangs over a slope."""
+    if kind == "PERSON":
+        return 0.0
+    return height * 0.3 if kind in ("BOULDER", "ROCK_LEDGE") else min(120.0, height * 0.06)
+
+
 def strew(terrain, kind: str, count: int, size: tuple, spread: float, spacing: float, where: str, steepest: float,
           clear_of: float, seed: int, materials: dict, open_views: bool = False) -> list:  # fmt: skip
     """Plants of one kind over the terrain, in three sizes so that they do not look the same but share their shapes."""
@@ -291,8 +312,8 @@ def strew(terrain, kind: str, count: int, size: tuple, spread: float, spacing: f
         for f in dict.fromkeys((1.0, 1 - spread, 1 + spread))
     ]
     depths = [furniture.data_of(t)["depth"] for t in types]
+    sinks = [sunk(kind, furniture.data_of(t)["height"]) for t in types]
     heights = ground.standing(places)
-    sink = min(120.0, h * 0.06) if kind not in ("BOULDER", "ROCK_LEDGE") else h * 0.3
     dice = np.random.default_rng(seed + 11)
     site = Maker().site or tool.Root.get_default_container()
     file = tool.Ifc.get()
@@ -300,7 +321,7 @@ def strew(terrain, kind: str, count: int, size: tuple, spread: float, spacing: f
     for i, ((x, y), z) in enumerate(zip(places, heights)):
         k = int(dice.integers(len(types)))
         turn = Matrix.Rotation(float(dice.random()) * 6.2832, 4, "Z")
-        at = matrix @ Matrix.Translation((x / 1000, y / 1000, (z - sink) / 1000)) @ turn
+        at = matrix @ Matrix.Translation((x / 1000, y / 1000, (z - sinks[k]) / 1000)) @ turn
         at = at @ Matrix.Translation((0.0, depths[k] / 2000, 0.0))  # its origin is behind its middle
         element = maker.cabinet(types[k], at, site, maker.occurrence_class(kind, False))
         out.append(element)
@@ -329,7 +350,7 @@ def settle(terrain, elements: list) -> int:
         if not (0 <= x <= w and 0 <= y <= d):
             continue
         h = data.get("height", 0.0)
-        sink = min(120.0, h * 0.06) if data.get("kind") not in ("BOULDER", "ROCK_LEDGE") else h * 0.3
+        sink = sunk(data.get("kind"), h)
         z = (matrix @ (x / 1000, y / 1000, (float(ground.standing(np.array([[x, y]]))[0]) - sink) / 1000, 1))[2]
         if abs(obj.matrix_world.translation.z - z) > 0.001:
             obj.matrix_world.translation.z = z

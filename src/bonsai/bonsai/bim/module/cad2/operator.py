@@ -95,11 +95,23 @@ class ToggleDrawingVoidCrosses(bpy.types.Operator, tool.Ifc.Operator):
 class TogglePresentation(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.cad2_toggle_presentation"
     bl_label = "Presentation"
-    bl_description = (
-        "Paint the drawing for presentation when it is created: sky, soft corners, paler with distance, trees with "
-        "their leaves, light lines, and edges that melt into the paper. A view template can control it"
-    )
     bl_options = {"REGISTER", "UNDO"}
+
+    style: bpy.props.EnumProperty(
+        items=[("PAINTED", "Painted", ""), ("COMPETITION", "Competition", "")], options={"SKIP_SAVE"}
+    )
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.style == "COMPETITION":
+            what = (
+                "a pale model with black cuts. Only strong colours are kept, and the building shows through the trees"
+            )
+        else:
+            what = "sky, soft corners, paler with distance, trees with their leaves, light lines"
+        return (
+            f"Paint the drawing when it is created: {what}. Press again to leave it out. A view template can control it"
+        )
 
     @classmethod
     def poll(cls, context):
@@ -109,9 +121,9 @@ class TogglePresentation(bpy.types.Operator, tool.Ifc.Operator):
         from bonsai.bim.module.cad2 import presentation
 
         drawing = tool.Ifc.get_entity(context.scene.camera)
-        shown = not presentation.is_shown(drawing)
-        presentation.set_shown(tool.Ifc.get(), drawing, shown)
-        self.report({"INFO"}, f"Presentation {'on' if shown else 'off'}: create the drawing again to see it")
+        shown = presentation.look_of(drawing) != presentation.LOOKS[self.style]
+        presentation.set_shown(tool.Ifc.get(), drawing, shown, self.style)
+        self.report({"INFO"}, f"{self.style.title()} {'on' if shown else 'off'}: create the drawing again to see it")
 
 
 class ToggleSurfaceColours(bpy.types.Operator, tool.Ifc.Operator):

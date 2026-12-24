@@ -37,13 +37,18 @@ class BIM_PT_fork_painted_view(bpy.types.Panel):
 
     def draw(self, context):
         props = context.window_manager.fork_painted_view
+        self.layout.prop(props, "look")
         self.layout.prop(props, "size")
         self.layout.prop(props, "sun")
         self.layout.prop(props, "faded")
         self.layout.operator("bim.fork_paint_view", icon="BRUSH_DATA")
+        col = self.layout.column(align=True)
+        col.prop(props, "gap")
+        col.prop(props, "around")
+        col.operator("bim.fork_paint_exploded", icon="MOD_EXPLODE")
 
 
-classes = (operator.ForkPaintedViewProperties, operator.PaintView, BIM_PT_fork_painted_view)
+classes = (operator.ForkPaintedViewProperties, operator.PaintView, operator.PaintExploded, BIM_PT_fork_painted_view)
 
 
 def register():
