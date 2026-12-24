@@ -35,10 +35,11 @@ from mathutils import Matrix, Vector
 from mathutils.geometry import tessellate_polygon
 
 import bonsai.tool as tool
-from bonsai.bim.module.sheet_view import pictures, placement, session, svg_scene
+from bonsai.bim.module.sheet_view import marks, pictures, placement, session, svg_scene, up_to_date
 
 MM = session.MM
 SELECTED = (0.10, 0.45, 0.95, 1.0)
+STALE = (0.95, 0.55, 0.05, 1.0)
 FRAME = (0.72, 0.74, 0.78, 1.0)
 DESK = (0.33, 0.34, 0.36, 1.0)
 TEXT_PIXELS = 6.0  # font size on screen below which a text is shown as a bar
@@ -165,6 +166,7 @@ class Picture:
         self.notes = dict(scene.notes)
         self.steps: list[tuple] = []  # ("fill", batch) or ("line", batch, colour, width mm)
         self.images: list[tuple] = []
+        self.ends = np.zeros((0, 2), np.float32)  # where its lines begin and end, mm: Ctrl snaps to them
 
     def _build(self) -> None:
         scene, self.scene = self.scene, None
@@ -187,6 +189,9 @@ class Picture:
                 },
             )
             self.images.append((batch, texture))
+        ends = [np.concatenate(p).reshape(-1, 2) for by in scene.lines.values() for p in by.values() if p]
+        if ends:
+            self.ends = np.concatenate(ends).astype(np.float32)
         flat, thick = gpu.shader.from_builtin("FLAT_COLOR"), gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
         for level in sorted(set(scene.fills) | set(scene.lines) | set(scene.texts)):
             if fills := scene.fills.get(level):
@@ -303,6 +308,58 @@ def _caption(text: str) -> Picture | None:
     return _pictures[key]
 
 
+def _mark(d: dict) -> tuple[Picture, float, float]:
+    """(what it looks like, its left and top edge on the paper). Same SVG as in the export; kept while it is moved."""
+    x0, y0, x1, y1 = marks.box(d)
+    svg = marks.to_svg(d, x0, y0)
+    key = "mark:" + svg_scene.ET.tostring(svg, encoding="unicode")
+    if key not in _pictures:
+        for old in [k for k in _pictures if k.startswith("mark:")][:-400]:
+            del _pictures[old]
+        w, h = f"{x1 - x0:.3f}", f"{y1 - y0:.3f}"
+        root = svg_scene.ET.Element(
+            f"{svg_scene.SVG}svg", {"width": f"{w}mm", "height": f"{h}mm", "viewBox": f"0 0 {w} {h}"}
+        )
+        root.append(svg)
+        text = svg_scene.ET.tostring(root, encoding="unicode")
+        _pictures[key] = Picture(svg_scene.read_svg(text, "", font_for, _tessellate))
+    return _pictures[key], x0, y0
+
+
+def _draw_marks(space, viewport, px_per_mm: float, weights: bool) -> None:
+    for obj in marks.objects():
+        if not obj.visible_get(viewport=space):
+            continue
+        for d in marks.as_data(obj):
+            picture, x, y = _mark(d)
+            picture.draw(Matrix.Translation(session.to_world(x, y)), viewport, px_per_mm, weights)
+        if obj.mode == "EDIT" or obj.select_get():
+            if obj[marks.KIND] == "text":
+                corners = [obj.matrix_world @ v.co for v in obj.data.vertices]
+                frame = [p for i in range(len(corners)) for p in (corners[i], corners[(i + 1) % len(corners)])]
+            else:
+                frame = []
+                for points, closed in marks.lines_of(obj):
+                    ring = [*points, points[0]] if closed else points
+                    frame += [p for pair in zip(ring, ring[1:]) for p in pair]
+            if frame:
+                _outline(frame, SELECTED, 1.5, viewport)
+            if obj.mode == "EDIT":
+                _handles(obj, px_per_mm, viewport)
+
+
+def _handles(obj, px_per_mm: float, viewport) -> None:
+    """The points of a line in Edit Mode. Blender draws them too, but under the sheet."""
+    import bmesh
+
+    r = 4 / px_per_mm * MM
+    for v in bmesh.from_edit_mesh(obj.data).verts:
+        p = obj.matrix_world @ v.co
+        c = [Vector((p.x + x, p.y + y, 0)) for x, y in ((-r, -r), (r, -r), (r, r), (-r, r))]
+        paint = SELECTED if v.select else (0.1, 0.1, 0.1, 1.0)
+        _outline([q for i in range(4) for q in (c[i], c[(i + 1) % 4])], paint, 3.0 if v.select else 1.5, viewport)
+
+
 def _turn_north(text: str) -> str:
     if "-north" not in text:
         return text
@@ -367,7 +424,7 @@ def load() -> None:
     for file in {obj[pictures.FILE] for obj in pictures.objects()}:
         _load_image(file)
     wanted = {
-        *(k for k in _pictures if k.startswith("caption:")),
+        *(k for k in _pictures if k.startswith(("caption:", "mark:"))),
         *(k for k in _pictures if k.startswith("image:")),
         "titleblock",
         *(f"{k}{ref}" for ref in _entries for k in ("view", "title")),
@@ -380,6 +437,9 @@ def load() -> None:
         for note, n in picture.notes.items():
             notes[note] = notes.get(note, 0) + n
     problems.extend(f"Not shown: {note} ({n})" for note, n in notes.items())
+    from . import views
+
+    views.check()
 
 
 def changed() -> bool:
@@ -392,6 +452,7 @@ def changed() -> bool:
 
 def forget() -> None:
     global put_back
+    up_to_date.stop()
     put_back = ""
     _last_centres.clear()
     _pictures.clear()
@@ -481,10 +542,39 @@ def draw() -> None:
             title.draw(Matrix.Translation((middle.x + dx * MM, middle.y - dy * MM, 0)), viewport, px_per_mm, weights)
         if obj.select_get():
             _outline(frame, SELECTED, 2.0, viewport)
+        elif ref in up_to_date.stale:
+            _outline(frame, STALE, 2.0, viewport)
         elif context.window_manager.fork_sheet_view.view_frames:
             _outline(frame, FRAME, 1.0, viewport)
+    _draw_marks(space, viewport, px_per_mm, weights)
+    from . import draw_on_sheet
+
+    draw_on_sheet.draw_overlay(viewport, px_per_mm)
     gpu.state.depth_mask_set(True)
     gpu.state.blend_set("NONE")
+
+
+def nearest_end(x: float, y: float, reach: float) -> tuple[float, float] | None:
+    """The end of a drawn line nearest to a point on the paper (mm), in the title block, a view or a view title."""
+    best, found = reach, None
+    height = session.paper_size()[1]
+    placed = [("titleblock", 0.0, 0.0)]
+    for ref, obj in session.view_objects().items():
+        if (entry := _entries.get(ref)) is None:
+            continue
+        cx, cy = session.to_paper(obj.matrix_world.translation)
+        placed.append((f"view{ref}", cx - entry.width / 2, cy - entry.height / 2))
+        placed.append((f"title{ref}", cx + entry.title_offset[0], cy + entry.title_offset[1]))
+    for key, left, top in placed:
+        picture = _pictures.get(key)
+        if picture is None or not len(picture.ends):
+            continue
+        away = picture.ends - np.array((x - left, y - top), np.float32)
+        far = np.abs(away).max(axis=1)
+        i = int(far.argmin())
+        if far[i] < best and 0 <= top + picture.ends[i][1] <= height:
+            best, found = float(far[i]), (left + float(picture.ends[i][0]), top + float(picture.ends[i][1]))
+    return found
 
 
 def _put_back_deleted() -> None:

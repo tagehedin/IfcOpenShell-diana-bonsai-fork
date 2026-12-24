@@ -135,9 +135,10 @@ def build(the_sheet) -> tuple[int, int]:
         centre = known.get(entry.ref, entry.centre)
         differs += max(abs(centre[0] - entry.centre[0]), abs(centre[1] - entry.centre[1])) > 0.05
         add_view(entry, name, centre)
-    from bonsai.bim.module.sheet_view import pictures
+    from bonsai.bim.module.sheet_view import marks, pictures
 
     pictures.build(the_sheet)
+    marks.build(the_sheet)
     return len(view_objects()), differs
 
 
@@ -211,12 +212,13 @@ def remove_objects() -> None:
 
 
 def store() -> bool:
-    from bonsai.bim.module.sheet_view import pictures
+    from bonsai.bim.module.sheet_view import marks, pictures
 
     if (the_sheet := sheet()) is None:
         return False
     moved = placement.store(the_sheet, centres())
-    return pictures.store(the_sheet, pictures.placed()) or moved
+    moved = pictures.store(the_sheet, pictures.placed()) or moved
+    return marks.store(the_sheet, marks.placed()) or moved
 
 
 def store_if_open(the_sheet) -> None:

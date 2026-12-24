@@ -534,6 +534,9 @@ class CreateDrawing(bpy.types.Operator):
 
                 with profile("Combine SVG layers"):
                     svg_path = self.combine_svgs(context, underlay_svg, linework_svg, annotation_svg)
+                    from bonsai.bim.module.sheet_view import up_to_date  # fork: sheets tell when a view is old
+
+                    up_to_date.sign(self.drawing, svg_path)
 
             if self.open_viewer:
                 drawing_uri = tool.Drawing.get_document_uri(tool.Drawing.get_drawing_document(self.drawing))

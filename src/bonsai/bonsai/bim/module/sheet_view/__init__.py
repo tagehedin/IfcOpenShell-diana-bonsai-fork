@@ -22,6 +22,8 @@
 svg_scene.py  reads the SVGs            placement.py  where views sit: IFC metadata and layout file
 session.py    paper and view objects    display.py    draws the sheet
 title_block.py  the stamp's fields in a form (title_block_many.py: for all ticked sheets)   pictures.py  renderings and photos
+marks.py      lines and texts           draw_on_sheet.py  the tools that make them
+views.py      into a view, crop, line up   up_to_date.py  does a view still match the model?
 """
 
 import datetime
@@ -30,7 +32,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import add_views, display, pictures, placement, session, title_block, title_block_many
+from . import add_views, display, draw_on_sheet, pictures, placement, session, title_block, title_block_many, views
 
 
 class SheetViewProperties(bpy.types.PropertyGroup):
@@ -205,11 +207,14 @@ def _draw_open_sheet(layout, context) -> None:
     row.operator("bim.fork_sheet_picture_add", icon="IMAGE_DATA")
     row.operator("bim.fork_sheet_picture_paste", text="", icon="PASTEDOWN")
     layout.operator("bim.fork_title_block_edit", icon="TEXT")
+    draw_on_sheet.draw_buttons(layout, context)
     row = layout.row(align=True)
     row.prop(props, "line_weights", toggle=True)
     row.prop(props, "view_frames", toggle=True)
     for text in display.problems:
         layout.label(text=text, icon="ERROR")
+    views.draw_warnings(layout)
+    views.draw_align(layout)
     if display.put_back:
         layout.label(text=f"{display.put_back} was put back.", icon="INFO")
         layout.label(text="Use Remove View from Sheet to take it away")
@@ -223,6 +228,10 @@ def _draw_open_sheet(layout, context) -> None:
         col.prop(active, "location", index=1, text="Y")
         if (at := display.drawn_at(active[session.REF])) is not None:
             box.label(text=f"Drawn {datetime.datetime.fromtimestamp(at):%Y-%m-%d %H:%M}")
+        if views.drawing_of(active[session.REF]) is not None:
+            row = box.row(align=True)
+            row.operator("bim.fork_sheet_enter_view", icon="GREASEPENCIL").ref = active[session.REF]
+            row.operator("bim.fork_sheet_crop", icon="MOD_BOOLEAN")
         box.operator("bim.fork_sheet_view_remove_view", icon="REMOVE")
     elif (picture := _active_picture(context)) is not None:
         box = layout.box()
@@ -294,6 +303,8 @@ classes = (
     pictures.AddPicture,
     pictures.PastePicture,
     pictures.DropPicture,
+    *draw_on_sheet.classes,
+    *views.classes,
     BIM_PT_fork_sheet_view,
     BIM_PT_fork_sheet_view_side,
 )
@@ -301,6 +312,8 @@ classes = (
 
 def register():
     bpy.types.WindowManager.fork_sheet_view = bpy.props.PointerProperty(type=SheetViewProperties)
+    draw_on_sheet.register()
+    views.register()
     bpy.app.handlers.load_post.append(session.load_post)
     bpy.app.handlers.undo_post.append(display.undo_post)
     bpy.app.handlers.redo_post.append(display.undo_post)
@@ -308,6 +321,8 @@ def register():
 
 def unregister():
     display.stop()
+    draw_on_sheet.unregister()
+    views.unregister()
     bpy.app.handlers.load_post.remove(session.load_post)
     bpy.app.handlers.undo_post.remove(display.undo_post)
     bpy.app.handlers.redo_post.remove(display.undo_post)

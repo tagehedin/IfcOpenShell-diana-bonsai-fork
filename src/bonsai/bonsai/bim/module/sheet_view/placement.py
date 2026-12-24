@@ -40,7 +40,7 @@ from bonsai.bim.module.sheet_view.svg_scene import SVG, XLINK, to_mm
 
 PSET = "AS_Arkvyer"
 PROPERTY = "Placeringar"
-RECORDS = (PROPERTY, "Bilder", "Stampelfalt")  # one JSON text each: views, pictures, title block fields
+RECORDS = (PROPERTY, "Bilder", "Linjer", "Stampelfalt")  # JSON each: views, pictures, lines and texts, stamp fields
 
 
 @dataclass
