@@ -35,6 +35,7 @@ classes = (
     operator.ToggleDrawingWindowTrim,
     operator.ToggleDrawingVoidCrosses,
     operator.ToggleSurfaceColours,
+    operator.TogglePresentation,
     aci_picker.Cad2AciPicker,
     aci_picker.Cad2SetAci,
     aci_picker.Cad2StepAci,

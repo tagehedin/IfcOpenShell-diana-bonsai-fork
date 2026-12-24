@@ -98,7 +98,12 @@ class BIM_PT_fork_terrain_look(bpy.types.Panel):
 
     def draw(self, context):
         layout, props = self.layout, context.window_manager.fork_terrain
-        for names in (("cell", "roughness", "ledges", "steep"), ("ground", "rock", "bed"), ("contours",)):
+        for names in (
+            ("cell", "roughness", "ledges", "steep"),
+            ("ground", "cover", "patches"),
+            ("rock", "bed"),
+            ("contours",),
+        ):
             col = layout.column(align=True)
             for name in names:
                 col.prop(props, name)
@@ -123,7 +128,7 @@ class BIM_PT_fork_nature(bpy.types.Panel):
         layout, props = self.layout, context.window_manager.fork_nature
         layout.prop(props, "kind")
         for names in (("width", "height", "spread", "material"), ("count", "spacing"),
-                      ("where", "steepest", "clear_of", "seed")):  # fmt: skip
+                      ("where", "steepest", "clear_of", "open_views", "seed")):  # fmt: skip
             col = layout.column(align=True)
             for name in names:
                 col.prop(props, name)

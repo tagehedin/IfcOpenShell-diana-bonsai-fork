@@ -1290,6 +1290,12 @@ def compute_drawing_lines(
             if triangles_out is not None:
                 triangles_out.append(drawn[1])
             if surfaces_out is not None:
+                # presentation drawings: a plant with its leaves, unless a plan cuts through it
+                whole = surfaces_out.presentation and (
+                    abs(normal[2]) < 0.01 or matrix[2, 3] + furniture_symbols.heights(entity)[1] < point[2]
+                )
+                if whole and surfaces_out.add_plant(entity, matrix):
+                    return np.empty((0, 2, 3)), drawn[1]
                 surfaces_out.add_flat(entity, drawn[1])
         return drawn
 

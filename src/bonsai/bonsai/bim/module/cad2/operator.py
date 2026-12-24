@@ -92,6 +92,28 @@ class ToggleDrawingVoidCrosses(bpy.types.Operator, tool.Ifc.Operator):
         self.report({"INFO"}, f"Voids and lines above the cut {'on' if shown else 'off'}: create the drawing to see it")
 
 
+class TogglePresentation(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.cad2_toggle_presentation"
+    bl_label = "Presentation"
+    bl_description = (
+        "Paint the drawing for presentation when it is created: sky, soft corners, paler with distance, trees with "
+        "their leaves, light lines, and edges that melt into the paper. A view template can control it"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return ToggleSurfaceColours.poll.__func__(cls, context)
+
+    def _execute(self, context):
+        from bonsai.bim.module.cad2 import presentation
+
+        drawing = tool.Ifc.get_entity(context.scene.camera)
+        shown = not presentation.is_shown(drawing)
+        presentation.set_shown(tool.Ifc.get(), drawing, shown)
+        self.report({"INFO"}, f"Presentation {'on' if shown else 'off'}: create the drawing again to see it")
+
+
 class ToggleSurfaceColours(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.cad2_toggle_surface_colours"
     bl_label = "Coloured Surfaces"

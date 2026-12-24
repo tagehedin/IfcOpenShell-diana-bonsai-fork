@@ -16,7 +16,16 @@ import numpy as np
 
 SOFT = ("SOFA", "L_SOFA", "ARMCHAIR", "CHAIR")
 FITTINGS = ("WC", "BASIN", "BATH")
-MANY_LEAVES = ("TREE", "SLIM_TREE", "FOREST_TREE", "BUSH", "FAN_PALM")  # small leaves: a calmer outline
+MANY_LEAVES = (
+    "TREE",
+    "SLIM_TREE",
+    "FOREST_TREE",
+    "CONIFER",
+    "BUSH",
+    "UNDERGROWTH",
+    "FAN_PALM",
+)  # small leaves: a calmer outline
+DENSE = ("FOREST_TREE", "CONIFER", "BUSH")  # thousands of leaves: worked out from points, not from every face
 VIEWS = ("ELEVATION_VIEW", "SECTION_VIEW")
 BELOW_CUT = 0.002  # m
 CLOSES = 0.012  # m
@@ -67,12 +76,21 @@ def plant(kind: str, meshes: list[tuple], width: float, front: bool) -> Lines:
     """meshes: (part, points, triangles, uvs), as foliage.meshes gives them. front: x and height, not x and y."""
     import shapely
 
-    leaves, rest = [], []
+    leaves, rest, dots = [], [], []
     for part, points, triangles, _ in meshes:
+        if part == "main" and kind in DENSE:
+            corners = np.array(points, float)[:, [0, 2] if front else [0, 1]][np.array(triangles)]
+            places = np.concatenate((corners.reshape(-1, 2), corners.mean(axis=1)))
+            step = width * 0.0225  # half the reach given to each below: closer ones change nothing
+            dots.append(np.unique(np.round(places / step), axis=0) * step)
+            continue
         flat = shapely.polygons(np.array(points, float)[:, [0, 2] if front else [0, 1]][np.array(triangles)])
         (leaves if part == "main" else rest).append(shapely.union_all(flat[shapely.area(flat) > 1e-3], grid_size=0.1))
     gap = width * (0.045 if kind in MANY_LEAVES else 0.018)
-    crown = shapely.union_all(leaves, grid_size=0.1).buffer(gap, quad_segs=3)
+    if dots:
+        crown = shapely.union_all(shapely.buffer(shapely.points(np.concatenate(dots)), gap, quad_segs=2))
+    else:
+        crown = shapely.union_all(leaves, grid_size=0.1).buffer(gap, quad_segs=3)
     crown = crown.buffer(-1.6 * gap, quad_segs=3).buffer(0.6 * gap, quad_segs=3)
     whole = shapely.union_all([crown, *rest], grid_size=0.1).simplify(width * 0.006)
     kept = _polygons(whole)
@@ -115,6 +133,26 @@ def of_type(element, front: bool = False) -> tuple[Lines, tuple[float, float]] |
     if not front and (data := cabinets.data_of(element)):
         return _of_cabinet(data["kind"], data["width"], data["depth"], data["height"])
     return None
+
+
+@functools.lru_cache(maxsize=256)
+def _faces(kind: str, w: float, d: float, h: float, pot: bool) -> list[tuple[bool, np.ndarray]]:
+    from bonsai.bim.module.furniture import foliage
+
+    return [
+        (part == "main", (np.array(points) / 1000)[np.array(triangles)])
+        for part, points, triangles, _ in foliage.meshes(kind, w, d, h, pot)
+    ]
+
+
+def leaves_and_wood(element) -> list[tuple[bool, np.ndarray]] | None:
+    """[(is leaves, triangles (T,3,3) in metres in its own axes), ...] of a plant, None for anything else."""
+    from bonsai.bim.module.furniture import builder, foliage
+
+    data = builder.data_of(element)
+    if not data or data["kind"] not in foliage.KINDS or data.get("shape") != foliage.SHAPE:
+        return None
+    return _faces(data["kind"], data["width"], data["depth"], data["height"], bool(data.get("pot", True)))
 
 
 def is_plant(element) -> bool:

@@ -31,6 +31,8 @@ import numpy as np
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 
+from bonsai.bim.module.cad2 import presentation
+
 PSET = "EPset_Drawing"
 SHOWN, SHADOWS = "SurfaceColours", "SurfaceShadows"  # also in the view templates' "content" group
 SUFFIX = "-colours.png"
@@ -78,13 +80,18 @@ FURNISHING = (
 )
 
 
+GROUND = "IfcGeographicElement"
+EARTH = (0.42, 0.36, 0.28, 1.0)  # the ground's cut: lighter than the building's, which should stand out
+
+
 def cut_kind(stem: str | None) -> float:
     """1: the cut's colour. 0.75: its own colour, as a wardrobe cut through its side would be one black block."""
-    return 0.75 if (stem or "").partition("~")[0] in FURNISHING else 1.0
+    return 0.75 if (stem or "").partition("~")[0] in (*FURNISHING, GROUND) else 1.0
 
 
 class Surfaces:
-    def __init__(self):
+    def __init__(self, presentation: bool = False):
+        self.presentation = presentation  # cad2/presentation.py
         self.triangles: list[np.ndarray] = []
         self.colours: list[np.ndarray] = []
         self.is_cut: list[np.ndarray] = []
@@ -108,6 +115,11 @@ class Surfaces:
         self.triangles.append(world)
         self.colours.append(table[np.minimum(slot[poly], len(table) - 1)])
         kind = np.array([cut_kind(stem) for stem in stems] + [1.0], np.float32)
+        ground = np.array([(stem or "").partition("~")[0] == GROUND for stem in stems] + [False])
+        if ground.any():  # its inside, seen where the cut took its front away, is earth too
+            through = (low < 0) & (high > 0) & ground[np.minimum(np.arange(n), len(stems))]
+            inner = through[elem] & (np.cross(world[:, 1] - world[:, 0], world[:, 2] - world[:, 0]) @ normal > 0)
+            self.colours[-1][inner] = EARTH
         self.is_cut.append((((low < 0) & (high > 0)) * kind[np.minimum(np.arange(n), len(stems))])[elem])
 
     def add_cut(self, segments: np.ndarray, point, normal, axis_x, axis_y, stem, mesh, polygons) -> None:
@@ -126,8 +138,30 @@ class Surfaces:
             slots = [mesh.polygons[int(i)].material_index for i in polygons]
             material = mesh.materials[min(max(set(slots), key=slots.count), len(mesh.materials) - 1)]
             colour = (*material.diffuse_color[:3], 1.0) if material else UNSTYLED
+            if stem.partition("~")[0] == GROUND:
+                colour = EARTH
         self.colours.append(np.tile(np.array(colour, np.float32), (len(world), 1)))
         self.is_cut.append(np.full(len(world), kind, np.float32))
+
+    def add_plant(self, entity, matrix: np.ndarray) -> bool:
+        """A plant with all its leaves instead of its silhouette. False when it is not one of the furniture tool's."""
+        from bonsai.bim.module.furniture import symbols
+
+        found = symbols.leaves_and_wood(ifcopenshell.util.element.get_type(entity) or entity)
+        if found is None:
+            return False
+        colours = _style_colours(entity)
+        green = max(colours, key=lambda c: c[1] - (c[0] + c[2]) / 2) if colours else UNSTYLED[:3]
+        other = [c for c in colours if c != green]
+        for is_leaves, local in found:
+            world = local @ matrix[:3, :3].T + matrix[:3, 3]
+            colour = green if is_leaves else (other[0] if other else (0.10, 0.07, 0.05))
+            if is_leaves and green[1] > green[0]:  # leaves let light through: not as dark as their surface
+                colour = tuple(0.72 * c + 0.28 * t for c, t in zip(green, (0.42, 0.52, 0.22)))
+            self.triangles.append(world.astype(np.float32))
+            self.colours.append(np.tile(np.array((*colour, 1.0), np.float32), (len(world), 1)))
+            self.is_cut.append(np.zeros(len(world), np.float32))
+        return True
 
     def add_flat(self, entity, world: np.ndarray) -> None:
         """A piece drawn as its silhouette (furniture in plans, plants): one light tone of its own colour."""
@@ -173,17 +207,21 @@ def enclosed(lines: np.ndarray) -> np.ndarray:
     return np.concatenate(out) if out else np.empty((0, 3, 2))
 
 
+def _style_colours(entity) -> list[tuple]:
+    return [
+        tuple(part.SurfaceColour)[1:]
+        for style in ifcopenshell.util.element.get_styles(ifcopenshell.util.element.get_type(entity) or entity)
+        for part in (getattr(style, "Styles", None) or ())
+        if part.is_a("IfcSurfaceStyleShading") and part.SurfaceColour
+    ]
+
+
 def _light_tone(entity) -> tuple[float, float, float, float]:
     """The greenest colour of a plant, the first one of anything else, halfway to white."""
     from bonsai.bim.module.furniture import symbols
 
     element = ifcopenshell.util.element.get_type(entity) or entity
-    found = [
-        tuple(part.SurfaceColour)[1:]
-        for style in ifcopenshell.util.element.get_styles(element)
-        for part in (getattr(style, "Styles", None) or ())
-        if part.is_a("IfcSurfaceStyleShading") and part.SurfaceColour
-    ]
+    found = _style_colours(entity)
     if not found:
         return UNSTYLED
     colour = max(found, key=lambda c: c[1] - (c[0] + c[2]) / 2) if symbols.is_plant(element) else found[0]
@@ -250,7 +288,7 @@ def _shader(name: str):
     else:
         info.push_constant("MAT4", "worldToSun")
         info.push_constant("VEC4", "sun")  # to the sun; w = 1 with shadows
-        info.push_constant("VEC4", "view")  # into the drawing
+        info.push_constant("VEC4", "view")  # into the drawing; w = 1: presentation, warm light and cool shadows
         info.push_constant("VEC4", "cutColour")
         info.push_constant("FLOAT", "bias")
         info.sampler(0, "FLOAT_2D", "shadowMap")
@@ -289,6 +327,11 @@ def _shader(name: str):
             "  }"
             "  float shade = 0.70 + 0.06 * max(n.z, 0.0) + 0.46 * max(toSun, 0.0) * lit;"
             "  vec3 c = pow(max(faceColour.rgb, 0.0), vec3(1.0 / 2.2)) * min(shade, 1.05);"
+            "  if (view.w > 0.5) {"
+            "    float sunny = lit * clamp(toSun * 1.6, 0.0, 1.0);"
+            "    c = pow(max(faceColour.rgb, 0.0), vec3(1.0 / 2.4));"
+            "    c *= mix(vec3(0.66, 0.70, 0.78) * (0.94 + 0.12 * max(n.z, 0.0)), vec3(1.07, 1.03, 0.96), sunny);"
+            "  }"
             "  fragColor = vec4(min(c, 1.0), faceColour.a);"
             "}"
         )
@@ -386,6 +429,7 @@ def render(camera, surfaces: Surfaces, depth: float, svg_scale: float, shadows: 
             batches.append((batch_for_shader(_shader("surface"), "TRIS", data), blend))
 
     result = Image.new("RGB", (w // larger, h // larger), "white")
+    behind = np.full((h // larger, w // larger), np.inf, np.float32) if surfaces.presentation else None
     shadow_map = _offscreen([SHADOW_MAP, SHADOW_MAP // 2, SHADOW_MAP // 4] if shadows else [1], "RGBA32F")
     picture = None
     try:
@@ -413,8 +457,8 @@ def render(camera, surfaces: Surfaces, depth: float, svg_scale: float, shadows: 
                     shader.uniform_float("worldToClip", Matrix((part @ to_clip).tolist()))
                     shader.uniform_float("worldToSun", Matrix(to_sun.tolist()))
                     shader.uniform_float("sun", (*sun, float(shadows)))
-                    shader.uniform_float("view", (*normal, 0.0))
-                    shader.uniform_float("cutColour", (*CUT, 1.0))
+                    shader.uniform_float("view", (*normal, float(surfaces.presentation)))
+                    shader.uniform_float("cutColour", (*(presentation.CUT if surfaces.presentation else CUT), 1.0))
                     shader.uniform_float("bias", float(max(0.01, 2 * max(half[:2]) / shadow_map.width) / half[2]))
                     shader.uniform_sampler("shadowMap", shadow_map.texture_color)
                     for batch, blend in batches:
@@ -427,12 +471,45 @@ def render(camera, surfaces: Surfaces, depth: float, svg_scale: float, shadows: 
                 image = Image.frombuffer("RGBX", (tile, tile), pixels, "raw", "RGBX", 0, -1)
                 image = image.reduce(larger) if larger > 1 else image
                 result.paste(image.convert("RGB"), (x0 // larger, y0 // larger))
+                if behind is not None:
+                    _depth_tile(behind, tris[solid], part @ to_clip, tile, larger, x0, y0, depth)
     finally:
         _state(False)
         shadow_map.free()
         if picture is not None:
             picture.free()
+    if behind is not None:
+        painted = np.asarray(result, np.float32) / 255
+        painted = presentation.finish(painted, behind, 2 * half_x / result.width, abs(normal[2]) > 0.99)
+        result = Image.fromarray((painted * 255 + 0.5).astype(np.uint8))
     return result
+
+
+def _depth_tile(behind, triangles, to_clip, tile: int, larger: int, x0: int, y0: int, depth: float) -> None:
+    """Metres behind the cut for one tile of the picture, into its place in `behind`."""
+    if not len(triangles):
+        return
+    size = tile // larger
+    shader = _shader("depth")
+    batch = batch_for_shader(shader, "TRIS", {"pos": triangles.reshape(-1, 3)})
+    picture = gpu.types.GPUOffScreen(size, size, format="RGBA32F")
+    try:
+        with picture.bind():
+            gpu.state.active_framebuffer_get().clear(color=(1e6, 0.0, 0.0, 1.0), depth=1.0)
+            _state(True)
+            shader.bind()
+            shader.uniform_float("worldToClip", Matrix(to_clip.tolist()))
+            batch.draw(shader)
+            _state(False)
+            buffer = picture.texture_color.read()
+    finally:
+        picture.free()
+    buffer.dimensions = size * size * 4
+    z = np.array(buffer, dtype=np.float32).reshape(size, size, 4)[::-1, :, 0]
+    x, y = x0 // larger, y0 // larger
+    place = behind[y : y + size, x : x + size]
+    z = z[: place.shape[0], : place.shape[1]]
+    place[...] = np.where(z < 1e5, (z + 1) / 2 * depth, np.inf)
 
 
 def _offscreen(sizes: list[int], pixel_format: str):
@@ -460,4 +537,6 @@ def write(operator, root, surfaces: Surfaces, depth: float, svg_scale: float, wi
         image.set(key, str(value))
     image.set("preserveAspectRatio", "none")
     root.insert(0, image)
+    if surfaces.presentation:
+        presentation.lighten_lines(root)
     return picture.size

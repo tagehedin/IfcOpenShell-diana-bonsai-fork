@@ -49,6 +49,8 @@ DEFAULTS = {
     "contours": 500.0,
     "seed": 1,
     "ground": "Mossa",
+    "cover": "Lövtäcke",
+    "patches": 0.0,
     "rock": "Berg",
     "bed": "Grus",
     "water": "Vatten",
@@ -170,6 +172,7 @@ class Stream:
         keep = np.append(True, np.diff(far) > 1.0)
         self.points, self.far = points[keep], far[keep]
         self.comes_from = self.goes_on = None  # directions of the pieces before and after, see Ground
+        self.foams = False  # it begins at the foot of a fall
         if len(self.points) < 2:
             raise TerrainError("A stream needs two points or more.")
         self.long = float(self.far[-1])
@@ -187,6 +190,9 @@ class Stream:
         """How far along the stream each point is, and how far from its middle."""
         points = shapely.points(xy)
         return shapely.line_locate_point(self.path, points), shapely.distance(self.path, points)
+
+    def is_fall(self) -> bool:
+        return abs(self.points[0, 2] - self.points[-1, 2]) > self.long * math.tan(math.radians(WHITE))
 
     def direction(self, i: int) -> np.ndarray:
         """Of its first (0) or last (-1) piece, in plan."""
@@ -228,6 +234,7 @@ class Ground:
             for other in self.streams:
                 if one is not other and np.linalg.norm(one.points[-1, :2] - other.points[0, :2]) < 50:
                     one.goes_on, other.comes_from = other.direction(0), one.direction(-1)
+                    other.foams = one.is_fall()
         self.areas = [(shapely.Polygon(a["points"]).buffer(0), a["level"], a.get("material")) for a in data["areas"]]
         self.cuts = [(shapely.Polygon(c["points"], c.get("holes")).buffer(0), c["level"]) for c in data["cuts"]]
         for shape, _ in self.cuts:
@@ -334,8 +341,13 @@ class Ground:
         data, corners = self.data, points[tris]
         normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         steep = normal[:, 2] < np.linalg.norm(normal, axis=1) * math.cos(math.radians(data["steep"]))
+        xy = corners[:, :, :2].mean(1)
         out = np.where(steep, data["rock"], data["ground"]).astype(object)
-        middle = shapely.points(corners[:, :, :2].mean(1))
+        if data["patches"] > 0 and data["cover"]:
+            # fallen leaves in drifts: large patches with a ragged edge
+            drift = 0.7 * _noise(xy, 5200.0, data["seed"] + 21) + 0.3 * _noise(xy, 1500.0, data["seed"] + 22)
+            out[~steep & (drift > np.quantile(drift, 1 - min(1.0, data["patches"])))] = data["cover"]
+        middle = shapely.points(xy)
         for stream in self.streams:
             under = shapely.intersects(stream.outline(), middle)
             out[under] = np.where(steep[under], data["rock"], data["bed"])
@@ -372,20 +384,31 @@ class Ground:
         return used
 
     def water(self):
-        """{material: (corners, triangles)}: a sheet per stream, white where it falls."""
+        """{material: (corners, triangles)}: a sheet per stream. A fall leaps out from the rock in white strands with
+        darker water between them, and foams where it lands."""
         out: dict = {}
         for stream in self.streams:
-            step = min(self.data["cell"], 500.0)
-            along = np.unique(np.round(np.concatenate(
-                (stream.far, np.arange(0, stream.long, step))), 3))  # fmt: skip
+            step, fall = min(self.data["cell"], 500.0), stream.is_fall()
+            rows = np.linspace(0, stream.long, 11) if fall else np.arange(0, stream.long, step)
+            if stream.foams:
+                rows = np.append(rows, np.arange(0, min(stream.long, 1400.0), 200.0))
+            along = np.unique(np.round(np.concatenate((stream.far, rows)), 3))
             left, right = stream.sides(0.0, along)
-            across = max(2, min(12, round(max(stream.widths) / 700)))
+            fine = fall or stream.foams
+            across = max(2, min(40 if fine else 12, round(max(stream.widths) / (220 if fine else 700))))
             f = np.linspace(0, 1, across + 1)[None, :, None]
             sheet = (left[:, None] * (1 - f) + right[:, None] * f).reshape(-1, 3)
-            slope = np.abs(np.gradient(stream.level(along), along))
-            ripple = np.where(slope > 0.5, 70.0, 12.0)
-            ripple[[0, -1]] = 0.0  # the next piece of the stream meets it there
-            sheet[:, 2] += _noise(sheet[:, :2], 500.0, self.data["seed"] + 5) * np.repeat(ripple, across + 1)
+            if fall:
+                t = along / stream.long
+                out_from_rock = np.repeat(t * (1 - t), across + 1) * abs(stream.points[0, 2] - stream.points[-1, 2])
+                strand = _noise(np.column_stack((np.tile(f.ravel(), len(along)) * across * 130.0,
+                                                 np.repeat(t, across + 1) * 260.0)), 240.0, self.data["seed"] + 9)  # fmt: skip
+                sheet[:, 2] += out_from_rock * (1.1 + 0.35 * strand)
+            else:
+                slope = np.abs(np.gradient(stream.level(along), along))
+                ripple = np.where(slope > 0.5, 70.0, 12.0)
+                ripple[[0, -1]] = 0.0  # the next piece of the stream meets it there
+                sheet[:, 2] += _noise(sheet[:, :2], 500.0, self.data["seed"] + 5) * np.repeat(ripple, across + 1)
             i, j = np.meshgrid(np.arange(len(along) - 1), np.arange(across), indexing="ij")
             a = (i * (across + 1) + j).ravel()
             tris = np.concatenate(
@@ -395,6 +418,11 @@ class Ground:
             normal = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
             tris[normal[:, 2] < 0] = tris[normal[:, 2] < 0][:, ::-1]
             white = np.abs(normal[:, 2]) < np.linalg.norm(normal, axis=1) * math.cos(math.radians(WHITE))
+            if fall:
+                white &= strand[tris].mean(axis=1) > -0.28
+            elif stream.foams:
+                far = np.repeat(along, across + 1)[tris].mean(axis=1)
+                white |= far < 750 + 600 * _noise(sheet[tris].mean(axis=1)[:, :2], 420.0, self.data["seed"] + 6)
             for name, chosen in ((self.data["water"], ~white), (self.data["white_water"], white)):
                 if chosen.any():
                     part = _part(sheet, tris[chosen])
@@ -446,11 +474,56 @@ def _part(points: np.ndarray, tris: np.ndarray):
 # ---------------------------------------------------------------- nature
 
 
+def sight(house, views: list[dict], height: float):
+    """The ground to keep free, so that plants `height` tall do not stand between the building and these views.
+
+    views: at (x, y), towards (x, y), and half: the half angle in radians, None for a drawing that sees straight ahead.
+    A photo keeps the outer fifth on each side, where trees frame it. Low plants only stay off the camera itself."""
+    if house is None or house.is_empty:
+        return None
+    middle = np.array(house.centroid.coords[0])
+    out = []
+    for view in views:
+        at = np.array(view["at"], float)
+        ahead = np.array(view["towards"], float)
+        size = np.hypot(*ahead)
+        if size < 0.1:  # looks down
+            continue
+        ahead /= size
+        side = np.array((-ahead[1], ahead[0]))
+        if shapely.distance(house, shapely.points(at)) < 500:  # indoors, on a terrace, or a section
+            continue
+        far = float((middle - at) @ ahead)
+        if far <= 0:
+            continue
+        if height < 2500:
+            if view["half"] is not None:
+                out.append(shapely.points(at).buffer(max(3000.0, height * 2)))
+            continue
+        if view["half"] is None:
+            corners = shapely.get_coordinates(house.convex_hull) - at
+            across = corners @ side
+            low, high = float(across.min()) - 500, float(across.max()) + 500
+            quad = [at + side * low, at + side * high, at + side * high + ahead * far, at + side * low + ahead * far]
+        else:
+            reach = far * np.tan(min(view["half"], 1.2)) * 0.8
+            quad = [
+                at + side * 2500,
+                at - side * 2500,
+                at + ahead * far - side * reach,
+                at + ahead * far + side * reach,
+            ]
+            out.append(shapely.points(at).buffer(5000))
+        out.append(shapely.Polygon(quad))
+    return shapely.union_all(out, grid_size=0.1) if out else None
+
+
 def scatter(ground: Ground, count: int, radius: float, where: str, steepest: float, clear, clear_of: float, seed: int,
-            taken=()):  # fmt: skip
+            taken=(), free=None):  # fmt: skip
     """Places (x, y) for up to `count` plants, each `radius` from the others' middles.
 
-    where: ALL, WATER (within 5 m of a stream) or AWAY (further from it). clear: a shape to stay `clear_of` away from."""
+    where: ALL, WATER (within 5 m of a stream) or AWAY (further from it). clear: a shape to stay `clear_of` away from.
+    free: a shape to stay out of."""
     w, d = ground.data["size"]
     dice = np.random.default_rng(seed)
     tries = dice.random((max(2000, count * 60), 2)) * (w - 2 * radius, d - 2 * radius) + radius
@@ -468,6 +541,8 @@ def scatter(ground: Ground, count: int, radius: float, where: str, steepest: flo
         good &= away > 5000
     if clear is not None and not clear.is_empty:
         good &= shapely.distance(clear, points) > clear_of
+    if free is not None and not free.is_empty:
+        good &= shapely.distance(free, points) > 0
     for shape, _, material in ground.areas:
         if material and material != ground.data["ground"]:  # a drive or a terrace, not a lawn
             good &= shapely.distance(shape, points) > min(radius, 600.0)

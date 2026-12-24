@@ -29,13 +29,16 @@ from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 from bonsai.bim.module.terrain import builder, logic
 
-SETTINGS = ("cell", "ledges", "roughness", "steep", "contours", "ground", "rock", "bed")
+SETTINGS = ("cell", "ledges", "roughness", "steep", "contours", "ground", "cover", "patches", "rock", "bed")
 NATURE = {  # kind: usual size, how many, spacing, steepest, from the building
     "FOREST_TREE": ((7000, 7000, 16000), 40, 4500, 35, 4000),
+    "CONIFER": ((6000, 6000, 17000), 30, 3800, 45, 3500),
     "TREE": ((5000, 5000, 7000), 15, 4000, 35, 3500),
     "BUSH": ((2200, 2200, 1700), 60, 1600, 45, 1200),
     "FERN": ((1000, 1000, 650), 80, 900, 45, 500),
     "LOW_PLANT": ((900, 900, 450), 60, 900, 45, 500),
+    "UNDERGROWTH": ((1400, 1400, 450), 200, 1000, 50, 300),
+    "ROCK_LEDGE": ((3000, 2200, 1200), 20, 3000, 70, 300),
     "BOULDER": ((1800, 1500, 1000), 30, 1500, 60, 500),
 }
 _kinds: list = []
@@ -94,12 +97,16 @@ class ForkTerrainProperties(bpy.types.PropertyGroup):
         name="Height Curves (mm)", default=500, min=0, max=20000, precision=0, description="In plans. 0 = none"
     )
     ground: bpy.props.StringProperty(name="Ground", default="Mossa")
+    cover: bpy.props.StringProperty(name="Patches Of", default="Lövtäcke", description="Such as fallen leaves")
+    patches: bpy.props.FloatProperty(
+        name="How Much", default=0.0, min=0, max=1, subtype="FACTOR", description="Of the ground that is not rock"
+    )
     rock: bpy.props.StringProperty(name="Rock", default="Berg")
     bed: bpy.props.StringProperty(name="Stream Bed", default="Grus")
     show_drawn: bpy.props.BoolProperty(name="What Is Drawn", default=False)
 
     def to_settings(self) -> dict:
-        return {k: v.strip() or logic.DEFAULTS[k] if isinstance(v := getattr(self, k), str) else round(v, 1)
+        return {k: v.strip() or logic.DEFAULTS[k] if isinstance(v := getattr(self, k), str) else round(v, 2)
                 for k in SETTINGS}  # fmt: skip
 
 
@@ -128,6 +135,11 @@ class ForkNatureProperties(bpy.types.PropertyGroup):
         max=100000,
         precision=0,
         description="Counted from its outline",
+    )
+    open_views: bpy.props.BoolProperty(
+        name="Keep Views Open",
+        default=True,
+        description="No tall plants between the building and the cameras, elevations and sections that look at it",
     )
     seed: bpy.props.IntProperty(name="Variation", default=1, min=1, description="Another number: other places")
     material: bpy.props.StringProperty(name="Material", default="Bladverk")
@@ -458,7 +470,7 @@ class StrewNature(bpy.types.Operator, tool.Ifc.Operator):
         materials["main"] = props.material.strip() or materials["main"]
         try:
             made = builder.strew(terrain, props.kind, props.count, size, props.spread / 100, props.spacing, props.where,
-                                 props.steepest, props.clear_of, props.seed, materials)  # fmt: skip
+                                 props.steepest, props.clear_of, props.seed, materials, props.open_views)  # fmt: skip
         except pieces.FurnitureError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

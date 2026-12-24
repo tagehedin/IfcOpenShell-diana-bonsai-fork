@@ -44,7 +44,7 @@ from lxml import etree
 from mathutils import Matrix
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import drawing_view, fire_lines, layer_keys, plot_styles, surface_colours
+from bonsai.bim.module.cad2 import drawing_view, fire_lines, layer_keys, plot_styles, presentation, surface_colours
 from bonsai.bim.module.surface_pattern import draw as surface_patterns
 
 if TYPE_CHECKING:
@@ -559,7 +559,9 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     silhouette_keys: set[str] = set()
     blocks: list = []
     silhouette_image: list = []
-    surfaces = surface_colours.Surfaces() if surface_colours.is_shown(operator.drawing) else None
+    surfaces = None
+    if surface_colours.is_shown(operator.drawing):
+        surfaces = surface_colours.Surfaces(presentation.is_shown(operator.drawing))
     layers, _stats = drawing_view.compute_drawing_lines(
         camera,
         triangles_out=triangles,

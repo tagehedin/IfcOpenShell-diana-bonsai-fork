@@ -312,58 +312,131 @@ def _fan(w: float, h: float, low: float, dice: random.Random):
     return leaves
 
 
+def _clump(leaves: Mesh, at, radius: float, flat: float, count: int, long: float, wide: float, dice: random.Random):
+    """A rounded cloud of leaves, denser at its top and rim, as the end of a branch looks from a distance."""
+    golden = math.pi * (3 - math.sqrt(5))
+    for j in range(count):
+        z = 1 - 1.7 * (j + 0.5) / count
+        a = j * golden + dice.uniform(-0.4, 0.4)
+        out = math.sqrt(max(0.0, 1 - z * z)) * dice.uniform(0.7, 1.05)
+        base = (at[0] + radius * out * math.cos(a), at[1] + radius * out * math.sin(a), at[2] + radius * flat * z)
+        size, way = long * dice.uniform(0.7, 1.3), a + dice.uniform(-1.2, 1.2)
+        pitch = -0.55 * (1 - z) + dice.uniform(-0.45, 0.45)
+        leaf(leaves, _along(base, _direction(way, pitch), -size / 2), way, pitch, size, size * wide, 0.5,
+             ((0.42, 0.95),), 0.14)  # fmt: skip
+
+
 def _forest(w: float, h: float, dice: random.Random):
-    """A tall tree of the woods: a bare trunk, and leaves in clumps round the ends of its branches."""
+    """A tall tree of the woods: a bare trunk, limbs that rise and fork, and leaves in clouds round their ends."""
     leaves, wood, r = Mesh(), Mesh(), w / 2
-    thick = max(40.0, h * 0.0135)
-    bend = [(dice.uniform(-1, 1) * w * 0.035, dice.uniform(-1, 1) * w * 0.035) for _ in range(6)]
-    path = [((bend[i][0] * i / 3, bend[i][1] * i / 3, h * 0.84 * i / 5), thick * (1.25 - 0.2 * i)) for i in range(6)]
-    tube(wood, path, 7)
-    golden, clumps = math.pi * (3 - math.sqrt(5)), 13
-    for i in range(clumps):
-        t = (i + 0.5) / clumps  # from the lowest branch to the top
-        z0 = h * (0.36 + 0.42 * t)
-        k = min(4, int(z0 / (h * 0.84 / 5)))
-        f = z0 / (h * 0.84 / 5) - k
+    thick = max(40.0, h * 0.0125)
+    bend = [(dice.uniform(-1, 1) * w * 0.03, dice.uniform(-1, 1) * w * 0.03) for _ in range(7)]
+    tall = h * 0.86
+    path = [((bend[i][0] * i / 3, bend[i][1] * i / 3, tall * i / 6), thick * (1.0 - 0.14 * i)) for i in range(7)]
+    foot = [((0.0, 0.0, 0.0), thick * 1.7), ((0.0, 0.0, h * 0.02), thick * 1.15)]  # it widens at the ground
+    tube(wood, (*foot, *path[1:]), 8)
+    golden, limbs = math.pi * (3 - math.sqrt(5)), 15
+    for i in range(limbs):
+        t = (i + 0.5) / limbs  # from the lowest limb to the top
+        z0 = h * (0.34 + 0.48 * t)
+        k = min(5, int(z0 / (tall / 6)))
+        f = z0 / (tall / 6) - k
         start = tuple(a + (b - a) * f for a, b in zip(path[k][0], path[k + 1][0]))
         turn = i * golden + dice.uniform(-0.3, 0.3)
-        far = r * (0.72 * math.sin(math.pi * (0.22 + 0.7 * t)) + 0.05) * dice.uniform(0.75, 1.05)
-        end = (far * math.cos(turn), far * math.sin(turn), min(h * 0.93, z0 + h * dice.uniform(0.06, 0.13)))
-        tube(wood, ((start, thick * 0.42), (end, thick * 0.1)), 4)
-        ball = r * dice.uniform(0.34, 0.46)
-        long = 0.075 * w + 0.012 * h
-        for j in range(24):  # a flattened ball of leaves
-            z = 1 - 1.75 * (j + 0.5) / 24
-            a = j * golden + dice.uniform(-0.3, 0.3)
-            flat = math.sqrt(max(0.0, 1 - z * z))
-            at = (end[0] + ball * flat * math.cos(a), end[1] + ball * flat * math.sin(a), end[2] + ball * 0.62 * z)
-            size, way = long * dice.uniform(0.8, 1.25), a + dice.uniform(-0.9, 0.9)
-            pitch = -0.7 * (1 - z) + dice.uniform(-0.3, 0.45)
-            leaf(leaves, _along(at, _direction(way, pitch), -size / 2), way, pitch, size, size * 0.72, 0.5,
-                 ((0.45, 0.95),), 0.12)  # fmt: skip
+        far = r * (0.74 * math.sin(math.pi * (0.24 + 0.68 * t)) + 0.04) * dice.uniform(0.8, 1.05)
+        rise = h * dice.uniform(0.05, 0.12)
+        middle = (start[0] + far * 0.5 * math.cos(turn), start[1] + far * 0.5 * math.sin(turn), z0 + rise * 0.35)
+        for fork in (-0.42, 0.42):
+            way = turn + fork * dice.uniform(0.6, 1.2)
+            end = (
+                middle[0] + far * 0.5 * math.cos(way),
+                middle[1] + far * 0.5 * math.sin(way),
+                min(h * 0.92, z0 + rise * dice.uniform(0.7, 1.3)),
+            )
+            if fork < 0:
+                tube(wood, ((start, thick * 0.4), (middle, thick * 0.24), (end, thick * 0.07)), 4)
+            else:
+                tube(wood, ((middle, thick * 0.2), (end, thick * 0.07)), 3)
+            _clump(leaves, end, r * dice.uniform(0.33, 0.46), 0.62, 62, 0.033 * w + 0.006 * h, 0.66, dice)
+    _clump(leaves, (path[-1][0][0], path[-1][0][1], h * 0.9), r * 0.42, 0.75, 70, 0.033 * w + 0.006 * h, 0.66, dice)
+    return leaves, wood
+
+
+def _conifer(w: float, h: float, dice: random.Random):
+    """A forest conifer (like a hemlock): layers of long drooping branches, thinning to a leaning tip."""
+    leaves, wood, r = Mesh(), Mesh(), w / 2
+    thick = max(35.0, h * 0.012)
+    tube(wood, (((0, 0, 0), thick * 1.5), ((0, 0, h * 0.03), thick), ((w * 0.01, 0, h * 0.6), thick * 0.55),
+                ((w * 0.03, w * 0.01, h * 0.985), thick * 0.06)), 7)  # fmt: skip
+    golden, count = math.pi * (3 - math.sqrt(5)), 74
+    for i in range(count):
+        t = (i + 0.5) / count
+        z = h * (0.1 + 0.87 * t**0.92)
+        far = r * ((1 - t) ** 0.72 * 0.96 + 0.05) * dice.uniform(0.72, 1.08)
+        if t < 0.12:
+            far *= 0.45 + t * 4  # the lowest are shaded out
+        turn = i * golden + dice.uniform(-0.25, 0.25)
+        pitch, droop = 0.18 + 0.5 * t, 0.75
+        spine, at, steps = [], (0.0, 0.0, z), 6
+        for k in range(steps + 1):
+            spine.append(at)
+            at = _along(at, _direction(turn, pitch - droop * k / steps), far / steps)
+        tube(wood, ((spine[0], thick * 0.16), (spine[3], thick * 0.08), (spine[-1], thick * 0.02)), 3)
+        for k in range(1, steps + 1):  # flat sprays to both sides, hanging a little
+            long = (far * 0.42 + h * 0.012) * math.sin(math.pi * min(1.0, 0.28 + 0.62 * k / steps))
+            for sign in (-1, 1):
+                way = turn + sign * dice.uniform(0.75, 1.1)
+                leaf(leaves, spine[k], way, -0.12 + dice.uniform(-0.18, 0.1), long, long * 0.42, 0.55,
+                     ((0.3, 0.9), (0.65, 0.7)), 0.1)  # fmt: skip
+        leaf(leaves, spine[-2], turn, pitch - droop, far * 0.34, far * 0.15, 0.4, ((0.4, 0.9),), 0.1)
     return leaves, wood
 
 
 def _bush(w: float, h: float, dice: random.Random):
     """A broad evergreen bush (like a rhododendron): stems from the ground, a rosette of long leaves at every tip."""
-    leaves, wood, tips = Mesh(), Mesh(), 34
+    leaves, wood, tips = Mesh(), Mesh(), 120
     golden = math.pi * (3 - math.sqrt(5))
+    lobes = [dice.uniform(0.78, 1.08) for _ in range(5)]  # not a ball: it grows out more to some sides
     for i in range(tips):
-        z = 1 - 0.95 * (i + 0.5) / tips
+        z = 1 - 0.97 * (i + 0.5) / tips
         turn, flat = i * golden + dice.uniform(-0.25, 0.25), math.sqrt(max(0.0, 1 - z * z))
-        near = dice.uniform(0.72, 0.95)
+        side = (turn % (2 * math.pi)) / (2 * math.pi) * 5
+        lobe = lobes[int(side) % 5] * (1 - side % 1) + lobes[(int(side) + 1) % 5] * (side % 1)
+        near = dice.uniform(0.6, 1.0) * lobe
         tip = (
-            w * 0.42 * flat * near * math.cos(turn),
-            w * 0.42 * flat * near * math.sin(turn),
-            h * (0.12 + 0.74 * z * near),
+            w * 0.43 * flat * near * math.cos(turn),
+            w * 0.43 * flat * near * math.sin(turn),
+            h * (0.06 + 0.82 * z * near),
         )
-        if i % 4 == 0:
-            tube(wood, (((tip[0] * 0.12, tip[1] * 0.12, 0.0), w * 0.012), (tip, w * 0.005)), 4)
-        for j in range(7):
-            way = j * 2 * math.pi / 7 + dice.uniform(-0.25, 0.25)
-            long = (w * 0.11 + h * 0.04) * dice.uniform(0.85, 1.15)
-            leaf(leaves, tip, way, 0.55 * z + dice.uniform(-0.25, 0.2), long, long * 0.36, 0.7, ((0.45, 1.0),), 0.15)
+        if i % 10 == 0:
+            tube(wood, (((tip[0] * 0.1, tip[1] * 0.1, 0.0), w * 0.012), (tip, w * 0.004)), 4)
+        for j in range(8):
+            way = j * 2 * math.pi / 8 + dice.uniform(-0.25, 0.25)
+            long = (w * 0.075 + h * 0.035) * dice.uniform(0.85, 1.2)
+            leaf(leaves, tip, way, 0.6 * z + dice.uniform(-0.3, 0.15), long, long * 0.34, 0.7, ((0.45, 1.0),), 0.15)
     return leaves, wood
+
+
+def _undergrowth(w: float, h: float, dice: random.Random):
+    """Knee-high growth of the forest floor: tufts of blades and small round leaves, wider than it is tall."""
+    leaves, golden = Mesh(), math.pi * (3 - math.sqrt(5))
+    for i in range(11):
+        far = w * 0.4 * math.sqrt((i + 0.5) / 11)
+        x, y = far * math.cos(i * golden), far * math.sin(i * golden)
+        if i % 3 == 2:
+            for _ in range(8):
+                way, long = dice.uniform(0, 2 * math.pi), h * dice.uniform(0.3, 0.5)
+                at = (
+                    x + dice.uniform(-1, 1) * w * 0.07,
+                    y + dice.uniform(-1, 1) * w * 0.07,
+                    h * dice.uniform(0.15, 0.5),
+                )
+                leaf(leaves, at, way, dice.uniform(-0.1, 0.4), long, long * 0.8, 0.5, ((0.45, 1.0),), 0.1)
+        else:
+            for _ in range(9):
+                way, long = dice.uniform(0, 2 * math.pi), h * dice.uniform(0.75, 1.25)
+                leaf(leaves, (x, y, 0.0), way, dice.uniform(0.8, 1.4), long, h * 0.07, 1.1, ((0.4, 1.0),), 0.2)
+    return leaves, Mesh()
 
 
 def _boulder(w: float, h: float, dice: random.Random):
@@ -400,7 +473,45 @@ def _boulder(w: float, h: float, dice: random.Random):
     return stone, Mesh()
 
 
-TREES = {"TREE": _tree, "SLIM_TREE": _slim, "FOREST_TREE": _forest, "BUSH": _bush, "BOULDER": _boulder}
+def _ledge(w: float, h: float, dice: random.Random):
+    """A split outcrop of bedded rock (like sandstone): flat layers with broken edges, stepping back and out."""
+    stone, sides, z = Mesh(), 11, 0.0
+    shape = [dice.uniform(0.68, 1.0) for _ in range(sides)]
+    weights = [dice.uniform(0.6, 1.5) for _ in range(5)]
+    for layer, weight in enumerate(weights):
+        thick = h * weight / sum(weights)
+        size = (1.0 - 0.1 * layer) * dice.uniform(0.86, 1.02)
+        dx, dy = dice.uniform(-1, 1) * w * 0.09, dice.uniform(-1, 1) * w * 0.09
+        ring = []
+        for i in range(sides):
+            a = 2 * math.pi * (i + dice.uniform(-0.25, 0.25)) / sides
+            f = shape[i] * size * dice.uniform(0.82, 1.06) / max(abs(math.cos(a)), abs(math.sin(a))) ** 0.55
+            ring.append((w * 0.42 * f * math.cos(a) + dx, w * 0.42 * f * math.sin(a) + dy))
+        tilt = dice.uniform(-0.03, 0.03)
+        points = [(x, y, z) for x, y in ring]
+        points += [(x * 1.02, y * 1.02, z + thick * 0.8 + x * tilt) for x, y in ring]
+        points += [(x * 0.96, y * 0.96, z + thick + x * tilt) for x, y in ring]
+        triangles = [(0, i + 1, i) for i in range(1, sides - 1)]
+        for r in (0, sides):
+            for i in range(sides):
+                a, b = r + i, r + (i + 1) % sides
+                triangles += [(a, b, b + sides), (a, b + sides, a + sides)]
+        triangles += [(2 * sides, 2 * sides + i, 2 * sides + i + 1) for i in range(1, sides - 1)]
+        stone.add([(x, y, max(0.0, c)) for x, y, c in points], triangles)
+        z += thick * 0.93
+    return stone, Mesh()
+
+
+TREES = {
+    "TREE": _tree,
+    "SLIM_TREE": _slim,
+    "FOREST_TREE": _forest,
+    "CONIFER": _conifer,
+    "BUSH": _bush,
+    "UNDERGROWTH": _undergrowth,
+    "BOULDER": _boulder,
+    "ROCK_LEDGE": _ledge,
+}
 PLANTS = {
     "PLANT": _broad,
     "LONG_LEAF": _long,

@@ -242,8 +242,21 @@ def plants_on(terrain, kind: str | None = None) -> list:
     return found
 
 
+def views() -> list[tuple]:
+    """(where, direction, half angle or None) in the world, of the scene's cameras: photos, elevations and sections."""
+    out = []
+    for obj in bpy.context.scene.objects:
+        if obj.type != "CAMERA":
+            continue
+        half = None if obj.data.type == "ORTHO" else obj.data.angle_x / 2
+        if half is not None and obj.data.sensor_fit == "VERTICAL":
+            half = np.arctan(np.tan(obj.data.angle_y / 2) * 4 / 3)  # its width follows the picture: 4:3
+        out.append((np.array(obj.matrix_world.translation), -np.array(obj.matrix_world.col[2])[:3], half))
+    return out
+
+
 def strew(terrain, kind: str, count: int, size: tuple, spread: float, spacing: float, where: str, steepest: float,
-          clear_of: float, seed: int, materials: dict) -> list:  # fmt: skip
+          clear_of: float, seed: int, materials: dict, open_views: bool = False) -> list:  # fmt: skip
     """Plants of one kind over the terrain, in three sizes so that they do not look the same but share their shapes."""
     from bonsai.bim.module.furniture import builder as furniture
 
@@ -257,7 +270,18 @@ def strew(terrain, kind: str, count: int, size: tuple, spread: float, spacing: f
         if data.get("kind") == kind:
             at = np.array(tool.Ifc.get_object(other).matrix_world.translation)
             taken.append((inverse[:3, :3] @ at + inverse[:3, 3])[:2] * 1000)
-    places = logic.scatter(ground, count, spacing, where, steepest, house, clear_of, seed, taken)
+    free = None
+    if open_views:
+        local = [
+            {
+                "at": (inverse[:3, :3] @ at + inverse[:3, 3])[:2] * 1000,
+                "towards": (inverse[:3, :3] @ ahead)[:2],
+                "half": half,
+            }
+            for at, ahead, half in views()
+        ]
+        free = logic.sight(house, local, size[2])
+    places = logic.scatter(ground, count, spacing, where, steepest, house, clear_of, seed, taken, free)
     if not len(places):
         return []
     maker = furniture.Maker(materials)
@@ -268,7 +292,7 @@ def strew(terrain, kind: str, count: int, size: tuple, spread: float, spacing: f
     ]
     depths = [furniture.data_of(t)["depth"] for t in types]
     heights = ground.standing(places)
-    sink = min(120.0, h * 0.06) if kind != "BOULDER" else h * 0.3
+    sink = min(120.0, h * 0.06) if kind not in ("BOULDER", "ROCK_LEDGE") else h * 0.3
     dice = np.random.default_rng(seed + 11)
     site = Maker().site or tool.Root.get_default_container()
     file = tool.Ifc.get()
@@ -305,7 +329,7 @@ def settle(terrain, elements: list) -> int:
         if not (0 <= x <= w and 0 <= y <= d):
             continue
         h = data.get("height", 0.0)
-        sink = min(120.0, h * 0.06) if data.get("kind") != "BOULDER" else h * 0.3
+        sink = min(120.0, h * 0.06) if data.get("kind") not in ("BOULDER", "ROCK_LEDGE") else h * 0.3
         z = (matrix @ (x / 1000, y / 1000, (float(ground.standing(np.array([[x, y]]))[0]) - sink) / 1000, 1))[2]
         if abs(obj.matrix_world.translation.z - z) > 0.001:
             obj.matrix_world.translation.z = z
