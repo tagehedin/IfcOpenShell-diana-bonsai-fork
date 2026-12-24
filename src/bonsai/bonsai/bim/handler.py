@@ -528,12 +528,21 @@ def refresh_ui_data():
         tool.Web.send_webui_data()
 
 
+_just_read = None  # fork: the IFC that load_post read for the .blend being opened
+
+
 @persistent
 def loadIfcStore(scene: bpy.types.Scene) -> None:
+    global _just_read
     reset_active_material_index_subscription()  # fork: perf rank 5 - re-subscribed by relink below / next link
     reset_name_subscription()  # fork: perf round 2 - same for the type-level name subscriptions
     rename_undo.clear()  # fork: batch 6 - renames remembered for undo belong to the previous file
-    IfcStore.purge()
+    from bonsai.bim import ifc_location
+
+    # fork: load_post had to read the IFC already; a large one took twice as long to open
+    if _just_read is None or IfcStore.file is not _just_read or IfcStore.path != ifc_location.stored_path():
+        IfcStore.purge()
+    _just_read = None
     refresh_ui_data()
     if not tool.Ifc.get():
         tool.Autosave.cancel_timer()
@@ -812,6 +821,19 @@ def _install_viewport_overlays() -> None:
 
 @persistent
 def load_post(scene):
+    """A .blend was opened. Never call this for another reason: it lets go of the open IFC (fork)."""
+    global _just_read
+    from bonsai.bim import ifc_location
+
+    _just_read = None
+    ifc_location.forget()
+    IfcStore.purge()  # else the checks in set_up look at the IFC of the file that was open before
+    set_up(scene)
+    _just_read = IfcStore.file
+
+
+def set_up(scene) -> None:
+    """Also run once when Bonsai is switched on; a project may have been created by then."""
     from bonsai.bim import ifc_location
 
     ifc_location.on_blend_opened()  # fork: before anything asks for the IFC
@@ -832,4 +854,7 @@ def save_pre(scene):
     if not ifc:
         return
     props = tool.Blender.get_bim_props()
+    from bonsai.bim import ifc_location
+
+    ifc_location.on_blend_saved(scene)  # fork: Blender passes the path it saves to
     props.ifc_timestamp = ifc.header.file_name.time_stamp if ifc.header.file_name else ""

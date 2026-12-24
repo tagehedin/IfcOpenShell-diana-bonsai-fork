@@ -634,6 +634,7 @@ class BIMProperties(PropertyGroup):
     has_blend_warning: BoolProperty(name="Has Blend Warning", default=False)
     ifc_file: StringProperty(name="IFC File")
     ifc_timestamp: StringProperty(name="IFC Timestamp")
+    blend_saved_as: StringProperty(name="Saved As", description="Where this .blend was when it was last saved")
     last_transaction: StringProperty(name="Last Transaction")
     should_section_selected_objects: BoolProperty(name="Section Selected Objects", default=False)
     section_plane_colour: FloatVectorProperty(

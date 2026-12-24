@@ -45,7 +45,9 @@ PROPERTY = "Bilder"
 FILE = "sheet_view_picture"  # on an object: its file, relative to the IFC
 SIZE = "sheet_view_picture_size"  # its width and height in mm at scale 1
 CAPTION = "sheet_view_picture_caption"
-CAPTION_SIZE = 3.0  # text height on paper, mm
+CAPTION_HEIGHT = "sheet_view_picture_caption_height"
+CAPTION_SIZE = 3.0  # text height on paper, mm, until another is chosen
+CAPTION_SIZES = (2.5, 3.0, 3.5, 5.0, 7.0)
 CAPTION_SPACE = 7.0  # kept free under every picture
 FOLDER = "pictures"
 KINDS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp")
@@ -107,21 +109,31 @@ def size(obj) -> tuple[float, float]:
     return w * scale, h * scale
 
 
-def caption_svg(text: str, left: float, bottom: float) -> ET.Element:
+def caption_height(obj) -> float:
+    return float(obj.get(CAPTION_HEIGHT, CAPTION_SIZE))
+
+
+def _space(height: float) -> float:
+    return CAPTION_SPACE * height / CAPTION_SIZE
+
+
+def caption_svg(text: str, left: float, bottom: float, height: float = CAPTION_SIZE) -> ET.Element:
     """left, bottom: the picture's lower left corner on the paper, mm."""
     style = {"font-family": "Arial, Liberation Sans, sans-serif"}  # the drawing font has no Swedish letters
-    at = {"x": f"{left:.3f}", "y": f"{bottom + CAPTION_SIZE * 1.4:.3f}"}
-    out = ET.Element(f"{SVG}text", {**at, "font-size": f"{CAPTION_SIZE}", "fill": "#000000", **style})
+    at = {"x": f"{left:.3f}", "y": f"{bottom + height * 1.4:.3f}"}
+    out = ET.Element(f"{SVG}text", {**at, "font-size": f"{height}", "fill": "#000000", **style})
     out.text = text
     return out
 
 
-def add_object(file: str, x: float, y: float, width: float, height: float, caption: str = "") -> bpy.types.Object:
+def add_object(
+    file: str, x: float, y: float, width: float, height: float, caption: str = "", caption_size: float = CAPTION_SIZE
+) -> bpy.types.Object:
     """x, y: its centre on the paper, mm."""
     w, h = width * session.MM / 2, height * session.MM / 2
     obj = session._add(session.collection(), Path(file).stem, session._quad("Picture", -w, -h, w, h), FILE, file)
     obj[SIZE] = (width, height)
-    obj[CAPTION] = caption
+    obj[CAPTION], obj[CAPTION_HEIGHT] = caption, caption_size
     obj.id_properties_ui(CAPTION).update(description="The text under the picture")
     obj.lock_scale = (False, False, False)
     obj.location = session.to_world(x, y)
@@ -131,7 +143,7 @@ def add_object(file: str, x: float, y: float, width: float, height: float, capti
 
 def build(the_sheet) -> None:
     for p in stored(the_sheet):
-        add_object(p["file"], p["x"], p["y"], p["w"], p["h"], p.get("text", ""))
+        add_object(p["file"], p["x"], p["y"], p["w"], p["h"], p.get("text", ""), p.get("size", CAPTION_SIZE))
 
 
 def placed() -> list[dict]:
@@ -143,6 +155,8 @@ def placed() -> list[dict]:
         out.append({"file": obj[FILE], **{k: round(v, 3) for k, v in zip("xywh", (x, y, w, h))}})
         if text := str(obj.get(CAPTION, "")).strip():
             out[-1]["text"] = text
+        if abs(caption_height(obj) - CAPTION_SIZE) > 1e-3:
+            out[-1]["size"] = round(caption_height(obj), 2)
     return out
 
 
@@ -157,6 +171,8 @@ def stored(the_sheet) -> list[dict]:
             out.append({"file": str(p["file"]), **{k: float(p[k]) for k in "xywh"}})
             if p.get("text"):
                 out[-1]["text"] = str(p["text"])
+            if p.get("size"):
+                out[-1]["size"] = float(p["size"])
         except (KeyError, TypeError, ValueError):
             continue
     return out
@@ -192,7 +208,7 @@ def add_to_svg(root: ET.Element, the_sheet, folder: str) -> None:
         image = ET.SubElement(group, f"{SVG}image", {k: f"{v:.3f}" for k, v in box.items()})
         image.set(XLINK, quote(path.replace("\\", "/"), safe="/:"))
         if p.get("text"):
-            group.append(caption_svg(p["text"], box["x"], box["y"] + p["h"]))
+            group.append(caption_svg(p["text"], box["x"], box["y"] + p["h"], p.get("size", CAPTION_SIZE)))
         root.insert(at + i, group)
 
 
@@ -211,7 +227,7 @@ def _taken() -> list[tuple[float, float, float, float]]:
         taken.append((box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy))
     for obj in objects():
         (x, y), (w, h) = session.to_paper(obj.matrix_world.translation), size(obj)
-        taken.append((x - w / 2, y - h / 2, x + w / 2, y + h / 2 + CAPTION_SPACE))
+        taken.append((x - w / 2, y - h / 2, x + w / 2, y + h / 2 + _space(caption_height(obj))))
     return taken
 
 

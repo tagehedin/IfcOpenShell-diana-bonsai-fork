@@ -282,7 +282,7 @@ def on_register(scene):
     if is_registering:
         return
     is_registering = True
-    handler.load_post(scene)
+    handler.set_up(scene)
     if not bpy.app.background:
         bpy.app.handlers.depsgraph_update_post.remove(on_register)
     is_registering = False

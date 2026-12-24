@@ -40,7 +40,9 @@ from bonsai.bim.module.sheet_view.svg_scene import SVG, XLINK, to_mm
 
 PSET = "AS_Arkvyer"
 PROPERTY = "Placeringar"
-RECORDS = (PROPERTY, "Bilder", "Linjer", "Stampelfalt")  # JSON each: views, pictures, lines and texts, stamp fields
+TITLES = "Vytitlar"
+RECORDS = (PROPERTY, "Bilder", "Linjer", "Stampelfalt", TITLES)
+# JSON each: views, pictures, lines and texts, stamp fields, views without a title
 
 
 @dataclass
@@ -365,6 +367,63 @@ def store(sheet, centres: dict[int, tuple[float, float]]) -> bool:
     write(ifc_file, PROPERTY, data)
     moved_since_save.add(sheet.id())
     return True
+
+
+def untitled(sheet) -> set[int]:
+    """The reference ids of the views on this sheet that are shown without their title."""
+    _key, record = _record(_all(sheet.file, TITLES), sheet)
+    if not record:
+        return set()
+    references = {r.id(): r.Location for r in tool.Drawing.get_document_references(sheet)}
+    by_location = {location: ref for ref, location in references.items() if location}
+    out = set()
+    for view in record.get("without", ()):
+        ref, file = view.get("ref"), view.get("file")
+        if ref not in references or references[ref] != file:  # renumbered by another program
+            ref = by_location.get(file)
+        if ref is not None:
+            out.add(ref)
+    return out
+
+
+def show_titles(sheet, refs, shown: bool) -> bool:
+    """Returns False (and touches nothing) when they are so already."""
+    now = untitled(sheet)
+    wanted = now - set(refs) if shown else now | set(refs)
+    if wanted == now:
+        return False
+    data = _all(sheet.file, TITLES)
+    key, _old = _record(data, sheet)
+    if key is not None:
+        del data[key]
+    data = of_known_sheets(sheet.file, data)
+    if wanted:
+        references = {r.id(): r.Location for r in tool.Drawing.get_document_references(sheet)}
+        put(data, sheet, {"without": [{"ref": r, "file": references[r]} for r in sorted(wanted) if r in references]})
+    write(sheet.file, TITLES, data)
+    return True
+
+
+def add_missing_titles(sheet, refs) -> int:
+    """For views whose title was taken out of the layout file itself."""
+    from bonsai.bim.module.drawing import sheeter
+
+    path = layout_path(sheet)
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    tree = ET.parse(path)
+    added = 0
+    for group in tree.getroot().findall(f"{SVG}g"):
+        main, title = _images(group)
+        if main is None or title is not None or group.get("data-id") not in {str(r) for r in refs}:
+            continue
+        x, y, height = (to_mm(main.get(k)) for k in ("x", "y", "height"))
+        sheeter.SheetBuilder().add_view_title(x, y + height + sheeter.VIEW_TITLE_OFFSET_Y, group, os.path.dirname(path))
+        added += 1
+    if added:
+        tree.write(f"{path}.part", encoding="utf-8")
+        os.replace(f"{path}.part", path)
+    return added
 
 
 def of_known_sheets(ifc_file, data: dict) -> dict:

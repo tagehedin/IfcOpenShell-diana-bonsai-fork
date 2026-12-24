@@ -644,6 +644,7 @@ class BIM_PT_sheets(Panel):
             return
 
         row = self.layout.row(align=True)
+        row.label(text="New Sheet")  # fork: it read as the size of the selected sheet
         row.prop(self.props, "titleblock", text="")
         row.operator("bim.add_sheet", text="", icon="ADD")
         row.operator("bim.disable_editing_sheets", text="", icon="CANCEL")

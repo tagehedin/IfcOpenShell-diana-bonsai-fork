@@ -315,6 +315,11 @@ class SheetBuilder:
         self.defs = ET.Element("defs")
         root.append(self.defs)
 
+        for group in root.findall(f"{SVG}g"):  # fork: views shown without their title
+            if (group.get("data-id") or "").isdigit() and int(group.get("data-id")) in placement.untitled(sheet):
+                for title in group.findall(f'{SVG}image[@data-type="view-title"]'):
+                    group.remove(title)
+
         self.build_titleblock(root, sheet)
         self.build_drawings(root, sheet)
         self.build_documents(root, sheet)

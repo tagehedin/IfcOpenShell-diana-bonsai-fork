@@ -189,6 +189,59 @@ def _active_picture(context):
     return active if active in pictures.objects() and active.select_get() else None
 
 
+class ViewTitles(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_sheet_view_titles"
+    bl_label = "View Titles"
+    bl_description = "Show or leave out the number, name and scale under the selected views, or under all views when none is selected"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(session.sheet() is not None and session.view_objects())
+
+    def _execute(self, context):
+        refs = _refs_of_titles(context)
+        shown = not _titles_shown(refs)
+        placement.show_titles(session.sheet(), refs, shown)
+        if shown:
+            session.store()  # the views' places, before the layout file is read again
+            placement.bring_layout_in_line(session.sheet())
+            placement.add_missing_titles(session.sheet(), refs)
+        display.load()
+        display.redraw()
+        return {"FINISHED"}
+
+
+def _refs_of_titles(context) -> list[int]:
+    views_here = session.view_objects()
+    return [ref for ref, obj in views_here.items() if obj.select_get()] or list(views_here)
+
+
+def _titles_shown(refs) -> bool:
+    return any(ref not in display.untitled and display.has_title(ref) for ref in refs)
+
+
+class CaptionSize(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_sheet_caption_size"
+    bl_label = "Caption Size"
+    bl_description = "Text height of the caption on paper in mm, for all selected pictures"
+    bl_options = {"REGISTER", "UNDO"}
+
+    height: bpy.props.FloatProperty(name="Height", default=pictures.CAPTION_SIZE, min=1.0, max=50.0)
+
+    @classmethod
+    def poll(cls, context):
+        return _active_picture(context) is not None
+
+    def _execute(self, context):
+        for picture in pictures.objects():
+            if picture.select_get():
+                picture[pictures.CAPTION_HEIGHT] = self.height
+        session.store()
+        display.redraw()
+        return {"FINISHED"}
+
+
 def _draw_open_sheet(layout, context) -> None:
     props = context.window_manager.fork_sheet_view
     sheet = session.sheet()
@@ -211,6 +264,10 @@ def _draw_open_sheet(layout, context) -> None:
     row = layout.row(align=True)
     row.prop(props, "line_weights", toggle=True)
     row.prop(props, "view_frames", toggle=True)
+    if session.view_objects():
+        refs = _refs_of_titles(context)
+        text = "View Titles" if len(refs) == len(session.view_objects()) else "Title of Selected View"
+        layout.operator("bim.fork_sheet_view_titles", text=text, depress=_titles_shown(refs))
     for text in display.problems:
         layout.label(text=text, icon="ERROR")
     views.draw_warnings(layout)
@@ -241,6 +298,11 @@ def _draw_open_sheet(layout, context) -> None:
         col.prop(picture, "location", index=1, text="Y")
         if pictures.CAPTION in picture:
             box.prop(picture, f'["{pictures.CAPTION}"]', text="Caption")
+            row = box.row(align=True)
+            row.label(text="Size")
+            for height in pictures.CAPTION_SIZES:
+                now = abs(pictures.caption_height(picture) - height) < 0.01
+                row.operator("bim.fork_sheet_caption_size", text=f"{height:g}", depress=now).height = height
         w, h = pictures.size(picture)
         box.label(text=f"{w:.0f} x {h:.0f} mm. S scales, X takes it away")
     else:
@@ -296,6 +358,8 @@ classes = (
     UseLayoutPlacement,
     RemoveView,
     FrameSheet,
+    ViewTitles,
+    CaptionSize,
     title_block.EditTitleBlock,
     title_block_many.EditTickedSheets,
     add_views.ViewChoice,

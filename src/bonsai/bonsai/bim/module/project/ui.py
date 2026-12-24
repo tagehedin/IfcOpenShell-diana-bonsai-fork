@@ -354,6 +354,8 @@ class BIM_PT_project(Panel):
         file_name_row = self.layout.row(align=True)
         file_name_row.label(text=os.path.basename(props.ifc_file), icon="FILE")
         self.draw_editing_buttons(context, file_name_row)
+        if ifc_location.is_a_copy():  # fork
+            self.layout.label(text="This is a copy, with its own IFC file", icon="DUPLICATE")
 
         # main section
         self.draw_editable_file_info(context)

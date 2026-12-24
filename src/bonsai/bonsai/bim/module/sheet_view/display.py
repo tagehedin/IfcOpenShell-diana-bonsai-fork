@@ -42,10 +42,15 @@ SELECTED = (0.10, 0.45, 0.95, 1.0)
 STALE = (0.95, 0.55, 0.05, 1.0)
 FRAME = (0.72, 0.74, 0.78, 1.0)
 DESK = (0.33, 0.34, 0.36, 1.0)
-TEXT_PIXELS = 6.0  # font size on screen below which a text is shown as a bar
+TEXT_PIXELS = 2.0  # font size on screen below which a text is shown as a bar
 IMAGE_SHADER = "IMAGE_SCENE_LINEAR_TO_REC709_SRGB"  # a loaded picture is in Blender's linear colours
 SCREEN_PIXELS = 2048  # a picture on the sheet is shown with at most so many; the export has them all
+FINER = 4  # texts are drawn so many times larger and then made smaller, or their edges are ragged
+MOST_PIXELS = 40_000_000
 _handle = None
+_later: list[tuple] = []  # texts of the sheet being drawn: (place, batch)
+_smooth: dict = {}  # the last such picture of them, used again until something moves
+untitled: set[int] = set()  # views shown without their title
 _pictures: dict[str, Picture] = {}  # key -> what is on the graphics card
 _stamps: dict[str, tuple] = {}
 _fonts: dict[str, svg_scene.Font | None] = {}
@@ -220,12 +225,13 @@ class Picture:
                 batch.draw(shader)
             gpu.state.blend_set("ALPHA")
             for step in self.steps:
-                if step[0] in ("fill", "text"):
+                if step[0] == "text" and step[3] * px_per_mm >= TEXT_PIXELS:
+                    _later.append((at.copy(), step[1]))
+                elif step[0] in ("fill", "text"):
                     shader = gpu.shader.from_builtin("FLAT_COLOR")
                     shader.bind()
                     # Letters of a few pixels are only specks: show where the text is instead, as CAD programs do.
-                    too_small = step[0] == "text" and step[3] * px_per_mm < TEXT_PIXELS
-                    step[2 if too_small else 1].draw(shader)
+                    step[2 if step[0] == "text" else 1].draw(shader)
                 else:
                     shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
                     shader.bind()
@@ -293,16 +299,16 @@ def _load_image(file: str) -> None:
     _stamps[key] = stamp
 
 
-def _caption(text: str) -> Picture | None:
+def _caption(text: str, height: float = pictures.CAPTION_SIZE) -> Picture | None:
     """Made when first drawn: the text is typed while the sheet is open."""
-    key = f"caption:{text}"
+    key = f"caption:{height}:{text}"
     if key not in _pictures:
         for old in [k for k in _pictures if k.startswith("caption:")][:-50]:  # one for every letter typed
             del _pictures[old]
         root = svg_scene.ET.Element(
-            f"{svg_scene.SVG}svg", {"width": "2000mm", "height": "20mm", "viewBox": "0 0 2000 20"}
+            f"{svg_scene.SVG}svg", {"width": "4000mm", "height": "100mm", "viewBox": "0 0 4000 100"}
         )
-        root.append(pictures.caption_svg(text, 0, 0))
+        root.append(pictures.caption_svg(text, 0, 0, height))
         svg = svg_scene.ET.tostring(root, encoding="unicode")
         _pictures[key] = Picture(svg_scene.read_svg(svg, "", font_for, _tessellate))
     return _pictures[key]
@@ -409,6 +415,8 @@ def load() -> None:
     _picture("titleblock", _titleblock, titleblock_data.collect(the_sheet))
     if "titleblock" not in _pictures:
         problems.append(f"The title block is missing: {os.path.basename(_titleblock)}")
+    untitled.clear()
+    untitled.update(placement.untitled(the_sheet))
     _entries.clear()
     for entry in entries:
         try:
@@ -458,6 +466,12 @@ def forget() -> None:
     _pictures.clear()
     _stamps.clear()
     _entries.clear()
+    _smooth.clear()
+
+
+def has_title(ref: int) -> bool:
+    entry = _entries.get(ref)
+    return entry is not None and bool(entry.title_path)
 
 
 def drawn_at(ref: int) -> float | None:
@@ -486,6 +500,77 @@ def _outline(points, paint, width, viewport) -> None:
     batch_for_shader(shader, "LINES", {"pos": points}).draw(shader)
 
 
+def _half(size: tuple[int, int], texture) -> gpu.types.GPUOffScreen:
+    """The picture at half its size: every pixel the mean of four."""
+    small = gpu.types.GPUOffScreen(*size)
+    with small.bind():
+        gpu.state.active_framebuffer_get().clear(color=(0, 0, 0, 0))
+        _over_everything(texture, "NONE")
+    return small
+
+
+def _over_everything(texture, blend: str) -> None:
+    corners = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+    shader = gpu.shader.from_builtin("IMAGE")
+    where = [(x / 2 + 0.5, y / 2 + 0.5) for x, y in corners]
+    batch = batch_for_shader(shader, "TRIS", {"pos": [(*c, 0) for c in corners], "texCoord": where})
+    with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+        gpu.matrix.load_matrix(Matrix.Identity(4))
+        gpu.matrix.load_projection_matrix(Matrix.Identity(4))
+        gpu.state.blend_set(blend)
+        texture.filter_mode(True)
+        shader.bind()
+        shader.uniform_sampler("image", texture)
+        batch.draw(shader)
+        gpu.state.blend_set("ALPHA")
+
+
+def _plain_texts() -> None:
+    shader = gpu.shader.from_builtin("FLAT_COLOR")
+    shader.bind()
+    for at, batch in _later:
+        with gpu.matrix.push_pop():
+            gpu.matrix.multiply_matrix(at)
+            batch.draw(shader)
+
+
+def _draw_texts(region, r3d) -> None:
+    """All texts of the sheet, last. Blender does not smooth the edges of what an add-on draws, and small letters
+    could hardly be read."""
+    if not _later:
+        return
+    size, finer = (region.width, region.height), FINER
+    while finer > 1 and size[0] * size[1] * finer**2 > MOST_PIXELS:
+        finer //= 2
+    if finer == 1 or _smooth.get("failed"):
+        _plain_texts()
+        return
+    look = [tuple(tuple(row) for row in m) for m in (r3d.window_matrix, r3d.view_matrix, *(at for at, _b in _later))]
+    batches = [b for _at, b in _later]
+    before = _smooth.get("batches", ())
+    same = len(before) == len(batches) and all(a is b for a, b in zip(before, batches))
+    if not same or _smooth["look"] != look or _smooth["size"] != size:
+        try:
+            large = gpu.types.GPUOffScreen(size[0] * finer, size[1] * finer)
+            with large.bind(), gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+                gpu.state.active_framebuffer_get().clear(color=(0, 0, 0, 0))
+                gpu.matrix.load_matrix(r3d.view_matrix)
+                gpu.matrix.load_projection_matrix(r3d.window_matrix)
+                gpu.state.blend_set("ALPHA")
+                _plain_texts()
+            if finer == 4:
+                large = _half((size[0] * 2, size[1] * 2), large.texture_color)
+        except Exception as e:  # too little memory on the graphics card: ragged letters are better than none
+            print(f"Sheet View: texts are shown without smooth edges: {e!r}")
+            _smooth.clear()
+            _smooth["failed"] = True
+            _plain_texts()
+            return
+        _smooth.update(look=look, size=size, batches=batches, picture=large)
+    for _ in range(2):  # once leaves thin black letters pale grey
+        _over_everything(_smooth["picture"].texture_color, "ALPHA_PREMULT")
+
+
 def draw() -> None:
     if session.collection() is None:
         return
@@ -501,6 +586,7 @@ def draw() -> None:
     px_per_mm = (b - a).length / 100
     viewport = (region.width, region.height)
     weights = context.window_manager.fork_sheet_view.line_weights
+    _later.clear()
     gpu.state.depth_test_set("NONE")
     gpu.state.depth_mask_set(False)
     gpu.state.blend_set("ALPHA")
@@ -522,7 +608,8 @@ def draw() -> None:
         else:
             _outline([*frame, corners[0], corners[2], corners[1], corners[3]], FRAME, 1.0, viewport)
         if text := str(obj.get(pictures.CAPTION, "")).strip():
-            _caption(text).draw(Matrix.Translation((middle.x - x, middle.y - y, 0)), viewport, px_per_mm, weights)
+            under = Matrix.Translation((middle.x - x, middle.y - y, 0))
+            _caption(text, pictures.caption_height(obj)).draw(under, viewport, px_per_mm, weights)
         if obj.select_get():
             _outline(frame, SELECTED, 2.0, viewport)
     for ref, obj in session.view_objects().items():
@@ -537,7 +624,7 @@ def draw() -> None:
             picture.draw(Matrix.Translation((middle.x - w, middle.y + h, 0)), viewport, px_per_mm, weights)
         else:
             _outline([*frame, corners[0], corners[2], corners[1], corners[3]], FRAME, 1.0, viewport)
-        if title := _pictures.get(f"title{ref}"):
+        if ref not in untitled and (title := _pictures.get(f"title{ref}")):
             dx, dy = entry.title_offset
             title.draw(Matrix.Translation((middle.x + dx * MM, middle.y - dy * MM, 0)), viewport, px_per_mm, weights)
         if obj.select_get():
@@ -547,6 +634,7 @@ def draw() -> None:
         elif context.window_manager.fork_sheet_view.view_frames:
             _outline(frame, FRAME, 1.0, viewport)
     _draw_marks(space, viewport, px_per_mm, weights)
+    _draw_texts(region, r3d)
     from . import draw_on_sheet
 
     draw_on_sheet.draw_overlay(viewport, px_per_mm)

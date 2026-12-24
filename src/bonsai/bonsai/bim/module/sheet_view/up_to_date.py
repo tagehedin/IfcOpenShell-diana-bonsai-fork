@@ -43,6 +43,9 @@ from bonsai.bim.module.cad2 import above_cut
 
 ATTRIBUTE = "data-drawn-from"
 SETTINGS = ("TargetView", "Scale", "HumanScale", "Width", "Height", "Depth", "Include", "Exclude")
+RULES = "2"  # which way of working it out; what an older one says is not used
+MARGIN = 1.0  # metres around where something stands
+NOT_A_LOOK = ("Axis", "Box", "Clearance", "CoG", "Reference", "Lighting", "Profile")
 HEAD = 8192  # bytes at the start of an SVG or IFC file that are read
 
 
@@ -131,6 +134,14 @@ class Fingerprints:
                     continue
                 if e.is_a("IfcFeatureElement"):
                     continue
+                if _has_two_looks(e):
+                    corners = np.tile(np.array(obj.matrix_world.translation), (8, 1))
+                    corners[:4] -= MARGIN
+                    corners[4:] += MARGIN
+                    corners[:, 2] = obj.matrix_world.translation.z
+                    elements.append(e)
+                    boxes.append(corners)
+                    continue
                 corners = np.array(obj.bound_box) @ np.array(obj.matrix_world)[:3, :3].T + obj.matrix_world.translation
                 elements.append(e)
                 boxes.append(corners)
@@ -203,6 +214,13 @@ class Fingerprints:
         return [elements[i] for i in np.flatnonzero(ok) if low[i, 2] <= 0 or _shown_above(elements[i])]
 
 
+def _has_two_looks(element) -> bool:
+    """Furniture, plants and doors have a shape for 3D and others for plans and elevations. Which one Blender shows
+    depends on the last drawing that was made, so its size says nothing: these count by where they stand."""
+    shapes = element.Representation.Representations if element.Representation else ()
+    return sum(1 for r in shapes if r.RepresentationIdentifier not in NOT_A_LOOK) > 1
+
+
 def _shown_above(element) -> bool:
     return above_cut.is_drawn_above(element) or any(element.is_a(c) for c in ("IfcSlab", "IfcRoof", "IfcStair"))
 
@@ -214,7 +232,7 @@ def sign(drawing, path: str) -> None:
         with open(path, encoding="utf-8") as f:
             text = f.read()
         text = re.sub(rf' {ATTRIBUTE}="[^"]*"', "", text, count=1)
-        text = text.replace("<svg ", f'<svg {ATTRIBUTE}="{mark}" ', 1)
+        text = text.replace("<svg ", f'<svg {ATTRIBUTE}="{RULES}-{mark}" ', 1)
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
     except Exception as e:
@@ -224,7 +242,7 @@ def sign(drawing, path: str) -> None:
 def signature(path: str) -> str:
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            found = re.search(rf'{ATTRIBUTE}="([^"]*)"', f.read(HEAD))
+            found = re.search(rf'{ATTRIBUTE}="{RULES}-([^"]*)"', f.read(HEAD))
     except OSError:
         return ""
     return found.group(1) if found else ""
