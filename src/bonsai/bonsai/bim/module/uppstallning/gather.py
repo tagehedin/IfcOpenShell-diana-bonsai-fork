@@ -352,7 +352,9 @@ WINDOW_COLUMNS = (
 
 
 def columns(kind: str) -> list[tuple[str, float]]:
-    return [(heading, width) for heading, width, _n in (DOOR_COLUMNS if kind == "DOORS" else WINDOW_COLUMNS)]
+    from bonsai.bim.module.uppstallning import choices
+
+    return [(heading, width) for heading, width, _n in choices.columns(kind)]
 
 
 def _settings(psets: dict) -> dict:
@@ -383,8 +385,10 @@ def values(item: Item, kind: str) -> list[str]:
         known["Väggtjocklek"] = f"{(faces[-1] - faces[0]) * 1000:.0f}" if faces else ""
         known["Karmdjup"] = f"{lining['lining_depth']:.0f}" if lining.get("lining_depth") else ""
         known["Tröskel"] = f"{lining['threshold_thickness']:.0f} mm" if lining.get("threshold_thickness") else ""
+    from bonsai.bim.module.uppstallning import choices
+
     out = []
-    for heading, _w, names in DOOR_COLUMNS if kind == "DOORS" else WINDOW_COLUMNS:
+    for heading, _w, names in choices.columns(kind):
         found = (text_of(p[n]) for n in names for p in psets.values() if p.get(n) not in (None, ""))
         out.append(next(found, "") or known.get(heading, ""))
     return out

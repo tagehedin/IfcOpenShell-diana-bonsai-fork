@@ -47,6 +47,7 @@ GROUP_ORDER = (
     "F FO FF FL TF LU LUI LUR LURT LUT LUB YLU YLUI GR YGR GF"
 ).split()
 NO_LITTERA = "(utan littera)"
+REMARKS = "Övrigt"  # the column that takes the room left over
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,8 @@ def column_widths(columns: list[tuple[str, float]], cells: list[list[str]], meas
         words = [w for text in (heading, *(row[i] for row in cells)) for w in text.split()] or [""]
         need.append(max(measure(w) for w in words) + 2.0)
     widths = [max(w, n) for (_h, w), n in zip(columns, need)]
+    if columns[-1][0] != REMARKS and sum(widths) < TABLE_WIDTH:  # the user's own table: every column gets its share
+        return [w * TABLE_WIDTH / sum(widths) for w in widths]
     rest = TABLE_WIDTH - sum(widths[:-1])
     if rest < need[-1]:  # take it from the columns that have more than they need
         spare = [w - n for w, n in zip(widths[:-1], need)]

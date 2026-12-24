@@ -405,8 +405,10 @@ def values(item: Item) -> list[str]:
         "Innehåll": ", ".join(parts),
         "Övrigt": item.description,
     }
+    from bonsai.bim.module.uppstallning import choices
+
     out = []
-    for heading, _w, names in COLUMNS:
+    for heading, _w, names in choices.columns("PARTITIONS"):
         found = (openings.text_of(p[n]) for n in names for p in item.psets.values() if p.get(n) not in (None, ""))
         out.append(next(found, "") or known.get(heading, ""))
     return out
@@ -414,7 +416,9 @@ def values(item: Item) -> list[str]:
 
 def _rows(items: list[Item]) -> tuple[list[float], list[list[list[str]]]]:
     cells = [values(i) for i in items]
-    columns = [(h, w) for h, w, _n in COLUMNS]
+    from bonsai.bim.module.uppstallning import choices
+
+    columns = [(h, w) for h, w, _n in choices.columns("PARTITIONS")]
     widths = layout.column_widths(columns, cells, drawing.measure)
     rows = [[h for h, _w in columns], *cells]
     return widths, [[layout.wrap(t, w - 1.9, drawing.measure) for t, w in zip(row, widths)] for row in rows]

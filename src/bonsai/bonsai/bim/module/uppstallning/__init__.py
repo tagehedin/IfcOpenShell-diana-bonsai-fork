@@ -19,7 +19,7 @@
 
 import bpy
 
-from . import marks, operator, sheets
+from . import choices, marks, operator, sheets
 
 classes = (
     operator.PlaceUppstallning,
@@ -28,12 +28,15 @@ classes = (
     sheets.RemoveLeftBehind,
     marks.MarkRow,
     marks.MarkCurtainWalls,
+    *choices.classes,
 )
 
 
 def register():
+    choices.register()
     bpy.app.handlers.load_post.append(sheets.forget)
 
 
 def unregister():
+    choices.unregister()
     bpy.app.handlers.load_post.remove(sheets.forget)

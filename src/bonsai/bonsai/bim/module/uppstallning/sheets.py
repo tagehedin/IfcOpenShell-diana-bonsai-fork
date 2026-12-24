@@ -36,7 +36,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.health.littera_bip import BIP_OPENING_CODES
 from bonsai.bim.module.littera import logic as littera_logic
 from bonsai.bim.module.type_legend.operator import _reference_document, refresh_sheet_sizes, write_svg
-from bonsai.bim.module.uppstallning import drawing, figure, gather, layered, layout, linked, partitions
+from bonsai.bim.module.uppstallning import choices, drawing, figure, gather, layered, layout, linked, partitions
 
 NAMES = {
     "DOORS": "dorrar",
@@ -185,15 +185,13 @@ def put_on(sheet, info, uri: str, middle: tuple[float, float] | None = None):
     return reference
 
 
-def _openings(files, kind: str) -> tuple[list[tuple[str, list[str]]], list[str]]:
-    """([(group, the picture for each of its sheets)], what the user should know)"""
+def _openings(files, kind: str) -> tuple[list[tuple[str, list[tuple[int, str]]]], list[str]]:
+    """([(group, [(page, its picture)])], what the user should know)"""
     items = gather.gather(files, kind)
     notes = [n for item in items for n in item.notes]
     unmarked.extend(item.unmarked for item in items if item.unmarked)
     notes += gather.left_out(files, kind)
-    groups: dict[str, list] = {}
-    for item in items:
-        groups.setdefault(layout.group_of(item.littera), []).append(item)
+    groups = choices.regrouped(kind, items, lambda item: layout.group_of(item.littera))
     out = []
     for group in sorted(groups, key=layout.group_key):
         if group != layout.NO_LITTERA and group not in BIP_OPENING_CODES:
@@ -208,34 +206,39 @@ def _openings(files, kind: str) -> tuple[list[tuple[str, list[str]]], list[str]]
         if kind == "DOORS" and glazed:
             names = ", ".join(f.item.littera or f.item.name for f in glazed)
             notes.append(f"Doors with glass but no SG or HG (write it in the type's Övrigt): {names}")
-        pages = drawing.pages(kind, figures)
-        for page, rows in enumerate(pages, 1):
+        pages, full = choices.spread(kind, figures, lambda some: drawing.pages(kind, some), lambda f: f.item)
+        notes += full
+        for page, rows in pages:
             if rows[-1].bottom > layout.AREA[1]:
                 notes.append(f"{name_of(kind, group, page)}: the table goes below the drawing area")
-        out.append((group, [drawing.sheet(kind, rows) for rows in pages]))
+        out.append((group, [(page, drawing.sheet(kind, rows)) for page, rows in pages]))
     return out, notes
 
 
-def _layered(files, kind: str, scale: float) -> tuple[list[tuple[str, list[str]]], list[str]]:
+def _layered(files, kind: str, scale: float) -> tuple[list[tuple[str, list[tuple[int, str]]]], list[str]]:
     items, notes = layered.gather(files, kind)
+    groups = choices.regrouped(kind, items, lambda item: item.group)
     out = []
     for group in layered.GROUPS:
-        if mine := [i for i in items if i.group == group]:
-            out.append((group, [layered.sheet(page, scale) for page in layered.pages(mine, scale)]))
+        if mine := groups.get(group):
+            pages, full = choices.spread(kind, mine, lambda some: layered.pages(some, scale))
+            notes += full
+            out.append((group, [(page, layered.sheet(content, scale)) for page, content in pages]))
     return out, notes
 
 
-def _partitions(files) -> tuple[list[tuple[str, list[str]]], list[str]]:
+def _partitions(files) -> tuple[list[tuple[str, list[tuple[int, str]]]], list[str]]:
     items, notes = partitions.gather(files)
-    groups: dict[str, list] = {}
-    for item in items:
-        groups.setdefault(layout.group_of(item.littera), []).append(partitions.figure_of(item))
+    by_mark = choices.regrouped("PARTITIONS", items, lambda item: layout.group_of(item.littera))
+    groups = {group: [partitions.figure_of(item) for item in mine] for group, mine in by_mark.items()}
     out = []
     for group in sorted(groups, key=layout.group_key):
         for f in groups[group]:
             if f.width > layout.GRID_WIDTH:
                 notes.append(f"{f.item.littera or f.item.name}: too long for the sheet in 1:{layout.SCALE:g}")
-        out.append((group, [partitions.sheet(rows) for rows in partitions.pages(groups[group])]))
+        pages, full = choices.spread("PARTITIONS", groups[group], partitions.pages, lambda f: f.item)
+        notes += full
+        out.append((group, [(page, partitions.sheet(rows)) for page, rows in pages]))
     return out, notes
 
 
@@ -265,9 +268,11 @@ def make(kinds: list[str], with_links: bool, title_block: str, layer_scale: floa
         else:
             groups, more = _layered(files, kind, scale) if is_layered else _openings(files, kind)
         notes += problems + more
+        if groups:
+            choices.remember_how(kind, with_links, scale)
         made = set()
         for group, pictures in groups:
-            for page, picture in enumerate(pictures, 1):
+            for page, picture in pictures:
                 uri = uri_of(kind, group, page)
                 made.add(uri)
                 path = tool.Ifc.resolve_uri(uri)
@@ -296,6 +301,47 @@ def make(kinds: list[str], with_links: bool, title_block: str, layer_scale: floa
                     notes.append(f"Sheet {number} {sheet.Name}{OUT_OF_DATE}")
     list_and_choose(fresh or seen)
     return new, redrawn, list(dict.fromkeys(notes))
+
+
+def kinds_made() -> list[str]:
+    """The kinds there are type sheets of in this project."""
+    places = [r.Location or "" for s in _sheets() for r in tool.Drawing.get_document_references(s)]
+    return [k for k, name in NAMES.items() if any(p.startswith(f"references/uppstallning_{name}_") for p in places)]
+
+
+def laid_out(kind: str) -> dict[tuple[str, int], list[str]]:
+    """{(group, page): its types} as the sheets are made from the model now."""
+    made = choices.stored().get("made") or {}
+    with_links = bool((made.get("links") or {}).get(kind, True))
+    scale = float((made.get("scale") or {}).get(kind) or 20.0)
+    is_layered = kind in layered.KINDS
+    classes = CURTAIN if kind in partitions.KINDS else LAYERED if is_layered else OPENINGS
+    files, _problems = sources(with_links, classes)
+    if is_layered:
+        things, _notes = layered.gather(files, kind)
+        groups = choices.regrouped(kind, things, lambda item: item.group)
+        order = [g for g in layered.GROUPS if g in groups]
+    else:
+        items = partitions.gather(files)[0] if kind in partitions.KINDS else gather.gather(files, kind)
+        groups = choices.regrouped(kind, items, lambda item: layout.group_of(item.littera))
+        order = sorted(groups, key=layout.group_key)
+    out = {}
+    for group in order:
+        mine = groups[group]
+        if is_layered:
+            pages, _full = choices.spread(kind, mine, lambda some: layered.pages(some, scale))
+            found = [(page, [item for item, _x, _y in content]) for page, content in pages]
+        else:
+            if kind in partitions.KINDS:
+                figures, pages_of = [partitions.figure_of(i) for i in mine], partitions.pages
+            else:
+                figures = [figure.of(i, kind, turned=kind == "DOORS") for i in mine]
+                pages_of = lambda some: drawing.pages(kind, some)
+            pages, _full = choices.spread(kind, figures, pages_of, lambda f: f.item)
+            found = [(page, [f.item for row in rows for f in row.figures]) for page, rows in pages]
+        for page, there in found:
+            out[group, page] = [choices.key_of(item) for item in there]
+    return out
 
 
 def list_and_choose(sheets: list) -> None:
@@ -507,6 +553,9 @@ def draw_notes(box, context, notes: list[str]) -> None:
 def draw_panel(layout_, context) -> None:
     col = layout_.column(align=True)
     col.operator("bim.fork_type_sheets", icon="MESH_GRID")
+    row = col.row(align=True)
+    row.operator("bim.fork_type_columns", icon="PRESET")
+    row.operator("bim.fork_type_sheets_move", icon="FORWARD")
     missing = [t for t in map(_without_mark, unmarked) if t is not None]
     if last_notes or missing:
         box = layout_.box().column(align=True)
