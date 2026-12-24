@@ -63,11 +63,18 @@ def get_offset_from_storey(obj: bpy.types.Object) -> float | None:
         return None
     unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
     storey_z = ifcopenshell.util.placement.get_storey_elevation(container) * unit_scale
-    return obj.matrix_world.translation.z - storey_z
+    return round(obj.matrix_world.translation.z - storey_z, 6) or 0.0  # else the header shows -0.00019 mm
+
+
+def is_something_selected() -> bool:
+    """Bonsai's own list also holds the active object when nothing is selected. The header then shows the settings of
+    the next new element, and a height typed there also changed the wall that was drawn last."""
+    view_layer = bpy.context.view_layer
+    return bool(view_layer and any(True for _ in view_layer.objects.selected))
 
 
 def _is_user_edit(value: float) -> bool:
-    if not tool.Ifc.get() or not tool.Model.get_selected_mesh_ifc_objects():
+    if not tool.Ifc.get() or not is_something_selected() or not tool.Model.get_selected_mesh_ifc_objects():
         return False
     obj = tool.Blender.get_active_object()
     current = get_offset_from_storey(obj) if obj else None

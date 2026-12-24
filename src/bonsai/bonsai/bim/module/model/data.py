@@ -46,6 +46,7 @@ def refresh():
 
 class AuthoringData:
     data = {}
+    props = tool.Blender.LiveProps("Model.get_model_props")  # fork
     type_thumbnails: dict[int, int] = {}
     types_per_page = 9
     is_loaded = False
@@ -57,7 +58,6 @@ class AuthoringData:
         # which re-enters this method. Without the guard, load recurses to
         # RecursionError.
         cls.is_loaded = True
-        cls.props = tool.Model.get_model_props()
         cls.data["default_container"] = cls.default_container()
         if tool.Ifc.get().schema == "IFC2X3":
             if ifc_element_type == "IfcDoorType":

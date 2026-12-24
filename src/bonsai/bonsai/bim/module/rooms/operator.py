@@ -129,7 +129,9 @@ class StoreyGeometry:
         if committed:
             tool.Spatial._geom_cache.clear()
         self.wall_shapes = tool.Spatial.get_or_build_geom_cache()["shapes"]
-        self.cut_z = rc.storey_z(self.ifc_file, storey) + tool.Model.get_model_props().rl3
+        # fork: with 0 in the field the walls were cut exactly at the floor, and no area was closed
+        above = tool.Model.get_model_props().rl3
+        self.cut_z = rc.storey_z(self.ifc_file, storey) + (above if above >= 0.3 else 1.0)
         # Openings in the storey's elements: they close doorways in walls whose holes are
         # already cut (exported models), and give the door and window sizes for room data.
         self.opening_shapes = _opening_shapes(self.ifc_file, storey)
@@ -529,7 +531,12 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
             created.append(space)
             taken.append(region)
         if not created:
-            self.report({"INFO"}, "Every closed area between the walls already has a room." + NOT_CLOSED_HINT)
+            if taken:
+                self.report({"INFO"}, "Every closed area between the walls already has a room." + NOT_CLOSED_HINT)
+            else:  # fork: said that every area had one, also when no area was closed
+                self.report(
+                    {"WARNING"}, f"No closed area was found on {storey.Name or 'this storey'}." + NOT_CLOSED_HINT
+                )
             return
         # Number the new rooms; existing numbers are kept.
         for space in created:

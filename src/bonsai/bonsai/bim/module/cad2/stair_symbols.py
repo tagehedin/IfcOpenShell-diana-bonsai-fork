@@ -138,6 +138,14 @@ def _turning_symbol(centres, heights, faces, face_heights, cut_z: float) -> dict
     return {"break": np.array([at + ahead * s + across * a for s, a in brk]), "walk": walk, "axis": ahead}
 
 
+def _only_polygons(shape):
+    """The parts of a shape that have an area, slivers and loose lines left out."""
+    import shapely
+
+    parts = shapely.get_parts(shapely.get_parts(shape))
+    return shapely.union_all([g for g in parts if g.geom_type == "Polygon" and g.area > 1e-6])
+
+
 def upper_steps(verts: np.ndarray, tris: np.ndarray, cut_z: float, seen_below=None) -> list[np.ndarray]:
     """Plan lines of the treads above the cut, each line once. Left out where another stair is seen below them: two
     runs on top of each other cannot be read."""
@@ -151,13 +159,15 @@ def upper_steps(verts: np.ndarray, tris: np.ndarray, cut_z: float, seen_below=No
         shapely.union_all(shapely.polygons(t[up][np.abs(z[up] - h) < 5e-4][:, :, :2]), grid_size=1e-5).simplify(0.002)
         for h in np.unique(np.round(z[up], 3))
     ]
+    # fork: a tread with a sliver triangle comes back as a mix of a polygon and a line, which has no outline; one of slivers only is no tread
+    treads = [t for t in map(_only_polygons, treads) if not t.is_empty]
     if not treads:
         return []
     # Seen from above a tread hides the edge of the one below it, under its nosing: one line per step, not two.
     edges, higher = [], shapely.Polygon()
     for tread in reversed(treads):
         edges.append(tread.boundary.difference(higher.buffer(-0.002)))
-        higher = higher.union(tread, grid_size=1e-5)
+        higher = _only_polygons(higher.union(tread, grid_size=1e-5))
     lines = shapely.union_all(edges, grid_size=1e-3)
     if seen_below is not None and not seen_below.is_empty:
         lines = lines.difference(seen_below)

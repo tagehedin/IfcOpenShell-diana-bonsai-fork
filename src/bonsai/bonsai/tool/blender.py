@@ -124,6 +124,16 @@ _ROOF_MODIFIER_IFC_CLASSES = ("IfcRoof", "IfcRoofType")
 
 
 class Blender(bonsai.core.tool.Blender):
+    class LiveProps:
+        """fork: looks the settings up on every use. Undo gives the scene new memory, so settings that were stored
+        before Ctrl+Z point at freed memory, and reading them crashed Blender."""
+
+        def __init__(self, getter: str):
+            self.module, self.name = getter.split(".")
+
+        def __get__(self, instance, owner):
+            return getattr(getattr(bonsai.tool, self.module), self.name)()
+
     OBJECT_TYPES_THAT_SUPPORT_EDIT_MODE = ("MESH", "CURVE", "SURFACE", "META", "FONT", "LATTICE", "ARMATURE")
     OBJECT_TYPES_THAT_SUPPORT_EDIT_GPENCIL_MODE = ("GPENCIL",)
     TYPE_MANAGER_ICON = "LIGHTPROBE_VOLUME"

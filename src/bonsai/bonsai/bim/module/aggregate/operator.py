@@ -394,7 +394,7 @@ class BIM_OT_add_part_to_object(bpy.types.Operator, tool.Ifc.Operator):
         storey = max(ifcopenshell.util.element.get_parts(building), key=lambda part: part.id())
         obj = tool.Ifc.get_object(storey)
         context.view_layer.update()
-        obj.matrix_world[2][3] = self.level
+        obj.matrix_world[2][3] = round(self.level, 5)  # a typed 2750 mm arrives as 2.7500002
         bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
 
 

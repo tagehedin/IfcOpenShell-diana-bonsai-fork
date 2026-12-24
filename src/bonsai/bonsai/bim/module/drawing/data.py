@@ -886,12 +886,12 @@ class DecoratorData:
 
 class AnnotationData:
     data = {}
+    props = tool.Blender.LiveProps("Drawing.get_annotation_props")  # fork
     is_loaded = False
 
     @classmethod
     def load(cls):
         cls.is_loaded = True
-        cls.props = tool.Drawing.get_annotation_props()
         cls.data["relating_type_id"] = cls.relating_type_id()
         cls.data["relating_types"] = cls.relating_types()
 

@@ -35,7 +35,7 @@ from mathutils import Vector
 
 import bonsai.core.model as core
 import bonsai.tool as tool
-from bonsai.bim.module.model.offset_live import DEBOUNCE_S, _view3d_override
+from bonsai.bim.module.model.offset_live import DEBOUNCE_S, _view3d_override, is_something_selected
 
 TOLERANCE = 1e-5  # 0.01 mm, and for slopes 0.0006 degrees
 
@@ -60,7 +60,12 @@ def _active():
     if not tool.Ifc.get() or tool.Geometry.get_geometry_props().mode == "ITEM":
         return None
     obj = tool.Blender.get_active_object()
-    if obj is None or obj.mode != "OBJECT" or not tool.Model.get_selected_mesh_ifc_objects():
+    if (
+        obj is None
+        or obj.mode != "OBJECT"
+        or not is_something_selected()
+        or not tool.Model.get_selected_mesh_ifc_objects()
+    ):
         return None
     element = tool.Ifc.get_entity(obj)
     if element is None or element.is_a("IfcTypeObject"):

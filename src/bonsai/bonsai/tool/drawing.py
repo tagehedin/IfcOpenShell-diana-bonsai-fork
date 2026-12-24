@@ -1618,6 +1618,18 @@ class Drawing(bonsai.core.tool.Drawing):
                 shutil.copy(ootb_resource, resource_path)
 
     @classmethod
+    def get_view_position(cls, drawing: ifcopenshell.entity_instance, target_view: str) -> tuple:
+        """Where a view stands and looks, to the millimetre: equal for a view and its copy."""
+        if obj := tool.Ifc.get_object(drawing):
+            matrix = np.array(obj.matrix_world)  # a view just moved is not in the IFC yet
+            scale = 1.0
+        else:
+            matrix = ifcopenshell.util.placement.get_local_placement(drawing.ObjectPlacement)
+            scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        place = tuple(int(round(float(v) * scale * 1000)) for v in matrix[:3, 3])
+        return (target_view, place, tuple(int(round(float(v) * 1000)) for v in matrix[:3, 2]))
+
+    @classmethod
     def get_potential_reference_elements(
         cls, drawing: ifcopenshell.entity_instance
     ) -> list[ifcopenshell.entity_instance]:
@@ -1629,6 +1641,7 @@ class Drawing(bonsai.core.tool.Drawing):
         if exclude := ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Exclude"):
             existing_references.update(ifcopenshell.util.selector.filter_elements(tool.Ifc.get(), exclude))
 
+        seen_views = set()
         for element in tool.Ifc.get().by_type("IfcAnnotation"):
             if element in existing_references or element == drawing:
                 continue
@@ -1639,6 +1652,11 @@ class Drawing(bonsai.core.tool.Drawing):
                 if pset.get("TargetView", None) in ("SECTION_VIEW", "ELEVATION_VIEW") and pset.get(
                     "GlobalReferencing", False
                 ):
+                    # fork: a copy of a section in the same place (its coloured twin) gets no mark of
+                    # its own, the two names were written on top of each other. The oldest one counts.
+                    if (seen := cls.get_view_position(element, pset["TargetView"])) in seen_views:
+                        continue
+                    seen_views.add(seen)
                     elements.append(element)
         for element in tool.Ifc.get().by_type("IfcGrid"):
             if element in existing_references:
