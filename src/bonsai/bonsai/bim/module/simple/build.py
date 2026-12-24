@@ -1,0 +1,155 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Start drawing a thing with one click: nothing has to be deselected, and no tool or type found first."""
+
+import bpy
+
+import bonsai.tool as tool
+from bonsai.bim.module.model import type_memory
+
+# name, tool, type class (None: a tool of its own), operator, its panel, drawing on a 24 x 24 square (y down)
+THINGS = {
+    "WALL": ("Wall", "bim.wall_tool", "IfcWallType", "", "", [[(3, 9), (16, 4), (21, 7), (21, 16), (8, 21), (3, 18), (3, 9), (8, 12), (21, 7)], [(8, 12), (8, 21)]]),
+    "FLOOR": ("Floor", "bim.slab_tool", "IfcSlabType", "", "", [[(2, 13), (13, 7), (22, 11), (11, 18), (2, 13), (2, 16), (11, 21), (22, 14), (22, 11)], [(11, 18), (11, 21)]]),
+    "DOOR": ("Door", "bim.door_tool", "IfcDoorType", "", "", [[(6, 21), (6, 3), (18, 3), (18, 21)], [(3, 21), (21, 21)], [(15, 12), (15, 14)]]),
+    "FURNITURE": ("Furnish", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(4, 11), (4, 7), (20, 7), (20, 11)], [(2, 11), (5, 11), (5, 15), (19, 15), (19, 11), (22, 11), (22, 19), (2, 19), (2, 11)]]),
+    "WINDOW": ("Window", "bim.window_tool", "IfcWindowType", "", "", [[(4, 4), (20, 4), (20, 20), (4, 20), (4, 4)], [(12, 4), (12, 20)], [(4, 12), (20, 12)]]),
+    "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
+    "STAIR": ("Stair", "builtin.select_box", None, "fork_turning_stair_draw", "BIM_PT_fork_turning_stair", [[(3, 20), (8, 20), (8, 16), (12, 16), (12, 12), (16, 12), (16, 8), (21, 8)]]),
+    "GLASS": ("Glass Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
+}  # fmt: skip
+CHIPS = 5
+
+current = ""  # the thing on the bar that was started last
+_front: dict[str, list[str]] = {}  # type class: GlobalIds to offer before the others
+
+
+def class_of(thing: str) -> str:
+    """The class of its types in this project: doors and windows have styles instead in IFC2X3."""
+    of_class = THINGS[thing][2] or ""
+    if of_class in ("IfcDoorType", "IfcWindowType") and tool.Ifc.get_schema() == "IFC2X3":
+        return of_class.replace("Type", "Style")
+    return of_class
+
+
+def types(thing: str) -> list[tuple[int, str]]:
+    """(id, name) of the types to offer. They keep their places: only a type that was not among them moves to the front."""
+    if not (ifc_file := tool.Ifc.get()) or not (of_class := class_of(thing)):
+        return []
+    found = {t.GlobalId: t for t in ifc_file.by_type(of_class)}
+    first = [found.pop(g) for g in _front.get(of_class, []) if g in found]
+    rest = sorted(found.values(), key=lambda t: (t.Name or "").lower())
+    return [(t.id(), t.Name or "Unnamed") for t in (first + rest)[:CHIPS]]
+
+
+def chosen_type() -> int:
+    chosen = tool.Blender.get_enum_safe(tool.Model.get_model_props(), "relating_type_id")
+    return int(chosen) if chosen and chosen.isdigit() else 0
+
+
+def _list_types(of_class: str) -> None:
+    """Bonsai lists the types of the tool that was used last until its header is drawn again."""
+    from bonsai.bim.module.model.data import AuthoringData
+
+    AuthoringData.load(of_class)
+    props = tool.Model.get_model_props()
+    if AuthoringData.data["ifc_classes"] and tool.Blender.get_enum_safe(props, "ifc_class") != of_class:
+        props.ifc_class = of_class
+
+
+class Build(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_build"
+    bl_label = "Build"
+    bl_description = "Clear the selection and start drawing, with the type used last"
+    bl_options = {"INTERNAL"}
+
+    thing: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in THINGS.items()])
+    type_id: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        from . import modes
+
+        if modes.mode_of(context.workspace) != "MODEL" or context.mode != "OBJECT":
+            return False
+        return tool.Ifc.get() is not None and context.space_data is not None and context.space_data.type == "VIEW_3D"
+
+    def invoke(self, context, event):
+        global current
+        name, tool_id, of_class, operator, _panel, _icon = THINGS[self.thing]
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        current = self.thing
+        context.area.tag_redraw()
+        bpy.ops.wm.tool_set_by_id(name=tool_id)
+        if not of_class:
+            start = getattr(bpy.ops.bim, operator)
+            if not start.poll():
+                self.report({"WARNING"}, f"{name} cannot be drawn right now")
+                return {"CANCELLED"}
+            start("INVOKE_DEFAULT")
+            return {"FINISHED"}
+        offered, of_class = [i for i, _name in types(self.thing)], class_of(self.thing)
+        _list_types(of_class)
+        if not offered:
+            self.report({"WARNING"}, f"This project has no types for {name.lower()} yet. Make one in the list")
+            bpy.ops.bim.launch_type_manager("INVOKE_DEFAULT")
+            return {"CANCELLED"}
+        props = tool.Model.get_model_props()
+        # the length of a beam or the slope of a roof that was selected are not those of the new element
+        if of_class in type_memory.STANDING:
+            type_memory.restore_height()
+        type_memory.restore_slope()
+        wanted = self.type_id
+        if not wanted:  # as Bonsai remembers it for this class
+            wanted = int(type_memory._wanted() or 0) or chosen_type()
+            if not wanted or not tool.Ifc.get().by_id(wanted).is_a(of_class):
+                wanted = offered[0]
+        if chosen_type() != wanted:
+            props.relating_type_id = str(wanted)
+        if wanted not in offered:
+            front, guid = _front.setdefault(of_class, []), tool.Ifc.get().by_id(wanted).GlobalId
+            if guid in front:
+                front.remove(guid)
+            front.insert(0, guid)
+        bpy.ops.bim.hotkey("INVOKE_DEFAULT", hotkey="S_A")
+        return {"FINISHED"}
+
+
+class Settings(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_settings"
+    bl_label = "Settings"
+    bl_description = "More about what is being drawn"
+    bl_options = {"INTERNAL"}
+
+    thing: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in THINGS.items()])
+
+    @classmethod
+    def poll(cls, context):
+        return tool.Ifc.get() is not None
+
+    def invoke(self, context, event):
+        _name, tool_id, of_class, _operator, panel, _icon = THINGS[self.thing]
+        if not of_class:
+            return bpy.ops.wm.call_panel("INVOKE_DEFAULT", name=panel, keep_open=True)
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        bpy.ops.wm.tool_set_by_id(name=tool_id)
+        _list_types(class_of(self.thing))
+        return bpy.ops.bim.launch_type_manager("INVOKE_DEFAULT")

@@ -1,0 +1,188 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Model, Drawings, Sheets and Clashes as one switch. Each is an ordinary Blender workspace, so everything that is
+set up in one stays as it was. A missing one is made; none is ever changed or removed."""
+
+import itertools
+
+import bpy
+
+import bonsai.tool as tool
+
+from . import storeys
+
+MODES = {"MODEL": "Model", "DRAWINGS": "Drawings", "SHEETS": "Sheets", "CLASHES": "Clashes"}
+NAMES = {"MODEL": "Simple", "DRAWINGS": "Drawings", "SHEETS": "Sheets", "CLASHES": "Clashes"}  # of the workspaces
+TABS = {"DRAWINGS": "DRAWINGS", "SHEETS": "DRAWINGS", "CLASHES": "QUALITY"}  # Bonsai's tab in the properties
+MARK = "fork_simple_mode"
+_making = None
+_drawing = ""  # GlobalId of the drawing that was open when the drawings were left
+_hidden: list[str] = []  # GlobalIds of the storeys that were hidden when the model was left
+
+
+def mode_of(workspace) -> str:
+    """The mode this workspace belongs to; empty in a workspace that was not reached through the switch."""
+    mode = workspace.get(MARK, "") if workspace else ""
+    return mode if mode in MODES else ""
+
+
+def workspace_of(mode: str):
+    found = next((w for w in bpy.data.workspaces if mode_of(w) == mode), None)
+    return found or bpy.data.workspaces.get(NAMES[mode])
+
+
+def _biggest(screen):
+    views = [a for a in screen.areas if a.type == "VIEW_3D"] or list(screen.areas)
+    return max(views, key=lambda a: a.width * a.height)
+
+
+def _make(window, mode: str):
+    """Steps with a pause after each: Blender changes workspaces and areas between two events."""
+    with bpy.context.temp_override(window=window):
+        bpy.ops.workspace.duplicate()
+    old = window.workspace
+    for _ in range(20):
+        yield
+        if window.workspace != old:
+            break
+    else:
+        # some Blender versions switch at once, before the first look
+        if mode_of(old) or old.name in NAMES.values() or old.name == "BIM":
+            print("Simple: the workspace could not be made")
+            return
+    workspace = window.workspace
+    workspace.name = NAMES[mode]
+    workspace[MARK] = mode
+    screen = window.screen
+    for _ in range(12):
+        keep = _biggest(screen)
+        others = [a for a in screen.areas if a != keep]
+        if not others:
+            break
+        with bpy.context.temp_override(
+            window=window, screen=screen, area=min(others, key=lambda a: a.width * a.height)
+        ):
+            bpy.ops.screen.area_close()
+        yield
+    view = _biggest(screen)
+    if view.type != "VIEW_3D":
+        view.type = "VIEW_3D"
+        yield
+    if mode in TABS:
+        before = {a.as_pointer() for a in screen.areas}
+        region = next(r for r in view.regions if r.type == "WINDOW")
+        with bpy.context.temp_override(window=window, screen=screen, area=view, region=region):
+            bpy.ops.screen.area_split(direction="VERTICAL", factor=0.26)
+        yield
+        new = [a for a in screen.areas if a.as_pointer() not in before] or list(screen.areas)
+        side = min(screen.areas, key=lambda a: a.x) if len(new) != 1 else min(screen.areas, key=lambda a: a.width)
+        side.type = "PROPERTIES"
+        yield
+        side.spaces.active.context = "SCENE"
+        tool.Blender.setup_tabs()
+        screen.BIMAreaProperties[list(screen.areas).index(side)].tab = TABS[mode]
+    space = _biggest(screen).spaces.active
+    space.show_region_toolbar = mode not in ("MODEL", "CLASHES")
+    space.show_region_ui = mode == "SHEETS"
+    space.show_region_tool_header = True
+    space.show_gizmo = True
+
+
+def _arrive(window, mode: str):
+    """A drawing hides half the model and shows flat symbols, and a hidden storey is missing in a section. So each
+    mode gets the model as it needs it, and finds its own things as they were."""
+    global _drawing
+    yield  # the workspace has to be on the screen first
+    if tool.Ifc.get() is None:
+        return
+    props, view = tool.Drawing.get_document_props(), _biggest(window.screen)
+    region = next((r for r in view.regions if r.type == "WINDOW"), None)
+    if view.type != "VIEW_3D" or region is None:
+        return
+    with bpy.context.temp_override(window=window, screen=window.screen, area=view, region=region):
+        if mode in ("MODEL", "CLASHES"):
+            if props.active_drawing_id:
+                _drawing = tool.Ifc.get().by_id(props.active_drawing_id).GlobalId
+                bpy.ops.bim.activate_model()
+            if _hidden:
+                storeys.hide(_hidden)
+                _hidden.clear()
+            return
+        if hidden := storeys.hidden():
+            _hidden[:] = hidden
+            storeys.hide([])
+        if mode == "DRAWINGS" and _drawing and not props.active_drawing_id:
+            drawing, _drawing = storeys.by_guid(_drawing), ""
+            if drawing is not None:
+                bpy.ops.bim.activate_drawing(drawing=drawing.id())
+
+
+def _start(steps) -> None:
+    global _making
+    _making = steps
+    bpy.app.timers.register(_step, first_interval=0.05)
+
+
+def _step():
+    global _making
+    if _making is None:
+        return None
+    try:
+        next(_making)
+        return 0.05
+    except StopIteration:
+        pass
+    except Exception as e:  # never leave a timer that fails for ever
+        print(f"Simple: {e!r}")
+    _making = None
+    return None
+
+
+def stop() -> None:
+    global _making
+    _making = None
+    if bpy.app.timers.is_registered(_step):
+        bpy.app.timers.unregister(_step)
+
+
+class SwitchMode(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_mode"
+    bl_label = "Switch Mode"
+    bl_description = "Go to the model, the drawings, the sheets or the clashes. Nothing in the project changes"
+    bl_options = {"INTERNAL"}
+
+    mode: bpy.props.EnumProperty(items=[(k, v, "") for k, v in MODES.items()])
+
+    def execute(self, context):
+        if _making is not None:
+            return {"CANCELLED"}
+        window = context.window
+        if (found := workspace_of(self.mode)) is not None:
+            found[MARK] = self.mode
+            if window.workspace != found:
+                window.workspace = found
+                _start(_arrive(window, self.mode))
+            return {"FINISHED"}
+        _start(itertools.chain(_make(window, self.mode), _arrive(window, self.mode)))
+        return {"FINISHED"}
+
+
+def draw_header(self, context) -> None:
+    if not mode_of(context.workspace) and tool.Ifc.get() is not None:
+        self.layout.operator("bim.fork_simple_mode", text="Simple", icon="HOME").mode = "MODEL"

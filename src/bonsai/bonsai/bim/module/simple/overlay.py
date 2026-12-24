@@ -1,0 +1,398 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""What is drawn over the 3D view. One gizmo holds it all: Blender then sends it the mouse only where it has a button,
+and everything else in the view works as usual. While something is being drawn it steps aside, so that a click meant
+for the building can never land on a button."""
+
+import blf
+import bpy
+import gpu
+from gpu_extras.batch import batch_for_shader
+
+import bonsai.tool as tool
+
+from . import build, keys, modes, storeys
+
+CARD = (0.13, 0.14, 0.15, 0.94)
+HOVER = (0.27, 0.29, 0.31, 1.0)
+TEXT = (0.93, 0.94, 0.93, 1.0)
+DIM = (0.68, 0.71, 0.72, 1.0)
+LIGHT = (0.93, 0.94, 0.93, 1.0)
+DARK = (0.0, 0.0, 0.0, 1.0)
+HOT = (0.95, 0.31, 0.12, 1.0)
+DRAWING = ("draw", "place", "polyline", "occurrence", "measure", "dimension", "add_opening", "move_pattern")
+
+_buttons: dict[int, list[tuple]] = {}  # region: (x0, y0, x1, y1, action)
+_hover: tuple | None = None
+_first_row: dict[int, int] = {}  # ifc file: the uppermost storey shown in a ladder that does not fit
+
+
+def forget() -> None:
+    global _hover
+    _buttons.clear()
+    _first_row.clear()
+    _hover = None
+
+
+def is_drawing(context) -> bool:
+    """Is one of Bonsai's drawing tools waiting for points?"""
+    running = getattr(context.window, "modal_operators", ())
+    names = [o.bl_idname.lower() for o in running]
+    return any(n.startswith("bim_ot_") and any(w in n for w in DRAWING) for n in names)
+
+
+# --- shapes ----------------------------------------------------------------------------------------------------
+
+
+_shader = None
+_VERTEX = "void main(){ at = pos; a = ends.xy; b = ends.zw; r = shape; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }"
+_FRAGMENT = """
+void main(){
+  float d;
+  if (r.y > 0.5) {  /* a line from a to b, r.x wide on each side */
+    vec2 l = b - a, p = at - a;
+    d = length(p - l * clamp(dot(p, l) / max(dot(l, l), 1e-6), 0.0, 1.0)) - r.x;
+  } else {  /* a card with the corners a and b, rounded by r.x */
+    vec2 q = abs(at - (a + b) * 0.5) - (b - a) * 0.5 + r.x;
+    d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r.x;
+  }
+  float cover = clamp(0.5 - d, 0.0, 1.0);
+  if (cover <= 0.0) discard;
+  colour = vec4(paint.rgb, paint.a * cover);
+}"""
+
+
+def _shapes():
+    """One shader for cards and lines: every shape is a single triangle, so there are no seams, and has soft edges."""
+    global _shader
+    if _shader is None:
+        info, out = gpu.types.GPUShaderCreateInfo(), gpu.types.GPUStageInterfaceInfo("fork_simple_interface")
+        for kind, name in (("VEC2", "at"), ("VEC2", "a"), ("VEC2", "b"), ("VEC2", "r")):
+            out.smooth(kind, name)
+        info.push_constant("MAT4", "ModelViewProjectionMatrix")
+        info.push_constant("VEC4", "paint")
+        for i, (kind, name) in enumerate((("VEC2", "pos"), ("VEC4", "ends"), ("VEC2", "shape"))):
+            info.vertex_in(i, kind, name)
+        info.vertex_out(out)
+        info.fragment_out(0, "VEC4", "colour")
+        info.vertex_source(_VERTEX)
+        info.fragment_source(_FRAGMENT)
+        _shader = gpu.shader.create_from_info(info)
+    return _shader
+
+
+def _paint(shapes, colour) -> None:
+    """shapes: (x0, y0, x1, y1, radius, is a line)"""
+    pos, ends, kinds = [], [], []
+    for x0, y0, x1, y1, radius, line in shapes:
+        out = radius + 1 if line else 1
+        left, low = min(x0, x1) - out, min(y0, y1) - out
+        w, h = abs(x1 - x0) + 2 * out, abs(y1 - y0) + 2 * out
+        pos += [(left, low), (left + 2 * w, low), (left, low + 2 * h)]  # covers the whole rectangle
+        ends += [(x0, y0, x1, y1)] * 3
+        kinds += [(radius, 1.0 if line else 0.0)] * 3
+    shader = _shapes()
+    shader.bind()
+    shader.uniform_float(
+        "ModelViewProjectionMatrix", gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix()
+    )
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in colour[:3]]
+    shader.uniform_float("paint", (*linear, colour[3]))  # as Blender's own shaders do
+    batch_for_shader(shader, "TRIS", {"pos": pos, "ends": ends, "shape": kinds}).draw(shader)
+
+
+def _card(x0, y0, x1, y1, colour, radius) -> None:
+    _paint([(round(x0), round(y0), round(x1), round(y1), radius, False)], colour)
+
+
+def _icon(lines, x, y, size, colour) -> None:
+    """x, y: the upper left corner."""
+    k, half = size / 24, max(0.6, size / 34)
+    shapes = []
+    for line in lines:
+        points = [(round(x + px * k) + 0.5, round(y - py * k) + 0.5) for px, py in line]
+        shapes += [(*a, *b, half, True) for a, b in zip(points, points[1:])]
+    _paint(shapes, colour)
+
+
+def _width(text: str, size: float) -> float:
+    blf.size(0, size)
+    return blf.dimensions(0, text)[0]
+
+
+def _write(text: str, x, y, size, colour) -> None:
+    blf.size(0, size)
+    blf.color(0, *colour)
+    blf.position(0, x, y, 0)
+    blf.draw(0, text)
+
+
+def _short(text: str, size: float, most: float) -> str:
+    if _width(text, size) <= most:
+        return text
+    while text and _width(text + "...", size) > most:
+        text = text[:-1]
+    return text + "..."
+
+
+# --- the parts -------------------------------------------------------------------------------------------------
+
+
+class _Sheet:
+    """Collects the buttons while the parts are drawn."""
+
+    def __init__(self, context):
+        self.region, self.u = context.region, context.preferences.system.ui_scale
+        left, right, top, bottom = 0, self.region.width, self.region.height, 0
+        for r in context.area.regions:  # Blender lays its own bars over the view
+            if r.width <= 1 or r.height <= 1:
+                continue
+            if r.type == "TOOLS":
+                left = max(left, r.x + r.width - self.region.x)
+            elif r.type == "UI":
+                right = min(right, r.x - self.region.x)
+            elif r.type in ("HEADER", "TOOL_HEADER") and r.y - self.region.y > self.region.height / 2:
+                top = min(top, r.y - self.region.y)
+            elif r.type in ("HEADER", "TOOL_HEADER", "ASSET_SHELF", "ASSET_SHELF_HEADER"):
+                bottom = max(bottom, r.y + r.height - self.region.y)
+        self.left, self.right, self.top, self.bottom = left, right, top, bottom
+        self.buttons = []
+
+    def button(self, x0, y0, x1, y1, action, back=None) -> None:
+        self.buttons.append((x0, y0, x1, y1, action))
+        if back or _hover == action:
+            _card(x0, y0, x1, y1, back or HOVER, 5 * self.u)
+
+
+def _draw_modes(s: _Sheet, now: str, window) -> None:
+    u, size = s.u, 12 * s.u
+    widths = [_width(name, size) + 24 * u for name in modes.MODES.values()]
+    total = sum(widths)
+    x = window.width / 2 - s.region.x - total / 2  # over the middle of the window: in the same place in every mode
+    x = max(s.left + 8 * u, min(x, s.right - total - 8 * u))
+    y1 = s.top - 10 * u
+    y0 = y1 - 28 * u
+    _card(x - 3 * u, y0 - 3 * u, x + total + 3 * u, y1 + 3 * u, CARD, 8 * u)
+    for (mode, name), w in zip(modes.MODES.items(), widths):
+        s.button(x, y0, x + w, y1, ("mode", mode), LIGHT if mode == now else None)
+        _write(name, x + 12 * u, y0 + 9 * u, size, DARK if mode == now else TEXT)
+        x += w
+
+
+def _draw_ladder(s: _Sheet) -> None:
+    rows = storeys.rows()
+    if not rows:
+        return
+    u, size, small, high = s.u, 12 * s.u, 10 * s.u, 38 * s.u
+    wide = min(190 * u, max([_width(r[1], size) for r in rows] + [_width("Whole Building", size)]) + 44 * u)
+    room = s.top - s.bottom - 190 * u
+    fit = max(3, int((room - 60 * u) // high))
+    key = id(tool.Ifc.get())
+    first = 0
+    if len(rows) > fit:
+        first = _first_row.get(key)
+        if first is None:  # around the storey that is drawn on
+            first = next((i for i, r in enumerate(rows) if r[3]), 0) - fit // 2
+        first = _first_row[key] = max(0, min(first, len(rows) - fit))
+    shown = rows[first : first + fit]
+    more = 18 * u if len(rows) > fit else 0
+    tall = 28 * u + len(shown) * high + 2 * more
+    x0, y = s.left + 12 * u, (s.top + s.bottom + tall) / 2
+    _card(x0 - 3 * u, y - tall - 3 * u, x0 + wide + 3 * u, y + 3 * u, CARD, 8 * u)
+    everything = all(r[4] for r in rows)
+    s.button(x0, y - 26 * u, x0 + wide, y, ("storey", 0, "ALL"))
+    _write("Whole Building", x0 + 10 * u, y - 17 * u, size, TEXT if everything else DIM)
+    y -= 28 * u
+    if more:
+        if first:
+            s.button(x0, y - more, x0 + wide, y, ("scroll", -1))
+            _write(f"{first} more above", x0 + 10 * u, y - 13 * u, small, DIM)
+        y -= more
+    for storey, name, height, active, visible in shown:
+        only = ("storey", storey, "ONLY")
+        s.button(x0, y - high + 2 * u, x0 + wide, y, ("storey", storey, "BELOW"), LIGHT if active else None)
+        colour = DARK if active else TEXT if visible else DIM
+        _write(_short(name, size, wide - 38 * u), x0 + 10 * u, y - 15 * u, size, colour)
+        _write(height, x0 + 10 * u, y - 29 * u, small, colour if active else DIM)
+        ex = x0 + wide - 26 * u  # a small square: only this storey
+        s.button(ex, y - 28 * u, ex + 22 * u, y - 6 * u, only)
+        if active and _hover != only or _hover in (only, ("storey", storey, "BELOW")):
+            mark = [[(6, 9), (18, 9), (18, 15), (6, 15), (6, 9)], [(6, 4), (18, 4)], [(6, 20), (18, 20)]]
+            _icon(mark, ex + 3 * u, y - 9 * u, 16 * u, TEXT if _hover == only or not active else DARK)
+        y -= high
+    if more and first + fit < len(rows):
+        s.button(x0, y - more, x0 + wide, y, ("scroll", 1))
+        _write(f"{len(rows) - first - fit} more below", x0 + 10 * u, y - 13 * u, small, DIM)
+
+
+def _draw_bar(s: _Sheet) -> None:
+    u, size, small = s.u, 11 * s.u, 9.5 * s.u
+    names = {thing: v[0] for thing, v in build.THINGS.items()}
+    w = max(_width(n, size) for n in names.values()) + 14 * u
+    w = min(w, (s.right - s.left - 24 * u) / len(names))
+    x = (s.left + s.right - w * len(names)) / 2
+    y0 = s.bottom + 14 * u
+    y1 = y0 + 58 * u
+    _card(x - 4 * u, y0 - 4 * u, x + w * len(names) + 4 * u, y1 + 4 * u, CARD, 9 * u)
+    for thing, name in names.items():
+        on = thing == build.current
+        s.button(x, y0, x + w, y1, ("build", thing, 0), HOT if on else None)
+        colour, middle = DARK if on else TEXT, x + w / 2
+        key = keys.label(thing)
+        up = 0 if key else -6 * u
+        _icon(build.THINGS[thing][5], middle - 11 * u, y1 - 5 * u + up, 22 * u, colour)
+        name = _short(name, size, w - 4 * u)
+        _write(name, middle - _width(name, size) / 2, y0 + 18 * u + up, size, colour)
+        if key:
+            _write(key, middle - _width(key, small) / 2, y0 + 5 * u, small, colour if on else DIM)
+        x += w
+    if build.current:
+        _draw_chips(s, y1 + 14 * u)
+
+
+def _draw_chips(s: _Sheet, y0: float) -> None:
+    """What the chosen thing can be made of. A click starts drawing with it."""
+    u, size, thing = s.u, 11 * s.u, build.current
+    chosen = build.chosen_type()
+    chips = [(name, ("build", thing, i), i == chosen) for i, name in build.types(thing)]
+    chips.append(
+        (
+            "All Types" if chips else "Settings" if not build.THINGS[thing][2] else "Make a Type",
+            ("settings", thing),
+            False,
+        )
+    )
+    most = min(170 * u, (s.right - s.left - 24 * u) / len(chips))
+    chips = [(_short(name, size, most - 20 * u), action, on) for name, action, on in chips]
+    widths = [_width(name, size) + 20 * u for name, _a, _o in chips]
+    x = (s.left + s.right - sum(widths)) / 2
+    _card(x - 3 * u, y0 - 3 * u, x + sum(widths) + 3 * u, y0 + 29 * u, CARD, 8 * u)
+    for (name, action, on), w in zip(chips, widths):
+        s.button(x, y0, x + w, y0 + 26 * u, action)
+        if on:
+            _card(x + 8 * u, y0 + 2 * u, x + w - 8 * u, y0 + 4.5 * u, HOT, 1.2 * u)
+        _write(name, x + 10 * u, y0 + 9 * u, size, TEXT if action[0] == "build" else DIM)
+        x += w
+
+
+# --- Blender's side --------------------------------------------------------------------------------------------
+
+
+class SimpleOverlay(bpy.types.Gizmo):
+    bl_idname = "BIM_GT_fork_simple"
+
+    def draw(self, context):
+        now, key = modes.mode_of(context.workspace), context.region.as_pointer()
+        if not now or is_drawing(context):
+            _buttons[key] = []
+            return
+        gpu.state.blend_set("ALPHA")
+        gpu.state.depth_test_set("NONE")
+        s = _Sheet(context)
+        try:
+            _draw_modes(s, now, context.window)
+            if tool.Ifc.get() is not None and now in ("MODEL", "CLASHES"):
+                _draw_ladder(s)
+                if now == "MODEL" and context.mode == "OBJECT":
+                    _draw_bar(s)
+        finally:
+            _buttons[key] = s.buttons
+            gpu.state.blend_set("NONE")
+
+    def test_select(self, context, location):
+        global _hover
+        x, y = location
+        before, _hover = _hover, None
+        for x0, y0, x1, y1, action in _buttons.get(context.region.as_pointer(), ()):
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                _hover = action  # the last one lies on top
+        if _hover != before:
+            context.region.tag_redraw()
+        return 0 if _hover else -1  # one part: Blender ties the operator to the part's number
+
+
+class SimpleOverlayGroup(bpy.types.GizmoGroup):
+    bl_idname = "BIM_GGT_fork_simple"
+    bl_label = "Simple"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "WINDOW"
+    bl_options = {"PERSISTENT", "SCALE"}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(modes.mode_of(context.workspace))
+
+    def setup(self, context):
+        gizmo = self.gizmos.new(SimpleOverlay.bl_idname)
+        gizmo.target_set_operator("bim.fork_simple_press")
+        gizmo.use_draw_modal = True
+
+
+class Press(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_press"
+    bl_label = "Simple"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def description(cls, context, properties):
+        return {
+            "mode": "Go to the model, the drawings, the sheets or the clashes",
+            "storey": "Draw on this storey and hide those above. The small square: show only this storey",
+            "scroll": "Show more storeys",
+            "build": "Start drawing. What is selected is let go first",
+            "settings": "More choices",
+        }.get(_hover[0] if _hover else "", "")
+
+    def invoke(self, context, event):
+        if not _hover:
+            return {"PASS_THROUGH"}
+        self.action = _hover
+        if event.value != "PRESS":
+            return self.act(context)
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        """Waits until the button is let go: the drawing tools take that for their first point otherwise."""
+        if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+            x, y = event.mouse_region_x, event.mouse_region_y
+            for x0, y0, x1, y1, action in _buttons.get(context.region.as_pointer(), ()) if context.region else ():
+                if action == self.action and x0 <= x <= x1 and y0 <= y <= y1:
+                    return self.act(context)
+            return {"CANCELLED"}  # slid off the button: changed their mind
+        if event.type in {"ESC", "RIGHTMOUSE", "WINDOW_DEACTIVATE"}:
+            return {"CANCELLED"}
+        return {"RUNNING_MODAL"}
+
+    def act(self, context):
+        what, *rest = self.action
+        if what == "mode":
+            bpy.ops.bim.fork_simple_mode(mode=rest[0])
+        elif what == "storey":
+            bpy.ops.bim.fork_simple_storey("EXEC_DEFAULT", True, storey=rest[0], show=rest[1])
+        elif what == "scroll":
+            key = id(tool.Ifc.get())
+            _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
+        elif what == "build":
+            bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=rest[0], type_id=rest[1])
+        elif what == "settings":
+            bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=rest[0])
+        if context.area:
+            context.area.tag_redraw()
+        return {"FINISHED"}

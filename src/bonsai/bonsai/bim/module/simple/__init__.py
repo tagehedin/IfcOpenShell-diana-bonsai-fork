@@ -1,0 +1,52 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Simple (diana-bonsai-fork): a calm workspace where the model fills the window.
+
+overlay.py  the ladder of storeys, the bar of things to build and the switch between modes, drawn over the 3D view
+build.py    start drawing a thing: clears the selection, takes the tool and the type used last
+storeys.py  one click: draw on this storey, and hide what is above it
+modes.py    Model, Drawings, Sheets, Clashes: each a workspace, made when it is missing
+keys.py     Alt+1 to Alt+8, only where neither Blender, Bonsai nor the user has them already
+"""
+
+import bpy
+
+from . import build, keys, modes, overlay, storeys
+
+classes = (
+    build.Build,
+    build.Settings,
+    storeys.GoToStorey,
+    modes.SwitchMode,
+    overlay.Press,
+    overlay.SimpleOverlay,
+    overlay.SimpleOverlayGroup,
+)
+
+
+def register():
+    bpy.types.VIEW3D_MT_editor_menus.append(modes.draw_header)
+    keys.register()
+
+
+def unregister():
+    keys.unregister()
+    modes.stop()
+    overlay.forget()
+    bpy.types.VIEW3D_MT_editor_menus.remove(modes.draw_header)

@@ -134,6 +134,7 @@ modules = {
     "drawing_template": None,  # fork: Vymallar - view templates for drawings (bim/module/drawing_template)
     "revision": None,  # fork: Utgåvor - drawing issues and per-sheet revision letters (bim/module/revision)
     "generera": None,  # fork: Generera - every computed value up to date in one step (bim/module/generera)
+    "simple": None,  # fork: the Simple workspace, model first and the usual tools within reach (bim/module/simple)
     "health": None,  # fork: Save Guard + Modellkontroll (model check on save, on demand, IDS) (bim/module/health)
     "window_trim": None,  # fork: window trim in the window type, variants per wall (bim/module/window_trim)
     "door_trim": None,  # fork: door foder that can follow the wall, in the door type (bim/module/door_trim)

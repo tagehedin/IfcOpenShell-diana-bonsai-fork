@@ -1,0 +1,83 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Alt+1 to Alt+8 start the eight things on the bar. A key that Blender, another add-on or the user has given a
+meaning is left alone, and the bar does not show it."""
+
+import bpy
+
+from . import build
+
+DIGITS = ("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT")
+# what listens while objects are worked with in the 3D view; Sculpt and the other modes have keys of their own
+HEARD = ("Window", "Screen", "Screen Editing", "User Interface", "Frames", "Object Mode", "Object Non-modal")
+OURS = "bim.fork_simple_build"
+_items: list = []
+_free: dict[str, str] = {}
+_looked_at = 0.0
+
+
+def _taken(digit: str) -> bool:
+    for keymap in bpy.context.window_manager.keyconfigs.user.keymaps:
+        if keymap.is_modal or not (keymap.name in HEARD or keymap.name.startswith("3D View")):
+            continue
+        for item in keymap.keymap_items:
+            if item.type != digit or not item.active or item.idname == OURS or item.map_type != "KEYBOARD":
+                continue
+            if item.any or (item.alt and not (item.shift or item.ctrl or item.oskey)):
+                return True
+    return False
+
+
+def label(thing: str) -> str:
+    return _free.get(thing, "")
+
+
+def look() -> None:
+    """Which keys are ours; others may have been given a meaning since Bonsai started."""
+    for (_keymap, item), thing, digit in zip(_items, build.THINGS, DIGITS):
+        free = not _taken(digit)
+        if item.active != free:
+            item.active = free
+        _free[thing] = f"Alt {DIGITS.index(digit) + 1}" if free else ""
+
+
+def _look_later():
+    look()
+    return None
+
+
+def register() -> None:
+    config = bpy.context.window_manager.keyconfigs.addon
+    if not config:  # background
+        return
+    keymap = config.keymaps.new(name="3D View", space_type="VIEW_3D")
+    for thing, digit in zip(build.THINGS, DIGITS):
+        item = keymap.keymap_items.new(OURS, digit, "PRESS", alt=True)
+        item.properties.thing = thing
+        _items.append((keymap, item))
+    bpy.app.timers.register(_look_later, first_interval=1.0, persistent=True)
+
+
+def unregister() -> None:
+    if bpy.app.timers.is_registered(_look_later):
+        bpy.app.timers.unregister(_look_later)
+    for keymap, item in _items:
+        keymap.keymap_items.remove(item)
+    _items.clear()
+    _free.clear()
