@@ -119,6 +119,13 @@ class Document:
                     pixels = np.repeat(pixels[..., None], 4, 2)
                     pixels[..., 3] = 255
                 else:
+                    if width * height > 1_000_000 and picture.mode == "RGB" and picture.getcolors(65536) is None:
+                        # A painting or a rendering: a tenth of the size, and no difference to see. Line work,
+                        # logos and scans have few colours and stay exact.
+                        packed = io.BytesIO()
+                        picture.save(packed, "JPEG", quality=93, subsampling=0)
+                        head += " /ColorSpace /DeviceRGB /Filter /DCTDecode"
+                        return self._stream(head, packed.getvalue(), pack=False), width, height
                     pixels = np.asarray(picture.convert("RGBA"))
         except Exception:  # not a picture PIL knows, or a broken one
             return None

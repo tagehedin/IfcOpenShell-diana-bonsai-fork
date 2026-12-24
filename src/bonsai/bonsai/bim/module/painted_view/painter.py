@@ -28,13 +28,10 @@ import numpy as np
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 
+from bonsai.bim.module.cad2 import presentation
+
 PORTION = 150_000  # triangles at a time
 SHADOW_MAP = 4096
-STONE = ("sten", "berg", "stone", "rock", "skiffer", "granit", "murverk")
-LEAVES = ("blad", "barr", "leaf", "leaves")
-GROUND = ("mossa", "gräs", "lövt", "grus", "jord", "grass", "moss", "gravel", "soil")
-WATER = ("vatten", "water")
-FOAM = ("fors", "foam")
 UNSTYLED = (0.8, 0.8, 0.8, 1.0)
 _shaders: dict = {}
 
@@ -68,13 +65,7 @@ def _shader(name: str):
             "void main() { gl_Position = worldToClip * vec4(pos, 1.0); at = pos; faceColour = colour; faceNormal = facing; }"
         )
         info.fragment_source(
-            "float dice(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }"
-            "float grain(vec3 p) {"
-            "  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);"
-            "  return mix(mix(mix(dice(i), dice(i + vec3(1,0,0)), f.x), mix(dice(i + vec3(0,1,0)), dice(i + vec3(1,1,0)), f.x), f.y),"
-            "    mix(mix(dice(i + vec3(0,0,1)), dice(i + vec3(1,0,1)), f.x), mix(dice(i + vec3(0,1,1)), dice(i + vec3(1,1,1)), f.x), f.y), f.z);"
-            "}"
-            "void main() {"
+            presentation.MATERIALS + "void main() {"
             "  vec3 n = normalize(faceNormal.xyz); vec3 look = normalize(at - light.eye.xyz);"
             "  if (dot(n, look) > 0.0) n = -n;"
             "  float kind = floor(faceNormal.w + 0.5);"
@@ -88,29 +79,7 @@ def _shader(name: str):
             "      lit += s.z <= texture(shadowMap, uv + vec2(float(i), float(j)) * px).r + slack ? 0.04 : 0.0;"
             "  }"
             "  vec3 base = pow(max(faceColour.rgb, 0.0), vec3(1.0 / 2.4));"
-            "  if (kind == 1.0 && abs(n.z) > 0.9) {"  # flagstones, no two alike
-            "    vec2 p = at.xy * vec2(1.25, 1.6); vec2 cell = floor(p); float first = 9.0, second = 9.0; vec2 mine = cell;"
-            "    for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {"
-            "      vec2 c = cell + vec2(float(i), float(j));"
-            "      vec2 q = c + 0.5 + 0.7 * (vec2(dice(vec3(c, 1.0)), dice(vec3(c, 7.0))) - 0.5);"
-            "      vec2 v = abs(p - q); float far_off = max(v.x, v.y) + 0.35 * min(v.x, v.y);"
-            "      if (far_off < first) { second = first; first = far_off; mine = c; } else second = min(second, far_off);"
-            "    }"
-            "    base *= (0.88 + 0.22 * dice(vec3(mine, 3.0))) * mix(0.80, 1.0, smoothstep(0.02, 0.06, second - first)) * (0.96 + 0.08 * grain(at * 7.0));"
-            "  } else if (kind == 1.0) {"  # courses of flat stones, each a little different
-            "    float course = at.z * 9.0 + 0.7 * grain(at * vec3(0.8, 0.8, 0.0)); float row = floor(course);"
-            "    float along = (at.x + at.y) * 1.6 + 7.0 * dice(vec3(row, 3.0, 1.0));"
-            "    float stone = dice(vec3(floor(along), row, 5.0));"
-            "    float gap = abs(n.z) < 0.7 ? smoothstep(0.0, 0.16, fract(course)) : 1.0;"
-            "    base *= (0.80 + 0.30 * stone) * mix(0.72, 1.0, gap) * mix(vec3(1.04, 1.0, 0.94), vec3(0.97, 1.0, 1.04), dice(vec3(row, floor(along), 9.0)));"
-            "  } else if (kind == 2.0) {"
-            "    base *= 0.93 + 0.14 * grain(at * 2.5);"
-            "  } else if (kind == 5.0) {"  # tufts, and broad patches
-            "    float broad = grain(at * 0.55) * 0.6 + grain(at * 1.7) * 0.4;"
-            "    base *= (0.84 + 0.20 * grain(at * 9.0) + 0.14 * grain(at * 31.0)) * mix(vec3(0.94, 1.0, 0.92), vec3(1.10, 1.03, 0.94), broad);"
-            "  } else if (kind == 0.0) {"
-            "    base *= 0.975 + 0.05 * grain(at * 3.0);"
-            "  }"
+            "  base = material(base, kind, at, n);"
             "  float sunny = lit * clamp(toSun * 1.6, 0.0, 1.0);"
             "  if (kind == 2.0) sunny = lit * (toSun > 0.0 ? 0.45 + 0.55 * min(toSun * 1.4, 1.0) : 0.35);"  # light through a leaf
             "  vec3 inShade = light.shade.rgb * (0.92 + 0.12 * n.z);"
@@ -118,12 +87,7 @@ def _shader(name: str):
             "  vec3 c = base * mix(inShade, vec3(1.10, 1.05, 0.96), sunny);"
             "  float alpha = faceColour.a;"
             "  if (kind == 4.0 || (kind == 3.0 && abs(n.z) < 0.8)) {"  # falling water: strands that wander a little
-            "    vec2 flat_n = normalize(n.xy + vec2(1e-4, 0.0)); float across = dot(at.xy, vec2(-flat_n.y, flat_n.x));"
-            "    float wander = across + 0.05 * grain(vec3(across * 2.0, at.z * 0.8, 3.0));"
-            "    float strand = 0.55 * grain(vec3(wander * 5.0, at.z * 0.30, 1.0)) + 0.45 * grain(vec3(wander * 19.0, at.z * 0.7, 5.0));"
-            "    if (abs(n.z) > 0.8) strand = 0.35 + 0.65 * grain(at * 3.5);"
-            "    vec3 deep = vec3(0.47, 0.58, 0.60), white = vec3(0.97, 0.985, 0.98);"
-            "    c = mix(deep, white, smoothstep(0.22, 0.62, strand)) * mix(vec3(0.80, 0.85, 0.92), vec3(1.04, 1.02, 0.98), sunny);"
+            "    c = falling(at, n, sunny);"
             "    fragColor = vec4(min(c, 1.0), 1.0); return;"
             "  }"
             "  if (kind == 3.0 || alpha < 0.99) {"  # water and glass give back the sky
@@ -140,14 +104,6 @@ def _shader(name: str):
 
 
 # ---------------------------------------------------------------- what is seen
-
-
-def _kind(name: str) -> float:
-    name = name.lower()
-    for value, words in ((5.0, GROUND), (4.0, FOAM), (3.0, WATER), (2.0, LEAVES), (1.0, STONE)):
-        if any(word in name for word in words):
-            return value
-    return 0.0
 
 
 def gather(context):
@@ -175,7 +131,7 @@ def gather(context):
             mesh.polygons.foreach_get("material_index", slot)
             materials = [s.material for s in obj.material_slots]
             table = np.array([tuple(m.diffuse_color) if m else UNSTYLED for m in materials] or [UNSTYLED], np.float32)
-            words = np.array([_kind(m.name) if m else 0.0 for m in materials] or [0.0], np.float32)
+            words = np.array([presentation.kind_of(m.name) if m else 0.0 for m in materials] or [0.0], np.float32)
             slot = np.minimum(slot[poly], len(table) - 1)
             shapes[key] = co.reshape(-1, 3)[corners].reshape(-1, 3, 3), table[slot], words[slot]
         local, colour, kind = shapes[key]
@@ -205,8 +161,6 @@ def paint(context, to_eye: np.ndarray, projection: np.ndarray, width: int, heigh
           sun_from: str = "LEFT"):  # fmt: skip
     """The view as a PIL image. to_eye: world to camera. projection: camera to clip."""
     from PIL import Image
-
-    from bonsai.bim.module.cad2 import presentation
 
     seen = gather(context)
     if seen is None:

@@ -95,6 +95,7 @@ class Surfaces:
         self.triangles: list[np.ndarray] = []
         self.colours: list[np.ndarray] = []
         self.is_cut: list[np.ndarray] = []
+        self.kinds: list[np.ndarray] = []  # presentation.kind_of
 
     def add(self, mesh, matrix, wco, tris, poly, elem, normal, point, stems) -> None:
         """The faces of one object, before anything is simplified. elem: which of the stems (layers) each belongs to."""
@@ -114,6 +115,8 @@ class Surfaces:
         np.maximum.at(high, elem, d.max(axis=1))
         self.triangles.append(world)
         self.colours.append(table[np.minimum(slot[poly], len(table) - 1)])
+        kinds = np.array([presentation.kind_of(m.name) if m else 0.0 for m in mesh.materials] or [0.0], np.float32)
+        self.kinds.append(kinds[np.minimum(slot[poly], len(table) - 1)])
         kind = np.array([cut_kind(stem) for stem in stems] + [1.0], np.float32)
         ground = np.array([(stem or "").partition("~")[0] == GROUND for stem in stems] + [False])
         if ground.any():  # its inside, seen where the cut took its front away, is earth too
@@ -142,6 +145,7 @@ class Surfaces:
                 colour = EARTH
         self.colours.append(np.tile(np.array(colour, np.float32), (len(world), 1)))
         self.is_cut.append(np.full(len(world), kind, np.float32))
+        self.kinds.append(np.zeros(len(world), np.float32))
 
     def add_plant(self, entity, matrix: np.ndarray) -> bool:
         """A plant with all its leaves instead of its silhouette. False when it is not one of the furniture tool's."""
@@ -161,6 +165,7 @@ class Surfaces:
             self.triangles.append(world.astype(np.float32))
             self.colours.append(np.tile(np.array((*colour, 1.0), np.float32), (len(world), 1)))
             self.is_cut.append(np.zeros(len(world), np.float32))
+            self.kinds.append(np.full(len(world), 2.0 if is_leaves else 0.0, np.float32))
         return True
 
     def add_flat(self, entity, world: np.ndarray) -> None:
@@ -169,6 +174,7 @@ class Surfaces:
         self.triangles.append(world.astype(np.float32))
         self.colours.append(np.tile(np.array(colour, np.float32), (len(world), 1)))
         self.is_cut.append(np.zeros(len(world), np.float32))
+        self.kinds.append(np.zeros(len(world), np.float32))
 
 
 def enclosed(lines: np.ndarray) -> np.ndarray:
@@ -295,6 +301,7 @@ def _shader(name: str):
         info.vertex_in(1, "VEC4", "colour")
         info.vertex_in(2, "VEC4", "facing")  # the face's normal; w: cut_kind where the element crosses the cut
         iface.smooth("VEC3", "inSun")
+        iface.smooth("VEC3", "at")
         iface.smooth("VEC4", "faceColour")
         iface.smooth("VEC4", "faceNormal")
         info.vertex_out(iface)
@@ -302,16 +309,17 @@ def _shader(name: str):
             "void main() {"
             "  gl_Position = worldToClip * vec4(pos, 1.0);"
             "  inSun = (worldToSun * vec4(pos, 1.0)).xyz;"
-            "  faceColour = colour; faceNormal = facing;"
+            "  faceColour = colour; faceNormal = facing; at = pos;"
             "}"
         )
         info.fragment_source(
-            "void main() {"
+            presentation.MATERIALS + "void main() {"
             "  vec3 n = normalize(faceNormal.xyz);"
+            "  float kind = floor(faceNormal.w * 0.5 + 0.05); float isCut = faceNormal.w - 2.0 * kind;"
             "  bool inside = dot(n, view.xyz) > 1e-4;"
-            "  if (inside && faceNormal.w > 0.5) {"
+            "  if (inside && isCut > 0.5) {"
             "    vec3 own = pow(max(faceColour.rgb, 0.0), vec3(1.0 / 2.2));"
-            "    fragColor = vec4(faceNormal.w > 0.9 ? cutColour.rgb : own, 1.0); return;"
+            "    fragColor = vec4(isCut > 0.9 ? cutColour.rgb : own, 1.0); return;"
             "  }"
             "  if (inside) n = -n;"
             "  float toSun = dot(n, sun.xyz);"
@@ -329,8 +337,10 @@ def _shader(name: str):
             "  vec3 c = pow(max(faceColour.rgb, 0.0), vec3(1.0 / 2.2)) * min(shade, 1.05);"
             "  if (view.w > 0.5) {"
             "    float sunny = lit * clamp(toSun * 1.6, 0.0, 1.0);"
-            "    c = pow(max(faceColour.rgb, 0.0), vec3(1.0 / 2.4));"
+            "    if (kind == 2.0) sunny = lit * (0.45 + 0.55 * clamp(toSun * 1.4, 0.0, 1.0));"
+            "    c = material(pow(max(faceColour.rgb, 0.0), vec3(1.0 / 2.4)), kind, at, n);"
             "    c *= mix(vec3(0.66, 0.70, 0.78) * (0.94 + 0.12 * max(n.z, 0.0)), vec3(1.07, 1.03, 0.96), sunny);"
+            "    if (kind == 4.0 || (kind == 3.0 && abs(n.z) < 0.8)) c = falling(at, n, sunny);"
             "  }"
             "  fragColor = vec4(min(c, 1.0), faceColour.a);"
             "}"
@@ -375,6 +385,8 @@ def render(camera, surfaces: Surfaces, depth: float, svg_scale: float, shadows: 
     tris = np.concatenate(surfaces.triangles)
     colours = np.concatenate(surfaces.colours)
     is_cut = np.concatenate(surfaces.is_cut)
+    if surfaces.presentation:  # what it is made of travels with it, in twos
+        is_cut = is_cut + 2 * np.concatenate(surfaces.kinds)
     point, normal = drawing_view.cut_plane(camera)
     m = camera.matrix_world
     ax, ay = (np.array(m.col[i][:3]) / np.linalg.norm(m.col[i][:3]) for i in (0, 1))

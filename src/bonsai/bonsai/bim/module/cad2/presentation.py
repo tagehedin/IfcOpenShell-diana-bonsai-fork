@@ -35,6 +35,64 @@ MOST_HAZE = 0.62
 PROJECTION_PEN = "0.45"  # opacity of the lines that are seen, not cut
 JOINT_PEN = "0.28"  # and of the joints of tiles and boards
 
+STONE = ("sten", "berg", "stone", "rock", "skiffer", "granit", "murverk")
+LEAVES = ("blad", "barr", "leaf", "leaves")
+GROUND = ("mossa", "gräs", "lövt", "grus", "jord", "grass", "moss", "gravel", "soil")
+WATER = ("vatten", "water")
+FOAM = ("fors", "foam")
+# How stone, ground and falling water are painted: here and in painted_view. kind: see kind_of
+MATERIALS = (
+    "float dice(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }"
+    "float grain(vec3 p) {"
+    "  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);"
+    "  return mix(mix(mix(dice(i), dice(i + vec3(1,0,0)), f.x), mix(dice(i + vec3(0,1,0)), dice(i + vec3(1,1,0)), f.x), f.y),"
+    "    mix(mix(dice(i + vec3(0,0,1)), dice(i + vec3(1,0,1)), f.x), mix(dice(i + vec3(0,1,1)), dice(i + vec3(1,1,1)), f.x), f.y), f.z);"
+    "}"
+    "vec3 material(vec3 base, float kind, vec3 at, vec3 n) {"
+    "  if (kind == 1.0 && abs(n.z) > 0.9) {"  # flagstones, no two alike
+    "    vec2 p = at.xy * vec2(1.25, 1.6); vec2 cell = floor(p); float first = 9.0, second = 9.0; vec2 mine = cell;"
+    "    for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {"
+    "      vec2 c = cell + vec2(float(i), float(j));"
+    "      vec2 q = c + 0.5 + 0.7 * (vec2(dice(vec3(c, 1.0)), dice(vec3(c, 7.0))) - 0.5);"
+    "      vec2 v = abs(p - q); float far_off = max(v.x, v.y) + 0.35 * min(v.x, v.y);"
+    "      if (far_off < first) { second = first; first = far_off; mine = c; } else second = min(second, far_off);"
+    "    }"
+    "    base *= (0.88 + 0.22 * dice(vec3(mine, 3.0))) * mix(0.80, 1.0, smoothstep(0.02, 0.06, second - first)) * (0.96 + 0.08 * grain(at * 7.0));"
+    "  } else if (kind == 1.0) {"  # courses of flat stones, each a little different
+    "    float course = at.z * 9.0 + 0.7 * grain(at * vec3(0.8, 0.8, 0.0)); float row = floor(course);"
+    "    float along = (at.x + at.y) * 1.6 + 7.0 * dice(vec3(row, 3.0, 1.0));"
+    "    float stone = dice(vec3(floor(along), row, 5.0));"
+    "    float gap = abs(n.z) < 0.7 ? smoothstep(0.0, 0.16, fract(course)) : 1.0;"
+    "    base *= (0.80 + 0.30 * stone) * mix(0.72, 1.0, gap) * mix(vec3(1.04, 1.0, 0.94), vec3(0.97, 1.0, 1.04), dice(vec3(row, floor(along), 9.0)));"
+    "  } else if (kind == 2.0) {"
+    "    base *= 0.93 + 0.14 * grain(at * 2.5);"
+    "  } else if (kind == 5.0) {"  # tufts, and broad patches
+    "    float broad = grain(at * 0.55) * 0.6 + grain(at * 1.7) * 0.4;"
+    "    base *= (0.84 + 0.20 * grain(at * 9.0) + 0.14 * grain(at * 31.0)) * mix(vec3(0.94, 1.0, 0.92), vec3(1.10, 1.03, 0.94), broad);"
+    "  } else if (kind == 0.0) {"
+    "    base *= 0.975 + 0.05 * grain(at * 3.0);"
+    "  }"
+    "  return base;"
+    "}"
+    "vec3 falling(vec3 at, vec3 n, float sunny) {"
+    "    vec2 flat_n = normalize(n.xy + vec2(1e-4, 0.0)); float across = dot(at.xy, vec2(-flat_n.y, flat_n.x));"
+    "    float wander = across + 0.05 * grain(vec3(across * 2.0, at.z * 0.8, 3.0));"
+    "    float strand = 0.55 * grain(vec3(wander * 5.0, at.z * 0.30, 1.0)) + 0.45 * grain(vec3(wander * 19.0, at.z * 0.7, 5.0));"
+    "    if (abs(n.z) > 0.8) strand = 0.35 + 0.65 * grain(at * 3.5);"
+    "    vec3 deep = vec3(0.47, 0.58, 0.60), white = vec3(0.97, 0.985, 0.98);"
+    "    return mix(deep, white, smoothstep(0.22, 0.62, strand)) * mix(vec3(0.80, 0.85, 0.92), vec3(1.04, 1.02, 0.98), sunny);"
+    "}"
+)
+
+
+def kind_of(name: str) -> float:
+    """0 plain, 1 stone, 2 leaves, 3 water, 4 foam, 5 ground, by the name of a material."""
+    name = name.lower()
+    for value, words in ((5.0, GROUND), (4.0, FOAM), (3.0, WATER), (2.0, LEAVES), (1.0, STONE)):
+        if any(word in name for word in words):
+            return value
+    return 0.0
+
 
 def is_shown(drawing) -> bool:
     from bonsai.bim.module.cad2 import surface_colours
@@ -97,7 +155,8 @@ def finish(
     out *= np.where(solid & (depth > 0.01), 1.0 - np.minimum(dark, 0.36), 1.0)[:, :, None]
     # The air in between
     if from_above:
-        near, far = 0.5, 14.0
+        near = float(np.quantile(depth[solid], 0.02)) + 0.5  # from the highest roof or tree
+        far = near + 24.0
     haze = _smooth((np.where(solid, depth, 0.0) - near) / (far - near)) * (0.35 if from_above else MOST_HAZE)
     out += (HAZE - out) * haze[:, :, None]
     if not from_above:

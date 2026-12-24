@@ -98,6 +98,9 @@ class BIM_PT_fork_terrain_look(bpy.types.Panel):
 
     def draw(self, context):
         layout, props = self.layout, context.window_manager.fork_terrain
+        if props.settings_of != operator.active_terrain(context).GlobalId:
+            layout.operator("bim.fork_terrain_read", text="Show Its Settings", icon="EYEDROPPER")
+            return
         for names in (
             ("cell", "roughness", "ledges", "steep"),
             ("ground", "cover", "patches"),

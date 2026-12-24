@@ -641,6 +641,17 @@ def _link_terrain(guids: list[str], db_path: str, cons: dict[str, sqlite3.Connec
     return [_curve_step(v.get("Role"), v.get("Data")) if (v := found.get(g)) else None for g in guids]
 
 
+EARTH_BEHIND = 0.02  # m behind the cut, so that the lines of the cut itself stay
+
+
+def cut_face(segments: np.ndarray, point, normal, axis_x, axis_y) -> np.ndarray:
+    """Triangles (T,3,3) of what the cut lines (N,2,3) enclose, laid in the plane through point."""
+    from bonsai.bim.module.cad2 import surface_colours
+
+    flat = surface_colours.enclosed((segments - point) @ np.column_stack((axis_x, axis_y)))
+    return (point + flat[:, :, :1] * axis_x + flat[:, :, 1:] * axis_y).astype(np.float32)
+
+
 def terrain_lines(wco: np.ndarray, tris: np.ndarray, step: float) -> np.ndarray:
     from bonsai.bim.module.terrain.logic import contour_lines
 
@@ -1461,11 +1472,19 @@ def compute_drawing_lines(
                 n_boxed += len(np.unique(elem[is_boxed[elem]]))
                 wco, tris, elem = replace_with_boxes(wco, tris, elem, is_boxed, normal, axis_x, axis_y)
                 co, matrix = wco, np.eye(4)  # the boxes are built in world space
+            # fork: ground and water have no corners to draw: height curves in plans, their outline in other views
+            curves = _link_terrain(list(obj["guids"]), obj["db"], cons) if is_link_chunk else [terrain_curves(entity)]
             if lo < 0 < hi:
                 seg, tri_idx = slice_mesh(co, tris, matrix, point, normal)
                 tri_elem = elem[tri_idx]
                 for e in np.unique(tri_elem):
                     add(f"{stems[e]}-cut", seg[tri_elem == e], sil=bool(as_silhouette))
+                    if curves[e] is not None and curves[e] >= 0:
+                        # fork: the cut took the ground's front away: what stands in the earth behind is still hidden
+                        earth = cut_face(seg[tri_elem == e], point + normal * EARTH_BEHIND, normal, axis_x, axis_y)
+                        all_triangles.append(earth)
+                        if triangles_out is not None:
+                            triangles_out.append(earth)
                     if surfaces_out is not None:
                         of_e = tri_elem == e
                         surfaces_out.add_cut(
@@ -1492,8 +1511,6 @@ def compute_drawing_lines(
             if triangles_out is not None:
                 triangles_out.append(world_tris)
             smooth = np.array([is_smooth_class(st) for st in stems] + [False])
-            # fork: ground and water have no corners to draw: height curves in plans, their outline in other views
-            curves = _link_terrain(list(obj["guids"]), obj["db"], cons) if is_link_chunk else [terrain_curves(entity)]
             edge_tris, edge_elem = tris, elem
             for e, step in enumerate(curves):
                 if step is None or not stems[e]:

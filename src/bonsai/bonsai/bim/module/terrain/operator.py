@@ -103,6 +103,7 @@ class ForkTerrainProperties(bpy.types.PropertyGroup):
     )
     rock: bpy.props.StringProperty(name="Rock", default="Berg")
     bed: bpy.props.StringProperty(name="Stream Bed", default="Grus")
+    settings_of: bpy.props.StringProperty(options={"HIDDEN"})  # GlobalId of the terrain these settings are from
     show_drawn: bpy.props.BoolProperty(name="What Is Drawn", default=False)
 
     def to_settings(self) -> dict:
@@ -287,6 +288,7 @@ class DrawTerrain(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
                 data = dict(props.to_settings(), level=round(props.height, 1))
                 data["size"] = [round(abs(x1 - x0) * 1000, 1), round(abs(y1 - y0) * 1000, 1)]
                 terrain = builder.create((min(x0, x1), min(y0, y1)), data)
+                props.settings_of = terrain.GlobalId
             else:
                 terrain = active_terrain(context)
                 data, points = builder.data_of(terrain), _inside(terrain, points)
@@ -332,6 +334,10 @@ class ApplyTerrain(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         terrain = active_terrain(context)
+        if context.window_manager.fork_terrain.settings_of != terrain.GlobalId:
+            # after opening a file, or another terrain: these are not its settings, and would overwrite them
+            self.report({"ERROR"}, "These settings are not from this terrain: read its own first")
+            return {"CANCELLED"}
         data = dict(builder.data_of(terrain), **context.window_manager.fork_terrain.to_settings())
         try:
             builder.rebuild(terrain, data)
@@ -351,9 +357,11 @@ class ReadTerrain(bpy.types.Operator):
         return _needs_terrain(cls, context)
 
     def execute(self, context):
-        data, props = builder.data_of(active_terrain(context)), context.window_manager.fork_terrain
+        terrain, props = active_terrain(context), context.window_manager.fork_terrain
+        data = dict(logic.DEFAULTS, **builder.data_of(terrain))
         for key in SETTINGS:
             setattr(props, key, data[key])
+        props.settings_of = terrain.GlobalId
         return {"FINISHED"}
 
 
