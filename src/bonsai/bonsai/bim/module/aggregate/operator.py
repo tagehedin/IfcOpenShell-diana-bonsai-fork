@@ -25,6 +25,7 @@ import ifcopenshell.api.root
 import ifcopenshell.util.element
 
 import bonsai.core.aggregate as core
+import bonsai.core.geometry
 import bonsai.core.spatial
 import bonsai.tool as tool
 
@@ -352,8 +353,25 @@ class BIM_OT_add_part_to_object(bpy.types.Operator, tool.Ifc.Operator):
     part_class: bpy.props.StringProperty(name="Class", options={"HIDDEN"})
     part_name: bpy.props.StringProperty(name="Name")
     element: bpy.props.IntProperty(options={"HIDDEN"})
+    level: bpy.props.FloatProperty(name="Level", subtype="DISTANCE", description="Height of the new storey")  # fork
+    has_level: bpy.props.BoolProperty(options={"HIDDEN", "SKIP_SAVE"})  # fork
+
+    def draw(self, context):  # fork
+        self.layout.use_property_split = True
+        self.layout.prop(self, "part_name")
+        if self.has_level:
+            self.layout.prop(self, "level")
 
     def invoke(self, context, event):
+        if self.part_class == "IfcBuildingStorey" and self.element:  # fork: the next storey of the building
+            from bonsai.bim.module.spatial import next_storey
+
+            ifc_file = tool.Ifc.get()
+            building = next_storey.building_of(ifc_file.by_id(self.element))
+            self.element = building.id()
+            self.part_name, self.level = next_storey.for_building(ifc_file, building)
+            self.has_level = True
+            return context.window_manager.invoke_props_dialog(self)
         self.part_name = "My " + self.part_class.lstrip("Ifc")
         return context.window_manager.invoke_props_dialog(self)
 
@@ -367,7 +385,17 @@ class BIM_OT_add_part_to_object(bpy.types.Operator, tool.Ifc.Operator):
             part_class=self.part_class,
             part_name=self.part_name,
         )
+        if self.has_level:  # fork
+            self.set_level(context)
         bonsai.core.spatial.import_spatial_decomposition(tool.Spatial)
+
+    def set_level(self, context):
+        building = tool.Ifc.get().by_id(self.element)
+        storey = max(ifcopenshell.util.element.get_parts(building), key=lambda part: part.id())
+        obj = tool.Ifc.get_object(storey)
+        context.view_layer.update()
+        obj.matrix_world[2][3] = self.level
+        bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
 
 
 class BIM_OT_break_link_to_other_aggregates(bpy.types.Operator, tool.Ifc.Operator):

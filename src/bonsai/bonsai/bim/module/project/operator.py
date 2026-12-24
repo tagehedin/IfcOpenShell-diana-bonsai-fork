@@ -69,7 +69,7 @@ from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.model import preview_base
 from bonsai.bim.module.model.decorator import FaceAreaDecorator, PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
-from bonsai.bim.module.project import clipping_plane_fill, link_visibility, mep_sizes
+from bonsai.bim.module.project import clipping_plane_fill, default_units, link_visibility, mep_sizes
 from bonsai.bim.module.project.data import LinksData, ProjectLibraryData
 from bonsai.bim.module.project.decorator import (
     ClippingPlaneDecorator,
@@ -140,6 +140,8 @@ class NewProject(bpy.types.Operator):
             bim_props.area_unit = "SQUARE_METRE"
             bim_props.volume_unit = "CUBIC_METRE"
             pprops.template_file = "IFC4 Demo Template.ifc"
+        elif self.preset == "wizard":
+            default_units.propose_millimetres()  # fork
 
         if self.preset != "wizard":
             bpy.ops.bim.create_project()

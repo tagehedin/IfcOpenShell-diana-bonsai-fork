@@ -210,6 +210,7 @@ def update_x_angle(self: "BIMModelProperties", context: bpy.types.Context) -> No
     angle_deg = math.degrees(self.x_angle)
     if tool.Cad.is_x(angle_deg, -90, 0.5) or tool.Cad.is_x(angle_deg, 90, 0.5):
         self.x_angle = 0
+    _value_live().on_update("x_angle")  # fork
 
 
 def update_door(self: "BIMDoorProperties", context: bpy.types.Context) -> None:
@@ -310,6 +311,12 @@ def _fill_inset():
     return fill_inset
 
 
+def _value_live():
+    from bonsai.bim.module.model import value_live  # lazily, for the same reason as _offset_live
+
+    return value_live
+
+
 def _offset_live():
     # Imported lazily: offset_live needs bonsai.tool, which isn't importable while props register.
     from bonsai.bim.module.model import offset_live
@@ -333,7 +340,14 @@ class BIMModelProperties(PropertyGroup):
     icon_id: bpy.props.IntProperty()
     updating: bpy.props.BoolProperty(default=False)
     getter_enum = {"ifc_class": get_ifc_class, "relating_type": get_relating_type_id}
-    extrusion_depth: bpy.props.FloatProperty(name="Extrusion Depth", min=0.001, default=42.0, subtype="DISTANCE")
+    extrusion_depth: bpy.props.FloatProperty(
+        name="Extrusion Depth",
+        min=0.001,
+        default=42.0,
+        subtype="DISTANCE",
+        description="Height or length of the selected elements, or of the next new one when nothing is selected",
+        update=lambda self, context: _value_live().on_update("extrusion_depth"),  # fork
+    )
     target_storey: bpy.props.EnumProperty(name="Storey", items=lambda self, ctx: _get_storey_items())
     wall_offset_from_level: bpy.props.FloatProperty(
         name="Offset",
@@ -381,7 +395,13 @@ class BIMModelProperties(PropertyGroup):
         name="Cardinal Point",
         default="5",
     )
-    length: bpy.props.FloatProperty(name="Length", default=42.0, subtype="DISTANCE")
+    length: bpy.props.FloatProperty(
+        name="Length",
+        default=42.0,
+        subtype="DISTANCE",
+        description="Length of the selected walls",
+        update=lambda self, context: _value_live().on_update("length"),  # fork
+    )
     openings: bpy.props.CollectionProperty(type=ObjProperty)
     x: bpy.props.FloatProperty(name="X", default=0.5, subtype="DISTANCE", description="Size by X axis for the opening")
     y: bpy.props.FloatProperty(name="Y", default=0.5, subtype="DISTANCE", description="Size by Y axis for the opening")

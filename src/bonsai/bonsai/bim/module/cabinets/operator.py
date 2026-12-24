@@ -11,7 +11,7 @@ from mathutils.bvhtree import BVHTree
 
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
-from bonsai.bim.module.cabinets import builder, logic
+from bonsai.bim.module.cabinets import builder, logic, preview
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 
@@ -127,6 +127,16 @@ def along_wall(start: Vector, finish: Vector, normal: Vector, gap: float) -> tup
     return start, start + direction * line.length
 
 
+def lay_out(context, start: Vector, finish: Vector, other_side: bool = False) -> tuple[Vector, Vector, bool, bool]:
+    """(start, finish, is the room on the right of the line, was no wall found) on the storey's level"""
+    start.z = finish.z = tool.Root.get_default_container_elevation()
+    wall, on_right = wall_beside(context, start, finish), True
+    if wall:
+        on_right, normal, gap = wall
+        start, finish = along_wall(start, finish, normal, gap)
+    return start, finish, on_right != other_side, wall is None
+
+
 def floor_under(context, point: Vector, below: float = 0.8) -> float | None:
     """Height of the floor at a point given at the storey's level: floors a step up or down count too."""
     top = point + Vector((0.0, 0.0, 0.8))
@@ -148,6 +158,13 @@ class TwoClicks(PolylineOperator):
     prompts = ("Click the Start", "Click the End")
     on_floor_seen = False  # free clicks land on the floor that is seen there, not on the storey's level
     floor_seen: float | None = None  # its height
+    more_keys: dict = {}  # shown in the status bar
+
+    def while_drawing(self, context, event) -> None:
+        """Called for every event, for a preview or keys of the tool's own."""
+
+    def stop_drawing(self) -> None:
+        """Called when the tool is done or left."""
 
     def _click_on_floor(self, context, event, clicked, first: bool) -> None:
         """A garden lies below the storey's level: there the pointer's place on that level is another one than the
@@ -204,8 +221,9 @@ class TwoClicks(PolylineOperator):
             self.handle_mouse_move(context, event)
             return {"PASS_THROUGH"}
         what = self.prompts[1 if self._points() else 0]
-        self.handle_instructions(context, {what: {"icons": True, "keys": ["MOUSE_LMB"]}}, [])
+        self.handle_instructions(context, {what: {"icons": True, "keys": ["MOUSE_LMB"]}, **self.more_keys}, [])
         self.handle_mouse_move(context, event, should_round=True)
+        self.while_drawing(context, event)
         self.choose_axis(event)
         self.handle_snap_selection(context, event)
         self.handle_keyboard_input(context, event)
@@ -225,8 +243,11 @@ class TwoClicks(PolylineOperator):
         if len(points) >= 2:
             self.tool_state.plane_method = None
             self.cleanup(context)
+            self.stop_drawing()
             return self.build(context, points[0], points[1])
         cancel = self.handle_cancelation(context, event)
+        if cancel is not None:
+            self.stop_drawing()
         return cancel if cancel is not None else {"RUNNING_MODAL"}
 
     def invoke(self, context, event):
@@ -245,7 +266,8 @@ class DrawCabinets(bpy.types.Operator, TwoClicks, tool.Ifc.Operator):
     bl_label = "Draw Cabinets"
     bl_description = (
         "Click where the run starts and ends along the wall. It is filled with 600 modules, then 400, and what is left "
-        "becomes a filler. The backs go against the wall. Hold Ctrl to snap, type lengths with D"
+        "becomes a filler. The backs go against the wall, and the orange line shows where the fronts will be. F puts "
+        "them on the other side. Hold Ctrl to snap, type lengths with D"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -253,14 +275,38 @@ class DrawCabinets(bpy.types.Operator, TwoClicks, tool.Ifc.Operator):
         bpy.types.Operator.__init__(self, *args, **kwargs)
         PolylineOperator.__init__(self)
 
+    more_keys = {"Other Side": {"icons": True, "keys": ["EVENT_F"]}}
+    other_side = False
+    _shown = None
+
+    def while_drawing(self, context, event) -> None:
+        if event.type == "F" and event.value == "PRESS" and not self.tool_state.is_input_on:
+            self.other_side = not self.other_side
+        points = self._points()
+        if len(points) != 1 or not (mouse := tool.Model.get_polyline_props().snap_mouse_point):
+            preview.hide()
+            self._shown = None
+            return
+        start, finish = points[0], Vector((mouse[0].x, mouse[0].y, 0.0))
+        now = (round(finish.x, 3), round(finish.y, 3), self.other_side)
+        if now == self._shown or (finish - start).length < 0.05:
+            return
+        self._shown = now
+        start, finish, on_right, _ = lay_out(context, start, finish, self.other_side)
+        along = (finish - start).normalized()
+        room = Vector((along.y, -along.x, 0.0)) * (1 if on_right else -1)
+        settings = context.window_manager.fork_cabinets
+        underside = logic.RUNS[settings.run][1] / 1000
+        joints = logic.joints((finish - start).length * 1000, settings.filler_at_start, on_right)
+        high = underside + settings.height / 1000
+        preview.show(start, finish, room, settings.depth / 1000, underside, high, [x / 1000 for x in joints])
+
+    def stop_drawing(self) -> None:
+        preview.hide()
+
     def build(self, context, start, finish):
         props = context.window_manager.fork_cabinets
-        start.z = finish.z = tool.Root.get_default_container_elevation()
-        wall = wall_beside(context, start, finish)
-        unclear, on_right = wall is None, True
-        if wall:
-            on_right, normal, gap = wall
-            start, finish = along_wall(start, finish, normal, gap)
+        start, finish, on_right, unclear = lay_out(context, start, finish, self.other_side)
         along = (finish - start).normalized()
         room = Vector((along.y, -along.x, 0.0)) * (0.3 if on_right else -0.3)
         floor = floor_under(context, start.lerp(finish, 0.5) + room)
@@ -279,7 +325,7 @@ class DrawCabinets(bpy.types.Operator, TwoClicks, tool.Ifc.Operator):
                 obj.select_set(True)
                 context.view_layer.objects.active = obj
         text = logic.text((finish - start).length * 1000)
-        if unclear:
+        if unclear and not self.other_side:
             self.report({"WARNING"}, f"{text}. No wall found: the fronts face the right side of your line")
         else:
             self.report({"INFO"}, text)

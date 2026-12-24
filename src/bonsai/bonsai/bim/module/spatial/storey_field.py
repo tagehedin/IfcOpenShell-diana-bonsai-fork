@@ -73,3 +73,26 @@ def _sync_heights() -> None:
         from bonsai.bim.handler import refresh_ui_data
 
         refresh_ui_data()
+
+
+def sort_list_soon() -> None:
+    """A storey that got another height moves to its place in the list. Not at once: the list is being edited."""
+    if not bpy.app.timers.is_registered(sort_list):
+        bpy.app.timers.register(sort_list, first_interval=0.0)
+
+
+def sort_list() -> None:
+    ifc = tool.Ifc.get()
+    props = tool.Spatial.get_spatial_props()
+    if ifc is None or not props.containers:
+        return
+    before = [container.ifc_definition_id for container in props.containers]
+    active = props.active_container.ifc_definition_id if props.active_container else None
+    tool.Spatial.import_spatial_decomposition()
+    now = [container.ifc_definition_id for container in props.containers]
+    if now != before and active in now:
+        props.active_container_index = now.index(active)
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "PROPERTIES":
+                area.tag_redraw()

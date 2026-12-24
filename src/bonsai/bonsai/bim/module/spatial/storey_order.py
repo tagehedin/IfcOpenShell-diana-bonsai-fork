@@ -90,6 +90,11 @@ def sorted_storeys(ifc_file: ifcopenshell.file | None = None, reverse: bool = Fa
     return list(_storeys)
 
 
+def elevation(storey) -> float:
+    """In the file's unit, for a storey from sorted_storeys."""
+    return _elevations[storey.id()]
+
+
 def clear() -> None:
     global _key, _storeys, _elevations
     _key, _storeys, _elevations = None, [], {}

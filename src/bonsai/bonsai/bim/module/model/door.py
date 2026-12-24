@@ -36,7 +36,10 @@ import bonsai.core.root
 import bonsai.tool as tool
 from bonsai.bim.module.drawing import gizmos as gizmo
 from bonsai.bim.module.drawing.gizmos import DimensionGizmoConfig
-from bonsai.bim.module.model import door_sidelight  # diana-bonsai-fork: sidelights (sidoljus)
+from bonsai.bim.module.model import (
+    door_sidelight,  # diana-bonsai-fork: sidelights (sidoljus)
+    fill_materials,  # fork
+)
 from bonsai.bim.module.model.wall_offset_gizmos import WALL_OFFSET_GIZMO_CONFIGS
 from bonsai.bim.module.model.window import create_bm_box, create_bm_window
 from bonsai.bim.parametric_lifecycle import FeatureModifierEditMixin, PickTypeMixin
@@ -102,10 +105,16 @@ def update_door_modifier_representation(obj: bpy.types.Object) -> None:
     # (Model/Body defined only BEFORE Plan/Body to prevent #2744)
     body = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
     representation_data["context"] = body
-    representation_data["part_of_product"] = ifcopenshell.util.representation.get_part_of_product(element, body)
-    model_representation = door_sidelight.add_door_representation(ifc_file, **representation_data)
+    # fork: a new element has nothing yet for its parts (frame, glass) to belong to. Without them the glass got no
+    # colour of its own until the element was edited a second time, so its shape is made again
+    for _ in range(2):
+        part_of_product = ifcopenshell.util.representation.get_part_of_product(element, body)
+        representation_data["part_of_product"] = part_of_product
+        model_representation = door_sidelight.add_door_representation(ifc_file, **representation_data)
+        tool.Model.replace_object_ifc_representation(body, obj, model_representation)
+        if part_of_product is not None or ifc_file.schema == "IFC2X3":
+            break
     representation_data["part_of_product"] = None
-    tool.Model.replace_object_ifc_representation(body, obj, model_representation)
     if fallback_material := (int(props.lining_material) or int(props.framing_material) or int(props.glazing_material)):
         materials = {
             "Lining": tool.Ifc.get().by_id(int(props.lining_material) or fallback_material),
@@ -559,6 +568,7 @@ class AddDoor(bpy.types.Operator, tool.Ifc.Operator):
         props = tool.Model.get_door_props(obj)
 
         tool.Blender.get_addon_preferences().default_parameters.door.copy_to(props)
+        fill_materials.start_with(element, props)  # fork
 
         door_data = props.get_general_kwargs(convert_to_project_units=True)
         lining_props = props.get_lining_kwargs(convert_to_project_units=True)

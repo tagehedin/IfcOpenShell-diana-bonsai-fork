@@ -45,6 +45,11 @@ def _kind(text: str) -> str:
     return found[0] if len(found) == 1 else ""
 
 
+def kind_of_name(name: str) -> str:
+    """S, A or T when the name says one of them, else ''."""
+    return _kind(name)
+
+
 def material_letter(element_type) -> str:
     """S, A, T, or '' when nothing says what the door is made of."""
     if letter := _kind(element_type.Name or ""):

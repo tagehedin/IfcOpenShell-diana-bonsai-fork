@@ -102,6 +102,8 @@ MATERIALS = {
     "Fårskinn": ((0.78, 0.70, 0.58), 0.0),
     "Bladverk": ((0.20, 0.35, 0.14), 0.0),
     "Bark": ((0.28, 0.20, 0.14), 0.0),
+    "Vitmålat": ((0.88, 0.87, 0.84), 0.0),  # doors and windows (bim/module/model/fill_materials.py)
+    "Vitmålat trä": ((0.88, 0.87, 0.84), 0.0),
 }
 OTHER_MATERIAL = ((0.55, 0.55, 0.54), 0.0)  # a frame material the project doesn't have yet
 FRAME = "Aluminium"  # stands for the wall's own frame material (setting frame_material)

@@ -780,7 +780,9 @@ class EditObjectUI:
                 op = row.operator("bim.toggle_nest_mode_local_view", text="", icon="ZOOM_SELECTED")
 
             text = format_ifc_camel_case(AuthoringData.data["active_class"])
-            layout.label(text=f"{text} Edit Tools:", icon="RESTRICT_SELECT_OFF")
+            name = layout.row()  # fork: always as wide, so the buttons after it stay where they are
+            name.ui_units_x = 7.0
+            name.label(text=text, icon="RESTRICT_SELECT_OFF")
             cls.draw_parameter_adjustments(context)
             row = cls.draw_operations(context)
             cls.draw_void(context, row)
@@ -816,6 +818,8 @@ class EditObjectUI:
         row.operator("bim.get_wall_offset", icon="TRIA_RIGHT", text="")
         row.prop(data=cls.props, property="wall_offset_from_level", text="Offset")
         row.operator("bim.change_wall_offset", icon="FILE_REFRESH", text="")
+        if ui_context == "TOOL_HEADER":  # fork: here for every kind of element, before what differs between them
+            cls.draw_regen_operations(row, ui_context)
         row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
 
         if AuthoringData.data["active_material_usage"] == "LAYER2":
@@ -883,7 +887,8 @@ class EditObjectUI:
         row = cls.layout.row(align=True)
         row.separator()
         row.label(text="Operations") if ui_context != "TOOL_HEADER" else row
-        cls.draw_regen_operations(row, ui_context)
+        if ui_context != "TOOL_HEADER":
+            cls.draw_regen_operations(row, ui_context)
 
         if AuthoringData.data["active_class"] in ("IfcDoor", "IfcDoorStandardCase"):  # fork: only the selected doors
             row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
@@ -1016,7 +1021,12 @@ class EditObjectUI:
         # guard, so a partial load (any computation along the way raising)
         # leaves the tail keys unset. ``.get()`` keeps the header draw alive
         # until the underlying failure is investigated.
-        if AuthoringData.data.get("is_regenable_element"):
+        if ui_context == "TOOL_HEADER":  # fork: greyed out rather than gone
+            row = row.row(align=True)
+            row.enabled = bool(AuthoringData.data.get("is_regenable_element") or PortData.data["total_ports"] > 0)
+            if PortData.data["total_ports"] == 0:
+                add_layout_hotkey_operator(row, "Regen", "S_G", "Recalculate Element Geometry", ui_context)
+        elif AuthoringData.data.get("is_regenable_element"):
             row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
             add_layout_hotkey_operator(row, "Regen", "S_G", "Recalculate Element Geometry", ui_context)
 

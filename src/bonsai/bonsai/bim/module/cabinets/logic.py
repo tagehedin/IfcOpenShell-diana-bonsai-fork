@@ -61,6 +61,19 @@ def place(widths: list[int], filler: float, filler_first: bool) -> tuple[list[tu
     return out, (0.0 if filler_first else x) if filler else None
 
 
+def joints(length: float, filler_at_start: bool, on_right: bool) -> list[float]:
+    """Where one cabinet meets the next, measured from where the user began to draw. Empty for a run that is too short.
+    Same order as builder.make_run, which begins at the other end when the room is on the left."""
+    try:
+        widths, filler = split(length)
+    except CabinetError:
+        return []
+    cabinets, filler_x = place(widths, filler, filler_at_start == on_right)
+    edges = {x for x, _ in cabinets} | {x + width for x, width in cabinets}
+    out = sorted(x if on_right else length - x for x in edges)
+    return [x for x in out if 1.0 < x < length - 1.0]
+
+
 def text(length: float) -> str:
     widths, filler = split(length)
     parts = [f"{widths.count(m)} x {m}" for m in MODULES if m in widths]

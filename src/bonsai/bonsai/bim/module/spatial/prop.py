@@ -111,6 +111,7 @@ def update_elevation(self: "BIMContainer", context: bpy.types.Context) -> None:
             obj.matrix_world[2][3] = elevation
             storey_field.height_typed(entity)  # fork: for Ctrl+Z
             bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj)
+            storey_field.sort_list_soon()  # fork
 
 
 def update_name(self: "BIMContainer", context: bpy.types.Context) -> None:

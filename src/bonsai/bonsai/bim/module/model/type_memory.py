@@ -11,6 +11,7 @@ import bpy
 
 import bonsai.tool as tool
 from bonsai.bim.file_token import file_token
+from bonsai.bim.module.model import value_live
 
 _last: dict[tuple, int] = {}  # (file, IFC class of the types) -> id of the type
 _waiting = False
@@ -35,7 +36,8 @@ def restore_height() -> None:
     global _height
     props = tool.Model.get_model_props()
     if _height and abs(props.extrusion_depth - _height[0]) < 1e-5:
-        props.extrusion_depth = _height[1]
+        with value_live.by_bonsai():
+            props.extrusion_depth = _height[1]
     _height = None
 
 
@@ -44,7 +46,8 @@ def remember_slope(slope: float) -> None:
     global _slope
     props = tool.Model.get_model_props()
     before = _slope[1] if _slope and abs(props.x_angle - _slope[0]) < 1e-5 else props.x_angle
-    props.x_angle = slope
+    with value_live.by_bonsai():
+        props.x_angle = slope
     _slope = (props.x_angle, before)
 
 
@@ -54,7 +57,8 @@ def restore_slope() -> None:
     global _slope
     props = tool.Model.get_model_props()
     if _slope and abs(props.x_angle - _slope[0]) < 1e-5:
-        props.x_angle = _slope[1]
+        with value_live.by_bonsai():
+            props.x_angle = _slope[1]
     _slope = None
 
 

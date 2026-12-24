@@ -284,6 +284,13 @@ def _resolve_bim_tool_context():
 
 
 def _read_headers_into_props(obj, element):
+    from bonsai.bim.module.model import value_live  # fork
+
+    with value_live.by_bonsai():
+        _read_headers(obj, element)
+
+
+def _read_headers(obj, element):
     """Populate ``BIMModelProperties`` header values from the active
     object's IFC extrusion. Enum-safe: writes only header floats, never
     user-intent enum slots, so it is safe to call on the post-commit hook."""
@@ -808,8 +815,10 @@ def load_post(scene):
 
     ifc_location.on_blend_opened()  # fork: before anything asks for the IFC
     _apply_save_file_invariants(scene)
-    tool.Model.get_model_props().x_angle = 0  # fork: else new walls lean like the roof selected at the last save
-    from bonsai.bim.module.model import type_memory
+    from bonsai.bim.module.model import type_memory, value_live
+
+    with value_live.by_bonsai():
+        tool.Model.get_model_props().x_angle = 0  # fork: else new walls lean like the roof selected at the last save
 
     type_memory.forget_slope()
     _apply_user_preferences()

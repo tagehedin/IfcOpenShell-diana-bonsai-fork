@@ -23,6 +23,7 @@ import bonsai.tool as tool
 from . import (
     clipping_plane_fill,
     decorator,
+    default_units,  # fork: New Project in millimetres
     gizmo,
     link_check,  # fork: Link Check panel and change report
     link_jobs,
@@ -169,6 +170,7 @@ addon_keymaps = []
 
 
 def register():
+    default_units.register()
     if not bpy.app.background:
         bpy.utils.register_tool(workspace.ExploreTool, after={"builtin.transform"}, separator=True, group=False)
     bpy.types.Scene.BIMProjectProperties = bpy.props.PointerProperty(type=prop.BIMProjectProperties)
@@ -208,6 +210,7 @@ def register():
 
 
 def unregister():
+    default_units.unregister()
     if not bpy.app.background:
         bpy.utils.unregister_tool(workspace.ExploreTool)
     tool.Autosave.cancel_timer()
