@@ -138,6 +138,10 @@ def update_active_container_index(self: "BIMSpatialDecompositionProperties", con
     SpatialDecompositionData.data["subelement_class"] = SpatialDecompositionData.subelement_class()
     if tool.Blender.get_enum_safe(self, "subelement_class") is None:
         self.subelement_class = SpatialDecompositionData.data["subelement_class"][0][0]
+    # fork: with a building chosen, the thing to add is nearly always a storey
+    if (container := self.active_container) and container.ifc_class == "IfcBuilding":
+        if any(item[0] == "IfcBuildingStorey" for item in SpatialDecompositionData.data["subelement_class"]):
+            self.subelement_class = "IfcBuildingStorey"
     tool.Spatial.load_contained_elements()
 
 

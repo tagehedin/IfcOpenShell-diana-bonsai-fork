@@ -71,6 +71,9 @@ def stop(op) -> None:
 
 def bend(start, end, radius: float, right: bool, long_way: bool) -> ArcAxis | None:
     """The arc from start to end with this radius, bulging to the right or left, short or long way round."""
+    half = math.dist(start[:2], end[:2]) / 2
+    if half - 1e-4 < radius < half:  # a half circle, but for the rounding of its end points
+        radius = half
     arc = ArcAxis.from_radius(start, end, radius if right else -radius)
     if arc is None or not long_way:
         return arc
@@ -118,6 +121,8 @@ def _bent_to(points, index, mouse: Vector, exact: bool) -> tuple[ArcAxis | None,
 
 
 def _drawn_faces(op) -> tuple[float, float]:
+    if faces := getattr(op, "arc_faces", None):  # another tool than Draw Wall
+        return faces
     props = tool.Model.get_model_props()
     thickness = tool.Model.get_material_layer_parameters(op.relating_type)["thickness"]
     offset = props.offset * op.unit_scale
@@ -219,6 +224,19 @@ def after_insert(op, count_before: int) -> None:
         op.arc_bend = count - 2
         is_bending = True
         op.arc_typed = ""
+
+
+def chords(points, bay: float) -> list[tuple[float, float]]:
+    """The drawn line in plan, each arc as equal straight pieces no longer than `bay`."""
+    out = [(points[0].x, points[0].y)] if points else []
+    for i, point in enumerate(points[1:]):
+        if arc := arcs.get(i):
+            half = min(bay / 2 / arc.radius, 1.0)
+            count = max(2, math.ceil(arc.length / arc.radius / (2 * math.asin(half)) - 1e-6))
+            flat = [(arc.length * k / count, 0.0) for k in range(1, count)]
+            out += [(float(x), float(y)) for x, y in arc.from_flat(flat)]
+        out.append((point.x, point.y))
+    return out
 
 
 def point_count() -> int:

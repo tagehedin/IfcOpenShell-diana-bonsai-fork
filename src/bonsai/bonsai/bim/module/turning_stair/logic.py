@@ -45,6 +45,7 @@ DEFAULTS = {
     "post": True,  # round post in the centre
     "post_above": 1000.0,  # how far it reaches above the upper floor; 0 when another stair stands on top
     "material": "Stål",
+    "guard_material": "",  # empty = as the stair
     # Drawn from start to finish: the treads are spread evenly along the walking line, so `going`, `lower`, `winders`,
     # `angle`, `turn` and `inner_radius` are worked out by solve() instead of given.
     "shape": "CUSTOM",  # STRAIGHT, L or U; CUSTOM = a stair set up by hand

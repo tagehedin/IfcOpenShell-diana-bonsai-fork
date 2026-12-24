@@ -104,6 +104,9 @@ class TurningStairSettings:
         description="How far the post reaches above the upper floor. 0 when another stair stands on top of this one",
     )
     material: bpy.props.StringProperty(name="Material", default="Stål")
+    guard_material: bpy.props.StringProperty(
+        name="Guards", default="", description="IFC material of the guards. Empty = the same as the stair"
+    )
 
     def to_dict(self) -> dict:
         out = {}
@@ -136,6 +139,8 @@ class TurningStairSettings:
         if self.post and self.shape != "STRAIGHT":
             layout.prop(self, "post_above")
         layout.prop(self, "material")
+        if self.outer_guard or self.inner_guard:
+            layout.prop(self, "guard_material")
         settings = self.to_dict()
         if not custom and not any(settings["span"]):  # not drawn yet: only the step height is known
             riser = self.rise / self.risers

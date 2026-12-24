@@ -52,7 +52,10 @@ if TYPE_CHECKING:
 
 MAX_IMAGE_SIZE = 4096  # pixels along the longer side of the drawing frame
 MIN_PIXEL = 0.005  # m: never finer than 5 mm
-VISIBILITY_TOLERANCE = 0.02  # m: a line this close behind the nearest surface still counts as on it
+# m: a line this close behind the nearest surface still counts as on it. It was 20 mm, and then a column behind
+# 15 mm of plaster (or a stud behind a plasterboard) was drawn through the facade.
+VISIBILITY_TOLERANCE = 0.003
+SYMBOL_COVER = 0.5  # m: a plan symbol with a surface at least this far above all of it is on a storey below
 MAX_SAMPLES_PER_LINE = 4000
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -673,6 +676,8 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             poly.set("data-polyline", "1")
         _write_geometry(g, paper[:0], [], circles)
 
+    _point, normal = drawing_view.cut_plane(camera)
+    blocks = [b for b in blocks if not _is_covered(image, normal, b[1], b[2])]
     n_blocks, n_inserts = _write_blocks(group, blocks, to_paper, svg_scale, operator.drawing_name)
 
     # fork: Underlägg - DXF underlays of this plan's storey as grey lines under the linework (underlag/draw.py)
@@ -835,6 +840,13 @@ def _write_geometry(g, paper: np.ndarray, arcs: list, circles: list) -> None:
         circle.set("cy", _fmt(cy))
         circle.set("r", _fmt(r))
         circle.set("style", "fill: none")
+
+
+def _is_covered(image: DepthImage, normal: np.ndarray, local: np.ndarray, matrix: np.ndarray) -> bool:
+    """True for a plan symbol that lies wholly under a floor or roof: a deep roof plan (down to a terrace) must not
+    show the door swings of the storey below through the roof. Symbols are otherwise drawn whole."""
+    world = local.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3] - normal * SYMBOL_COVER
+    return bool(len(world)) and not len(image.visible_parts(world.reshape(-1, 2, 3)))
 
 
 def _write_blocks(group, blocks: list, to_paper, svg_scale: float, drawing_name: str) -> tuple[int, int]:

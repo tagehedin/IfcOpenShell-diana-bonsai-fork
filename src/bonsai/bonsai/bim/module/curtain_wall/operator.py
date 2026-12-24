@@ -27,6 +27,7 @@ import ifcopenshell.util.element
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.curtain_wall import builder, logic, panels
+from bonsai.bim.module.model import arc_drawing
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 
@@ -96,6 +97,11 @@ class CurtainWallSettings:
         default="Aluminium",
         description="IFC material of posts, rails and door frames; made if the project doesn't have it",
     )
+    solid_material: bpy.props.StringProperty(
+        name="Solid Panels",
+        default="Fyllning",
+        description="IFC material of solid panels; made if the project doesn't have it, coloured by words in its name",
+    )
     block_size: bpy.props.FloatProperty(
         name="Glass Block (mm)", default=200, min=50, max=1000, precision=0, description="Block and one joint"
     )
@@ -136,6 +142,7 @@ class CurtainWallSettings:
         col.prop(self, "frame_depth")
         col.prop(self, "glass_thickness")
         layout.prop(self, "frame_material")
+        layout.prop(self, "solid_material")
         col = layout.column(align=True)
         col.prop(self, "block_size")
         col.prop(self, "block_joint")
@@ -242,7 +249,7 @@ class DrawCurtainWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
     bl_label = "Draw Curtain Wall"
     bl_description = (
         "Draw the line the curtain wall stands on, as you draw a wall: click the points (corners allowed), type "
-        "lengths with D, close with C, finish with Enter or right-click"
+        "lengths with D, R for an arc (flat panes, one bay each), close with C, finish with Enter or right-click"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -259,7 +266,12 @@ class DrawCurtainWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
     def _points(self):
         data = tool.Model.get_polyline_props().insertion_polyline
-        return [(p.x, p.y) for p in data[0].polyline_points] if data else []
+        points = list(data[0].polyline_points) if data else []
+        return arc_drawing.chords(points, logic.first_bay(settings_of(bpy.context).to_dict()) / 1000)
+
+    def cleanup(self, context):
+        arc_drawing.stop(self)
+        PolylineOperator.cleanup(self, context)
 
     def modal(self, context, event):
         return IfcStore.execute_ifc_operator(self, context, event, method="MODAL")
@@ -277,7 +289,14 @@ class DrawCurtainWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
             self.handle_mouse_move(context, event)
             return {"PASS_THROUGH"}
-        self.handle_instructions(context, {"Choose Axis": {"icons": True, "keys": ["EVENT_X", "EVENT_Y"]}}, [])
+        instructions = {
+            "Choose Axis": {"icons": True, "keys": ["EVENT_X", "EVENT_Y"]},
+            "Arc": {"icons": True, "keys": ["EVENT_R"]},
+        }
+        self.handle_instructions(context, instructions, arc_drawing.info(self))
+        if arc_drawing.handle(self, context, event):
+            return {"RUNNING_MODAL"}
+        points_before = arc_drawing.point_count()
         self.handle_mouse_move(context, event, should_round=True)
         self.choose_axis(event)
         self.handle_snap_selection(context, event)
@@ -296,6 +315,7 @@ class DrawCurtainWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             return {"FINISHED"} if create_wall(self, context, points, z) else {"CANCELLED"}
         self.handle_keyboard_input(context, event)
         self.handle_inserting_polyline(context, event)
+        arc_drawing.after_insert(self, points_before)
         cancel = self.handle_cancelation(context, event)
         if cancel is not None:
             return cancel
@@ -314,6 +334,9 @@ class DrawCurtainWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         except logic.LayoutError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        half = props["frame_depth"] / 2000
+        self.arc_faces = (-half, half)
+        arc_drawing.start(self)
         PolylineOperator.invoke(self, context, event)
         self.tool_state.use_default_container = True
         self.set_initial_plane_method(context, event, "XY")

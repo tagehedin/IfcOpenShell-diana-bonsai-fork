@@ -59,17 +59,18 @@ def _corners(storey) -> np.ndarray | None:
             or element.is_a("IfcGeographicElement")
         ):
             continue
+        box = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+        # The whole building's walls say what is ground: a roof storey may only have a low screen on a large slab.
+        if any(element.is_a(c) for c in ("IfcWall", "IfcColumn", "IfcCurtainWall")):
+            upright.extend(box)
         if (
             storey is not None
             and ifcopenshell.util.element.get_container(element, ifc_class="IfcBuildingStorey") != storey
         ):
             continue
-        box = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
         if element.is_a("IfcSlab") and element.PredefinedType != "ROOF":
             slabs.append(box)
             continue
-        if any(element.is_a(c) for c in ("IfcWall", "IfcColumn", "IfcCurtainWall")):
-            upright.extend(box)
         points.extend(box)
     if upright:
         low, high = np.min(upright, axis=0)[:2] - GROUND_BEYOND, np.max(upright, axis=0)[:2] + GROUND_BEYOND

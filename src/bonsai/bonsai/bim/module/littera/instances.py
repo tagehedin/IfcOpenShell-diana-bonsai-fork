@@ -63,7 +63,8 @@ def number(ifc_file, element_type, old_mark: str = "", marked: dict[str, list] |
     marked = _marked_types(ifc_file) if marked is None else marked
     same = {element_type, *marked.get(mark, ())}  # with the mirrored twin
     doors = {o for t in same for o in ue.get_types(t) if o.is_a("IfcDoor") or o.is_a("IfcWindow")}
-    used: set[int] = {int(m.rsplit("-", 1)[1]) for m in marked if m.rsplit("-", 1)[0] == mark}  # a type called D9-1-2
+    parts = (m.rpartition("-") for m in marked)
+    used: set[int] = {int(n) for stem, _, n in parts if stem == mark and n.isdigit()}  # a type called D9-1-2
     todo = []
     for door in sorted(doors, key=lambda d: d.id()):
         tag = (door.Tag or "").strip()

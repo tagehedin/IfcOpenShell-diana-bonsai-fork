@@ -60,6 +60,7 @@ DEFAULTS = {
     "row_list": "2100",
     "is_external": True,
     "frame_material": "Aluminium",
+    "solid_material": "Fyllning",
     "block_size": 200.0,  # glass blocks: centre to centre of the joints
     "block_joint": 10.0,
     "grating_mesh": 60.0,  # grating: centre to centre of the bars
@@ -261,6 +262,15 @@ def _match(stored, col_lines, row_lines):
     if stored["kind"] in DOORS and n_rows == 1 and stored["z"][0] < 1:  # a door that stood on the floor stays there
         rows = (0, 1)
     return (*cols, *rows) if cols and rows else None
+
+
+def first_bay(settings: dict) -> float:
+    """The bay size an arc is divided by: the widest bay, or the first size in the list."""
+    if settings["columns"] == "LIST":
+        lines = parse_list(settings["column_list"].split("|")[0], 1e9, "Columns")
+        if len(lines) > 2:
+            return lines[1]
+    return float(settings["column_max"])
 
 
 class Layout:

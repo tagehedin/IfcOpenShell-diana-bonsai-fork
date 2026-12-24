@@ -122,6 +122,7 @@ modules = {
     "schakt": None,  # fork: Schakt, one shaft cutting every slab between two storeys (bim/module/schakt)
     "curtain_wall": None,  # fork: Curtain wall / glasparti as IfcCurtainWall with parts (bim/module/curtain_wall)
     "turning_stair": None,  # fork: L/U/round stairs with winders as IfcStair (bim/module/turning_stair)
+    "ramp": None,  # fork: ramps with landing and guards as IfcRamp (bim/module/ramp)
     "bent_rail": None,  # fork: handrails bent from one steel rod (bim/module/bent_rail)
     "cabinets": None,  # fork: kitchens and wardrobes in 600/400 modules (bim/module/cabinets)
     "surface_pattern": None,  # fork: tiles and boards of materials in every view, texture and lines as one (bim/module/surface_pattern)

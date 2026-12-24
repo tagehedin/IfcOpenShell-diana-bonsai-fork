@@ -55,6 +55,7 @@ from mathutils import Matrix
 import bonsai.core.geometry
 import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import logic
+from bonsai.bim.module.layered_type.logic import colour as material_colour
 from bonsai.bim.module.material.material_styles import link_style
 
 PSET = "AS_Glasparti"
@@ -104,6 +105,7 @@ MATERIALS = {
 }
 OTHER_MATERIAL = ((0.55, 0.55, 0.54), 0.0)  # a frame material the project doesn't have yet
 FRAME = "Aluminium"  # stands for the wall's own frame material (setting frame_material)
+SOLID = "Fyllning"  # stands for the wall's own material of solid panels (setting solid_material)
 LEAF = "<leaf>"  # frames and leaves of doors and windows: the wall's frame material, unless that is mortar
 MORTAR = "Fog"
 MATERIALS_OF = {
@@ -245,7 +247,7 @@ class Materials:
         return self.cache[name]
 
     def _add_style(self, material, name):
-        (r, g, b), transparency = MATERIALS.get(name, OTHER_MATERIAL)
+        (r, g, b), transparency = MATERIALS.get(name) or (material_colour(name), OTHER_MATERIAL[1])
         style = ifcopenshell.api.style.add_style(self.file, name=name)
         ifc2x3 = self.file.schema == "IFC2X3"  # shading has no transparency there
         attributes = {"SurfaceColour": {"Name": None, "Red": r, "Green": g, "Blue": b}, "Transparency": transparency}
@@ -276,6 +278,8 @@ class Shapes:
         self.plan = ifcopenshell.util.representation.get_context(ifc_file, "Plan", "Body", "PLAN_VIEW")
 
     def material_name(self, name):
+        if name == SOLID:
+            return self.settings["solid_material"].strip() or SOLID
         if name not in (FRAME, LEAF):
             return name
         frame = self.settings["frame_material"].strip() or FRAME
@@ -649,7 +653,7 @@ def _body_signature(layout) -> tuple:
     kinds = {p.kind for p in layout.parts}
     own = [settings[k] for kind, keys in OWN_SETTINGS.items() if kind in kinds for k in keys]
     parts = [(p.key, p.signature()[:4]) for p in layout.parts if p.kind not in OPENINGS and p.kind != "OPEN"]
-    return tuple(parts), tuple(own), settings["frame_material"]
+    return tuple(parts), tuple(own), settings["frame_material"], settings["solid_material"]
 
 
 def _commit(obj) -> None:

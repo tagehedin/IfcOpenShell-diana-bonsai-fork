@@ -42,6 +42,7 @@ from bonsai.bim.module.turning_stair import logic
 
 PSET = "AS_Trappa"
 PART_PSET = "AS_TrappaDel"
+GUARDS = ("outer", "inner")
 CLASSES = {
     "flight": ("IfcStairFlight", "WINDER", "Trapplöp"),
     "outer": ("IfcRailing", "BALUSTRADE", "Räcke utsida"),
@@ -109,7 +110,7 @@ def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
     materials = shared.Materials(ifc_file, body)
     shapes = shared.Shapes(ifc_file, materials, body)
     name = geometry.s["material"].strip() or logic.DEFAULTS["material"]
-    material, style = materials.get(name)
+    guard_name = geometry.s["guard_material"].strip() or name
 
     stair_obj, existing = tool.Ifc.get_object(stair), parts_of(stair)
     ours = {e.id() for e in existing.values()}
@@ -128,6 +129,7 @@ def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
         if extra.id() not in ours and (pset := ifcopenshell.util.element.get_pset(extra, PART_PSET)):
             ifcopenshell.api.pset.remove_pset(ifc_file, product=extra, pset=ifc_file.by_id(pset["id"]))
     material_before = str((before or {}).get("material") or "").strip() or logic.DEFAULTS["material"]
+    guard_before = str((before or {}).get("guard_material") or "").strip() or material_before
     for key in [k for k in existing if k not in wanted]:
         shared._remove(ifc_file, existing.pop(key))
     new = []
@@ -153,7 +155,9 @@ def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
         if element in new:
             tool.Collector.assign(obj, should_clean_users_collection=True)
             shared._set_pset(ifc_file, element, PART_PSET, {"Nyckel": key})
-        if element in new or material_before != name:  # or a material the user has chosen would be lost
+        own_name, own_before = (guard_name, guard_before) if key in GUARDS else (name, material_before)
+        material, style = materials.get(own_name)
+        if element in new or own_before != own_name:  # or a material the user has chosen would be lost
             ifcopenshell.api.material.assign_material(ifc_file, products=[element], material=material)
         items = _items(shapes, geometry, key)
         if ifcopenshell.util.element.get_material(element) == material:

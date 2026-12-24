@@ -189,7 +189,8 @@ class Usecase:
         )
 
     def convert_si_to_unit(self, co: NPArrayOfFloats) -> NPArrayOfFloats:
-        return co / self.unit_scale
+        # fork: 6.6 / 0.001 is 6599.999999999999; rounded far below any size that matters
+        return np.round(co / self.unit_scale, 9)
 
     def convert_unit_to_si(self, co: NPArrayOfFloats) -> NPArrayOfFloats:
         return co * self.unit_scale
