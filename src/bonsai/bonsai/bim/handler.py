@@ -249,7 +249,6 @@ def _refresh_headers_after_undo() -> None:
             return
         try:
             with bpy.context.temp_override(window=window):
-                window.view_layer.update()  # right after an undo every object still reports the origin
                 refresh_bim_tool_headers()
         except Exception as error:  # the header is only a display: never disturb an undo
             print(f"Tool header not refreshed after undo: {error!r}")
@@ -258,8 +257,10 @@ def _refresh_headers_after_undo() -> None:
             if area.type == "VIEW_3D":
                 area.tag_redraw()
 
+    # Right after an undo every object still reports the origin, until Blender has brought the scene up to date. Wait for
+    # that instead of asking for it here: Blender was seen to crash twice in exactly that request (2026-12-24).
     if not bpy.app.background:
-        bpy.app.timers.register(refresh, first_interval=0.0)
+        bpy.app.timers.register(refresh, first_interval=0.1)
 
 
 def _resolve_bim_tool_context():

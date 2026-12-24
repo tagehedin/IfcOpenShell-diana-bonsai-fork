@@ -72,7 +72,7 @@ def reseat(obj) -> int:
     return moved
 
 
-def _typed(*_args) -> None:
+def _typed(*_args, refresh: bool = True) -> None:
     if tool.Ifc.get() is None:
         return
     context = bpy.context
@@ -82,7 +82,8 @@ def _typed(*_args) -> None:
     objects = [o for o in objects if o.type == "EMPTY" or (e := tool.Ifc.get_entity(o)) and e.is_a("IfcCurtainWall")]
     if not objects:
         return
-    context.view_layer.update()  # matrix_world still holds the old place
+    if refresh:
+        context.view_layer.update()  # matrix_world still holds the old place
     for obj in objects:
         try:
             reseat(obj)
@@ -93,7 +94,7 @@ def _typed(*_args) -> None:
 
 
 def _after_undo() -> None:
-    _typed()
+    _typed(refresh=False)  # Blender has done it by now; asking for it straight after an undo has crashed
 
 
 @persistent
@@ -101,7 +102,7 @@ def _undone(*_args) -> None:
     """Undoing a typed position brings back the assembly but not the parts, which moved after Blender's undo step was
     stored. Run a moment later: Bonsai's own undo handler first has to find its objects again."""
     if tool.Ifc.get() is not None and not bpy.app.timers.is_registered(_after_undo):
-        bpy.app.timers.register(_after_undo, first_interval=0.0)
+        bpy.app.timers.register(_after_undo, first_interval=0.1)
 
 
 @persistent
