@@ -211,10 +211,19 @@ class entity_instance_mixin:
         return self.get_argument(key)
 
     def __setitem__(self, idx: int, value: T) -> T:
-        if self.file and self.file.transaction:
-            self.file.transaction.store_edit(self, idx, value)
+        if not (self.file and self.file.transaction):
+            self.set_attribute_value_py(idx, value)
+            return value
 
-        self.set_attribute_value_py(idx, value)
+        operations = self.file.transaction.operations
+        before = len(operations)
+        self.file.transaction.store_edit(self, idx, value)
+        try:
+            self.set_attribute_value_py(idx, value)
+        except Exception:
+            # fork: a refused value (an enumeration word this schema lacks) must not stay in the history, or redo fails
+            del operations[before:]
+            raise
 
         return value
 
