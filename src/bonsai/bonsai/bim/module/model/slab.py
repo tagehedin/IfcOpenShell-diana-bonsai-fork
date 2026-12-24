@@ -83,6 +83,7 @@ class DumbSlabGenerator:
         self.x_angle = 0 if tool.Cad.is_x(props.x_angle, 0, tolerance=0.001) else props.x_angle
 
         self.direction_sense = "POSITIVE"
+        self.from_cursor = insertion_type == "CURSOR"
 
         if insertion_type == "POLYLINE":
             return self.derive_from_polyline()
@@ -194,8 +195,8 @@ class DumbSlabGenerator:
         matrix_world.translation = self.location
         if self.container_obj:
             matrix_world.translation.z = self.container_obj.location.z
-        else:
-            matrix_world.translation.z
+        if not self.from_cursor:
+            matrix_world.translation.z += tool.Model.get_model_props().rl_slab  # fork
         obj.matrix_world = matrix_world
         bpy.context.view_layer.update()
 
@@ -1085,6 +1086,9 @@ class DrawPolylineSlab(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         return IfcStore.execute_ifc_operator(self, context, event, method="INVOKE")
 
     def _invoke(self, context, event):
+        from bonsai.bim.module.model import type_memory
+
+        type_memory.restore_slope()  # fork: a roof may still be selected
         super().invoke(context, event)
         ProductDecorator.install(context)
         self.tool_state.use_default_container = True

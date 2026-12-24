@@ -26,7 +26,7 @@ class BIM_PT_fork_furniture(bpy.types.Panel):
         col = layout.column(align=True)
         for name in ("width", "depth", "height"):
             col.prop(props, name)
-        if props.kind == "PENDANT":
+        if props.kind in logic.HANGING:
             col.prop(props, "above_floor")
         if props.kind in foliage.KINDS:
             layout.prop(props, "pot")

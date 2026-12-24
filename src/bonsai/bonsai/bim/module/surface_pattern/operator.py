@@ -16,7 +16,7 @@ from mathutils import Vector
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets.operator import TwoClicks
 from bonsai.bim.module.model.polyline import PolylineOperator
-from bonsai.bim.module.surface_pattern import core, linked, texture
+from bonsai.bim.module.surface_pattern import battens, core, linked, texture
 
 
 def selected(context) -> list:
@@ -134,6 +134,14 @@ class SetSurfacePattern(bpy.types.Operator, tool.Ifc.Operator):
         items=[("0", "Stack", "Joints in line"), ("0.5", "Half", ""), ("0.3333", "Third", "")],
     )
 
+    across: bpy.props.EnumProperty(
+        name="Direction",
+        items=[
+            ("ALONG", "Along", "Level on walls, along the longest side of floors"),
+            ("ACROSS", "Upright", "Upright on walls, across the longest side of floors"),
+        ],
+    )
+
     @classmethod
     def poll(cls, context):
         if tool.Ifc.get() is None or not selected(context):
@@ -143,6 +151,7 @@ class SetSurfacePattern(bpy.types.Operator, tool.Ifc.Operator):
 
     def invoke(self, context, event):
         for _, now in core.sides(selected(context)[0]):
+            self.across = "ACROSS" if now.across else "ALONG"
             if any(now.material == item[0] for item in _material_items(self, context)):
                 self.material = now.material
             self.width, self.height, self.joint = now.width, now.height or self.height, now.joint
@@ -164,6 +173,7 @@ class SetSurfacePattern(bpy.types.Operator, tool.Ifc.Operator):
         col.prop(self, "joint")
         if self.kind == "TILES":
             layout.prop(self, "bond")
+        layout.row().prop(self, "across", expand=True)
 
     def _execute(self, context):
         file, elements = tool.Ifc.get(), selected(context)
@@ -171,7 +181,7 @@ class SetSurfacePattern(bpy.types.Operator, tool.Ifc.Operator):
         if self.kind != "NONE":
             tiles = self.kind == "TILES"
             sizes = self.width, self.height if tiles else 0.0, self.joint, float(self.bond) if tiles else 0.0
-            pattern = core.Pattern("", *sizes)
+            pattern = core.Pattern("", *sizes, across=self.across == "ACROSS")
         chosen = [m for e in elements for m in materials_of(e) if m.Name == self.material]
         if not chosen and pattern:  # a surface without a material: the type's name is what the user calls it
             for element in elements:
@@ -352,6 +362,67 @@ class PatternFromUV(bpy.types.Operator, tool.Ifc.Operator):
         _changed(elements=done)
         self.report({"INFO"}, f"{len(done)} surfaces placed after their UV map")
         return {"FINISHED"}
+
+
+def _board_items(self, context):
+    global _boards
+    names = [p.material for e in selected(context) for _, p in core.sides(e) if not p.height and _stands(e)]
+    _boards = [(n, n, "") for n in dict.fromkeys(names)] or [("NONE", "None", "")]
+    return _boards
+
+
+_boards: list = []  # Blender needs the strings kept
+
+
+def _stands(element) -> bool:
+    return element.is_a("IfcWall") or element.is_a("IfcCovering")
+
+
+class BattensOnJoints(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_battens"
+    bl_label = "Battens on Joints"
+    bl_description = (
+        "Put real battens on the board joints of the selected walls, one object per wall. They stop at windows, doors "
+        "and the roof. Run it again when a wall or the pattern has changed. Width 0 takes them away"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    material: bpy.props.EnumProperty(name="On", items=_board_items)
+    width: bpy.props.FloatProperty(name="Width (mm)", default=45, min=0, max=500, precision=0)
+    depth: bpy.props.FloatProperty(name="Depth (mm)", default=30, min=2, max=300, precision=0)
+    ends: bpy.props.BoolProperty(name="At the Ends Too", default=False)
+
+    @classmethod
+    def poll(cls, context):
+        if tool.Ifc.get() is None or not any(
+            not p.height for e in selected(context) if _stands(e) for _, p in core.sides(e)
+        ):
+            cls.poll_message_set("Select walls whose material has a board pattern first")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        for element in selected(context):
+            for covering in battens.battens_of(element):
+                if data := battens.settings_of(covering):
+                    self.width, self.depth, self.ends = data["width"], data["depth"], data["ends"]
+                    if any(item[0] == data["material"] for item in _board_items(self, context)):
+                        self.material = data["material"]
+                    return context.window_manager.invoke_props_dialog(self)
+        return context.window_manager.invoke_props_dialog(self)
+
+    def _execute(self, context):
+        done = 0
+        for element in selected(context):
+            obj = tool.Ifc.get_object(element)
+            if not _stands(element) or obj is None or obj.mode == "EDIT":
+                continue
+            if self.width < 1:
+                done += battens.remove(element)
+            elif any(p.material == self.material and not p.height for _, p in core.sides(element)):
+                done += battens.build(element, self.material, self.width, self.depth, self.ends) is not None
+        self.report({"INFO"}, f"Battens {'removed from' if self.width < 1 else 'on'} {done} walls")
+        return {"FINISHED"} if done else {"CANCELLED"}
 
 
 class ToggleSurfaceTexture(bpy.types.Operator):

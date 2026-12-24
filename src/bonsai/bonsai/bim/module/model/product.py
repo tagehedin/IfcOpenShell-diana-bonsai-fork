@@ -224,12 +224,31 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         if element is None or not element.is_a("IfcWall"):
             return
         local = obj.matrix_world.inverted() @ location
-        local.x = round(local.x, 2)  # 10 mm steps from the start of the wall
+        local.x = self._within_wall(obj, local, round(local.x, 2))  # 10 mm steps from the start of the wall
         location = obj.matrix_world @ local
         self.wall_hit = (obj.name, location)
         points[0].x, points[0].y, points[0].z = location
         points[0].snap_object = obj.name
         PolylineDecorator.wall_text = self._wall_distances(obj, local)
+
+    FLUSH = 0.03  # m: this close to an end it stands exactly at the end
+
+    def _within_wall(self, wall_obj, local, x: float) -> float:
+        """x, moved so the door or window stops at the wall's ends (as with Slide): beside a corner it used to be cut
+        into the crossing wall as well. One that is wider than the wall stays where it was aimed."""
+        from bonsai.bim.module.model import curved_wall
+
+        frame, type_obj = wall_frame(wall_obj), tool.Ifc.get_object(self.relating_type)
+        if frame is None or type_obj is None or curved_wall.is_curved(tool.Ifc.get_entity(wall_obj)):
+            return x
+        xs = [corner[0] for corner in type_obj.bound_box]
+        turned = abs(local.y - frame.base_y) > abs(local.y - frame.side_y)
+        low, high = (-max(xs), -min(xs)) if turned else (min(xs), max(xs))
+        if high - low > frame.x1 - frame.x0 + 1e-6:
+            return x
+        ends = (frame.x0 - low, frame.x1 - high)
+        near = min(ends, key=lambda end: abs(end - x))
+        return near if abs(near - x) < self.FLUSH else min(max(x, ends[0]), ends[1])
 
     def _wall_distances(self, wall_obj, local) -> tuple[str, ...]:
         """How far the door or window will stand from both ends of the wall, for the label at the mouse."""
@@ -268,7 +287,17 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         auto.tell(self)
         obj.select_set(False)
 
-    def create_occurrence(self, context, event):
+    def _place_typed(self, context, event) -> None:
+        """fork: Tab and a typed X and Y, then Enter, as when drawing walls. The label at the mouse showed the
+        coordinates, but nothing that was typed counted."""
+        if self.recalculate_inputs(context):
+            self.create_occurrence(context, event, typed=True)
+        self.tool_state.mode = "Mouse"
+        self.tool_state.is_input_on = False
+        self.input_type = self.tool_state.input_type = None
+        self.number_input, self.number_output = [], ""
+
+    def create_occurrence(self, context, event, typed: bool = False):
         from bonsai.bim.module.littera import auto
 
         if not self.relating_type:
@@ -291,7 +320,9 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         # Select snapped object so we can insert doors and windows
         polyline_props = tool.Model.get_polyline_props()
         snap_prop = polyline_props.snap_mouse_point[0]
-        snap_obj = bpy.data.objects.get(snap_prop.snap_object)
+        snap_obj = None if typed else bpy.data.objects.get(snap_prop.snap_object)
+        if typed:
+            bpy.ops.object.select_all(action="DESELECT")  # or it would be placed in the selected object
         if snap_obj:
             try:
                 # During undo, sometimes objects get invalidated.
@@ -359,7 +390,13 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             self.cleanup(context)
             return {"FINISHED"}
 
-        if event.value == "RELEASE" and event.type == "LEFTMOUSE":
+        if not self._needs_wall():
+            if self.tool_state.is_input_on and event.value == "RELEASE" and event.type in {"RET", "NUMPAD_ENTER"}:
+                self._place_typed(context, event)
+                return {"RUNNING_MODAL"}
+            self.handle_keyboard_input(context, event)
+
+        if not self.tool_state.is_input_on and event.value == "RELEASE" and event.type == "LEFTMOUSE":
             self.create_occurrence(context, event)
 
         cancel = self.handle_cancelation(context, event)
@@ -375,6 +412,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         from bonsai.bim.module.model import type_memory
 
         type_memory.restore_height()  # fork: a beam may still be selected
+        type_memory.restore_slope()
         super().invoke(context, event)
         ProductDecorator.install(context)
         self.tool_state.use_default_container = True

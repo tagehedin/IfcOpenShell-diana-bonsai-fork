@@ -32,6 +32,7 @@ class BIM_PT_fork_surface_pattern(bpy.types.Panel):
         col.operator("bim.fork_surface_pattern_place", icon="GREASEPENCIL")
         col.operator("bim.fork_surface_pattern_numbers", icon="DRIVER_TRANSFORM")
         col.operator("bim.fork_surface_pattern_from_uv", icon="UV")
+        layout.operator("bim.fork_battens", icon="ALIGN_JUSTIFY")
         on = texture.is_on()
         layout.operator("bim.fork_surface_pattern_texture", icon="HIDE_OFF" if on else "HIDE_ON", depress=on)
         layout.operator("bim.fork_surface_patterns_shown", icon="CAMERA_DATA")
@@ -43,6 +44,7 @@ classes = (
     operator.PlaceSurfacePattern,
     operator.EditPatternPlacement,
     operator.PatternFromUV,
+    operator.BattensOnJoints,
     operator.ToggleSurfaceTexture,
     operator.PatternsInDrawing,
     BIM_PT_fork_surface_pattern,

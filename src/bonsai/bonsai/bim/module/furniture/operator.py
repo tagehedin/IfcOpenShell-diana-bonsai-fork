@@ -15,7 +15,7 @@ from bonsai.bim.module.furniture import builder, logic, symbols
 def _usual(self, context):
     _, _, _, _, (self.width, self.depth, self.height), materials = logic.KINDS[self.kind]
     self.main, self.legs = materials["main"], materials.get("legs", "")
-    self.above_floor = 1500 if self.kind == "PENDANT" else 0
+    self.above_floor = 1500 if self.kind in logic.HANGING else 0
     self.spacing = self.width + 150
     self.pot = logic.usually_potted(self.kind)
 
@@ -25,7 +25,7 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
         name="Piece", items=[(key, value[0], "") for key, value in logic.KINDS.items()], update=_usual
     )
     width: bpy.props.FloatProperty(name="Width (mm)", default=2200, min=100, max=10000, precision=0)
-    depth: bpy.props.FloatProperty(name="Depth (mm)", default=850, min=100, max=10000, precision=0)
+    depth: bpy.props.FloatProperty(name="Depth (mm)", default=850, min=20, max=10000, precision=0)
     height: bpy.props.FloatProperty(name="Height (mm)", default=780, min=5, max=30000, precision=0)
     above_floor: bpy.props.FloatProperty(
         name="Above Floor (mm)", description="A pendant lamp: the underside of its shade", min=0, max=8000, precision=0
@@ -60,6 +60,7 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
 
 
 AGAINST_WALL = 0.05  # metres: clicked this close to a wall, the back goes exactly on it
+SHORT_CORD = 0.1  # m
 LOOSE = (*logic.CENTRED, "RUG", "STOOL")  # never pulled to a wall
 
 
@@ -128,9 +129,20 @@ class PlaceFurniture(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
             gaps = [w[2] for w in walls if front.x * w[0] + front.y * w[1] > 0.999 and abs(w[2]) <= AGAINST_WALL]
             if gaps:
                 back -= front * min(gaps)
-        if props.kind == "PENDANT":  # here the point is the middle of the lamp, and the cord goes to the ceiling
+        if props.kind in logic.HANGING:  # here the point is the middle of the lamp, and the cord goes to the ceiling
             shade_top = back.z + (settings["above_floor"] + settings["size"][2]) / 1000
             ceiling = ceiling_over(context, Vector((back.x, back.y, shade_top)))
+            if ceiling is None:  # a tall lamp may reach through it: then it hangs lower, on a short cord
+                foot = back.z + settings["above_floor"] / 1000
+                ceiling = ceiling_over(context, Vector((back.x, back.y, foot)))
+                if ceiling is not None:
+                    shade_top = ceiling - SHORT_CORD
+                    above = (shade_top - back.z) * 1000 - settings["size"][2]
+                    if above < 0:
+                        self.report({"ERROR"}, "The lamp is taller than the room")
+                        return {"CANCELLED"}
+                    settings["above_floor"] = round(above, 1)
+                    self.report({"INFO"}, f"Hung {above:.0f} mm above the floor, as the room is no higher")
             settings["cord"] = round((ceiling - shade_top) * 1000, 1) if ceiling is not None else 500.0
         if props.kind in logic.CENTRED:
             back = back - front * (settings["size"][1] / 2000)
@@ -166,7 +178,7 @@ class ChangeFurniture(bpy.types.Operator, tool.Ifc.Operator):
             data = builder.data_of(element)
             if data and data["kind"] == props.kind:
                 settings = dict(props.to_settings(props.kind), cord=data.get("cord", 0.0))
-                if props.kind == "PENDANT":  # the shade stays where it is, the cord reaches the ceiling again
+                if props.kind in logic.HANGING:  # the shade stays where it is, the cord reaches the ceiling again
                     height = settings["size"][2]
                     shade_top = obj.matrix_world @ Vector((0.0, -data["depth"] / 2000, height / 1000))
                     ceiling = ceiling_over(context, shade_top)

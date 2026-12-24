@@ -1256,9 +1256,11 @@ class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operato
         return IfcStore.execute_ifc_operator(self, context, event, method="INVOKE")
 
     def _invoke(self, context, event):
+        # fork: before the start, which works out the first point. Set after it, a position typed without moving the mouse
+        # took its height from 10 m into the view: beams 8 m below the ground.
+        self.tool_state.free_points_on_level = True
         super().invoke(context, event)
         ProductDecorator.install(context)
         self.tool_state.use_default_container = False
         self.tool_state.plane_method = None
-        self.tool_state.free_points_on_level = True  # fork
         return {"RUNNING_MODAL"}

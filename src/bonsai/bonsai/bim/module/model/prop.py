@@ -403,6 +403,10 @@ class BIMModelProperties(PropertyGroup):
     rl_column: bpy.props.FloatProperty(
         name="RL", default=0, subtype="DISTANCE", description="Height of the column's foot above the storey"
     )
+    # fork: slabs. Its own value too, and visible in the tool's header
+    rl_slab: bpy.props.FloatProperty(
+        name="RL", default=0, subtype="DISTANCE", description="Height of the slab's top above the storey"
+    )
     # Used for plan calculation points such as in room generation
     rl3: bpy.props.FloatProperty(name="RL", default=1, subtype="DISTANCE", description="Z offset for space calculation")
     type_page: bpy.props.IntProperty(name="Type Page", default=1, min=1, update=update_type_page)
@@ -495,6 +499,7 @@ class BIMModelProperties(PropertyGroup):
         rl2: float
         rl3: float
         rl_column: float
+        rl_slab: float
         type_page: int
         x_angle: float
         type_name: str

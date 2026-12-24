@@ -843,6 +843,8 @@ class Loader(bonsai.core.tool.Loader):
     def create_generic_shape(
         cls, element: ifcopenshell.entity_instance, is_gross: bool = False
     ) -> Union[ifcopenshell.geom.ShapeElementType, None]:
+        if cls.settings is None:  # fork: a new project, where nothing has been opened yet
+            cls.load_settings()
         context_settings = cls.settings.gross_context_settings if is_gross else cls.settings.context_settings
         geometry_library = tool.Project.get_project_props().geometry_library
         for settings in context_settings:
@@ -1370,12 +1372,17 @@ class Loader(bonsai.core.tool.Loader):
         return mesh
 
     @classmethod
+    def is_bent_rail(cls, element: ifcopenshell.entity_instance) -> bool:
+        """fork: our own rails are meshes, like all other elements, so they are snapped to and drawn as such."""
+        return element.is_a("IfcRailing") and bool(ifcopenshell.util.element.get_pset(element, "AS_Räcke"))
+
+    @classmethod
     def is_native_swept_disk_solid(
         cls, element: ifcopenshell.entity_instance, representation: ifcopenshell.entity_instance
     ) -> bool:
         items = [i["item"] for i in ifcopenshell.util.representation.resolve_items(representation)]
         if len(items) == 1 and items[0].is_a("IfcSweptDiskSolid"):
-            if tool.Parametric.is_railing(element):
+            if tool.Parametric.is_railing(element) or cls.is_bent_rail(element):
                 return False
             return True
         elif len(items) and (  # See #2508 why we accommodate for invalid IFCs here
@@ -1383,7 +1390,7 @@ class Loader(bonsai.core.tool.Loader):
             and len({i.is_a() for i in items}) == 1
             and len({i.Radius for i in items}) == 1
         ):
-            if tool.Parametric.is_railing(element):
+            if tool.Parametric.is_railing(element) or cls.is_bent_rail(element):
                 return False
             return True
         return False

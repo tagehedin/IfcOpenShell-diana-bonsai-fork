@@ -1259,7 +1259,9 @@ class Geometry(bonsai.core.tool.Geometry):
         elements_without_openings = {e for e in elements if not getattr(e, "HasOpenings", False)}
         curve, curve_thickness = None, None
         for element_ in elements_without_openings | element_types:
-            if not tool.Loader.is_native_swept_disk_solid(element, representation):
+            if not tool.Loader.is_native_swept_disk_solid(
+                element_, representation
+            ):  # fork: was the last one of the loop above
                 continue
             if curve is None:
                 mesh_name = tool.Loader.get_mesh_name(representation)
@@ -1270,8 +1272,8 @@ class Geometry(bonsai.core.tool.Geometry):
                 }
                 curve, curve_thickness = tool.Loader.create_native_swept_disk_solid(element, mesh_name, native_data)
                 tool.Ifc.link(representation, curve)
-            obj = tool.Ifc.get_object(element)
-            change_data(obj, element, curve)
+            obj = tool.Ifc.get_object(element_)
+            change_data(obj, element_, curve)
             tool.Loader.setup_native_swept_disk_solid_thickness(obj, curve_thickness)
             elements.discard(element_)
             element_types.discard(element_)

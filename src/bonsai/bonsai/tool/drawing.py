@@ -1624,6 +1624,7 @@ class Drawing(bonsai.core.tool.Drawing):
         elements = []
         if ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "AutomaticMarks") is False:
             return elements  # fork: a view on a room sheet has no section, grid or level marks
+        in_plan = tool.Drawing.get_drawing_target_view(drawing) in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW")
         existing_references = set(cls.get_group_elements(cls.get_drawing_group(drawing)))
         if exclude := ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Exclude"):
             existing_references.update(ifcopenshell.util.selector.filter_elements(tool.Ifc.get(), exclude))
@@ -1633,6 +1634,8 @@ class Drawing(bonsai.core.tool.Drawing):
                 continue
             if element.ObjectType == "DRAWING":
                 pset = ifcopenshell.util.element.get_psets(element).get("EPset_Drawing", {})
+                if pset.get("TargetView", None) == "ELEVATION_VIEW" and not in_plan:
+                    continue  # fork: where an elevation is seen from is told in the plans, not across other facades
                 if pset.get("TargetView", None) in ("SECTION_VIEW", "ELEVATION_VIEW") and pset.get(
                     "GlobalReferencing", False
                 ):
@@ -1984,6 +1987,8 @@ class Drawing(bonsai.core.tool.Drawing):
         elevation: ifcopenshell.entity_instance,
         context: ifcopenshell.entity_instance,
     ) -> ifcopenshell.entity_instance:
+        from bonsai.bim.module.drawing import view_framing
+
         camera = tool.Ifc.get_object(drawing)
         if camera.data.type != "ORTHO":
             return
@@ -1994,6 +1999,7 @@ class Drawing(bonsai.core.tool.Drawing):
             obj = bpy.data.objects.new(elevation.Name or "Unnamed", None)
             obj.empty_display_size = 0.1
             obj.matrix_world = cls.get_default_annotation_matrix(camera, matrix_world=m)
+            view_framing.clear_spot(camera, obj)  # fork
             element = cls.run_root_assign_class(
                 obj=obj, ifc_class="IfcAnnotation", predefined_type="ELEVATION", should_add_representation=False
             )
@@ -2034,6 +2040,7 @@ class Drawing(bonsai.core.tool.Drawing):
         cls, drawing: ifcopenshell.entity_instance, axis: ifcopenshell.entity_instance
     ) -> list | None:
         import bonsai.bim.module.drawing.helper as helper
+        from bonsai.bim.module.drawing import view_framing
 
         camera = tool.Ifc.get_object(drawing)
         if camera.data.type != "ORTHO":
@@ -2050,11 +2057,11 @@ class Drawing(bonsai.core.tool.Drawing):
 
         target_view = tool.Drawing.get_drawing_target_view(drawing)
         if target_view in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW"):
-            bounds = helper.ortho_view_frame(camera.data)
+            bounds = view_framing.room_for_bubbles(camera)
             if not (points := helper.clip_segment(bounds, [v1, v2])):
                 return
         elif target_view in ("ELEVATION_VIEW", "SECTION_VIEW"):
-            bounds = helper.ortho_view_frame(camera.data)
+            bounds = view_framing.room_for_bubbles(camera)
             if not (points := helper.elevate_segment(bounds, [v1, v2])):
                 return
         else:
@@ -2097,6 +2104,8 @@ class Drawing(bonsai.core.tool.Drawing):
         axis: ifcopenshell.entity_instance,
         context: ifcopenshell.entity_instance,
     ) -> Union[ifcopenshell.entity_instance, None]:
+        from bonsai.bim.module.drawing import view_framing
+
         if not (points := cls.generate_grid_axis_reference_points(drawing, axis)):
             return
 
@@ -2109,7 +2118,7 @@ class Drawing(bonsai.core.tool.Drawing):
         existing_verts = [Vector(v) for v in ifcopenshell.util.shape.get_vertices(shape.geometry)]
 
         new_points = None
-        if not np.allclose(m, np.array(mw), atol=1e-4):
+        if view_framing.renew_marks or not np.allclose(m, np.array(mw), atol=1e-4):
             new_points = points
         elif len(existing_verts) != 2:
             new_points = points

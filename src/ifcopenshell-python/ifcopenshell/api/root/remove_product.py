@@ -156,6 +156,13 @@ def remove_product(file: ifcopenshell.file, product: ifcopenshell.entity_instanc
                 file.remove(inverse)
                 if history:
                     ifcopenshell.util.element.remove_deep2(file, history)
+        elif inverse.is_a("IfcRelCoversBldgElements") or inverse.is_a("IfcRelCoversSpaces"):
+            # Neither side may be empty. The coverings themselves stay when what they cover is removed.
+            if product not in inverse.RelatedCoverings or len(inverse.RelatedCoverings) == 1:
+                history = inverse.OwnerHistory
+                file.remove(inverse)
+                if history:
+                    ifcopenshell.util.element.remove_deep2(file, history)
         elif inverse.is_a("IfcRelContainedInSpatialStructure"):
             if inverse.RelatingStructure == product or len(inverse.RelatedElements) == 1:
                 history = inverse.OwnerHistory

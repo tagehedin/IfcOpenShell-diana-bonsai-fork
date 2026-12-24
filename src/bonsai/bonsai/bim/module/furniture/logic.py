@@ -27,6 +27,16 @@ KINDS = {
     "CHAIR": ("Chair", "Stol", FURNITURE, "CHAIR", (460, 520, 820), {"main": "Ek", "legs": "Svart stål"}),
     "STOOL": ("Bar Stool", "Barstol", FURNITURE, "CHAIR", (380, 380, 650), {"main": "Ek", "legs": "Svart stål"}),
     "TABLE": ("Table", "Bord", FURNITURE, "TABLE", (2400, 900, 740), {"main": "Ek", "legs": "Ek"}),
+    "FIVE_TABLE": (
+        "Five-Sided Table",
+        "Femsidigt bord",
+        FURNITURE,
+        "TABLE",
+        (1900, 1700, 720),
+        {"main": "Ek", "legs": "Svart stål"},
+    ),
+    "MAILBOX": ("Mailbox", "Brevlåda", FURNITURE, "MAILBOX", (420, 250, 1200), {"main": "Rostfritt stål"}),
+    "LADDER": ("Ladder", "Stege", FURNITURE, "LADDER", (400, 40, 2000), {"main": "Vitt stål"}),
     "ROUND_TABLE": (
         "Round Table",
         "Runt bord",
@@ -130,6 +140,14 @@ KINDS = {
         (400, 400, 350),
         {"main": "Björk", "legs": "Svart stål"},
     ),
+    "PAPER_LAMP": (
+        "Paper Lamp, Stacked",
+        "Papperslampa",
+        LIGHT,
+        "POINTSOURCE",
+        (450, 450, 2000),
+        {"main": "Rispapper", "legs": "Svart stål"},
+    ),
     "FLOOR_LAMP": (
         "Floor Lamp",
         "Golvlampa",
@@ -174,7 +192,8 @@ def _legs(w, d, top, inset=40.0, size=40.0):
     ]
 
 
-CENTRED = ("PENDANT", *foliage.KINDS)  # placed by their middle
+HANGING = ("PENDANT", "PAPER_LAMP")  # from the ceiling by a cord
+CENTRED = (*HANGING, *foliage.KINDS)  # placed by their middle
 
 
 def usually_potted(kind: str) -> bool:
@@ -204,7 +223,7 @@ def _solids(kind: str, w: float, d: float, h: float, cord: float = 0.0, pot: boo
     """The solids of a piece (trees and plants are meshes: foliage.py). cord: how far a pendant hangs below the ceiling."""
     if kind not in KINDS:
         raise FurnitureError(f"There is no piece called {kind}.")
-    least = (100, 100, SMALLEST) if kind == "RUG" else (250, 250, 250)
+    least = {"RUG": (100, 100, SMALLEST), "LADDER": (200, 20, 250)}.get(kind, (250, 250, 250))
     if w < least[0] or d < least[1] or h < least[2]:
         raise FurnitureError(f"Too small: at least {least[0]} x {least[1]} x {least[2]:.0f} mm.")
     if kind in foliage.KINDS:
@@ -302,6 +321,27 @@ def _solids(kind: str, w: float, d: float, h: float, cord: float = 0.0, pot: boo
         outer = rect(-x, -d, x, 0, d / 2)
         return [(m, outer, 0, 130, None), (m, outer, 130, h, hole)]
     c, r = -d / 2, w / 2
+    if kind == "PAPER_LAMP":  # paper boxes, every other one smaller and pushed aside; origin as the pendant's
+        n = max(3, round(h / 285))
+        out = []
+        for i in range(n):
+            a, push = (w / 2, 0.0) if i % 2 == 0 else (w * 0.36, w * 0.08 * (1 if i % 4 == 1 else -1))
+            b = a * d / w
+            out.append((m, rect(push - a, c - b, push + a, c + b), h * i / n, h * (i + 1) / n, None))
+        return out + ([("legs", circle(0, c, 5, 8), h, h + cord, None)] if cord > 1 else [])
+    if kind == "FIVE_TABLE":  # a straight back and a point in front, on five legs
+        top = [(-w * 0.31, 0), (-w / 2, -d * 0.62), (0, -d), (w / 2, -d * 0.62), (w * 0.31, 0)]
+        feet = [(px * 0.86, c + (py - c) * 0.86) for px, py in top]
+        return [(m, top, h - 40, h, None)] + [("legs", circle(*p, 16, 12), 0, h - 40, None) for p in feet]
+    if kind == "MAILBOX":  # a box on two posts, the lid a little larger
+        box, y, side = h - min(300.0, h / 3), -d / 2, x * 0.55
+        out = [(m, circle(px, y, 12, 12), 0, box, None) for px in (-side, side)]
+        return [*out, (m, rect(-x + 5, -d + 5, x - 5, 0), box, h - 12, None), (m, rect(-x, -d, x, 0), h - 12, h, None)]
+    if kind == "LADDER":  # leaning is done by turning it; rungs about 300 apart
+        tube, n = min(d, 40.0), max(1, round(h / 300) - 1)
+        out = [(m, circle(s * (x - tube / 2), -d / 2, tube / 2, 12), 0, h, None) for s in (-1, 1)]
+        rung = rect(-x + tube / 2, -d / 2 - tube * 0.3, x - tube / 2, -d / 2 + tube * 0.3)
+        return out + [(m, rung, h * i / (n + 1) - 12, h * i / (n + 1) + 12, None) for i in range(1, n + 1)]
     if kind == "PENDANT":  # its origin is the underside of the shade, see placed_height
         rings = [(m, circle(0, c, r * f), h * a, h * b, circle(0, c, r * f - 12))
                  for f, a, b in ((1.0, 0.0, 0.45), (0.8, 0.45, 0.72), (0.5, 0.72, 0.94))]  # fmt: skip

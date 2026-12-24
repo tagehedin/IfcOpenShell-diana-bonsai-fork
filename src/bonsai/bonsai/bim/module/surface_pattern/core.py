@@ -4,7 +4,7 @@
 Revit's model surface patterns, with one placement for the lines in drawings and the texture in the 3D view.
 
 - The MATERIAL has the pattern: AS_Ytmönster on the IfcMaterial = Bredd, Höjd (mm, 0 = boards without cross joints),
-  Fog (mm), Förband (how far every other course is shifted, 0-1).
+  Fog (mm), Förband (how far every other course is shifted, 0-1), Tvärs (turned a quarter: upright boards).
 - The ELEMENT has the placement: AS_Mönsterplacering = U, V (mm) and Vinkel (degrees), from where the pattern starts by
   itself: a corner of the surface, along a floor's longest side or upright on a wall.
 Both the drawn joints and the texture coordinates are worked out from these two, in `Face.to_pattern`, and nothing else
@@ -25,6 +25,7 @@ FLOOR_PSET = "AS_Golvmönster"  # the first version (room_finish/floor_pattern.p
 DRAWING_PSET, DRAWING_PROP, HIDDEN_PROP = "AS_Ritning", "VisaYtmönster", "DoldaYtmönster"
 CLASSES = ("IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcPlate", "IfcStairFlight", "IfcRamp", "IfcRampFlight")
 CABINET_PSET = "AS_Skap"
+BATTEN_PSET = "AS_Läkt"  # battens.py: they lie on the pattern and have none themselves
 
 
 class Pattern(NamedTuple):
@@ -33,7 +34,7 @@ class Pattern(NamedTuple):
     height: float  # mm, 0: boards
     joint: float = 0.0
     shift: float = 0.0  # 0 stack bond, 0.5 half bond
-    across: bool = False  # only the first version's floors
+    across: bool = False  # turned a quarter: upright boards on a wall, across the long side on a floor
 
     @property
     def pitch(self) -> tuple[float, float]:
@@ -67,7 +68,7 @@ def of_material(material) -> Pattern | None:
     if not values or not values.get("Bredd"):
         return None
     numbers = [float(values.get(k) or 0.0) for k in ("Bredd", "Höjd", "Fog", "Förband")]
-    return Pattern(material.Name or "", *numbers)
+    return Pattern(material.Name or "", *numbers, across=bool(values.get("Tvärs")))
 
 
 def set_on_material(file, material, pattern: Pattern | None) -> None:
@@ -76,6 +77,7 @@ def set_on_material(file, material, pattern: Pattern | None) -> None:
         "Höjd": float(pattern.height),
         "Fog": float(pattern.joint),
         "Förband": float(pattern.shift),
+        "Tvärs": bool(pattern.across),
     }
     _edit(file, material, MATERIAL_PSET, values or None)
 
@@ -110,7 +112,7 @@ def set_shown(file, drawing, shown: bool, hidden: set[str]) -> None:
 
 def takes_patterns(element) -> bool:
     if any(element.is_a(c) for c in CLASSES):
-        return True
+        return not (element.is_a("IfcCovering") and ifcopenshell.util.element.get_pset(element, BATTEN_PSET))
     return element.is_a("IfcFurnishingElement") and (
         ifcopenshell.util.element.get_type(element) is None
         or bool(ifcopenshell.util.element.get_pset(element, CABINET_PSET))

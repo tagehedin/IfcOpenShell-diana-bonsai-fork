@@ -1453,6 +1453,7 @@ class DrawPolylineWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         )
 
         type_memory.restore_height()  # fork: a beam may still be selected
+        type_memory.restore_slope()
         arc_drawing.start(self)
         super().invoke(context, event)
         ProductDecorator.install(context)

@@ -322,6 +322,8 @@ def _read_headers_into_props(obj, element):
     if not AuthoringData.is_loaded:
         AuthoringData.load()
 
+    from bonsai.bim.module.model import type_memory  # fork
+
     props = tool.Model.get_model_props()
     if AuthoringData.data["active_material_usage"] == "LAYER2":
         x_angle = get_x_angle(extrusion)
@@ -330,19 +332,15 @@ def _read_headers_into_props(obj, element):
             extrusion.Depth * si_conversion, x_angle
         )
         props.length = (axis[1] - axis[0]).length
-        props.x_angle = x_angle
+        type_memory.remember_slope(x_angle)  # fork
 
     elif AuthoringData.data["active_material_usage"] == "LAYER3":
-        x_angle = get_x_angle(extrusion)
-        x_angle = 0 if tool.Cad.is_x(x_angle, 0, tolerance=0.001) else x_angle
-        x_angle = 0 if tool.Cad.is_x(x_angle, pi, tolerance=0.001) else x_angle
-        x_angle = 0 if tool.Cad.is_x(x_angle, 2 * pi, tolerance=0.001) else x_angle
-        props.x_angle = x_angle
+        x_angle = tool.Model.get_existing_x_angle(extrusion)  # fork: 11 degrees, not -169 for layers that run down
+        x_angle = (x_angle + pi / 2) % pi - pi / 2
+        type_memory.remember_slope(0 if tool.Cad.is_x(x_angle, 0, tolerance=0.001) else x_angle)
 
     elif AuthoringData.data["active_material_usage"] == "PROFILE":
         if abs(obj.matrix_world.col[2].z) < 0.5:  # fork: a beam's length must not become the next wall's height
-            from bonsai.bim.module.model import type_memory
-
             type_memory.remember_height(extrusion.Depth * si_conversion)
         props.extrusion_depth = extrusion.Depth * si_conversion
 
@@ -810,6 +808,7 @@ def load_post(scene):
 
     ifc_location.on_blend_opened()  # fork: before anything asks for the IFC
     _apply_save_file_invariants(scene)
+    tool.Model.get_model_props().x_angle = 0  # fork: else new walls lean like the roof selected at the last save
     _apply_user_preferences()
     _install_viewport_overlays()
 

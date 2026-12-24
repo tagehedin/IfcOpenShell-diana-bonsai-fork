@@ -18,6 +18,7 @@ _tool: str | None = None  # the class of types of the tool that was drawn last
 _tool_changed = False
 _drawing = False
 _height: tuple[float, float] | None = None  # (length of the beam last selected, the height before it)
+_slope: tuple[float, float] | None = None  # (slope of the wall or slab last selected, the slope before it)
 STANDING = ("IfcWallType", "IfcColumnType", "IfcPileType")
 
 
@@ -36,6 +37,25 @@ def restore_height() -> None:
     if _height and abs(props.extrusion_depth - _height[0]) < 1e-5:
         props.extrusion_depth = _height[1]
     _height = None
+
+
+def remember_slope(slope: float) -> None:
+    """Called when a wall or a slab becomes active: its slope is shown in the same setting as that of new ones."""
+    global _slope
+    props = tool.Model.get_model_props()
+    before = _slope[1] if _slope and abs(props.x_angle - _slope[0]) < 1e-5 else props.x_angle
+    props.x_angle = slope
+    _slope = (props.x_angle, before)
+
+
+def restore_slope() -> None:
+    """The slope from before the selection, unless the user has typed another one since. New walls and floors used to
+    lean like the roof that was looked at last, and the wall tool does not even show the setting."""
+    global _slope
+    props = tool.Model.get_model_props()
+    if _slope and abs(props.x_angle - _slope[0]) < 1e-5:
+        props.x_angle = _slope[1]
+    _slope = None
 
 
 def remember(type_id: str) -> None:
@@ -70,6 +90,8 @@ def _choose() -> None:
     _waiting = False
     if _drawing and _tool in STANDING:
         restore_height()
+    if _drawing:
+        restore_slope()
     if (wanted := _wanted()) is not None:
         tool.Model.get_model_props().relating_type_id = wanted
     _tool_changed = False
@@ -83,6 +105,7 @@ def check(ifc_element_type: str | None, drawing: bool = False) -> None:
     if ifc_element_type != _tool:
         _tool, _tool_changed = ifc_element_type, True
     height = drawing and _height is not None and ifc_element_type in STANDING
-    if not _waiting and (height or _wanted() is not None):
+    slope = drawing and _slope is not None
+    if not _waiting and (height or slope or _wanted() is not None):
         _waiting = True
         bpy.app.timers.register(_choose, first_interval=0.0)

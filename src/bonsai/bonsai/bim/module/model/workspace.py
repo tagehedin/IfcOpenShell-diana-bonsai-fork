@@ -626,6 +626,7 @@ class CreateObjectUI:
             row.prop(data=cls.props, property="x_angle", text="Slope") if ui_context != "TOOL_HEADER" else "A"
 
         elif ifc_class in ("IfcSlabType", "IfcRampType", "IfcRoofType"):
+            row.prop(data=cls.props, property="rl_slab", text="Relative Level" if ui_context != "TOOL_HEADER" else "RL")
             row.prop(
                 data=cls.props, property="x_angle", text="Slope" if ui_context != "TOOL_HEADER" else "A", icon="FILE_3D"
             )
@@ -873,16 +874,7 @@ class EditObjectUI:
             row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
             row.prop(data=cls.props, property="fill_inset", text="Inset")
             row.operator("bim.slide_filling", text="", icon="ARROW_LEFTRIGHT")  # fork: Superglue slide (2026-12-16)
-            if AuthoringData.data["active_class"] in ("IfcWindow", "IfcWindowStandardCase"):
-                row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
-                row.prop(
-                    data=cls.props, property="rl2", text="Relative Level (rl2)" if ui_context != "TOOL_HEADER" else "RL"
-                )
-            elif AuthoringData.data["active_class"] in ("IfcDoor", "IfcDoorStandardCase"):
-                row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
-                row.prop(
-                    data=cls.props, property="rl1", text="Relative Level (rl1)" if ui_context != "TOOL_HEADER" else "RL"
-                )
+            # fork: RL stood here too, but it only belongs to the next new window or door; Offset moves this one
 
     @classmethod
     def draw_operations(cls, context):

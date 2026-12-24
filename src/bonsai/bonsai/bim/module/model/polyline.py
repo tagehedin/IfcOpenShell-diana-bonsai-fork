@@ -116,6 +116,8 @@ class PolylineOperator(ForkPolylineSnap):
             else:
                 if self.input_type in {"X", "Y", "Z"}:
                     tool.Polyline.calculate_distance_and_angle(context, self.input_ui, self.tool_state)
+                elif self.input_type in {"D", "A"} and not self.is_typing:
+                    pass  # fork: stepping past a length or angle with Tab moved the point, a little higher or lower too
                 elif self.input_type in {"D", "A"}:
                     tool.Polyline.calculate_x_y_and_z(context, self.input_ui, self.tool_state)
                     tool.Polyline.calculate_distance_and_angle(context, self.input_ui, self.tool_state)

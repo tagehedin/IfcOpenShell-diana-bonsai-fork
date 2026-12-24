@@ -28,6 +28,8 @@ import math
 import bpy
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
+import ifcopenshell.util.placement
+import ifcopenshell.util.unit
 import numpy as np
 from mathutils import Vector
 
@@ -38,12 +40,13 @@ MARGIN = 1.0  # metres around the building: room for grid bubbles and dimensions
 PAPER_MARGIN = 0.028  # a plan's margin is at least this on paper: a sheet number fits beside a section line's end
 LEVEL_MARGIN = 0.038  # m on paper beside a section or elevation: the level lines stop 15 mm short, their text is 20 mm
 renew_marks = False  # True: section lines get their full length again, also those shortened by hand
+GROUND_BEYOND = 3.0  # m past the walls and columns: such a slab is a lawn or a street, not a floor or a terrace
 STEP = 0.1  # the frame's size is a whole number of these
 
 
 def _corners(storey) -> np.ndarray | None:
     """World corners of the boxes around the storey's elements, or around the building's when storey is None."""
-    points = []
+    points, slabs, upright = [], [], []
     for obj in bpy.data.objects:
         if obj.type != "MESH":
             continue
@@ -61,7 +64,18 @@ def _corners(storey) -> np.ndarray | None:
             and ifcopenshell.util.element.get_container(element, ifc_class="IfcBuildingStorey") != storey
         ):
             continue
-        points.extend(obj.matrix_world @ Vector(c) for c in obj.bound_box)
+        box = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+        if element.is_a("IfcSlab") and element.PredefinedType != "ROOF":
+            slabs.append(box)
+            continue
+        if any(element.is_a(c) for c in ("IfcWall", "IfcColumn", "IfcCurtainWall")):
+            upright.extend(box)
+        points.extend(box)
+    if upright:
+        low, high = np.min(upright, axis=0)[:2] - GROUND_BEYOND, np.max(upright, axis=0)[:2] + GROUND_BEYOND
+        near = [b for b in slabs if (np.min(b, axis=0)[:2] > low).all() and (np.max(b, axis=0)[:2] < high).all()]
+        slabs = near
+    points.extend(corner for box in slabs for corner in box)
     return np.array(points) if points else None
 
 
@@ -199,6 +213,87 @@ class FitDrawingToModel(bpy.types.Operator, tool.Ifc.Operator):
         self.report({"INFO"}, f"{done} view{'' if done == 1 else 's'} fitted. Create the drawings again")
 
 
+BUBBLE = 0.006  # m on paper: a grid bubble's radius and a little
+MARK = 0.010  # m on paper from an elevation mark's middle to the end of its text
+
+
+def room_for_bubbles(camera: bpy.types.Object) -> tuple[float, ...]:
+    """The view's bounds for the grid lines: their bubbles sit on the ends and were cut in half by the view's border."""
+    from bonsai.bim.module.drawing import helper
+
+    x0, x1, y0, y1, *rest = helper.ortho_view_frame(camera.data)
+    ratio = _paper_ratio(camera)
+    room = BUBBLE / ratio if ratio else 0
+    if 4 * room > min(x1 - x0, y1 - y0):
+        room = 0
+    return x0 + room, x1 - room, y0 + room, y1 - room, *rest
+
+
+def clear_spot(camera: bpy.types.Object, mark: bpy.types.Object) -> None:
+    """A new elevation mark in a plan: all of it inside the view, and beside the grid lines instead of on them."""
+    from bonsai.bim.module.drawing import helper
+
+    ratio = _paper_ratio(camera)
+    if not ratio:
+        return
+    room = MARK / ratio
+    x0, x1, y0, y1 = helper.ortho_view_frame(camera.data)[:4]
+    if 4 * room > min(x1 - x0, y1 - y0):
+        return
+    at = camera.matrix_world.inverted() @ mark.matrix_world.translation
+    before = at.copy()
+    at.x, at.y = min(max(at.x, x0 + room), x1 - room), min(max(at.y, y0 + room), y1 - room)
+    to_side = min(at.x - x0, x1 - at.x) < min(at.y - y0, y1 - at.y)  # by the left or right border: move up or down
+    axis, low, high = (1, y0, y1) if to_side else (0, x0, x1)
+    lines = _grid_lines(camera, axis) + _section_ends(camera, axis, room)
+    for step in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5):
+        value = at[axis] + step * room
+        if low + room <= value <= high - room and all(abs(value - line) > 0.95 * room for line in lines):
+            at[axis] = value
+            break
+    if (at - before).length > 1e-6:
+        matrix = mark.matrix_world.copy()
+        matrix.translation = camera.matrix_world @ at
+        mark.matrix_world = matrix
+
+
+def _grid_lines(camera: bpy.types.Object, axis: int) -> list[float]:
+    """Where the grid lines that run square to a paper direction (0 across, 1 up) cross it."""
+    out, inverse = [], camera.matrix_world.inverted()
+    unit = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+    for line in tool.Ifc.get().by_type("IfcGridAxis"):
+        grid = next((g[0] for g in (line.PartOfU, line.PartOfV, line.PartOfW) if g), None)
+        if grid is None or not line.AxisCurve.is_a("IfcPolyline"):
+            continue
+        place = ifcopenshell.util.placement.get_local_placement(grid.ObjectPlacement)
+        ends = []
+        for point in (line.AxisCurve.Points[0], line.AxisCurve.Points[-1]):
+            co = (*point.Coordinates, 0.0, 0.0)[:3]
+            ends.append(inverse @ Vector((place @ np.array((*co, 1.0)))[:3] * unit))
+        if abs(ends[0][axis] - ends[1][axis]) < 1e-3:
+            out.append(ends[0][axis])
+    return out
+
+
+def _section_ends(camera: bpy.types.Object, axis: int, room: float) -> list[float]:
+    """The same for section lines: the line, and the places its text and arrow take on the side one looks towards."""
+    out, inverse = [], camera.matrix_world.inverted()
+    unit = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+    for section in tool.Ifc.get().by_type("IfcAnnotation"):
+        if section.ObjectType != "DRAWING":
+            continue
+        pset = ifcopenshell.util.element.get_pset(section, "EPset_Drawing") or {}
+        if pset.get("TargetView") != "SECTION_VIEW" or not pset.get("GlobalReferencing"):
+            continue
+        place = ifcopenshell.util.placement.get_local_placement(section.ObjectPlacement)
+        look = inverse.to_3x3() @ Vector(-place[:3, 2])
+        if abs(look[axis]) < 0.99:
+            continue
+        at = (inverse @ Vector(place[:3, 3] * unit))[axis]
+        out += [at + math.copysign(room, look[axis]) * i for i in (0, 1, 2)]
+    return out
+
+
 def inside_border(camera: bpy.types.Object, points: list[Vector]) -> list[Vector]:
     """A section line in a view ends on the view's border, where its arrow and text would be cut away. Such an end moves
     in along the line. An end inside the view stays."""
@@ -212,8 +307,20 @@ def inside_border(camera: bpy.types.Object, points: list[Vector]) -> list[Vector
     if not room or length < 3 * room:
         return points
     along = (b - a) / length
+    upwards = abs(along.y) > abs(along.x)
+    # A grid line close beside it has its bubble where the text would be: the text goes inside the row of bubbles.
+    axis, reach = (0, 0.026) if upwards else (1, 0.013)
+    beside = any(abs(line - a[axis]) < reach / ratio for line in _grid_lines(camera, axis))
 
     def at_border(p):
         return abs(p.x) > props.width / 2 - room or abs(p.y) > props.height / 2 - room
 
-    return [a + along * room if at_border(a) else a, b - along * room if at_border(b) else b]
+    def step(p, inward):
+        if not at_border(p):
+            return p
+        if not beside:
+            return p + inward * room
+        deep = 2 * BUBBLE + ((0.008 if inward.y < 0 else 0.002) if upwards else 0.002)  # the text stands above the end
+        return p + inward * (deep / ratio if length > 4 * deep / ratio else room)
+
+    return [step(a, along), step(b, -along)]
