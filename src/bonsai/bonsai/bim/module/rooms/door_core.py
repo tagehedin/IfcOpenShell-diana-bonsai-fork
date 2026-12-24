@@ -490,8 +490,11 @@ def written_by_tool(door: ifcopenshell.entity_instance) -> str:
 
 
 def is_free_tag(tag: str) -> bool:
-    """An empty Tag or a bare number (Revit's element id in exported models) is not a door number."""
-    return not tag or tag.isdigit()
+    """An empty Tag, a bare number (Revit's element id in exported models) or a mark after the type (YDS9-1-2, given
+    by itself when a door is placed) is not a door number."""
+    from bonsai.bim.module.littera.instances import is_own_mark
+
+    return not tag or tag.isdigit() or is_own_mark(tag)
 
 
 def plan_door_numbers(

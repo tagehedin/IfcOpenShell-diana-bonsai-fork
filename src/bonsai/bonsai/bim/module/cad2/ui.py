@@ -21,7 +21,7 @@
 from bpy.types import Panel
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import drawing_trim, drawing_view, void_symbols
+from bonsai.bim.module.cad2 import drawing_trim, drawing_view, surface_colours, void_symbols
 
 
 class BIM_PT_cad2_drawing_view(Panel):
@@ -67,6 +67,20 @@ class BIM_PT_cad2_drawing_view(Panel):
                 )
             elif drawing is not None:
                 layout.label(text="Window trim is part of the window: always shown here", icon="INFO")
+            if drawing is not None:
+                coloured = surface_colours.is_shown(drawing)
+                row = layout.row(align=True)
+                row.operator(
+                    "bim.cad2_toggle_surface_colours",
+                    text="Coloured Surfaces: Shown" if coloured else "Coloured Surfaces: Hidden",
+                    icon="HIDE_OFF" if coloured else "HIDE_ON",
+                    depress=coloured,
+                )
+                if coloured:
+                    shadows = surface_colours.has_shadows(drawing)
+                    row.operator(
+                        "bim.cad2_toggle_surface_colours", text="Shadows", icon="LIGHT_SUN", depress=shadows
+                    ).shadows = True
         if not props.show_drawing_lines:
             return
         if not tool.Drawing.is_drawing_active():

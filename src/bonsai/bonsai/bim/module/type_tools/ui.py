@@ -164,6 +164,10 @@ class BIM_PT_type_tools(Panel):
                 row.label(text="Type mark missing", icon="ERROR")
             row.operator("bim.littera_wizard", icon="SORTALPHA")
             layout.prop(context.scene.BIMTypeToolsProperties, "auto_mark")
+            if element.is_a("IfcDoor") or element.is_a("IfcWindow"):
+                row = layout.row(align=True)
+                row.label(text=f"This {element.is_a()[3:].lower()}: {element.Tag or '-'}")
+                row.operator("bim.fork_instance_marks", text="Mark All", icon="LINENUMBERS_ON")
         row = layout.row(align=True)
         row.operator("bim.edit_type_shape", icon="EDITMODE_HLT")
         row.operator("bim.type_from_copy", icon="DUPLICATE")

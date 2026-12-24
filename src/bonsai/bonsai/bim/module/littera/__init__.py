@@ -17,14 +17,14 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 """Littera wizard for door/window types (fork, batch 7c-21). The button is in Type Tools (type_tools/ui.py)."""
 
-from . import operator
+from . import instances, operator
 
-classes = (operator.LitteraWizard,)
+classes = (operator.LitteraWizard, operator.InstanceMarks)
 
 
 def register():
-    pass
+    instances.install()
 
 
 def unregister():
-    pass
+    instances.uninstall()

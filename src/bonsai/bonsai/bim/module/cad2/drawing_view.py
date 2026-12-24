@@ -1128,6 +1128,7 @@ def compute_drawing_lines(
     silhouette_keys_out: set | None = None,
     blocks_out: list | None = None,
     depth_image_out: list | None = None,
+    surfaces_out=None,
 ) -> tuple[dict[str, np.ndarray], str]:
     """Cut and projection lines of everything in the drawing camera's view box, per export layer.
 
@@ -1137,7 +1138,8 @@ def compute_drawing_lines(
     layers but appended as (layer key, segments in the object's own coordinates, world matrix, block name), so
     the export can write each symbol once and place it per element (DXF BLOCK + INSERT, as Revit does).
     depth_image_out: if given, the (DepthImage, depth) made for silhouettes is appended to it, so the export
-    can reuse it instead of rendering the same triangles again (perf 2026-12-16)."""
+    can reuse it instead of rendering the same triangles again (perf 2026-12-16).
+    surfaces_out: if given, a surface_colours.Surfaces that gets every drawn face with its colour."""
     t0 = time.perf_counter()
     point, normal = cut_plane(camera)
     m = camera.matrix_world
@@ -1195,6 +1197,8 @@ def compute_drawing_lines(
             all_triangles.append(drawn[1])
             if triangles_out is not None:
                 triangles_out.append(drawn[1])
+            if surfaces_out is not None:
+                surfaces_out.add_flat(entity, drawn[1])
         return drawn
 
     try:
@@ -1229,6 +1233,12 @@ def compute_drawing_lines(
                 stem = _layer_of_entity(entity) if above_cut.is_drawn_above(entity) else None
                 if stem and _is_left_out(entity):
                     stem = None
+                if (
+                    stem
+                    and abs(normal[2]) < 0.99
+                    and furniture_symbols.is_plant(ifcopenshell.util.element.get_type(entity) or entity)
+                ):
+                    stem = None  # a plant in front of the section is not part of the view
                 if stem and abs(normal[2]) > 0.99 and above_cut.stands_above(entity, point[2]):
                     stem = None
                 if stem:
@@ -1335,6 +1345,8 @@ def compute_drawing_lines(
                 if drawn is not None:
                     add(f"{stems[0]}-projection", drawn[0])
                     continue
+            if surfaces_out is not None:
+                surfaces_out.add(mesh, matrix, wco, tris, poly, elem, normal, point, stems)
             # fork: the joints of tiled and boarded surfaces, from their materials (surface_pattern)
             try:
                 for seg in (
@@ -1356,6 +1368,11 @@ def compute_drawing_lines(
                 tri_elem = elem[tri_idx]
                 for e in np.unique(tri_elem):
                     add(f"{stems[e]}-cut", seg[tri_elem == e], sil=bool(as_silhouette))
+                    if surfaces_out is not None:
+                        of_e = tri_elem == e
+                        surfaces_out.add_cut(
+                            seg[of_e], point, normal, axis_x, axis_y, stems[e], mesh, np.unique(poly[tri_idx[of_e]])
+                        )
                 if not is_link_chunk and entity is not None and entity.is_a("IfcWall"):
                     # the thin lines between the wall's material layers, inside its cut (cad2/wall_layers.py);
                     # on the projection layer: thin pen, as Revit plans draw them

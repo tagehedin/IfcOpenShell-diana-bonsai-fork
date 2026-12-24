@@ -90,3 +90,38 @@ class ToggleDrawingVoidCrosses(bpy.types.Operator, tool.Ifc.Operator):
         shown = not void_symbols.is_shown(drawing)
         void_symbols.set_shown(drawing, shown)
         self.report({"INFO"}, f"Voids and lines above the cut {'on' if shown else 'off'}: create the drawing to see it")
+
+
+class ToggleSurfaceColours(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.cad2_toggle_surface_colours"
+    bl_label = "Coloured Surfaces"
+    bl_description = (
+        "Show the surfaces in their materials' colours under the drawing's lines when the drawing is created "
+        "(Linework Mode CAD2). A view template can control it"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    shadows: bpy.props.BoolProperty(name="Shadows", description="Switch the shadows instead", options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        if tool.Ifc.get() is None or not tool.Drawing.is_drawing_active():
+            cls.poll_message_set("Activate a drawing first")
+            return False
+        return True
+
+    def _execute(self, context):
+        from bonsai.bim.module.cad2 import surface_colours
+
+        drawing = tool.Ifc.get_entity(context.scene.camera)
+        shown, shadows = surface_colours.is_shown(drawing), surface_colours.has_shadows(drawing)
+        if self.shadows:
+            shadows = not shadows
+        else:
+            shown = not shown
+        surface_colours.set_shown(tool.Ifc.get(), drawing, shown, shadows)
+        if shown and tool.Drawing.get_camera_props(context.scene.camera).linework_mode != "CAD2":
+            self.report({"WARNING"}, "Only Linework Mode CAD2 draws coloured surfaces (Active Drawing panel)")
+        else:
+            self.report({"INFO"}, "Create the drawing again to see the change")
+        return {"FINISHED"}

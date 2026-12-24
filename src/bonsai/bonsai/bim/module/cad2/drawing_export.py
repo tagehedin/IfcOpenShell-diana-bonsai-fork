@@ -44,7 +44,7 @@ from lxml import etree
 from mathutils import Matrix
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import drawing_view, fire_lines, layer_keys, plot_styles
+from bonsai.bim.module.cad2 import drawing_view, fire_lines, layer_keys, plot_styles, surface_colours
 from bonsai.bim.module.surface_pattern import draw as surface_patterns
 
 if TYPE_CHECKING:
@@ -556,12 +556,14 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     silhouette_keys: set[str] = set()
     blocks: list = []
     silhouette_image: list = []
+    surfaces = surface_colours.Surfaces() if surface_colours.is_shown(operator.drawing) else None
     layers, _stats = drawing_view.compute_drawing_lines(
         camera,
         triangles_out=triangles,
         silhouette_keys_out=silhouette_keys,
         blocks_out=blocks,
         depth_image_out=silhouette_image,
+        surfaces_out=surfaces,
     )
     depth = max(1e-3, camera.data.clip_end - camera.data.clip_start * drawing_view.CUT_OFFSET_FACTOR)
     tris = np.concatenate(triangles) if triangles else np.empty((0, 3, 3), np.float32)
@@ -601,6 +603,14 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     group.set("class", " ".join(group_classes))
 
     n_kept = n_in = n_out = n_round_in = n_round_out = n_arcs = n_circles = n_polylines = 0
+    crowded = None
+    if surfaces is not None:
+        seen = [
+            _clean(to_paper(image.visible_parts(pts.reshape(-1, 2, 3)).reshape(-1, 3)).reshape(-1, 2, 2))
+            for key, pts in layers.items()
+            if drawing_view.split_layer_key(key)[0].endswith("-projection")
+        ]
+        crowded = surface_colours.Crowded(seen, width_mm, height_mm)
     for key in sorted(layers):
         pts = layers[key]
         name, link_color = drawing_view.split_layer_key(key)
@@ -625,6 +635,8 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         if not len(seg):
             continue
         paper = _clean(to_paper(seg.reshape(-1, 3)).reshape(-1, 2, 2))
+        if crowded is not None and kind == "projection":
+            paper = crowded.keep(paper)
         if kind == "cut" and stem.startswith("IfcLightFixture"):
             paper = _drop_cords(paper)
         n_round_in += len(paper)
@@ -725,6 +737,17 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         print(f"[CAD2] colour scheme skipped: {e!r}", flush=True)
 
     operator.apply_layer_styles_to_svg(root)
+    # fork: the surfaces in their materials' colours, under everything (cad2/surface_colours.py)
+    if surfaces is not None:
+        try:
+            t = time.perf_counter()
+            size = surface_colours.write(operator, root, surfaces, depth, svg_scale, width_mm, height_mm)
+            print(f"[CAD2] coloured surfaces: {size} pixels, {time.perf_counter() - t:.2f} s", flush=True)
+        except Exception:  # a picture must never stop a drawing
+            import traceback
+
+            traceback.print_exc()
+            operator.report({"WARNING"}, "The surfaces could not be coloured, see the console")
     with open(svg_path, "wb") as f:
         # combine_svgs() splices files line by line (skips the first line = <svg ...> and any line
         # with </svg>), so the root tags must sit on lines of their own: pretty print.

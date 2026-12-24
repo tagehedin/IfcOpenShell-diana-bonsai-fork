@@ -55,6 +55,7 @@ from mathutils import Matrix, Vector
 
 import bonsai.core.geometry
 import bonsai.tool as tool
+from bonsai.bim.module.littera.instances import is_own_mark
 
 PSET = "EPset_AutoTag"
 
@@ -88,6 +89,7 @@ class Options:
     fire: bool = True
     fill_type_marks: bool = True
     calculate_room_areas: bool = True
+    own_marks: bool = False
 
 
 @dataclass
@@ -305,6 +307,8 @@ def is_revit_id(tag: str) -> bool:
 
 def littera_literal(product: ifcopenshell.entity_instance, options: Options, report: Report) -> Optional[str]:
     """The literal for a door/window/wall type mark, or None when there is no usable type mark."""
+    if options.own_marks and is_own_mark(getattr(product, "Tag", None)):
+        return "{{Tag}}"
     element_type = ifcopenshell.util.element.get_type(product)
     if element_type is not None and element_type.Tag and not is_revit_id(element_type.Tag):
         return "{{type.Tag}}"

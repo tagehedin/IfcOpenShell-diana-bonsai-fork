@@ -45,6 +45,7 @@ class BIM_PT_drawing_tags(Panel):
         col.prop(props, "fire")
         col = layout.column(align=True)
         col.prop(props, "fill_type_marks")
+        col.prop(props, "own_marks")
         col.prop(props, "calculate_room_areas")
         if not tool.Drawing.is_drawing_active():
             layout.label(text="Activate a drawing to tag it", icon="INFO")

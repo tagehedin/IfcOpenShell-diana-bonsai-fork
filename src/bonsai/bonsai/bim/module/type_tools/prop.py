@@ -82,7 +82,8 @@ class BIMTypeToolsProperties(PropertyGroup):
         default=True,
         description=(
             "The first time a door or window is placed, its type gets a type mark if it has none: "
-            "BIP code, module width and the next free number (YDS10-1)"
+            "BIP code, module width and the next free number (YDS10-1). "
+            "Every door and window gets a mark of its own after it: YDS10-1-1, YDS10-1-2"
         ),
     )
 

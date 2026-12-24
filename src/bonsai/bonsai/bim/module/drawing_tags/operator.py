@@ -55,6 +55,7 @@ class TagDrawing(bpy.types.Operator, tool.Ifc.Operator):
             walls=props.walls,
             fire=props.fire,
             fill_type_marks=props.fill_type_marks,
+            own_marks=props.own_marks,
             calculate_room_areas=props.calculate_room_areas,
         )
         if not (options.littera or options.rooms or options.walls or options.fire):

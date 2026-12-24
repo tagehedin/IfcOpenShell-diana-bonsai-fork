@@ -508,11 +508,13 @@ def ortho_view_frame(
     props = tool.Drawing.get_camera_props(camera)
     aspect = props.raster_y / props.raster_x
     size = camera.ortho_scale
-    hwidth = size * 0.5
-    hheight = size * 0.5 * aspect
+    # fork: the scale is the LONGER side. A portrait view got a frame far wider than itself, so the level marks of an
+    # elevation of a tall house stood outside the drawing.
+    hwidth = size * 0.5 / max(aspect, 1.0)
+    hheight = size * 0.5 * min(aspect, 1.0)
     scale = parse_diagram_scale(camera)
     xmarg = margin * scale
-    ymarg = margin * scale * aspect
+    ymarg = margin * scale * (aspect if aspect < 1 else 1.0)
     return (-hwidth + xmarg, hwidth - xmarg, -hheight + ymarg, hheight - ymarg, -camera.clip_start, -camera.clip_end)
 
 

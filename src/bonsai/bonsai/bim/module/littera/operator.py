@@ -20,7 +20,7 @@ import ifcopenshell.util.element
 
 import bonsai.tool as tool
 from bonsai.bim.module.health.littera_bip import BIP_OPENING_CODES
-from bonsai.bim.module.littera import logic
+from bonsai.bim.module.littera import instances, logic
 
 
 def target_type(context):
@@ -72,7 +72,6 @@ class LitteraWizard(bpy.types.Operator, tool.Ifc.Operator):
         update=_number_changed,
     )
     variant: bpy.props.IntProperty(name="Variant", min=1, default=1)
-    sub_variant: bpy.props.IntProperty(name="Sub-variant", description="0 = none (D9-1-2 style when set)", min=0)
     description: bpy.props.StringProperty(name="Description")
 
     @classmethod
@@ -102,11 +101,10 @@ class LitteraWizard(bpy.types.Operator, tool.Ifc.Operator):
         row = layout.row(align=True)
         row.prop(self, "number")
         row.prop(self, "variant")
-        row.prop(self, "sub_variant")
         layout.prop(self, "description")
         for twin in logic.twins(tool.Ifc.get(), element_type):
             layout.label(text=f"Its mirrored twin gets the same mark: {twin.Name}", icon="MOD_MIRROR")
-        littera = logic.compose(self.code, self.number, self.variant, self.sub_variant)
+        littera = logic.compose(self.code, self.number, self.variant)
         why = logic.problem(tool.Ifc.get(), element_type, littera)
         box = layout.box()
         if why:
@@ -118,7 +116,7 @@ class LitteraWizard(bpy.types.Operator, tool.Ifc.Operator):
     def _execute(self, context):
         element_type = target_type(context)
         ifc_file = tool.Ifc.get()
-        littera = logic.compose(self.code, self.number.strip(), self.variant, self.sub_variant)
+        littera = logic.compose(self.code, self.number.strip(), self.variant)
         why = logic.problem(ifc_file, element_type, littera)
         if why:
             self.report({"ERROR"}, why)
@@ -130,4 +128,36 @@ class LitteraWizard(bpy.types.Operator, tool.Ifc.Operator):
             logic.apply(ifc_file, twin, littera, plain + side)
         logic.apply(ifc_file, element_type, littera, description)
         self.report({"INFO"}, f"Type named {element_type.Name}.")
+        return {"FINISHED"}
+
+
+class InstanceMarks(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_instance_marks"
+    bl_label = "Mark Every Door and Window"
+    bl_description = (
+        "Give every door and window in this file a mark of its own after its type: YDS9-1-1, YDS9-1-2 ... "
+        "Those that have one keep it, and door numbers after rooms are left alone"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        if tool.Ifc.get() is None:
+            cls.poll_message_set("Open an IFC project first.")
+            return False
+        return True
+
+    def _execute(self, context):
+        done = instances.number_all(tool.Ifc.get())
+        ifc_file = tool.Ifc.get()
+        without = sum(
+            1
+            for ifc_class in ("IfcDoor", "IfcWindow")
+            for element in ifc_file.by_type(ifc_class)
+            if not element.Tag and not getattr(ifcopenshell.util.element.get_type(element), "Tag", None)
+        )
+        message = f"{done} doors and windows marked" if done else "No more doors or windows to mark"
+        if without:
+            message += f". {without} have no mark, as their type has none: press Type Mark first"
+        self.report({"WARNING" if without else "INFO"}, message)
         return {"FINISHED"}

@@ -160,9 +160,8 @@ def description_of(element_type, code: str) -> str:
     return name or BIP_OPENING_CODES.get(code, "")
 
 
-def compose(code: str, number: str, variant: int, sub_variant: int = 0) -> str:
-    littera = f"{code}{number}-{variant}"
-    return f"{littera}-{sub_variant}" if sub_variant else littera
+def compose(code: str, number: str, variant: int) -> str:
+    return f"{code}{number}-{variant}"
 
 
 def problem(ifc_file, element_type, littera: str) -> str:
@@ -178,7 +177,9 @@ def problem(ifc_file, element_type, littera: str) -> str:
 
 
 def apply(ifc_file, element_type, littera: str, description: str) -> None:
-    code = _LITTERA.match(littera).group(1)
+    from bonsai.bim.module.littera import instances
+
+    code, old = _LITTERA.match(littera).group(1), littera_of(element_type)
     element_type.Name = f"{littera} {description}".strip()
     element_type.Tag = littera
     classification = next((c for c in ifc_file.by_type("IfcClassification") if c.Name == CLASSIFICATION), None)
@@ -194,3 +195,4 @@ def apply(ifc_file, element_type, littera: str, description: str) -> None:
         name=BIP_OPENING_CODES.get(code, code),
         classification=classification,
     )
+    instances.follow_mark(ifc_file, element_type, old if old != littera else "")

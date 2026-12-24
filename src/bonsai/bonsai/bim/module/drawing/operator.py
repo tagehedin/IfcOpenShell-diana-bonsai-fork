@@ -196,6 +196,15 @@ class AddDrawing(bpy.types.Operator, tool.Ifc.Operator):
 
                         void_symbols.set_shown(drawing, True)
 
+        # fork: the list shows the new drawing and picks it, also when its group was folded together
+        for header in props.drawings:
+            if not header.is_drawing and header.target_view == props.target_view:
+                header.is_expanded = True
+        tool.Drawing.import_drawings()
+        new = [i for i, d in enumerate(props.drawings) if d.is_drawing and d.ifc_definition_id not in before]
+        if new:
+            props.active_drawing_index = new[0]
+
         # TODO: Why need to resync active drawing, if it wasn't changed.
         drawing = props.get_active_drawing()
         if drawing is None:

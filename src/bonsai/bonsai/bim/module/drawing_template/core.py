@@ -31,7 +31,7 @@ Storage, all on IFC entities (undoable through Bonsai's IFC transactions):
 Groups:
 - scale: EPset_Drawing Scale/HumanScale/IsNTS
 - styles: EPset_Drawing Stylesheet/Markers/Symbols/Patterns/ShadingStyles/CurrentShadingStyle
-- content: EPset_Drawing HasUnderlay/HasLinework/HasAnnotation
+- content: EPset_Drawing HasUnderlay/HasLinework/HasAnnotation/SurfaceColours/SurfaceShadows
 - phase: EPset_Renovation.Phase (status/phase.py)
 - trim: AS_Ritning.VisaFönstertillbehör (cad2/drawing_trim.py)
 - patterns: AS_Ritning.VisaYtmönster/DoldaYtmönster (surface_pattern module)
@@ -68,7 +68,7 @@ EPSET = "EPset_Drawing"
 EPSET_KEYS = {
     "scale": ("Scale", "HumanScale", "IsNTS"),
     "styles": ("Stylesheet", "Markers", "Symbols", "Patterns", "ShadingStyles", "CurrentShadingStyle"),
-    "content": ("HasUnderlay", "HasLinework", "HasAnnotation"),
+    "content": ("HasUnderlay", "HasLinework", "HasAnnotation", "SurfaceColours", "SurfaceShadows"),
 }
 
 

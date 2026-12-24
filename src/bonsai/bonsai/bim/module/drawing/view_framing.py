@@ -36,6 +36,7 @@ import bonsai.tool as tool
 
 MARGIN = 1.0  # metres around the building: room for grid bubbles and dimensions
 PAPER_MARGIN = 0.028  # a plan's margin is at least this on paper: a sheet number fits beside a section line's end
+LEVEL_MARGIN = 0.038  # m on paper beside a section or elevation: the level lines stop 15 mm short, their text is 20 mm
 renew_marks = False  # True: section lines get their full length again, also those shortened by hand
 STEP = 0.1  # the frame's size is a whole number of these
 
@@ -100,7 +101,10 @@ def frame(camera: bpy.types.Object, target_view: str, location_hint) -> bool:
     margin = MARGIN
     if target_view in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW") and (ratio := _paper_ratio(camera)):
         margin = max(margin, PAPER_MARGIN / ratio)
-    width, height = (math.ceil(round((s + 2 * margin) / STEP, 6)) * STEP for s in (high - low)[:2])
+    sides = margin
+    if target_view in ("SECTION_VIEW", "ELEVATION_VIEW") and (ratio := _paper_ratio(camera)):
+        sides = max(margin, LEVEL_MARGIN / ratio)  # the levels are written beside the building, not on it
+    width, height = (math.ceil(round((s + 2 * m) / STEP, 6)) * STEP for s, m in zip((high - low)[:2], (sides, margin)))
     props = tool.Drawing.get_camera_props(camera.data)
     props.width, props.height = width, height
     if depth is not None:
@@ -196,7 +200,7 @@ class FitDrawingToModel(bpy.types.Operator, tool.Ifc.Operator):
 
 
 def inside_border(camera: bpy.types.Object, points: list[Vector]) -> list[Vector]:
-    """A section line in a plan ends on the view's border, where its arrow and text would be cut away. Such an end moves
+    """A section line in a view ends on the view's border, where its arrow and text would be cut away. Such an end moves
     in along the line. An end inside the view stays."""
     a, b = points[0].copy(), points[-1].copy()
     props = tool.Drawing.get_camera_props(camera.data)

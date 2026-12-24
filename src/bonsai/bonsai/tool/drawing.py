@@ -1800,10 +1800,14 @@ class Drawing(bonsai.core.tool.Drawing):
         elif len(existing_verts) != 2:
             new_points = points
         else:
+            from bonsai.bim.module.drawing import view_framing  # fork: Fit View to Model gives them their full length
+
             existing_verts = sorted(existing_verts, key=lambda v: v.x)
             xmin, xmax = [v.x for v in existing_verts]
             y = points[0].y
-            if not tool.Cad.is_x(y, existing_verts[0].y) or not tool.Cad.is_x(y, existing_verts[1].y):
+            if view_framing.renew_marks:
+                new_points = points
+            elif not tool.Cad.is_x(y, existing_verts[0].y) or not tool.Cad.is_x(y, existing_verts[1].y):
                 new_points = (Vector((xmax, y, 0.0)), Vector((xmin, y, 0.0)))
 
         if new_points:
@@ -1872,6 +1876,9 @@ class Drawing(bonsai.core.tool.Drawing):
             # For section/elevation views, elevate the segment vertically
             if not (points := helper.elevate_segment(bounds, [v1, v2])):
                 return
+            from bonsai.bim.module.drawing import view_framing  # fork: the text whole here too
+
+            points = view_framing.inside_border(camera, points)
         elif target_view == "MODEL_VIEW":
             # For model views, clip to XY bounds and keep Z (3D line at true elevation)
             if not (points := helper.clip_segment(bounds, [v1, v2])):

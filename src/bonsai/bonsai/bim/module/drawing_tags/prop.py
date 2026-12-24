@@ -51,6 +51,11 @@ class BIMDrawingTagsProperties(PropertyGroup):
         ),
         default=True,
     )
+    own_marks: BoolProperty(
+        name="Each Door's Own Mark",
+        description="Tag doors and windows with their own mark (D9-1-2) instead of their type's (D9-1)",
+        default=False,
+    )
     calculate_room_areas: BoolProperty(
         name="Calculate Missing Room Areas",
         description=(
