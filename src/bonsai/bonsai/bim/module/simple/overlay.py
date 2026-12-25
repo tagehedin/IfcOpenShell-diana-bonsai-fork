@@ -289,22 +289,25 @@ def _draw_ladder(s: _Sheet, scene) -> None:
 
 def _draw_bar(s: _Sheet, context) -> None:
     u, size, small = s.u, 11 * s.u, 9.5 * s.u
-    names = {thing: v[0] for thing, v in build.THINGS.items()}
-    w = max(_width(n, size) for n in names.values()) + 14 * u
-    w = min(w, (s.right - s.left - 24 * u) / len(names))
-    x = (s.left + s.right - w * len(names)) / 2
+    names = [v[0] for v in build.ALL.values()]  # as wide on every page, so that 9 is where it was
+    w = max(_width(n, size) for n in names) + 14 * u
+    w = min(w, (s.right - s.left - 24 * u) / 9)
+    x = (s.left + s.right - w * 9) / 2
     y0 = s.bottom + 14 * u
     y1 = y0 + 58 * u
-    _card(x - 4 * u, y0 - 4 * u, x + w * len(names) + 4 * u, y1 + 4 * u, CARD, 9 * u)
-    for thing, name in names.items():
+    _card(x - 4 * u, y0 - 4 * u, x + w * 9 + 4 * u, y1 + 4 * u, CARD, 9 * u)
+    things = [*build.on_bar(), *[""] * build.ON_A_PAGE][: build.ON_A_PAGE]
+    for place, thing in zip(build.THINGS, [*things, "OTHER"]):
+        if not thing:  # the last page is not full
+            x += w
+            continue
+        name = build.ALL[thing][0] if thing != "OTHER" else f"More {build.page + 1}/{len(build.pages())}"
         on = build.is_chosen(context, thing)
-        if thing == "OTHER" and build.current in build.OTHERS and build.is_chosen(context, build.current):
-            on, name = True, build.OTHERS[build.current][0]
         s.button(x, y0, x + w, y1, ("build", thing, 0), HOT if on else None)
         colour, middle = DARK if on else TEXT, x + w / 2
-        key = keys.label(thing)
+        key = keys.label(place)
         up = 0 if key else -6 * u
-        _icon(build.THINGS[thing][5], middle - 11 * u, y1 - 5 * u + up, 22 * u, colour)
+        _icon(build.ALL[thing][5], middle - 11 * u, y1 - 5 * u + up, 22 * u, colour)
         name = _short(name, size, w - 4 * u)
         _write(name, middle - _width(name, size) / 2, y0 + 18 * u + up, size, colour)
         if key:
@@ -335,8 +338,6 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         )
         if thing in new_type.KINDS:
             chips.append(("+", ("new_type", thing), False))
-    if thing in build.OTHERS:
-        chips.insert(0, ("Other Tools", ("others",), False))
     most = min(170 * u, (s.right - s.left - 24 * u) / len(chips))
     chips = [(_short(name, size, most - 20 * u), action, on) for name, action, on in chips]
     widths = [_width(name, size) + 20 * u for name, _a, _o in chips]
@@ -607,7 +608,7 @@ class Press(bpy.types.Operator):
             "new_type": "Make a new type: name, layers and properties",
             "strip": "Change its name and settings",
             "others": "Choose another of the tools that are not on the bar",
-            "explore": "Look at the building. Esc closes the rows",
+            "explore": "Look at the building. Esc puts Explore down",
             "bar": "Press its number or click. Esc goes back",
             "tile": "Choose this",
             "tiles": "Show the others",
@@ -675,8 +676,6 @@ class Press(bpy.types.Operator):
         elif what == "strip":
             if tile := menus.module(menus.mode(context)).strip(context):
                 menus.run(context, tile, self)
-        elif what == "others":
-            bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing="OTHER", again=False)
         elif what == "explore":
             if rest[1] < 0:
                 explore_menu.show(rest[0])

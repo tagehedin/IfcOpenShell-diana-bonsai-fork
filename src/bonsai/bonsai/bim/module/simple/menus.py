@@ -119,17 +119,31 @@ def press_number(context, number: int, operator) -> None:
         press_bar(context, module(now).BAR[number - 1][0], operator)
 
 
+def _something_in_hand(context) -> bool:
+    """A tool of the bar, or another page of it than the first."""
+    from . import build, card
+
+    if not build.Build.poll(context):
+        return False
+    return bool(card.in_hand(context)) or build.page > 0
+
+
 class Back(bpy.types.Operator):
     bl_idname = "bim.fork_simple_back"
     bl_label = "Simple: One Step Back"
-    bl_description = "Close the row that was opened last"
+    bl_description = "Close the row that was opened last, or put down the tool in hand"
     bl_options = {"INTERNAL"}
 
     @classmethod
     def poll(cls, context):
-        return bool(opened(mode(context)))
+        return bool(opened(mode(context))) or _something_in_hand(context)
 
     def execute(self, context):
-        show(mode(context), "")
+        if opened(mode(context)):
+            show(mode(context), "")
+        else:
+            from . import build
+
+            build.put_down()
         context.area.tag_redraw()
         return {"FINISHED"}

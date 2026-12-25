@@ -17,7 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 """Explore on the bar opens a row of groups, and a group opens a row with its tools. The keys 1, 2, 3 ... always mean the
-row that was opened last; Esc closes the rows, and they mean the bar again.
+row that was opened last; Esc puts Explore down, and they mean the bar again.
 
 The groups are those of the Explore Tool's header, in the same order and with the same colours. To add a tool, add a line."""
 
@@ -99,12 +99,15 @@ def is_open(context) -> bool:
 
 
 def close(context) -> bool:
-    """Esc: all the rows. False when there was nothing to close."""
-    global level
-    if not is_open(context):
+    """Esc puts Explore down and closes its rows. False when something is left to do: to clear what was asked about."""
+    from bonsai.bim.module.project import hidden_list
+
+    from . import build, modes
+
+    if modes.mode_of(context.workspace) != "MODEL":
         return False
-    level = CLOSED
-    return True
+    build.put_down()
+    return not hidden_list.queried(context.scene) and not tool.Project.get_project_props().queried_obj
 
 
 def show(new: int) -> None:
@@ -153,7 +156,9 @@ class Key(bpy.types.Operator):
         elif is_open(context):
             press(self.number, self)
         else:
-            bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=list(build.THINGS)[self.number - 1])
+            things = [*build.on_bar(), *[""] * build.ON_A_PAGE][: build.ON_A_PAGE] + ["OTHER"]
+            if thing := things[self.number - 1]:
+                bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=thing)
         context.area.tag_redraw()
         return {"FINISHED"}
 

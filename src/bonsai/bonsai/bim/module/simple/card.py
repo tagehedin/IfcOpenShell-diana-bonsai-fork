@@ -342,7 +342,7 @@ ITEMS = {
     "EDIT_RAMP": Item("Edit Ramp", BUTTON, _can("fork_ramp_edit"), _run("fork_ramp_edit")),
     "EDIT_RAIL": Item("Edit Rail", BUTTON, _can("fork_bent_rail_edit"), _run("fork_bent_rail_edit")),
     "PANELS": Item("Edit Panels", BUTTON, _can("fork_curtain_wall_panels"), _run("fork_curtain_wall_panels"), "Pick single panes and doors. Esc goes out"),
-    "EDIT_GLASS": Item("Edit Glass Wall", BUTTON, _can("fork_curtain_wall_edit"), _run("fork_curtain_wall_edit")),
+    "EDIT_GLASS": Item("Edit Curtain Wall", BUTTON, _can("fork_curtain_wall_edit"), _run("fork_curtain_wall_edit")),
     "TURN": Item("Turn 90", BUTTON, _is_free, _turn),
     "COPY": Item("Copy", BUTTON, _copies, _run("override_object_duplicate_move_macro"), "Make a copy and move it with the mouse"),
     "JOIN": Item("Join Corner", BUTTON, None, _hotkey("S_T"), "Let the two walls meet in a corner"),

@@ -35,31 +35,33 @@ THINGS = {
     "WINDOW": ("Window", "bim.window_tool", "IfcWindowType", "", "", [[(4, 4), (20, 4), (20, 20), (4, 20), (4, 4)], [(12, 4), (12, 20)], [(4, 12), (20, 12)]]),
     "FURNITURE": ("Furniture", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(4, 11), (4, 7), (20, 7), (20, 11)], [(2, 11), (5, 11), (5, 15), (19, 15), (19, 11), (22, 11), (22, 19), (2, 19), (2, 11)]]),
     "STAIR": ("Stair", "builtin.select_box", None, "fork_turning_stair_draw", "BIM_PT_fork_turning_stair", [[(3, 20), (8, 20), (8, 16), (12, 16), (12, 12), (16, 12), (16, 8), (21, 8)]]),
-    "OTHER": ("Other", "", None, "", "", [[(5, 11), (7, 11), (7, 13), (5, 13), (5, 11)], [(11, 11), (13, 11), (13, 13), (11, 13), (11, 11)], [(17, 11), (19, 11), (19, 13), (17, 13), (17, 11)]]),
+    "OTHER": ("More", "", None, "", "", [[(3, 12), (21, 12)], [(14, 5), (21, 12), (14, 19)]]),
 }  # fmt: skip
-# what the last one lists, in the order they are used. To add a tool, add a line
+# what the last one turns to, eight at a time, in the order they are used. To add a tool, add a line
 OTHERS = {
-    "GLASS": ("Glass Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
+    "GLASS": ("Curtain Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
     "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
-    "BEAM": ("Beam", "bim.beam_tool", "IfcBeamType", "", "", []),
-    "RAILING": ("Railing", "bim.railing_tool", "IfcRailingType", "", "", []),
-    "SANITARY": ("Sanitary", "bim.sanitary_terminal_tool", "IfcSanitaryTerminalType", "", "", []),
-    "APPLIANCE": ("Appliance", "bim.electric_appliance_tool", "IfcElectricApplianceType", "", "", []),
-    "ROOF": ("Roof", "bim.roof_tool", "IfcRoofType", "", "", []),
-    "LIGHT": ("Light", "bim.light_fixture_tool", "IfcLightFixtureType", "", "", []),
-    "COVERING": ("Covering", "bim.covering_tool", "IfcCoveringType", "", "", []),
-    "FURNITURE_TYPE": ("Furniture Types", "bim.furniture_tool", "IfcFurnitureType", "", "", []),
-    "MEMBER": ("Member", "bim.member_tool", "IfcMemberType", "", "", []),
-    "PLATE": ("Plate", "bim.plate_tool", "IfcPlateType", "", "", []),
-    "RAMP": ("Ramp Flight", "bim.ramp_flight_tool", "IfcRampFlightType", "", "", []),
-    "FOOTING": ("Footing", "bim.footing_tool", "IfcFootingType", "", "", []),
-    "PILE": ("Pile", "bim.pile_tool", "IfcPileType", "", "", []),
-    "PIPE": ("Pipe", "bim.pipe_tool", "IfcPipeSegmentType", "", "", []),
-    "DUCT": ("Duct", "bim.duct_tool", "IfcDuctSegmentType", "", "", []),
-    "CABLE_CARRIER": ("Cable Carrier", "bim.cable_carrier_tool", "IfcCableCarrierSegmentType", "", "", []),
+    "BEAM": ("Beam", "bim.beam_tool", "IfcBeamType", "", "", [[(2, 8), (22, 8)], [(2, 16), (22, 16)], [(2, 5), (2, 19)], [(22, 5), (22, 19)]]),
+    "RAILING": ("Railing", "bim.railing_tool", "IfcRailingType", "", "", [[(2, 6), (22, 6)], [(2, 19), (22, 19)], [(4, 6), (4, 19)], [(8, 6), (8, 19)], [(12, 6), (12, 19)], [(16, 6), (16, 19)], [(20, 6), (20, 19)]]),
+    "SANITARY": ("Sanitary", "bim.sanitary_terminal_tool", "IfcSanitaryTerminalType", "", "", [[(3, 11), (21, 11), (19, 17), (15, 19), (9, 19), (5, 17), (3, 11)], [(12, 11), (12, 5), (16, 5), (16, 7)]]),
+    "APPLIANCE": ("Appliance", "bim.electric_appliance_tool", "IfcElectricApplianceType", "", "", [[(5, 3), (19, 3), (19, 21), (5, 21), (5, 3)], [(5, 8), (19, 8)], [(8, 5.5), (12, 5.5)], [(9, 12), (15, 12), (15, 17), (9, 17), (9, 12)]]),
+    "ROOF": ("Roof", "bim.roof_tool", "IfcRoofType", "", "", [[(2, 14), (12, 5), (22, 14)], [(5, 12), (5, 20), (19, 20), (19, 12)]]),
+    "LIGHT": ("Light", "bim.light_fixture_tool", "IfcLightFixtureType", "", "", [[(12, 2), (12, 7)], [(6, 14), (9, 7), (15, 7), (18, 14), (6, 14)], [(8, 18), (7, 21)], [(12, 18), (12, 21)], [(16, 18), (17, 21)]]),
+    "COVERING": ("Covering", "bim.covering_tool", "IfcCoveringType", "", "", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(3, 12), (21, 12)], [(9, 4), (9, 12)], [(15, 4), (15, 12)], [(6, 12), (6, 20)], [(12, 12), (12, 20)], [(18, 12), (18, 20)]]),
+    "FURNITURE_TYPE": ("Furniture Types", "bim.furniture_tool", "IfcFurnitureType", "", "", [[(7, 3), (7, 21)], [(7, 12), (17, 12), (17, 21)], [(7, 5), (9, 5), (9, 12)]]),
+    "MEMBER": ("Member", "bim.member_tool", "IfcMemberType", "", "", [[(3, 18), (18, 3), (21, 6), (6, 21), (3, 18)]]),
+    "PLATE": ("Plate", "bim.plate_tool", "IfcPlateType", "", "", [[(2, 14), (12, 8), (22, 14), (12, 20), (2, 14)], [(2, 10), (12, 4), (22, 10)]]),
+    "RAMP": ("Ramp Flight", "bim.ramp_flight_tool", "IfcRampFlightType", "", "", [[(2, 19), (22, 19), (22, 8), (2, 19)], [(10, 11), (16, 7.5), (13, 6)]]),
+    "FOOTING": ("Footing", "bim.footing_tool", "IfcFootingType", "", "", [[(9, 3), (9, 14), (3, 14), (3, 20), (21, 20), (21, 14), (15, 14), (15, 3)]]),
+    "PILE": ("Pile", "bim.pile_tool", "IfcPileType", "", "", [[(9, 3), (15, 3), (15, 16), (12, 21), (9, 16), (9, 3)], [(3, 8), (7, 8)], [(17, 8), (21, 8)]]),
+    "PIPE": ("Pipe", "bim.pipe_tool", "IfcPipeSegmentType", "", "", [[(3, 8), (13, 8), (16, 11), (16, 21)], [(3, 14), (10, 14), (10, 21)], [(3, 6), (3, 16)], [(8, 21), (18, 21)]]),
+    "DUCT": ("Duct", "bim.duct_tool", "IfcDuctSegmentType", "", "", [[(3, 8), (16, 8), (16, 19), (3, 19), (3, 8), (8, 4), (21, 4), (16, 8)], [(21, 4), (21, 15), (16, 19)]]),
+    "CABLE_CARRIER": ("Cable Carrier", "bim.cable_carrier_tool", "IfcCableCarrierSegmentType", "", "", [[(2, 8), (22, 8)], [(2, 16), (22, 16)], [(5, 8), (5, 16)], [(9.5, 8), (9.5, 16)], [(14, 8), (14, 16)], [(18.5, 8), (18.5, 16)]]),
 }  # fmt: skip
 ALL = {**THINGS, **OTHERS}
 CHIPS = 5
+ON_A_PAGE = 8
+page = 0  # of the bar
 current = ""  # the thing on the bar that was started last
 _first: dict[str, int] = {}  # thing: how many types are left out before the ones that are offered
 
@@ -120,12 +122,25 @@ def list_types(of_class: str) -> None:
         props.ifc_class = of_class
 
 
-def _draw_others(menu, context) -> None:
-    column = menu.layout.column()
-    column.operator_context = "INVOKE_DEFAULT"
-    for thing, about in OTHERS.items():
-        op = column.operator(Build.bl_idname, text=about[0])
-        op.thing, op.again, op.type_id = thing, False, 0
+def pages() -> list[list[str]]:
+    """Eight things at a time: the usual ones first, then the others in the order they are used."""
+    usual, others = [t for t in THINGS if t != "OTHER"], list(OTHERS)
+    return [usual, *(others[i : i + ON_A_PAGE] for i in range(0, len(others), ON_A_PAGE))]
+
+
+def on_bar() -> list[str]:
+    """What the keys 1 to 8 mean now."""
+    return pages()[page]
+
+
+def put_down() -> None:
+    """Nothing in hand, and the usual things on the bar again."""
+    global current, page
+    from . import explore_menu
+
+    explore_menu.show(explore_menu.CLOSED)
+    current, page = "", 0
+    bpy.ops.wm.tool_set_by_id(name="builtin.select_box")
 
 
 class Build(bpy.types.Operator):
@@ -147,12 +162,12 @@ class Build(bpy.types.Operator):
         return tool.Ifc.get() is not None and context.space_data is not None and context.space_data.type == "VIEW_3D"
 
     def invoke(self, context, event):
-        global current
-        if self.thing == "OTHER":
-            if not self.again or current not in OTHERS or not is_chosen(context, current):
-                context.window_manager.popup_menu(_draw_others, title="Other Tools")
-                return {"FINISHED"}
-            self.thing = current
+        global current, page
+        if self.thing == "OTHER":  # what is in hand stays there
+            page = (page + 1) % len(pages())
+            context.area.tag_redraw()
+            return {"FINISHED"}
+        page = next(i for i, things in enumerate(pages()) if self.thing in things)
         name, tool_id, of_class, operator, _panel, _icon = ALL[self.thing]
         for obj in context.selected_objects:
             obj.select_set(False)
