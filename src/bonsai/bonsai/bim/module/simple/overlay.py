@@ -817,6 +817,11 @@ def _draw_rooms(s: _Sheet, context) -> None:
 # --- Blender's side --------------------------------------------------------------------------------------------
 
 
+def _says_enough(action: tuple | None) -> bool:
+    """The name on the button is all there is to say, and a tooltip would lie over the tools beside it."""
+    return bool(action) and (action[0] in ("mode", "bar") or action[0] == "build" and not action[2])
+
+
 class SimpleOverlay(bpy.types.Gizmo):
     bl_idname = "BIM_GT_fork_simple"
 
@@ -859,6 +864,9 @@ class SimpleOverlay(bpy.types.Gizmo):
                 _hover = action  # the last one lies on top
         if _hover != before:
             context.region.tag_redraw()
+        tells = not _says_enough(_hover)
+        if self.use_tooltip != tells:
+            self.use_tooltip = tells
         return 0 if _hover else -1  # one part: Blender ties the operator to the part's number
 
 
@@ -932,7 +940,6 @@ class Press(bpy.types.Operator):
             return found[_hover[1]].note if _hover[1] < len(found) else ""
         return {
             "room": "Choose this room. Shift: one more",
-            "mode": "Go to the model, its rooms, the drawings, the sheets or the clashes",
             "storey": "Draw on this storey and hide those above. The small square: show only this storey.\n"
             "Double click its name or height to change it",
             "welcome": "Start a project, or open one",
@@ -940,7 +947,7 @@ class Press(bpy.types.Operator):
             "lock": "Lock the storeys, or open them for changes: add one, or double click a name or a height",
             "add_storey": "Add a storey",
             "scroll": "Show more storeys",
-            "build": "Take the tool and choose a type; once it is taken, start drawing (or press Space). A type: draw with it",
+            "build": "Draw with this type",
             "settings": "More choices",
             "new_type": "Make a new type in one window",
             "more": "Show or hide more of what the project says about it",
@@ -951,7 +958,6 @@ class Press(bpy.types.Operator):
             "strip": "Change its name and settings",
             "others": "Choose another of the tools that are not on the bar",
             "explore": "Look at the building. Esc puts Explore down",
-            "bar": "Press its number or click. Esc goes back",
             "tile": "Choose this",
             "tiles": "Show the others",
         }.get(_hover[0] if _hover else "", "Simple workspace")
