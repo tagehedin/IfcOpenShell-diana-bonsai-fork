@@ -16,9 +16,10 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""The card beside the object that is clicked: what it measures, and what is done to it most.
+"""The card beside the object that is clicked: what is done to it most with the tool that is in hand. With Explore it is
+looked at, measured and hidden, with a tool that builds it is changed.
 
-To add or take away a choice, change CARDS. A new kind of choice is one line in ITEMS and the functions it names.
+To add or take away a choice, change CARDS, or EXPLORING for Explore. A new kind of choice is one line in ITEMS and the functions it names.
 """
 
 import ast
@@ -39,7 +40,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 
-from . import explore_menu
+from . import build, explore_menu
 
 NUMBER = "NUMBER"  # a length: a click opens it for typing
 CHOICE = "CHOICE"  # a text: a click does something about it
@@ -173,6 +174,23 @@ def _hide_class() -> None:
     bpy.ops.bim.fork_simple_hide("EXEC_DEFAULT", True, whole_class=True)
 
 
+def _show_only() -> None:
+    bpy.ops.bim.fork_simple_hide("EXEC_DEFAULT", True, others=True)
+
+
+def _show_only_class() -> None:
+    bpy.ops.bim.fork_simple_hide("EXEC_DEFAULT", True, whole_class=True, others=True)
+
+
+def _read() -> None:
+    from bonsai.bim.module.project import hidden_list
+
+    obj, element = subject(bpy.context)
+    again = hidden_list.queried(bpy.context.scene) == element.GlobalId
+    hidden_list.query(bpy.context, None if again else obj)
+    tool.Blender.set_active_object(obj)  # the card stays
+
+
 def _open_measuring() -> None:
     global measuring
     found = subject(bpy.context)
@@ -208,6 +226,9 @@ ITEMS = {
     "WINDOW": Item("Add Window", BUTTON, None, _add_window),
     "FLIP": Item("Flip Side", BUTTON, _fills, _flip),
     "HINGES": Item("Hinge Side", BUTTON, None, _hinges),
+    "ONLY": Item("Show Only This", BUTTON, None, _show_only),
+    "ONLY_CLASS": Item("Show Only Class", BUTTON, None, _show_only_class),
+    "READ": Item("Info", BUTTON, None, _read),
     "CLIP": Item("Clip Here", BUTTON, None, _clip),
     "HIDE": Item("Hide", BUTTON, None, _hide),
     "HIDE_CLASS": Item("Hide IFC Class", BUTTON, None, _hide_class),
@@ -236,6 +257,11 @@ CARDS = (
     ("IfcElement", "", ("TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
 )
 
+# With Explore in hand: the numbers and texts of CARDS, only to read, and these
+EXPLORING = ("READ", "CLIP", "HIDE", "HIDE_CLASS", "ONLY", "ONLY_CLASS", *MEASURING)
+LOOKING = ("HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # not with a tool that builds
+ONLY_WITH = {"DOOR": ("WALL", "DOOR"), "WINDOW": ("WALL", "WINDOW")}  # with other tools that build these are left out
+
 measuring: str = ""  # GlobalId of the object whose card shows the measuring tools
 typing: str = ""  # the NUMBER that is open for typing
 text: str = ""  # what has been typed in it
@@ -254,16 +280,38 @@ def subject(context) -> tuple[bpy.types.Object, Any] | None:
     return selected[0], element
 
 
+def in_hand(context) -> str:
+    """The thing on the bar whose tool is in hand, also when it was not taken with the bar; "" for any other tool."""
+    if build.is_chosen(context, build.current):
+        return build.current
+    now = context.workspace.tools.from_space_view3d_mode("OBJECT", create=False)
+    if now is None or now.idname.startswith("builtin."):
+        return ""
+    return next((thing for thing, about in build.ALL.items() if about[1] == now.idname), "")
+
+
+def choices(keys: tuple, thing: str, element) -> list[tuple[str, Item]]:
+    """What the card has room for with this tool in hand."""
+    if thing == "EXPLORE":
+        read = [(k, ITEMS[k]._replace(kind=FACT)) for k in keys if ITEMS[k].kind != BUTTON]
+        return read + [(k, ITEMS[k]) for k in EXPLORING]
+    if thing:
+        keys = [k for k in keys if k not in LOOKING and thing in ONLY_WITH.get(k, (thing,))]
+    elif measuring == element.GlobalId:
+        keys = (*keys, *MEASURING)
+    return [(k, ITEMS[k]) for k in keys]
+
+
 def rows(obj: bpy.types.Object, element) -> tuple[str, list[tuple[str, Item, Any]]]:
     """(title, [(key, item, value)]) for the card. Read again at most five times a second while the view is turned."""
     global _seen
-    what = (tool.Ifc.get(), element.id(), obj.data and obj.data.name, tuple(map(tuple, obj.matrix_world)))
+    thing = in_hand(bpy.context)
+    what = (thing, tool.Ifc.get(), element.id(), obj.data and obj.data.name, tuple(map(tuple, obj.matrix_world)))
     if _seen[0] == what and time.monotonic() - _seen[1] < 0.2:
         return _seen[2]
     title, keys = next((title, keys) for of_class, title, keys in CARDS if element.is_a(of_class))
     found = []
-    for key in (*keys, *(MEASURING if measuring == element.GlobalId else ())):
-        item = ITEMS[key]
+    for key, item in choices(keys, thing, element):
         try:
             value = item.read(obj, element) if item.read else True
         except Exception as error:  # an unusual object: the rest of the card still works
@@ -461,6 +509,7 @@ class Hide(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     whole_class: bpy.props.BoolProperty(name="Whole IFC Class", options={"SKIP_SAVE"})
+    others: bpy.props.BoolProperty(name="Hide the Others Instead", options={"SKIP_SAVE"})
 
     @classmethod
     def poll(cls, context):
@@ -470,7 +519,12 @@ class Hide(bpy.types.Operator):
         from bonsai.bim.module.project import hidden_list
 
         element = subject(context)[1]
-        if self.whole_class:
+        if self.others:
+            of_class, name = element.is_a(), element.Name or element.GlobalId
+            keep = tool.Ifc.get().by_type(of_class, include_subtypes=False) if self.whole_class else [element]
+            what = f"{of_class} (all {len(keep)})" if self.whole_class else f"{of_class} {name}"
+            hidden_list.isolate(context, keep, what)
+        elif self.whole_class:
             hidden_list.hide_class(context, element.is_a())
         else:
             hidden_list.hide_element(context, element)

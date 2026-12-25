@@ -457,6 +457,9 @@ def _draw_object(s: _Sheet, context) -> None:
     _card(x0 - 6 * u, y - tall - 2 * u, x0 + wide + 6 * u, y + 4 * u, CARD, 9 * u)
     s.buttons.append((x0 - 6 * u, y - tall - 2 * u, x0 + wide + 6 * u, y + 4 * u, ("nothing",)))
     _write(title, x0 + 8 * u, y - 17 * u, size, TEXT)
+    if thing := card.in_hand(context):  # why the card has these choices
+        name = build.ALL[thing][0]
+        _write(name, x0 + wide - 8 * u - _width(name, small), y - 17 * u, small, DIM)
     y -= 26 * u
     for key, item, value in lines:
         y0, y1, middle = y - high + 2 * u, y, x0 + 78 * u
