@@ -41,14 +41,16 @@ def _measure(kind: str) -> None:
 
 
 def _clear_measurements() -> None:
-    bpy.ops.bim.clear_measurement()
-    bpy.ops.bim.all_widgets_off()
+    for clear in (bpy.ops.bim.clear_measurement, bpy.ops.bim.all_widgets_off):
+        if clear.poll():  # each has its own kind of measurements
+            clear()
 
 
 def _pick(what: str) -> None:
     bpy.ops.bim.fork_simple_pick("INVOKE_DEFAULT", what=what)
 
 
+MEASURE = 0  # its place in MENU
 # (name, the strip colour of its icons in the Explore Tool, tools: (name, what it does))
 MENU = (
     ("Measure", 3, (

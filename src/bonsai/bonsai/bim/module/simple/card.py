@@ -39,6 +39,8 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 
+from . import explore_menu
+
 NUMBER = "NUMBER"  # a length: a click opens it for typing
 CHOICE = "CHOICE"  # a text: a click does something about it
 FACT = "FACT"  # only shown
@@ -171,6 +173,22 @@ def _hide_class() -> None:
     bpy.ops.bim.fork_simple_hide("EXEC_DEFAULT", True, whole_class=True)
 
 
+def _open_measuring() -> None:
+    global measuring
+    found = subject(bpy.context)
+    measuring = "" if not found or measuring == found[1].GlobalId else found[1].GlobalId
+
+
+def _measure(index: int) -> Callable:
+    def do() -> None:
+        found = subject(bpy.context)
+        explore_menu.start(explore_menu.MEASURE, index)
+        if found:  # some of the tools let go of it; the card is wanted again afterwards
+            found[0].select_set(True)
+
+    return do
+
+
 def _delete() -> None:
     bpy.ops.bim.override_object_delete("EXEC_DEFAULT", True)
 
@@ -193,20 +211,32 @@ ITEMS = {
     "CLIP": Item("Clip Here", BUTTON, None, _clip),
     "HIDE": Item("Hide", BUTTON, None, _hide),
     "HIDE_CLASS": Item("Hide IFC Class", BUTTON, None, _hide_class),
+    "MEASURE": Item("Measure", BUTTON, None, _open_measuring),
     "DELETE": Item("Delete", BUTTON, None, _delete),
 }
+# what Measure opens: the tools of that group in Explore
+MEASURING = {
+    f"MEASURE_{i}": Item(name, BUTTON, None, _measure(i))
+    for i, (name, _do) in enumerate(explore_menu.MENU[explore_menu.MEASURE][2])
+}
+ITEMS.update(MEASURING)
 
 # the first class that fits decides
 CARDS = (
-    ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "DOOR", "WINDOW", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
-    ("IfcDoor", "Door", ("SIZE", "TYPE", "FLIP", "HINGES", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
-    ("IfcWindow", "Window", ("SIZE", "TYPE", "FLIP", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
-    ("IfcSlab", "Floor", ("THICKNESS", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
-    ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
-    ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
-    ("IfcElement", "", ("TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
+    (
+        "IfcWall",
+        "Wall",
+        ("LENGTH", "HEIGHT", "TYPE", "DOOR", "WINDOW", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE"),
+    ),
+    ("IfcDoor", "Door", ("SIZE", "TYPE", "FLIP", "HINGES", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
+    ("IfcWindow", "Window", ("SIZE", "TYPE", "FLIP", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
+    ("IfcSlab", "Floor", ("THICKNESS", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
+    ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
+    ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
+    ("IfcElement", "", ("TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
 )
 
+measuring: str = ""  # GlobalId of the object whose card shows the measuring tools
 typing: str = ""  # the NUMBER that is open for typing
 text: str = ""  # what has been typed in it
 wrong: bool = False
@@ -232,7 +262,7 @@ def rows(obj: bpy.types.Object, element) -> tuple[str, list[tuple[str, Item, Any
         return _seen[2]
     title, keys = next((title, keys) for of_class, title, keys in CARDS if element.is_a(of_class))
     found = []
-    for key in keys:
+    for key in (*keys, *(MEASURING if measuring == element.GlobalId else ())):
         item = ITEMS[key]
         try:
             value = item.read(obj, element) if item.read else True

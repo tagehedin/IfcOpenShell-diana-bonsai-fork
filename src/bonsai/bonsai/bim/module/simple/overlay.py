@@ -446,7 +446,9 @@ def _draw_object(s: _Sheet, context) -> None:
     title, items = card.rows(*found)
     u, size, small, high, wide = s.u, 12 * s.u, 11 * s.u, 27 * s.u, 212 * s.u
     lines = [i for i in items if i[1].kind != card.BUTTON]
-    buttons = [i for i in items if i[1].kind == card.BUTTON]
+    buttons = [i for i in items if i[1].kind == card.BUTTON and i[0] not in card.MEASURING]
+    if measuring := [i for i in items if i[0] in card.MEASURING]:  # on lines of their own
+        buttons += [None] * (len(buttons) % 2) + measuring
     tall = 26 * u + len(lines) * high + (len(buttons) + 1) // 2 * high + 6 * u
     x0 = max(
         s.left + 170 * u, min(place[0] + 18 * u, s.right - wide - 60 * u)
@@ -470,13 +472,23 @@ def _draw_object(s: _Sheet, context) -> None:
         _write(_short(words, size, x0 + wide - 10 * u - middle), middle, y0 + 8 * u, size, DARK if open_ else TEXT)
         y -= high
     y -= 2 * u
-    for i, (key, item, _value) in enumerate(buttons):
-        half = wide / 2
+    for i, button in enumerate(buttons):
+        if button is None:
+            continue
+        (key, item, _value), half = button, wide / 2
         bx, by = x0 + (i % 2) * half, y - (i // 2 + 1) * high
         s.button(bx + 2 * u, by + 2 * u, bx + half - 2 * u, by + high - 2 * u, ("card", key), HOVER_LESS)
         if _hover == ("card", key):
             _card(bx + 2 * u, by + 2 * u, bx + half - 2 * u, by + high - 2 * u, HOVER, 5 * u)
-        _write(item.label, bx + (half - _width(item.label, small)) / 2, by + 9 * u, small, TEXT)
+        if key == "MEASURE" or key in card.MEASURING:  # the same coloured square as in Explore's rows
+            strip = explore_menu.MENU[explore_menu.MEASURE][1] - 1
+            colour = (*bpy.context.preferences.themes[0].strip_color[strip].color, 1.0)
+            _card(bx + 7 * u, by + 7 * u, bx + 19 * u, by + 19 * u, colour, 2 * u)
+            if key == "MEASURE" and card.measuring == found[1].GlobalId:
+                _card(bx + 7 * u, by + 1.5 * u, bx + half - 7 * u, by + 3.5 * u, colour, 1 * u)
+            _write(_short(item.label, small, half - 28 * u), bx + 24 * u, by + 9 * u, small, TEXT)
+        else:
+            _write(item.label, bx + (half - _width(item.label, small)) / 2, by + 9 * u, small, TEXT)
 
 
 # --- Blender's side --------------------------------------------------------------------------------------------
@@ -542,6 +554,8 @@ class Press(bpy.types.Operator):
 
     @classmethod
     def description(cls, context, properties):
+        if _hover and _hover[0] == "card" and (_hover[1] == "MEASURE" or _hover[1] in card.MEASURING):
+            return "Measure in the model. The object is not changed"
         return {
             "mode": "Go to the model, the drawings, the sheets or the clashes",
             "storey": "Draw on this storey and hide those above. The small square: show only this storey.\n"
@@ -556,7 +570,10 @@ class Press(bpy.types.Operator):
             "strip": "Change its name and settings",
             "others": "Choose another of the tools that are not on the bar",
             "explore": "Look at the building. Esc closes the row",
-        }.get(_hover[0] if _hover else "", "")
+            "bar": "Press its number or click. Esc goes back",
+            "tile": "Choose this",
+            "tiles": "Show the others",
+        }.get(_hover[0] if _hover else "", "Simple workspace")
 
     @staticmethod
     def is_storey_text(context) -> bool:
