@@ -44,6 +44,10 @@ from bonsai.bim.module.model.decorator import (
 from bonsai.bim.module.model.polyline import PolylineOperator
 
 
+def is_ceiling(element_type) -> bool:  # fork
+    return bool(element_type) and element_type.is_a("IfcCoveringType") and element_type.PredefinedType == "CEILING"
+
+
 class DumbSlabGenerator:
     def __init__(self, relating_type: ifcopenshell.entity_instance):
         self.relating_type = relating_type
@@ -196,7 +200,12 @@ class DumbSlabGenerator:
         if self.container_obj:
             matrix_world.translation.z = self.container_obj.location.z
         if not self.from_cursor:
-            matrix_world.translation.z += tool.Model.get_model_props().rl_slab  # fork
+            # fork: a ceiling hangs at the height that the Covering Tool shows
+            matrix_world.translation.z += (
+                tool.Covering.get_covering_props().ceiling_height
+                if is_ceiling(self.relating_type)
+                else tool.Model.get_model_props().rl_slab
+            )
         obj.matrix_world = matrix_world
         bpy.context.view_layer.update()
 
@@ -1094,7 +1103,7 @@ class DrawPolylineSlab(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         self.tool_state.use_default_container = True
         self.set_initial_plane_method(context, event, "XY")
         props = tool.Model.get_model_props()
-        props.direction_sense = "NEGATIVE"
+        props.direction_sense = "POSITIVE" if is_ceiling(self.relating_type) else "NEGATIVE"  # fork
         props.offset_type_horizontal = "BOTTOM"
         self.set_offset(context, self.relating_type)
         return {"RUNNING_MODAL"}

@@ -20,6 +20,7 @@
 that is clicked is drawn at once. Nothing has to be deselected first."""
 
 import bpy
+import ifcopenshell.util.element
 
 import bonsai.tool as tool
 from bonsai.bim.module.model import type_memory
@@ -29,13 +30,35 @@ THINGS = {
     "EXPLORE": ("Explore", "bim.explore_tool", None, "", "", [[(10, 4), (14, 6), (16, 10), (14, 14), (10, 16), (6, 14), (4, 10), (6, 6), (10, 4)], [(14.5, 14.5), (21, 21)]]),
     "WALL": ("Wall", "bim.wall_tool", "IfcWallType", "", "", [[(3, 9), (16, 4), (21, 7), (21, 16), (8, 21), (3, 18), (3, 9), (8, 12), (21, 7)], [(8, 12), (8, 21)]]),
     "FLOOR": ("Floor", "bim.slab_tool", "IfcSlabType", "", "", [[(2, 13), (13, 7), (22, 11), (11, 18), (2, 13), (2, 16), (11, 21), (22, 14), (22, 11)], [(11, 18), (11, 21)]]),
+    "CEILING": ("Ceiling", "bim.covering_tool", "IfcCoveringType", "", "", [[(3, 6), (21, 6), (21, 9), (3, 9), (3, 6)], [(9, 6), (9, 9)], [(15, 6), (15, 9)], [(12, 21), (12, 13)], [(9, 16), (12, 13), (15, 16)]]),
     "DOOR": ("Door", "bim.door_tool", "IfcDoorType", "", "", [[(6, 21), (6, 3), (18, 3), (18, 21)], [(3, 21), (21, 21)], [(15, 12), (15, 14)]]),
-    "FURNITURE": ("Furnish", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(4, 11), (4, 7), (20, 7), (20, 11)], [(2, 11), (5, 11), (5, 15), (19, 15), (19, 11), (22, 11), (22, 19), (2, 19), (2, 11)]]),
     "WINDOW": ("Window", "bim.window_tool", "IfcWindowType", "", "", [[(4, 4), (20, 4), (20, 20), (4, 20), (4, 4)], [(12, 4), (12, 20)], [(4, 12), (20, 12)]]),
-    "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
+    "FURNITURE": ("Furniture", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(4, 11), (4, 7), (20, 7), (20, 11)], [(2, 11), (5, 11), (5, 15), (19, 15), (19, 11), (22, 11), (22, 19), (2, 19), (2, 11)]]),
     "STAIR": ("Stair", "builtin.select_box", None, "fork_turning_stair_draw", "BIM_PT_fork_turning_stair", [[(3, 20), (8, 20), (8, 16), (12, 16), (12, 12), (16, 12), (16, 8), (21, 8)]]),
-    "GLASS": ("Glass Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
+    "OTHER": ("Other", "", None, "", "", [[(5, 11), (7, 11), (7, 13), (5, 13), (5, 11)], [(11, 11), (13, 11), (13, 13), (11, 13), (11, 11)], [(17, 11), (19, 11), (19, 13), (17, 13), (17, 11)]]),
 }  # fmt: skip
+# what the last one lists. To add a tool, add a line
+OTHERS = {
+    "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
+    "BEAM": ("Beam", "bim.beam_tool", "IfcBeamType", "", "", []),
+    "GLASS": ("Glass Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
+    "ROOF": ("Roof", "bim.roof_tool", "IfcRoofType", "", "", []),
+    "RAILING": ("Railing", "bim.railing_tool", "IfcRailingType", "", "", []),
+    "MEMBER": ("Member", "bim.member_tool", "IfcMemberType", "", "", []),
+    "PLATE": ("Plate", "bim.plate_tool", "IfcPlateType", "", "", []),
+    "COVERING": ("Covering", "bim.covering_tool", "IfcCoveringType", "", "", []),
+    "FURNITURE_TYPE": ("Furniture Types", "bim.furniture_tool", "IfcFurnitureType", "", "", []),
+    "SANITARY": ("Sanitary", "bim.sanitary_terminal_tool", "IfcSanitaryTerminalType", "", "", []),
+    "APPLIANCE": ("Appliance", "bim.electric_appliance_tool", "IfcElectricApplianceType", "", "", []),
+    "LIGHT": ("Light", "bim.light_fixture_tool", "IfcLightFixtureType", "", "", []),
+    "RAMP": ("Ramp Flight", "bim.ramp_flight_tool", "IfcRampFlightType", "", "", []),
+    "FOOTING": ("Footing", "bim.footing_tool", "IfcFootingType", "", "", []),
+    "PILE": ("Pile", "bim.pile_tool", "IfcPileType", "", "", []),
+    "PIPE": ("Pipe", "bim.pipe_tool", "IfcPipeSegmentType", "", "", []),
+    "DUCT": ("Duct", "bim.duct_tool", "IfcDuctSegmentType", "", "", []),
+    "CABLE_CARRIER": ("Cable Carrier", "bim.cable_carrier_tool", "IfcCableCarrierSegmentType", "", "", []),
+}  # fmt: skip
+ALL = {**THINGS, **OTHERS}
 CHIPS = 5
 EXPLORE = (
     ("Measure", "S_M"),
@@ -54,22 +77,29 @@ def is_chosen(context, thing: str) -> bool:
     if not thing or thing != current:
         return False
     in_hand = context.workspace.tools.from_space_view3d_mode("OBJECT", create=False)
-    return in_hand is not None and in_hand.idname == THINGS[thing][1]
+    return in_hand is not None and in_hand.idname == ALL[thing][1]
 
 
 def class_of(thing: str) -> str:
     """The class of its types in this project: doors and windows have styles instead in IFC2X3."""
-    of_class = THINGS[thing][2] or ""
+    of_class = ALL[thing][2] or ""
     if of_class in ("IfcDoorType", "IfcWindowType") and tool.Ifc.get_schema() == "IFC2X3":
         return of_class.replace("Type", "Style")
     return of_class
+
+
+def is_ceiling(element_type) -> bool:
+    return ifcopenshell.util.element.get_predefined_type(element_type) == "CEILING"
 
 
 def all_types(thing: str) -> list[tuple[int, str]]:
     """(id, name) of every type this can be made of, by name."""
     if not (ifc_file := tool.Ifc.get()) or not (of_class := class_of(thing)):
         return []
-    return sorted(((t.id(), t.Name or "Unnamed") for t in ifc_file.by_type(of_class)), key=lambda t: t[1].lower())
+    return sorted(
+        ((t.id(), t.Name or "Unnamed") for t in ifc_file.by_type(of_class) if thing != "CEILING" or is_ceiling(t)),
+        key=lambda t: t[1].lower(),
+    )
 
 
 def types(thing: str) -> list[tuple[int, str]]:
@@ -98,13 +128,21 @@ def _list_types(of_class: str) -> None:
         props.ifc_class = of_class
 
 
+def _draw_others(menu, context) -> None:
+    column = menu.layout.column()
+    column.operator_context = "INVOKE_DEFAULT"
+    for thing, about in OTHERS.items():
+        op = column.operator(Build.bl_idname, text=about[0])
+        op.thing, op.again, op.type_id = thing, False, 0
+
+
 class Build(bpy.types.Operator):
     bl_idname = "bim.fork_simple_build"
     bl_label = "Build"
     bl_description = "Take this tool and choose a type. Once it is taken: start drawing"
     bl_options = {"INTERNAL"}
 
-    thing: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in THINGS.items()])
+    thing: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in ALL.items()])
     type_id: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
     again: bpy.props.BoolProperty(default=True, options={"SKIP_SAVE"}, description="Draw when it is in hand already")
 
@@ -118,7 +156,12 @@ class Build(bpy.types.Operator):
 
     def invoke(self, context, event):
         global current
-        name, tool_id, of_class, operator, _panel, _icon = THINGS[self.thing]
+        if self.thing == "OTHER":
+            if not self.again or current not in OTHERS or not is_chosen(context, current):
+                context.window_manager.popup_menu(_draw_others, title="Other Tools")
+                return {"FINISHED"}
+            self.thing = current
+        name, tool_id, of_class, operator, _panel, _icon = ALL[self.thing]
         for obj in context.selected_objects:
             obj.select_set(False)
         draw = bool(self.type_id) or (self.again and is_chosen(context, self.thing))
@@ -150,7 +193,7 @@ class Build(bpy.types.Operator):
         wanted = self.type_id
         if not wanted:  # as Bonsai remembers it for this class
             wanted = int(type_memory._wanted() or 0) or chosen_type()
-            if not wanted or not tool.Ifc.get().by_id(wanted).is_a(of_class):
+            if wanted not in [i for i, _name in all_types(self.thing)]:
                 wanted = offered[0]
         if chosen_type() != wanted:
             props.relating_type_id = str(wanted)
@@ -171,7 +214,7 @@ class StepType(bpy.types.Operator):
     def poll(cls, context):
         from . import overlay
 
-        if not Build.poll(context) or not is_chosen(context, current) or not THINGS[current][2]:
+        if not Build.poll(context) or not is_chosen(context, current) or not ALL[current][2]:
             return False  # Blender's own use of the wheel goes on
         return not overlay.is_drawing(context)
 
@@ -196,14 +239,14 @@ class Settings(bpy.types.Operator):
     bl_description = "More about what is being drawn"
     bl_options = {"INTERNAL"}
 
-    thing: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in THINGS.items()])
+    thing: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in ALL.items()])
 
     @classmethod
     def poll(cls, context):
         return tool.Ifc.get() is not None
 
     def invoke(self, context, event):
-        _name, tool_id, of_class, _operator, panel, _icon = THINGS[self.thing]
+        _name, tool_id, of_class, _operator, panel, _icon = ALL[self.thing]
         if not of_class:
             return bpy.ops.wm.call_panel("INVOKE_DEFAULT", name=panel, keep_open=True)
         for obj in context.selected_objects:

@@ -292,6 +292,8 @@ def _draw_bar(s: _Sheet, context) -> None:
     _card(x - 4 * u, y0 - 4 * u, x + w * len(names) + 4 * u, y1 + 4 * u, CARD, 9 * u)
     for thing, name in names.items():
         on = build.is_chosen(context, thing)
+        if thing == "OTHER" and build.current in build.OTHERS and build.is_chosen(context, build.current):
+            on, name = True, build.OTHERS[build.current][0]
         s.button(x, y0, x + w, y1, ("build", thing, 0), HOT if on else None)
         colour, middle = DARK if on else TEXT, x + w / 2
         key = keys.label(thing)
@@ -316,11 +318,13 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
     else:
         chips.append(
             (
-                "All Types" if chips else "Settings" if not build.THINGS[thing][2] else "Make a Type",
+                "All Types" if chips else "Settings" if not build.ALL[thing][2] else "Make a Type",
                 ("settings", thing),
                 False,
             )
         )
+    if thing in build.OTHERS:
+        chips.insert(0, ("Other Tools", ("others",), False))
     most = min(170 * u, (s.right - s.left - 24 * u) / len(chips))
     chips = [(_short(name, size, most - 20 * u), action, on) for name, action, on in chips]
     widths = [_width(name, size) + 20 * u for name, _a, _o in chips]
@@ -445,6 +449,7 @@ class Press(bpy.types.Operator):
             "build": "Take the tool and choose a type; once it is taken, start drawing. A type: draw with it",
             "card": "Change this object",
             "settings": "More choices",
+            "others": "Choose another of the tools that are not on the bar",
             "explore": "Look at the building: nothing in it is changed",
         }.get(_hover[0] if _hover else "", "")
 
@@ -499,6 +504,8 @@ class Press(bpy.types.Operator):
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
         elif what == "build":
             bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=rest[0], type_id=rest[1])
+        elif what == "others":
+            bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing="OTHER", again=False)
         elif what == "explore":
             bpy.ops.bim.explore_hotkey("INVOKE_DEFAULT", hotkey=rest[0])
         elif what == "settings":
