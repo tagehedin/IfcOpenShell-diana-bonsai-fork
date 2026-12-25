@@ -228,6 +228,16 @@ def _choose_type() -> None:
     bpy.ops.bim.fork_simple_type("INVOKE_DEFAULT")
 
 
+def type_to_edit(now) -> tuple[str, int] | None:
+    """(thing, id of the type) behind Edit on the line of the type; None when the objects have different types."""
+    elements = [tool.Ifc.get_entity(obj) for obj in now.objects]
+    found = {ifcopenshell.util.element.get_type(e) for e in elements if e is not None}
+    if len(found) != 1 or (element_type := found.pop()) is None:
+        return None
+    thing = build.thing_of(element_type)
+    return (thing, element_type.id()) if thing else None
+
+
 def _add_door() -> None:
     bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing="DOOR", again=False)
 

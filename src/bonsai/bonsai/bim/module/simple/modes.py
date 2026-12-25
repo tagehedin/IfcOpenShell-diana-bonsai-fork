@@ -17,7 +17,8 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 """Model, Drawings, Sheets and Clashes as one switch. Each is an ordinary Blender workspace, so everything that is
-set up in one stays as it was. A missing one is made; none is ever changed or removed."""
+set up in one stays as it was. A missing one is made. One that was there already, with Bonsai's panels, is cleared the
+first time it is reached through the switch: only the view and the floating parts are left. Panels brings them back."""
 
 import itertools
 
@@ -31,6 +32,7 @@ MODES = {"MODEL": "Model", "DRAWINGS": "Drawings", "SHEETS": "Sheets", "CLASHES"
 NAMES = {"MODEL": "Simple", "DRAWINGS": "Drawings", "SHEETS": "Sheets", "CLASHES": "Clashes"}  # of the workspaces
 TABS = {"DRAWINGS": "DRAWINGS", "SHEETS": "DRAWINGS", "CLASHES": "QUALITY"}  # Bonsai's tab in the properties
 MARK = "fork_simple_mode"
+CLEAN = "fork_simple_clean"
 _making = None
 _drawing = ""  # GlobalId of the drawing that was open when the drawings were left
 _hidden: list[str] = []  # GlobalIds of the storeys that were hidden when the model was left
@@ -86,6 +88,12 @@ def _make(window, mode: str):
     workspace = window.workspace
     workspace.name = NAMES[mode]
     workspace[MARK] = mode
+    yield from _clean(window, mode)
+
+
+def _clean(window, mode: str):
+    """Only the 3D view, without Blender's own bars and tools in it."""
+    window.workspace[CLEAN] = True
     screen = window.screen
     for _ in range(12):
         keep = _biggest(screen)
@@ -102,10 +110,15 @@ def _make(window, mode: str):
         view.type = "VIEW_3D"
         yield
     space = _biggest(screen).spaces.active
-    space.show_region_toolbar = mode not in ("MODEL", "CLASHES")
-    space.show_region_ui = False  # the bar has what is needed, and a button for the panels
-    space.show_region_tool_header = True
+    space.show_region_toolbar = False  # the bar has what is needed, and a button for the panels
+    space.show_region_ui = False
+    space.show_region_header = space.show_region_tool_header = mode == "MODEL"
     space.show_gizmo = True
+
+
+def _clean_there(window, mode: str):
+    yield  # the workspace has to be on the screen first
+    yield from _clean(window, mode)
 
 
 def _toggle_panels(window, mode: str):
@@ -116,12 +129,15 @@ def _toggle_panels(window, mode: str):
             with bpy.context.temp_override(window=window, screen=screen, area=area):
                 bpy.ops.screen.area_close()
             yield
-        _biggest(screen).spaces.active.show_region_toolbar = False
-        _biggest(screen).spaces.active.show_region_ui = False
+        _show_bars(_biggest(screen).spaces.active, False, mode)
         return
     yield from _add_panels(window, mode)
-    _biggest(screen).spaces.active.show_region_toolbar = True
-    _biggest(screen).spaces.active.show_region_ui = mode == "SHEETS"  # what is on the sheet, in numbers
+    _show_bars(_biggest(screen).spaces.active, True, mode)
+
+
+def _show_bars(space, on: bool, mode: str) -> None:
+    space.show_region_toolbar = space.show_region_header = space.show_region_tool_header = on
+    space.show_region_ui = on and mode == "SHEETS"  # what is on the sheet, in numbers
 
 
 def toggle_panels(window, mode: str) -> None:
@@ -202,7 +218,9 @@ class SwitchMode(bpy.types.Operator):
             found[MARK] = self.mode
             if window.workspace != found:
                 window.workspace = found
-                _start(_arrive(window, self.mode))
+                clean = self.mode == "MODEL" or found.get(CLEAN)
+                first = () if clean else _clean_there(window, self.mode)
+                _start(itertools.chain(first, _arrive(window, self.mode)))
             return {"FINISHED"}
         _start(itertools.chain(_make(window, self.mode), _arrive(window, self.mode)))
         return {"FINISHED"}

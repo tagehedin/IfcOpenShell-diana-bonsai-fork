@@ -580,15 +580,23 @@ def _draw_object(s: _Sheet, context) -> None:
     for key, item, value in lines:
         y0, y1, middle = y - high + 2 * u, y, x0 + 78 * u
         open_ = card.typing == key
+        end = x0 + wide
         if item.kind != card.FACT:
-            s.button(x0, y0, x0 + wide, y1, ("card", key))
+            if edit := card.type_to_edit(now) if key == "TYPE" else None:
+                end -= _width("Edit", small) + 16 * u
+            s.button(x0, y0, end, y1, ("card", key))
+            if edit:
+                s.button(end + 2 * u, y0 + 1 * u, x0 + wide - 2 * u, y1 - 1 * u, ("edit_type", *edit), HOVER_LESS)
+                if _hover == ("edit_type", *edit):
+                    _card(end + 2 * u, y0 + 1 * u, x0 + wide - 2 * u, y1 - 1 * u, HOVER, 5 * u)
+                _write("Edit", end + 8 * u, y0 + 9 * u, small, TEXT)
         _write(item.label, x0 + 8 * u, y0 + 8 * u, small, DIM)
         if open_:
             _card(middle - 6 * u, y0 + 1 * u, x0 + wide - 4 * u, y1 - 1 * u, HOT if card.wrong else LIGHT, 4 * u)
         words = card.text + "|" if open_ else value if isinstance(value, str) else f"{value * 1000:.0f} mm"
         if open_ and not card.text:
             words = f"| {value}" if isinstance(value, str) else f"| {value * 1000:.0f}"
-        _write(_short(words, size, x0 + wide - 10 * u - middle), middle, y0 + 8 * u, size, DARK if open_ else TEXT)
+        _write(_short(words, size, end - 10 * u - middle), middle, y0 + 8 * u, size, DARK if open_ else TEXT)
         y -= high
     y -= 2 * u
     for i, (key, item, _value) in enumerate(buttons):
@@ -724,7 +732,7 @@ class Press(bpy.types.Operator):
             "settings": "More choices",
             "new_type": "Make a new type: name, layers and properties",
             "more": "Show or hide more of what the project says about it",
-            "edit_type": "Change the type that is chosen, and everything that has it",
+            "edit_type": "Change the type, and everything that has it",
             "strip": "Change its name and settings",
             "others": "Choose another of the tools that are not on the bar",
             "explore": "Look at the building. Esc puts Explore down",

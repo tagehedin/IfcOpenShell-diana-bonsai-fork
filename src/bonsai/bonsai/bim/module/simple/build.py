@@ -86,6 +86,15 @@ def is_ceiling(element_type) -> bool:
     return ifcopenshell.util.element.get_predefined_type(element_type) == "CEILING"
 
 
+def thing_of(element_type) -> str:
+    """The thing on the bar this is a type of; empty when there is none."""
+    of_class = element_type.is_a()
+    found = [t for t in ALL if ALL[t][2] and class_of(t) == of_class]
+    if len(found) > 1:  # ceilings are coverings too
+        return "CEILING" if is_ceiling(element_type) else next(t for t in found if t != "CEILING")
+    return found[0] if found else ""
+
+
 def all_types(thing: str) -> list[tuple[int, str]]:
     """(id, name) of every type this can be made of, by name."""
     if not (ifc_file := tool.Ifc.get()) or not (of_class := class_of(thing)):
