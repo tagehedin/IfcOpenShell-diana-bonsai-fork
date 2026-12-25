@@ -54,6 +54,10 @@ SIZES = {"DOOR": (900.0, 2100.0), "WINDOW": (1200.0, 1200.0)}
 HALVES, THIRDS = (0.5, 0.0), (1 / 3, 2 / 3)
 
 
+def _material_names(self, context, text):  # not a lambda: Blender reads these lines as text and would not find tool
+    return sorted({m.Name for m in tool.Ifc.get().by_type("IfcMaterial") if m.Name})
+
+
 class ForkNewOpeningProps(bpy.types.PropertyGroup):
     has_size: bpy.props.BoolProperty()  # its shape is one of Bonsai's, which can be changed here
     door: bpy.props.EnumProperty(name="Kind", items=[d[:3] for d in DOORS])
@@ -66,7 +70,7 @@ class ForkNewOpeningProps(bpy.types.PropertyGroup):
     frame: bpy.props.StringProperty(
         name="Frame",
         description="Material of the frame and the leaf. Empty: what the type's name says, else white paint",
-        search=lambda self, context, text: sorted({m.Name for m in tool.Ifc.get().by_type("IfcMaterial") if m.Name}),
+        search=_material_names,
         search_options={"SUGGESTION"},
     )
     was: bpy.props.StringProperty()
