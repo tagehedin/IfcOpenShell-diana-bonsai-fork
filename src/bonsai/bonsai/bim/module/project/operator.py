@@ -3833,7 +3833,7 @@ class DeselectQueriedLinkedElement(bpy.types.Operator):
     def execute(self, context) -> set["rna_enums.OperatorReturnItems"]:
         from bonsai.bim.module.simple import explore_menu
 
-        if explore_menu.close_one(context):  # fork: Esc first closes the rows that Explore opened in Simple
+        if explore_menu.close(context):  # fork: Esc first closes the rows that Explore opened in Simple
             context.area.tag_redraw()
             return {"FINISHED"}
         if hidden_list.queried(context.scene):  # fork: an element of the open model

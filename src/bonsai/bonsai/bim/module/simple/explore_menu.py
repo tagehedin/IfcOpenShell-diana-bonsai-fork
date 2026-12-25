@@ -17,7 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 """Explore on the bar opens a row of groups, and a group opens a row with its tools. The keys 1, 2, 3 ... always mean the
-row that was opened last; Esc closes one row at a time, until they mean the bar again.
+row that was opened last; Esc closes the rows, and they mean the bar again.
 
 The groups are those of the Explore Tool's header, in the same order and with the same colours. To add a tool, add a line."""
 
@@ -98,12 +98,12 @@ def is_open(context) -> bool:
     return level != CLOSED and modes.mode_of(context.workspace) == "MODEL" and build.is_chosen(context, "EXPLORE")
 
 
-def close_one(context) -> bool:
-    """Esc. False when there was nothing to close."""
+def close(context) -> bool:
+    """Esc: all the rows. False when there was nothing to close."""
     global level
     if not is_open(context):
         return False
-    level = GROUPS if level >= 0 else CLOSED
+    level = CLOSED
     return True
 
 

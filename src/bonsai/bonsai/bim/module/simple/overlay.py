@@ -569,7 +569,7 @@ class Press(bpy.types.Operator):
             "new_type": "Make a new type: name, layers and properties",
             "strip": "Change its name and settings",
             "others": "Choose another of the tools that are not on the bar",
-            "explore": "Look at the building. Esc closes the row",
+            "explore": "Look at the building. Esc closes the rows",
             "bar": "Press its number or click. Esc goes back",
             "tile": "Choose this",
             "tiles": "Show the others",
