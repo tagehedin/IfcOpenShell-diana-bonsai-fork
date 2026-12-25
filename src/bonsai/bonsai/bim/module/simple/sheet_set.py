@@ -112,7 +112,8 @@ def _new_sheet(kind: int, category: str, project: dict[str, str]):
     bonsai.core.drawing.rename_sheet(
         tool.Ifc, tool.Drawing, sheet=sheet, identification=number, name=category or number
     )
-    fields = {"Datum": datetime.date.today().isoformat(), "Ritningskategori": category}
+    fields = title_block.suggested(sheet)  # who drew it, status: as on the sheet before
+    fields |= {"Datum": datetime.date.today().isoformat(), "Ritningskategori": category}
     title_block.store(sheet, project, fields)
     return sheet
 

@@ -672,7 +672,7 @@ def _draw_object(s: _Sheet, context) -> None:
     if choosing_more:
         return
     now = card.shown(context)
-    if _drew and now:
+    if _drew and now and now.one is not None and now.ids != _at[0]:  # not after measuring, nor for a line on a sheet
         _folded = now.ids
         _at_the_object(now)
     _drew = False
