@@ -342,6 +342,8 @@ class AuthoringData:
     @classmethod
     def _iter_selected_material_usages(cls, selected):
         for obj in selected:
+            if not tool.Blender.is_valid_data_block(obj):  # deleted, or undone, since the selection was taken
+                continue
             element = tool.Ifc.get_entity(obj)
             if not element:
                 continue

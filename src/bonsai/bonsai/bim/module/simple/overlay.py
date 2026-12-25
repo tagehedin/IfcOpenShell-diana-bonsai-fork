@@ -27,10 +27,11 @@ from gpu_extras.batch import batch_for_shader
 
 import bonsai.tool as tool
 
-from . import build, keys, modes, storeys
+from . import build, card, keys, modes, storeys
 
 CARD = (0.13, 0.14, 0.15, 0.94)
 HOVER = (0.27, 0.29, 0.31, 1.0)
+HOVER_LESS = (0.19, 0.205, 0.22, 1.0)
 TEXT = (0.93, 0.94, 0.93, 1.0)
 DIM = (0.68, 0.71, 0.72, 1.0)
 LIGHT = (0.93, 0.94, 0.93, 1.0)
@@ -48,6 +49,16 @@ def forget() -> None:
     _buttons.clear()
     _first_row.clear()
     _hover = None
+    card.forget()
+
+
+def action_at(context, event) -> tuple | None:
+    """The button under the pointer."""
+    found = None
+    for x0, y0, x1, y1, action in _buttons.get(context.region.as_pointer(), ()) if context.region else ():
+        if x0 <= event.mouse_region_x <= x1 and y0 <= event.mouse_region_y <= y1:
+            found = action  # the last one lies on top
+    return found
 
 
 def is_drawing(context) -> bool:
@@ -241,7 +252,7 @@ def _draw_ladder(s: _Sheet) -> None:
         _write(f"{len(rows) - first - fit} more below", x0 + 10 * u, y - 13 * u, small, DIM)
 
 
-def _draw_bar(s: _Sheet) -> None:
+def _draw_bar(s: _Sheet, context) -> None:
     u, size, small = s.u, 11 * s.u, 9.5 * s.u
     names = {thing: v[0] for thing, v in build.THINGS.items()}
     w = max(_width(n, size) for n in names.values()) + 14 * u
@@ -251,7 +262,7 @@ def _draw_bar(s: _Sheet) -> None:
     y1 = y0 + 58 * u
     _card(x - 4 * u, y0 - 4 * u, x + w * len(names) + 4 * u, y1 + 4 * u, CARD, 9 * u)
     for thing, name in names.items():
-        on = thing == build.current
+        on = build.is_chosen(context, thing)
         s.button(x, y0, x + w, y1, ("build", thing, 0), HOT if on else None)
         colour, middle = DARK if on else TEXT, x + w / 2
         key = keys.label(thing)
@@ -262,7 +273,7 @@ def _draw_bar(s: _Sheet) -> None:
         if key:
             _write(key, middle - _width(key, small) / 2, y0 + 5 * u, small, colour if on else DIM)
         x += w
-    if build.current:
+    if build.is_chosen(context, build.current):
         _draw_chips(s, y1 + 14 * u)
 
 
@@ -291,6 +302,46 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         x += w
 
 
+def _draw_object(s: _Sheet, context) -> None:
+    """The card beside the object that is selected: numbers and texts one to a line, buttons two."""
+    if not (found := card.subject(context)) or not (place := card.beside(context, found[0])):
+        return
+    title, items = card.rows(*found)
+    u, size, small, high, wide = s.u, 12 * s.u, 11 * s.u, 27 * s.u, 212 * s.u
+    lines = [i for i in items if i[1].kind != card.BUTTON]
+    buttons = [i for i in items if i[1].kind == card.BUTTON]
+    tall = 26 * u + len(lines) * high + (len(buttons) + 1) // 2 * high + 6 * u
+    x0 = max(
+        s.left + 170 * u, min(place[0] + 18 * u, s.right - wide - 60 * u)
+    )  # clear of the storeys and Blender's icons
+    y = max(s.bottom + 130 * u + tall, min(place[1] + tall / 2, s.top - 50 * u))
+    _card(x0 - 6 * u, y - tall - 2 * u, x0 + wide + 6 * u, y + 4 * u, CARD, 9 * u)
+    s.buttons.append((x0 - 6 * u, y - tall - 2 * u, x0 + wide + 6 * u, y + 4 * u, ("nothing",)))
+    _write(title, x0 + 8 * u, y - 17 * u, size, TEXT)
+    y -= 26 * u
+    for key, item, value in lines:
+        y0, y1, middle = y - high + 2 * u, y, x0 + 78 * u
+        open_ = card.typing == key
+        if item.kind != card.FACT:
+            s.button(x0, y0, x0 + wide, y1, ("card", key))
+        _write(item.label, x0 + 8 * u, y0 + 8 * u, small, DIM)
+        if open_:
+            _card(middle - 6 * u, y0 + 1 * u, x0 + wide - 4 * u, y1 - 1 * u, HOT if card.wrong else LIGHT, 4 * u)
+        words = card.text + "|" if open_ else value if isinstance(value, str) else f"{value * 1000:.0f} mm"
+        if open_ and not card.text:
+            words = f"| {value * 1000:.0f}"
+        _write(_short(words, size, x0 + wide - 10 * u - middle), middle, y0 + 8 * u, size, DARK if open_ else TEXT)
+        y -= high
+    y -= 2 * u
+    for i, (key, item, _value) in enumerate(buttons):
+        half = wide / 2
+        bx, by = x0 + (i % 2) * half, y - (i // 2 + 1) * high
+        s.button(bx + 2 * u, by + 2 * u, bx + half - 2 * u, by + high - 2 * u, ("card", key), HOVER_LESS)
+        if _hover == ("card", key):
+            _card(bx + 2 * u, by + 2 * u, bx + half - 2 * u, by + high - 2 * u, HOVER, 5 * u)
+        _write(item.label, bx + (half - _width(item.label, small)) / 2, by + 9 * u, small, TEXT)
+
+
 # --- Blender's side --------------------------------------------------------------------------------------------
 
 
@@ -310,7 +361,8 @@ class SimpleOverlay(bpy.types.Gizmo):
             if tool.Ifc.get() is not None and now in ("MODEL", "CLASHES"):
                 _draw_ladder(s)
                 if now == "MODEL" and context.mode == "OBJECT":
-                    _draw_bar(s)
+                    _draw_bar(s, context)
+                    _draw_object(s, context)
         finally:
             _buttons[key] = s.buttons
             gpu.state.blend_set("NONE")
@@ -355,13 +407,16 @@ class Press(bpy.types.Operator):
             "mode": "Go to the model, the drawings, the sheets or the clashes",
             "storey": "Draw on this storey and hide those above. The small square: show only this storey",
             "scroll": "Show more storeys",
-            "build": "Start drawing. What is selected is let go first",
+            "build": "Take the tool and choose a type; once it is taken, start drawing. A type: draw with it",
+            "card": "Change this object",
             "settings": "More choices",
         }.get(_hover[0] if _hover else "", "")
 
     def invoke(self, context, event):
         if not _hover:
             return {"PASS_THROUGH"}
+        if _hover == ("nothing",):  # between the lines of the card: the wall behind it must not be clicked
+            return {"FINISHED"}
         self.action = _hover
         if event.value != "PRESS":
             return self.act(context)
@@ -393,6 +448,8 @@ class Press(bpy.types.Operator):
             bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=rest[0], type_id=rest[1])
         elif what == "settings":
             bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=rest[0])
+        elif what == "card" and card.subject(context):
+            card.do(context, rest[0])
         if context.area:
             context.area.tag_redraw()
         return {"FINISHED"}

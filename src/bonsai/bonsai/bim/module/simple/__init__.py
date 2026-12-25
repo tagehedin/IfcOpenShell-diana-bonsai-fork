@@ -19,7 +19,8 @@
 """Simple (diana-bonsai-fork): a calm workspace where the model fills the window.
 
 overlay.py  the ladder of storeys, the bar of things to build and the switch between modes, drawn over the 3D view
-build.py    start drawing a thing: clears the selection, takes the tool and the type used last
+build.py    the things on the bar: first press takes the tool, the next draws
+card.py     the card beside the selected object; CARDS lists what it offers for each class
 storeys.py  one click: draw on this storey, and hide what is above it
 modes.py    Model, Drawings, Sheets, Clashes: each a workspace, made when it is missing
 keys.py     1 to 8 in Simple only; left alone where another add-on or the user has them
@@ -27,11 +28,14 @@ keys.py     1 to 8 in Simple only; left alone where another add-on or the user h
 
 import bpy
 
-from . import build, keys, modes, overlay, storeys
+from . import build, card, keys, modes, overlay, storeys
 
 classes = (
     build.Build,
     build.Settings,
+    card.Number,
+    card.ChangeType,
+    card.ClipHere,
     storeys.GoToStorey,
     modes.SwitchMode,
     overlay.Press,

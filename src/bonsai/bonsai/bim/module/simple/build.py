@@ -16,7 +16,8 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Start drawing a thing with one click: nothing has to be deselected, and no tool or type found first."""
+"""The things on the bar. The first press takes the tool and shows the types to choose from, the next one draws; a type
+that is clicked is drawn at once. Nothing has to be deselected first."""
 
 import bpy
 
@@ -38,6 +39,14 @@ CHIPS = 5
 
 current = ""  # the thing on the bar that was started last
 _front: dict[str, list[str]] = {}  # type class: GlobalIds to offer before the others
+
+
+def is_chosen(context, thing: str) -> bool:
+    """Is this the thing on the bar whose tool is in hand? Another tool may have been taken since."""
+    if not thing or thing != current:
+        return False
+    in_hand = context.workspace.tools.from_space_view3d_mode("OBJECT", create=False)
+    return in_hand is not None and in_hand.idname == THINGS[thing][1]
 
 
 def class_of(thing: str) -> str:
@@ -76,11 +85,12 @@ def _list_types(of_class: str) -> None:
 class Build(bpy.types.Operator):
     bl_idname = "bim.fork_simple_build"
     bl_label = "Build"
-    bl_description = "Clear the selection and start drawing, with the type used last"
+    bl_description = "Take this tool and choose a type. Once it is taken: start drawing"
     bl_options = {"INTERNAL"}
 
     thing: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in THINGS.items()])
     type_id: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
+    again: bpy.props.BoolProperty(default=True, options={"SKIP_SAVE"}, description="Draw when it is in hand already")
 
     @classmethod
     def poll(cls, context):
@@ -95,10 +105,13 @@ class Build(bpy.types.Operator):
         name, tool_id, of_class, operator, _panel, _icon = THINGS[self.thing]
         for obj in context.selected_objects:
             obj.select_set(False)
+        draw = bool(self.type_id) or (self.again and is_chosen(context, self.thing))
         current = self.thing
         context.area.tag_redraw()
         bpy.ops.wm.tool_set_by_id(name=tool_id)
         if not of_class:
+            if not draw:
+                return {"FINISHED"}
             start = getattr(bpy.ops.bim, operator)
             if not start.poll():
                 self.report({"WARNING"}, f"{name} cannot be drawn right now")
@@ -107,6 +120,8 @@ class Build(bpy.types.Operator):
             return {"FINISHED"}
         offered, of_class = [i for i, _name in types(self.thing)], class_of(self.thing)
         _list_types(of_class)
+        if not offered and not draw:  # the row above the bar says Make a Type
+            return {"FINISHED"}
         if not offered:
             self.report({"WARNING"}, f"This project has no types for {name.lower()} yet. Make one in the list")
             bpy.ops.bim.launch_type_manager("INVOKE_DEFAULT")
@@ -128,7 +143,8 @@ class Build(bpy.types.Operator):
             if guid in front:
                 front.remove(guid)
             front.insert(0, guid)
-        bpy.ops.bim.hotkey("INVOKE_DEFAULT", hotkey="S_A")
+        if draw:
+            bpy.ops.bim.hotkey("INVOKE_DEFAULT", hotkey="S_A")
         return {"FINISHED"}
 
 
