@@ -4890,8 +4890,9 @@ class OverrideMoveSelect(bpy.types.Operator):
             for rel in getattr(element, "HasOpenings", []) or []:
                 opening = rel.RelatedOpeningElement
                 for rel2 in getattr(opening, "HasFillings", []) or []:
-                    filling = rel2.RelatedBuildingElement
-                    selection.append(tool.Ifc.get_object(filling))
+                    filling = tool.Ifc.get_object(rel2.RelatedBuildingElement)
+                    if filling and filling.name in context.view_layer.objects:  # fork: it may not be loaded
+                        selection.append(filling)
         for obj in selection:
             obj.select_set(True)
             self.new_active_obj = obj

@@ -389,7 +389,7 @@ def _draw_menu(s: _Sheet, context, now: str) -> None:
     for number, (key, name, icon) in enumerate(module.BAR, 1):
         on = key == live
         s.button(x, y0, x + w, y1, ("bar", key), HOT if on else None)
-        usable = module.ready(context, key)
+        usable = not key.startswith(menus.SOON) and module.ready(context, key)
         colour, middle = DARK if on else TEXT if usable else OFF, x + w / 2
         _icon(icon, middle - 11 * u, y1 - 5 * u, 22 * u, colour)
         name = _short(name, size, w - 4 * u)
@@ -429,7 +429,8 @@ def _draw_tiles(s: _Sheet, y0: float, now: str, tiles: list) -> None:
     for i, tile in enumerate(shown):
         x, y = x0 + i % across * wide, y0 + tall - (i // across + 1) * high
         s.button(x + u, y + u, x + wide - u, y + high - u, ("tile", first + i), LIGHT if tile.on else None)
-        colour, middle = DARK if tile.on else TEXT, y + high / 2 - 4 * u
+        colour = OFF if tile.do is menus.not_built else DARK if tile.on else TEXT
+        middle = y + high / 2 - 4 * u
         if i < 9:
             _write(str(i + 1), x + 10 * u, middle, small, colour if tile.on else HOT)
         up = 7 * u if tile.note else 0
@@ -524,7 +525,8 @@ def _draw_object(s: _Sheet, context) -> None:
                 _card(bx + 7 * u, by + 1.5 * u, bx + half - 7 * u, by + 3.5 * u, colour, 1 * u)
             _write(_short(item.label, small, half - 28 * u), bx + 24 * u, by + 9 * u, small, TEXT)
         else:
-            _write(item.label, bx + (half - _width(item.label, small)) / 2, by + 9 * u, small, TEXT)
+            colour = OFF if item.about == card.NOT_BUILT else TEXT
+            _write(item.label, bx + (half - _width(item.label, small)) / 2, by + 9 * u, small, colour)
 
 
 # --- Blender's side --------------------------------------------------------------------------------------------
@@ -683,7 +685,10 @@ class Press(bpy.types.Operator):
         elif what == "settings":
             bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=rest[0])
         elif what == "card" and card.shown(context):
-            card.do(context, rest[0])
+            if card.ITEMS[rest[0]].about == card.NOT_BUILT:
+                self.report({"INFO"}, f"{card.ITEMS[rest[0]].label} is not built yet")
+            else:
+                card.do(context, rest[0])
         if context.area:
             context.area.tag_redraw()
         return {"FINISHED"}

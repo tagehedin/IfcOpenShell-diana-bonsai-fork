@@ -58,6 +58,14 @@ class Item(NamedTuple):
     least: float = 0.001  # NUMBER: what may be typed
 
 
+NOT_BUILT = "Not built yet: it only shows where the button will be"
+
+
+def soon(label: str) -> Item:
+    """A button that holds the place of something that is still to be built."""
+    return Item(label, BUTTON, None, None, NOT_BUILT)
+
+
 # --- reading ---------------------------------------------------------------------------------------------------
 
 

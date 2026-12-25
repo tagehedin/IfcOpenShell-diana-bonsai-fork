@@ -41,6 +41,17 @@ class Tile(NamedTuple):
     on: bool = False
 
 
+SOON = "SOON_"  # a key on the bar that starts with this is a place for something still to be built
+
+
+def not_built(context, operator) -> None:
+    operator.report({"INFO"}, "Not built yet")
+
+
+def soon(name: str) -> Tile:
+    return Tile(name, not_built)
+
+
 _open: dict[str, str] = {}  # mode: the key on the bar whose tiles are open
 first: dict[str, int] = {}  # mode: tiles left out before those that are shown
 
@@ -75,7 +86,9 @@ def forget() -> None:
 
 def press_bar(context, key: str, operator) -> None:
     now = mode(context)
-    if opened(now) == key:  # the same once more closes it
+    if key.startswith(SOON):
+        not_built(context, operator)
+    elif opened(now) == key:  # the same once more closes it
         show(now, "")
     elif now:
         show(now, "")
