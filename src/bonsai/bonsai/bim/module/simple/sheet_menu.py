@@ -1,0 +1,252 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Sheets in Simple: the bar in the order the work is done - open a sheet, put views, pictures and texts on it, fill in
+the title block, bring it up to date, publish - and the card for what is clicked on the sheet."""
+
+import time
+
+import bpy
+
+import bonsai.tool as tool
+from bonsai.bim.module.sheet_view import draw_on_sheet, marks, pictures, session, views
+
+from . import card, menus
+from .menus import Tile
+
+MODE = "SHEETS"
+PAPER = [(5, 3), (15, 3), (19, 7), (19, 21), (5, 21), (5, 3)]
+BAR = (
+    ("SHEETS", "Sheets", [PAPER, [(15, 3), (15, 7), (19, 7)]]),
+    ("VIEWS", "Add Views", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(6, 8), (13, 8), (13, 16), (6, 16), (6, 8)], [(17, 9), (17, 15)], [(15, 12), (19, 12)]]),
+    ("PICTURE", "Add Picture", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(3, 17), (9, 10), (14, 15), (17, 12), (21, 16)]]),
+    ("WRITE", "Text and Lines", [[(4, 6), (4, 4), (14, 4), (14, 6)], [(9, 4), (9, 14)], [(7, 14), (11, 14)], [(4, 20), (20, 20)]]),
+    ("TITLE", "Title Block", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(13, 19), (13, 12), (21, 12)], [(15, 15), (19, 15)]]),
+    ("UPDATE", "Update", [[(19, 8), (15, 5), (10, 5), (6, 8), (5, 12), (6, 16), (10, 19), (15, 19), (19, 16)], [(19, 3), (19, 8), (14, 8)]]),
+    ("PUBLISH", "Publish", [[(12, 15), (12, 3)], [(7, 8), (12, 3), (17, 8)], [(4, 14), (4, 20), (20, 20), (20, 14)]]),
+    ("NEW", "New Sheets", [PAPER, [(12, 9), (12, 17)], [(8, 13), (16, 13)]]),
+    ("PANELS", "Panels", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(9, 5), (9, 19)], [(5, 9), (7, 9)], [(5, 12), (7, 12)]]),
+)  # fmt: skip
+ON_A_SHEET = ("VIEWS", "PICTURE", "WRITE", "UPDATE")
+_known: tuple = (None, 0.0, [])  # looked up at most once a second
+
+
+def sheets() -> list[tuple[int, str]]:
+    """(id, number and name), by number."""
+    global _known
+    ifc_file = tool.Ifc.get()
+    if _known[0] != id(ifc_file) or time.monotonic() - _known[1] > 1:
+        found = [d for d in ifc_file.by_type("IfcDocumentInformation") if d.Scope == "SHEET"]
+        names = [(d.id(), f"{tool.Drawing.get_sheet_identification(d) or ''}  {d.Name or ''}".strip()) for d in found]
+        _known = (id(ifc_file), time.monotonic(), sorted(names, key=lambda n: n[1].lower()))
+    return _known[2]
+
+
+def is_open() -> bool:
+    return session.collection() is not None and session.sheet() is not None
+
+
+def ready(context, key: str) -> bool:
+    if key == "SHEETS":
+        return bool(sheets())
+    return is_open() or key not in ON_A_SHEET
+
+
+def _open(sheet: int):
+    def do(context, operator):
+        props = tool.Drawing.get_document_props()
+        if not any(s.is_sheet and s.ifc_definition_id == sheet for s in props.sheets):
+            bpy.ops.bim.load_sheets()
+        props.active_sheet_index = next(
+            i for i, s in enumerate(props.sheets) if s.is_sheet and s.ifc_definition_id == sheet
+        )
+        menus.show(MODE, "")
+        bpy.ops.bim.fork_sheet_view_open("EXEC_DEFAULT", True)
+
+    return do
+
+
+def _new_sheet(context, operator) -> None:
+    global _known
+    before = {i for i, _name in sheets()}
+    bpy.ops.bim.add_sheet("EXEC_DEFAULT", True)
+    _known = (None, 0.0, [])
+    if made := [i for i, _name in sheets() if i not in before]:
+        _open(made[0])(context, operator)
+        operator.report({"INFO"}, "Fill in its number and name under Title Block")
+
+
+def _run(name: str, **settings):
+    def do(context, operator):
+        menus.show(MODE, "")
+        getattr(bpy.ops.bim, name)("INVOKE_DEFAULT", True, **settings)
+
+    return do
+
+
+def tiles(context, key: str) -> list[Tile]:
+    if key == "WRITE":
+        return [
+            Tile("Text", _run("fork_sheet_write")),
+            Tile("Line", _run("fork_sheet_draw", shape="LINE")),
+            Tile("Rectangle", _run("fork_sheet_draw", shape="RECTANGLE")),
+        ]
+    if key == "NEW":
+        return [
+            Tile("Empty Sheet", _new_sheet),
+            Tile("One for Each Storey", _run("fork_sheet_series"), "as the chosen plan sheet"),
+            Tile("Types", _run("fork_type_sheets"), "doors, windows, walls"),
+            Tile("Rooms", _run("fork_rumsuppstallning"), "every wall of a room"),
+        ]
+    now = session.sheet().id() if is_open() else 0
+    return [Tile(name, _open(i), "", i == now) for i, name in sheets()]
+
+
+def strip(context) -> Tile | None:
+    if views.BackToSheet.poll(context):
+        return Tile("Back to Sheet", _run("fork_sheet_back"))
+    if not is_open():
+        return None
+    now = session.sheet()
+    name = next((name for i, name in sheets() if i == now.id()), now.Name or "")
+    return Tile(name, _run("fork_title_block_edit"))
+
+
+def press(context, key: str, operator) -> None:
+    from . import modes
+
+    if key == "PANELS":
+        modes.toggle_panels(context.window, MODE)
+    elif key == "SHEETS" and not sheets():
+        operator.report({"INFO"}, "There are none yet. New Sheets makes one")
+    elif not ready(context, key):
+        operator.report({"INFO"}, "Open a sheet first")
+        menus.show(MODE, "SHEETS" if sheets() else "")
+    elif key in ("SHEETS", "WRITE", "NEW"):
+        menus.show(MODE, key)
+    else:
+        name = {
+            "VIEWS": "fork_sheet_view_add",
+            "PICTURE": "fork_sheet_picture_add",
+            "TITLE": "fork_title_block_edit",
+            "UPDATE": "fork_sheet_views_update",
+            "PUBLISH": "publish_drawing_set",
+        }[key]
+        menus.run(context, Tile(next(n for k, n, _i in BAR if k == key), _run(name)), operator)
+
+
+# --- the card for what is clicked on the sheet -----------------------------------------------------------------
+
+
+def _active():
+    return bpy.context.view_layer.objects.active
+
+
+def _do(name: str, **settings):
+    return lambda: getattr(bpy.ops.bim, name)("INVOKE_DEFAULT", True, **settings)
+
+
+def _enter() -> None:
+    bpy.ops.bim.fork_sheet_enter_view("INVOKE_DEFAULT", True, ref=_active()[session.REF])
+
+
+def _delete() -> None:
+    bpy.ops.bim.override_object_delete("EXEC_DEFAULT", True)
+
+
+def _write() -> None:
+    bpy.ops.bim.fork_sheet_write("INVOKE_DEFAULT", True, edit=_active().name)
+
+
+ITEMS = {
+    "SHEET_ENTER": card.Item("Go Into View", card.BUTTON, None, _enter, "Open the drawing to change it. Or double click it"),
+    "SHEET_CROP": card.Item("Crop", card.BUTTON, None, _do("fork_sheet_crop"), "Choose how much of it is shown"),
+    "SHEET_TITLE": card.Item("Title On/Off", card.BUTTON, None, _do("fork_sheet_view_titles"), "Number, name and scale under the view"),
+    "SHEET_REMOVE": card.Item("Take Off Sheet", card.BUTTON, None, _do("fork_sheet_view_remove_view"), "The drawing itself stays in the project"),
+    "SHEET_CAPTION": card.Item("Edit Caption", card.BUTTON, None, _do("fork_simple_caption"), "The text under the picture"),
+    "SHEET_TEXT": card.Item("Edit Text", card.BUTTON, None, _write, "Or double click it"),
+    "SHEET_DELETE": card.Item("Delete", card.BUTTON, None, _delete, "Take it off the sheet"),
+}  # fmt: skip
+PENS = {f"SHEET_PEN_{p}": card.Item(f"Pen {p:g}", card.BUTTON, None, _do("fork_sheet_mark_style", pen=p), "Thickness in mm") for p in marks.PENS}  # fmt: skip
+DASHES = {
+    f"SHEET_{key}": card.Item(name, card.BUTTON, None, _do("fork_sheet_mark_style", dash=key), "Kind of line")
+    for key, name in (("SOLID", "Solid"), ("DASHED", "Dashed"), ("DASHDOT", "Dash-dot"))
+}
+HEIGHTS = {
+    f"SHEET_HIGH_{h}": card.Item(f"{h:g} mm", card.BUTTON, None, _do("fork_sheet_mark_style", height=h), "Text height")
+    for h in (1.8, 2.5, 3.5, 5.0, 7.0)
+}
+card.ITEMS.update({**ITEMS, **PENS, **DASHES, **HEIGHTS})
+
+
+def shown(context) -> card.Card | None:
+    active, col = context.view_layer.objects.active, session.collection()
+    if col is None or active is None or active.name not in col.objects or not active.select_get():
+        return None
+    chosen = [o for o in col.objects if o.select_get()]
+    if session.REF in active:
+        crops = views.CropView.poll(context)
+        keys = (
+            ("SHEET_ENTER", "SHEET_CROP", "SHEET_TITLE", "SHEET_REMOVE") if crops else ("SHEET_TITLE", "SHEET_REMOVE")
+        )
+        title = active.name
+    elif active in pictures.objects():
+        keys, title = ("SHEET_CAPTION", "SHEET_DELETE"), "Picture"
+    elif active in draw_on_sheet.chosen(context, "text"):
+        keys, title = ("SHEET_TEXT", *HEIGHTS, "SHEET_DELETE"), "Text"
+    elif active in draw_on_sheet.chosen(context, "line"):
+        keys, title = (*PENS, *DASHES, "SHEET_DELETE"), "Line"
+    else:
+        return None
+    if len(chosen) > 1:
+        title = f"{len(chosen)} selected"
+    return card.Card(chosen, tuple(o.name for o in chosen), title, [(k, card.ITEMS[k], True) for k in keys])
+
+
+class Caption(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_caption"
+    bl_label = "Caption"
+    bl_description = "The text under the picture, and its height on paper"
+    bl_options = {"REGISTER", "UNDO"}
+
+    text: bpy.props.StringProperty(name="Caption")
+    height: bpy.props.EnumProperty(name="Height", items=[(str(h), f"{h:g}", "") for h in pictures.CAPTION_SIZES])
+
+    @classmethod
+    def poll(cls, context):
+        return _active() in pictures.objects()
+
+    def invoke(self, context, event):
+        picture = _active()
+        self.text = picture.get(pictures.CAPTION, "")
+        now = pictures.caption_height(picture)
+        self.height = str(min(pictures.CAPTION_SIZES, key=lambda h: abs(h - now)))
+        return context.window_manager.invoke_props_dialog(self, width=420, confirm_text="Done")
+
+    def draw(self, context):
+        self.layout.prop(self, "text")
+        self.layout.row(align=True).prop(self, "height", expand=True)
+
+    def _execute(self, context):
+        from bonsai.bim.module.sheet_view import display
+
+        picture = _active()
+        picture[pictures.CAPTION], picture[pictures.CAPTION_HEIGHT] = self.text, float(self.height)
+        session.store()
+        display.redraw()
+        return {"FINISHED"}

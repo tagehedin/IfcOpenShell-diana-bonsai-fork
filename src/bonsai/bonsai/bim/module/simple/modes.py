@@ -101,11 +101,9 @@ def _make(window, mode: str):
     if view.type != "VIEW_3D":
         view.type = "VIEW_3D"
         yield
-    if mode == "SHEETS":  # the others have a bar with what is needed, and a button for the panels
-        yield from _add_panels(window, mode)
     space = _biggest(screen).spaces.active
     space.show_region_toolbar = mode not in ("MODEL", "CLASHES")
-    space.show_region_ui = mode == "SHEETS"
+    space.show_region_ui = False  # the bar has what is needed, and a button for the panels
     space.show_region_tool_header = True
     space.show_gizmo = True
 
@@ -119,9 +117,11 @@ def _toggle_panels(window, mode: str):
                 bpy.ops.screen.area_close()
             yield
         _biggest(screen).spaces.active.show_region_toolbar = False
+        _biggest(screen).spaces.active.show_region_ui = False
         return
     yield from _add_panels(window, mode)
     _biggest(screen).spaces.active.show_region_toolbar = True
+    _biggest(screen).spaces.active.show_region_ui = mode == "SHEETS"  # what is on the sheet, in numbers
 
 
 def toggle_panels(window, mode: str) -> None:

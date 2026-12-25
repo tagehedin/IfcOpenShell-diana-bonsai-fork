@@ -362,9 +362,17 @@ def frame(space, region) -> None:
     free = region.width - left - right
     if free < region.width / 3:  # a very narrow 3D view: then under the panels after all
         left, right, free = 0, 0, region.width
-    metres = max(width / free, height / region.height) * MM * 1.06  # per pixel
+    low = high = 0
+    from bonsai.bim.module.simple import modes
+
+    if area and any(w.screen == area.id_data and modes.mode_of(w.workspace) == "SHEETS" for w, *_ in _views()):
+        scale = bpy.context.preferences.system.ui_scale  # clear of the bar at the bottom and the modes at the top
+        low, high = 125 * scale, 95 * scale
+    metres = max(width / free, height / max(region.height - low - high, 100)) * MM * 1.06  # per pixel
     r3d = space.region_3d
-    r3d.view_location = (width * MM / 2 + (right - left) / 2 * metres, height * MM / 2, 0.0)
+    r3d.view_location = (
+        width * MM / 2 + (right - left) / 2 * metres, height * MM / 2 + (high - low) / 2 * metres, 0.0
+    )  # fmt: skip
     # In an orthographic view the longer side of the region shows distance * sensor / lens metres (sensor 72 there).
     r3d.view_distance = max(region.width, region.height) * metres * space.lens / 72
 

@@ -37,10 +37,10 @@ BAR = (
     ("FILES", "Files", [[(12, 3), (21, 8), (12, 13), (3, 8), (12, 3)], [(3, 12), (12, 17), (21, 12)], [(3, 16), (12, 21), (21, 16)]]),
     ("RUN", "Execute", [[(7, 4), (19, 12), (7, 20), (7, 4)]]),
     ("ACTIVATE", "Activate All", [[(2, 12), (7, 7), (12, 5), (17, 7), (22, 12), (17, 17), (12, 19), (7, 17), (2, 12)], [(12, 9), (15, 12), (12, 15), (9, 12), (12, 9)]]),
-    ("CLEAR", "Clear View", [[(2, 12), (7, 7), (12, 5), (17, 7), (22, 12), (17, 17), (12, 19), (7, 17), (2, 12)], [(4, 20), (20, 4)]]),
-    ("ISSUES", "Issues", [[(4, 4), (20, 4), (20, 16), (11, 16), (7, 20), (7, 16), (4, 16), (4, 4)], [(8, 8), (16, 8)], [(8, 12), (14, 12)]]),
     ("NEW", "New Issue", [[(4, 4), (20, 4), (20, 16), (11, 16), (7, 20), (7, 16), (4, 16), (4, 4)], [(12, 7), (12, 13)], [(9, 10), (15, 10)]]),
     ("EDIT", "Comment", [[(5, 19), (6, 15), (16, 5), (19, 8), (9, 18), (5, 19)], [(14, 7), (17, 10)]]),
+    ("ISSUES", "Issues", [[(4, 4), (20, 4), (20, 16), (11, 16), (7, 20), (7, 16), (4, 16), (4, 4)], [(8, 8), (16, 8)], [(8, 12), (14, 12)]]),
+    ("CLEAR", "Clear View", [[(2, 12), (7, 7), (12, 5), (17, 7), (22, 12), (17, 17), (12, 19), (7, 17), (2, 12)], [(4, 20), (20, 4)]]),
     ("PANELS", "Panels", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(9, 5), (9, 19)], [(5, 9), (7, 9)], [(5, 12), (7, 12)]]),
 )  # fmt: skip
 
@@ -224,6 +224,19 @@ def tiles(context, key: str) -> list[Tile]:
             for i, t in enumerate(topics)
         ),
     ]
+
+
+def ready(context, key: str) -> bool:
+    clash_set = active_set()
+    if key == "FILES":
+        return bool(files())
+    if key == "RUN":
+        return clash_set is not None and bool(clash_set.get_group_pairs())
+    if key == "ACTIVATE":
+        return clash_set is not None and (not clash_set.clashes_loaded or bool(len(clash_set.clashes)))
+    if key == "EDIT":
+        return has_project() and bcf().active_topic is not None
+    return True
 
 
 def strip(context) -> Tile | None:

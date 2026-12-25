@@ -25,7 +25,9 @@ import time
 import blf
 import bpy
 import gpu
+from bpy_extras import view3d_utils
 from gpu_extras.batch import batch_for_shader
+from mathutils import Vector
 
 import bonsai.tool as tool
 
@@ -36,11 +38,12 @@ HOVER = (0.27, 0.29, 0.31, 1.0)
 HOVER_LESS = (0.19, 0.205, 0.22, 1.0)
 TEXT = (0.93, 0.94, 0.93, 1.0)
 DIM = (0.68, 0.71, 0.72, 1.0)
+OFF = (0.42, 0.44, 0.45, 1.0)  # can be pressed, and says what is missing
 LIGHT = (0.93, 0.94, 0.93, 1.0)
 DARK = (0.0, 0.0, 0.0, 1.0)
 HOT = (0.95, 0.31, 0.12, 1.0)
 DRAWING = ("draw", "place", "polyline", "occurrence", "measure", "dimension", "add_opening", "move_pattern",
-           "laser", "create_clipping", "simple_pick", "dim_tool", "xyz_tool", "z_tool")  # fmt: skip
+           "laser", "create_clipping", "slide_filling", "simple_pick", "dim_tool", "xyz_tool", "z_tool")  # fmt: skip
 
 _buttons: dict[int, list[tuple]] = {}  # region: (x0, y0, x1, y1, action)
 _hover: tuple | None = None
@@ -49,8 +52,10 @@ _first_row: dict[int, int] = {}  # ifc file: the uppermost storey shown in a lad
 
 
 def forget() -> None:
-    global _hover
+    global _hover, _at
     _buttons.clear()
+    _mouse.clear()
+    _at = ((), None)
     _first_row.clear()
     _hover = None
     card.forget()
@@ -384,7 +389,8 @@ def _draw_menu(s: _Sheet, context, now: str) -> None:
     for number, (key, name, icon) in enumerate(module.BAR, 1):
         on = key == live
         s.button(x, y0, x + w, y1, ("bar", key), HOT if on else None)
-        colour, middle = DARK if on else TEXT, x + w / 2
+        usable = module.ready(context, key)
+        colour, middle = DARK if on else TEXT if usable else OFF, x + w / 2
         _icon(icon, middle - 11 * u, y1 - 5 * u, 22 * u, colour)
         name = _short(name, size, w - 4 * u)
         _write(name, middle - _width(name, size) / 2, y0 + 18 * u, size, colour)
@@ -439,25 +445,54 @@ def _draw_tiles(s: _Sheet, y0: float, now: str, tiles: list) -> None:
                 _write(text, x, y0 + 6 * u, small, TEXT)
 
 
+_mouse: dict[int, tuple[float, float]] = {}  # region: where the mouse was seen last
+_at: tuple = ((), None)  # what the card is for, and the point in the model it was opened at
+
+
+def _card_place(context, now: card.Card) -> tuple[float, float, bool] | None:
+    """(x, y, was it clicked): where the mouse was when it was selected, so that the way to the card is short. The
+    point goes with the model when the view is turned. Selected in another way: beside the object."""
+    global _at
+    region, view = context.region, context.region_data
+    boxes = [b for obj in now.objects if (b := card.extent(context, obj))]
+    if not boxes:
+        return None  # out of sight
+    if _at[0] != now.ids:
+        x, y = _mouse.get(region.as_pointer(), (-1.0, -1.0))
+        point = None
+        if any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in boxes):
+            obj = now.objects[0]
+            middle = obj.matrix_world @ (sum((Vector(c) for c in obj.bound_box), Vector()) / 8)
+            point = view3d_utils.region_2d_to_location_3d(region, view, (x, y), middle)
+        _at = (now.ids, point)
+    if _at[1] is not None and (at := view3d_utils.location_3d_to_region_2d(region, view, _at[1])):
+        return at.x, at.y, True
+    x0, y0, x1, y1 = boxes[0]
+    return x1, (max(y0, 0) + min(y1, region.height)) / 2, False
+
+
 def _draw_object(s: _Sheet, context) -> None:
-    """The card beside the object that is selected: numbers and texts one to a line, buttons two."""
-    if not (found := card.subject(context)) or not (place := card.beside(context, found[0])):
+    """The card for what is selected: numbers and texts one to a line, buttons two."""
+    if not (now := card.shown(context)) or not (place := _card_place(context, now)):
         return
-    title, items = card.rows(*found)
+    items = now.items
     u, size, small, high, wide = s.u, 12 * s.u, 11 * s.u, 27 * s.u, 212 * s.u
     lines = [i for i in items if i[1].kind != card.BUTTON]
-    buttons = [i for i in items if i[1].kind == card.BUTTON and i[0] not in card.MEASURING]
-    if measuring := [i for i in items if i[0] in card.MEASURING]:  # on lines of their own
-        buttons += [None] * (len(buttons) % 2) + measuring
+    buttons = [i for i in items if i[1].kind == card.BUTTON]
     tall = 26 * u + len(lines) * high + (len(buttons) + 1) // 2 * high + 6 * u
     x0 = max(
         s.left + 170 * u, min(place[0] + 18 * u, s.right - wide - 60 * u)
     )  # clear of the storeys and Blender's icons
-    y = max(s.bottom + 165 * u + tall, min(place[1] + tall / 2, s.top - 50 * u))
+    thing = card.in_hand(context)
+    top = place[1] + tall / 2
+    if place[2]:  # what is used first is at the height of the mouse
+        first = len(lines) if buttons and (thing == "EXPLORE" or buttons[0][0] == thing) else 0
+        top = place[1] + 26 * u + (first + 0.5) * high
+    y = max(s.bottom + 165 * u + tall, min(top, s.top - 50 * u))
     _card(x0 - 6 * u, y - tall - 2 * u, x0 + wide + 6 * u, y + 4 * u, CARD, 9 * u)
     s.buttons.append((x0 - 6 * u, y - tall - 2 * u, x0 + wide + 6 * u, y + 4 * u, ("nothing",)))
-    _write(title, x0 + 8 * u, y - 17 * u, size, TEXT)
-    if thing := card.in_hand(context):  # why the card has these choices
+    _write(_short(now.title, size, wide - 16 * u), x0 + 8 * u, y - 17 * u, size, TEXT)
+    if thing:  # why the card has these choices
         name = build.ALL[thing][0]
         _write(name, x0 + wide - 8 * u - _width(name, small), y - 17 * u, small, DIM)
     y -= 26 * u
@@ -471,14 +506,12 @@ def _draw_object(s: _Sheet, context) -> None:
             _card(middle - 6 * u, y0 + 1 * u, x0 + wide - 4 * u, y1 - 1 * u, HOT if card.wrong else LIGHT, 4 * u)
         words = card.text + "|" if open_ else value if isinstance(value, str) else f"{value * 1000:.0f} mm"
         if open_ and not card.text:
-            words = f"| {value * 1000:.0f}"
+            words = f"| {value}" if isinstance(value, str) else f"| {value * 1000:.0f}"
         _write(_short(words, size, x0 + wide - 10 * u - middle), middle, y0 + 8 * u, size, DARK if open_ else TEXT)
         y -= high
     y -= 2 * u
-    for i, button in enumerate(buttons):
-        if button is None:
-            continue
-        (key, item, _value), half = button, wide / 2
+    for i, (key, item, _value) in enumerate(buttons):
+        half = wide / 2
         bx, by = x0 + (i % 2) * half, y - (i // 2 + 1) * high
         s.button(bx + 2 * u, by + 2 * u, bx + half - 2 * u, by + high - 2 * u, ("card", key), HOVER_LESS)
         if _hover == ("card", key):
@@ -487,7 +520,7 @@ def _draw_object(s: _Sheet, context) -> None:
             strip = explore_menu.MENU[explore_menu.MEASURE][1] - 1
             colour = (*bpy.context.preferences.themes[0].strip_color[strip].color, 1.0)
             _card(bx + 7 * u, by + 7 * u, bx + 19 * u, by + 19 * u, colour, 2 * u)
-            if key == "MEASURE" and card.measuring == found[1].GlobalId:
+            if key == "MEASURE" and any(k in card.MEASURING for k, _i, _v in buttons):
                 _card(bx + 7 * u, by + 1.5 * u, bx + half - 7 * u, by + 3.5 * u, colour, 1 * u)
             _write(_short(item.label, small, half - 28 * u), bx + 24 * u, by + 9 * u, small, TEXT)
         else:
@@ -516,14 +549,15 @@ class SimpleOverlay(bpy.types.Gizmo):
                 _draw_ladder(s, context.scene)
                 if now == "MODEL" and context.mode == "OBJECT":
                     _draw_bar(s, context)
-                    _draw_object(s, context)
+            if tool.Ifc.get() is not None and now in ("MODEL", "DRAWINGS", "SHEETS"):
+                _draw_object(s, context)
         finally:
             _buttons[key] = s.buttons
             gpu.state.blend_set("NONE")
 
     def test_select(self, context, location):
         global _hover
-        x, y = location
+        x, y = _mouse[context.region.as_pointer()] = tuple(location)
         before, _hover = _hover, None
         for x0, y0, x1, y1, action in _buttons.get(context.region.as_pointer(), ()):
             if x0 <= x <= x1 and y0 <= y <= y1:
@@ -557,8 +591,8 @@ class Press(bpy.types.Operator):
 
     @classmethod
     def description(cls, context, properties):
-        if _hover and _hover[0] == "card" and (_hover[1] == "MEASURE" or _hover[1] in card.MEASURING):
-            return "Measure in the model. The object is not changed"
+        if _hover and _hover[0] == "card":
+            return card.ITEMS[_hover[1]].about
         return {
             "mode": "Go to the model, the drawings, the sheets or the clashes",
             "storey": "Draw on this storey and hide those above. The small square: show only this storey.\n"
@@ -567,7 +601,6 @@ class Press(bpy.types.Operator):
             "add_storey": "Add a storey",
             "scroll": "Show more storeys",
             "build": "Take the tool and choose a type; once it is taken, start drawing. A type: draw with it",
-            "card": "Change this object",
             "settings": "More choices",
             "new_type": "Make a new type: name, layers and properties",
             "strip": "Change its name and settings",
@@ -649,7 +682,7 @@ class Press(bpy.types.Operator):
                 explore_menu.start(*rest, self)
         elif what == "settings":
             bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=rest[0])
-        elif what == "card" and card.subject(context):
+        elif what == "card" and card.shown(context):
             card.do(context, rest[0])
         if context.area:
             context.area.tag_redraw()

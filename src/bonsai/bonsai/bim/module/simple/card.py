@@ -33,6 +33,7 @@ from typing import Any, NamedTuple, Optional
 import bpy
 import bpy_extras.view3d_utils
 import ifcopenshell.util.element
+import ifcopenshell.util.placement
 import ifcopenshell.util.representation
 import ifcopenshell.util.type
 import ifcopenshell.util.unit
@@ -40,7 +41,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 
-from . import build, explore_menu
+from . import build, explore_menu, modes
 
 NUMBER = "NUMBER"  # a length: a click opens it for typing
 CHOICE = "CHOICE"  # a text: a click does something about it
@@ -53,6 +54,8 @@ class Item(NamedTuple):
     kind: str
     read: Optional[Callable[[bpy.types.Object, Any], Any]]  # metres or a text; None: not for this object
     do: Optional[Callable] = None  # NUMBER: (metres), the others: ()
+    about: str = "Change this object"
+    least: float = 0.001  # NUMBER: what may be typed
 
 
 # --- reading ---------------------------------------------------------------------------------------------------
@@ -126,6 +129,65 @@ def _fills(obj, element) -> bool | None:
     return bool(element.FillsVoids) or None
 
 
+def _slides(obj, element) -> bool | None:
+    return bool(element.FillsVoids and not _in_curtain_wall(element)) or None
+
+
+def _copies(obj, element) -> bool | None:
+    return not _in_curtain_wall(element) or None
+
+
+def _is_layered_wall(obj, element) -> bool | None:
+    return tool.Model.get_usage_type(element) == "LAYER2" or None
+
+
+def _above_storey(obj, element) -> float | None:
+    storey = ifcopenshell.util.element.get_container(element)
+    if storey is None or not storey.is_a("IfcBuildingStorey") or _in_curtain_wall(element):
+        return None
+    return obj.matrix_world.translation.z - ifcopenshell.util.placement.get_storey_elevation(storey) * _unit()
+
+
+def _inset(obj, element) -> float | None:
+    from bonsai.bim.module.model import fill_inset
+
+    return None if _in_curtain_wall(element) else fill_inset.measure_inset(obj)
+
+
+def _has_outline(obj, element) -> bool | None:
+    return bool(tool.Model.get_usage_type(element) == "LAYER3" and _extrusion(element)) or None
+
+
+def _is_free(obj, element) -> bool | None:
+    """Can it be turned by itself? Not what sits in a wall or is drawn between points."""
+    if any(element.is_a(c) for c in ("IfcCurtainWall", "IfcStair", "IfcRamp", "IfcRailing", "IfcRoof")):
+        return None
+    return not (element.FillsVoids or tool.Model.get_usage_type(element) in ("LAYER2", "LAYER3")) or None
+
+
+def _can(name: str) -> Callable:
+    """For a tool of its own that knows which objects it is for."""
+    return lambda obj, element: getattr(bpy.ops.bim, name).poll() or None
+
+
+def _shown_view(element):
+    """The drawing that a section or elevation mark stands for."""
+    drawing = tool.Drawing.get_annotation_element(element)
+    return drawing if drawing and _is_drawing(drawing) else None
+
+
+def _is_drawing(element) -> bool:
+    return element.is_a("IfcAnnotation") and element.ObjectType == "DRAWING"
+
+
+def _leads_to_view(obj, element) -> bool | None:
+    return bool(_shown_view(element)) or None
+
+
+def _is_text(obj, element) -> bool | None:
+    return element.ObjectType in ("TEXT", "TEXT_LEADER") or None
+
+
 # --- doing -----------------------------------------------------------------------------------------------------
 # Only the object of the card is selected when these run. True: an undo step of its own.
 
@@ -152,6 +214,39 @@ def _add_door() -> None:
 
 def _add_window() -> None:
     bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing="WINDOW", again=False)
+
+
+def _set_above_storey(metres: float) -> None:
+    tool.Model.get_model_props().wall_offset_from_level = metres
+    bpy.ops.bim.change_wall_offset("EXEC_DEFAULT", True)
+
+
+def _set_inset(metres: float) -> None:
+    tool.Model.get_model_props().fill_inset = metres
+    bpy.ops.bim.apply_fill_inset("EXEC_DEFAULT", True)
+
+
+def _run(name: str, **settings) -> Callable:
+    """A command of Bonsai that asks for what it needs."""
+    return lambda: getattr(bpy.ops.bim, name)("INVOKE_DEFAULT", True, **settings)
+
+
+def _hotkey(key: str) -> Callable:
+    return lambda: bpy.ops.bim.hotkey("INVOKE_DEFAULT", True, hotkey=key)
+
+
+def _turn() -> None:
+    obj = bpy.context.active_object
+    if tool.Model.get_usage_type(tool.Ifc.get_entity(obj)) == "PROFILE":
+        bpy.ops.bim.hotkey("INVOKE_DEFAULT", True, hotkey="S_R")
+        return
+    place = tuple(obj.matrix_world.translation)
+    bpy.ops.transform.rotate("EXEC_DEFAULT", True, value=math.pi / 2, orient_axis="Z", center_override=place)
+
+
+def _open_view() -> None:
+    if drawing := _shown_view(subject(bpy.context)[1]):
+        bpy.ops.bim.activate_drawing("EXEC_DEFAULT", True, drawing=drawing.id())
 
 
 def _flip() -> None:
@@ -214,53 +309,74 @@ def _delete() -> None:
 # --- the choices -----------------------------------------------------------------------------------------------
 
 
+SEEN = "Look at the building. Nothing in the project changes"
 ITEMS = {
     "LENGTH": Item("Length", NUMBER, _wall_length, _set_wall_length),
     "HEIGHT": Item("Height", NUMBER, _wall_height, _set_wall_height),
     "COLUMN_HEIGHT": Item("Height", NUMBER, _profile_length, _set_profile_length),
     "BEAM_LENGTH": Item("Length", NUMBER, _profile_length, _set_profile_length),
+    "ABOVE": Item("Base", NUMBER, _above_storey, _set_above_storey, least=-1000),
+    "SILL": Item("Sill", NUMBER, _above_storey, _set_above_storey, least=-1000),
+    "INSET": Item("Inset", NUMBER, _inset, _set_inset, least=-10),
     "THICKNESS": Item("Thickness", FACT, _thickness),
     "SIZE": Item("Size", FACT, _size),
-    "TYPE": Item("Type", CHOICE, _type_name, _choose_type),
-    "DOOR": Item("Add Door", BUTTON, None, _add_door),
-    "WINDOW": Item("Add Window", BUTTON, None, _add_window),
-    "FLIP": Item("Flip Side", BUTTON, _fills, _flip),
-    "HINGES": Item("Hinge Side", BUTTON, None, _hinges),
-    "ONLY": Item("Show Only This", BUTTON, None, _show_only),
-    "ONLY_CLASS": Item("Show Only Class", BUTTON, None, _show_only_class),
-    "READ": Item("Info", BUTTON, None, _read),
-    "CLIP": Item("Clip Here", BUTTON, None, _clip),
-    "HIDE": Item("Hide", BUTTON, None, _hide),
-    "HIDE_CLASS": Item("Hide IFC Class", BUTTON, None, _hide_class),
-    "MEASURE": Item("Measure", BUTTON, None, _open_measuring),
-    "DELETE": Item("Delete", BUTTON, None, _delete),
-}
-# what Measure opens: the tools of that group in Explore
+    "TYPE": Item("Type", CHOICE, _type_name, _choose_type, "Choose another type"),
+    "DOOR": Item("Add Door", BUTTON, None, _add_door, "Take the Door tool and put one in this wall"),
+    "WINDOW": Item("Add Window", BUTTON, None, _add_window, "Take the Window tool and put one in this wall"),
+    "FLIP_WALL": Item("Flip Side", BUTTON, _is_layered_wall, _run("flip_wall"), "Turn the wall's layers around"),
+    "FLIP": Item("Flip Side", BUTTON, _fills, _flip, "Let it face the other side of the wall"),
+    "HINGES": Item("Hinge Side", BUTTON, None, _hinges, "Hang the door on the other side"),
+    "SLIDE": Item("Slide", BUTTON, _slides, _run("slide_filling"), "Move it along the wall with the mouse, or type mm"),
+    "OUTLINE": Item("Edit Outline", BUTTON, _has_outline, _run("enable_editing_extrusion_profile"), "Move, add and take away corners. Tab when done"),
+    "ROOF": Item("Slope Into Roof", BUTTON, _can("fork_slope_into_roof"), _run("fork_slope_into_roof")),
+    "EDIT_STAIR": Item("Edit Stair", BUTTON, _can("fork_turning_stair_edit"), _run("fork_turning_stair_edit")),
+    "TURN_STAIR": Item("Turn Other Way", BUTTON, _can("fork_turning_stair_flip"), _run("fork_turning_stair_flip")),
+    "EDIT_RAMP": Item("Edit Ramp", BUTTON, _can("fork_ramp_edit"), _run("fork_ramp_edit")),
+    "EDIT_RAIL": Item("Edit Rail", BUTTON, _can("fork_bent_rail_edit"), _run("fork_bent_rail_edit")),
+    "PANELS": Item("Edit Panels", BUTTON, _can("fork_curtain_wall_panels"), _run("fork_curtain_wall_panels"), "Pick single panes and doors. Esc goes out"),
+    "EDIT_GLASS": Item("Edit Glass Wall", BUTTON, _can("fork_curtain_wall_edit"), _run("fork_curtain_wall_edit")),
+    "TURN": Item("Turn 90", BUTTON, _is_free, _turn),
+    "COPY": Item("Copy", BUTTON, _copies, _run("override_object_duplicate_move_macro"), "Make a copy and move it with the mouse"),
+    "JOIN": Item("Join Corner", BUTTON, None, _hotkey("S_T"), "Let the two walls meet in a corner"),
+    "MERGE": Item("Merge", BUTTON, None, _run("merge_wall"), "Make one wall of two in line"),
+    "UNJOIN": Item("Unjoin", BUTTON, None, _run("unjoin_walls")),
+    "FLOOR_WITHIN": Item("Fill Between", BUTTON, None, _hotkey("S_A"), "Make one of the chosen type inside these walls"),
+    "UP_TO": Item("Walls Up to It", BUTTON, None, _run("extend_walls_to_underside"), "Let the walls end against the underside"),
+    "OPEN_VIEW": Item("Open View", BUTTON, _leads_to_view, _open_view, "Go to the drawing this mark stands for"),
+    "TEXT": Item("Edit Text", BUTTON, _is_text, _run("edit_text_popup")),
+    "READ": Item("Info", BUTTON, None, _read, "Show what the project says about it, bottom left. Again: away"),
+    "HIDE": Item("Hide", BUTTON, None, _hide, SEEN),
+    "HIDE_CLASS": Item("Hide IFC Class", BUTTON, None, _hide_class, SEEN),
+    "ONLY": Item("Show Only This", BUTTON, None, _show_only, SEEN),
+    "ONLY_CLASS": Item("Show Only Class", BUTTON, None, _show_only_class, SEEN),
+    "CLIP": Item("Clip Here", BUTTON, None, _clip, "Cut the view open at this object"),
+    "MEASURE": Item("Measure", BUTTON, None, _open_measuring, "Show the measuring tools"),
+    "DELETE": Item("Delete", BUTTON, None, _delete, "Take it out of the project"),
+}  # fmt: skip
 MEASURING = {
-    f"MEASURE_{i}": Item(name, BUTTON, None, _measure(i))
+    f"MEASURE_{i}": Item(name, BUTTON, None, _measure(i), "Measure in the model. The object is not changed")
     for i, (name, _do) in enumerate(explore_menu.MENU[explore_menu.MEASURE][2])
 }
 ITEMS.update(MEASURING)
 
-# the first class that fits decides
+# What can be changed, in the order it is used most (counted while houses were built): what is said first stands nearest
+# the mouse. Delete is always last. The first class that fits decides.
+OWN = ("EDIT_STAIR", "TURN_STAIR", "EDIT_RAMP", "EDIT_RAIL", "PANELS", "EDIT_GLASS")  # each only for its own objects
 CARDS = (
-    (
-        "IfcWall",
-        "Wall",
-        ("LENGTH", "HEIGHT", "TYPE", "DOOR", "WINDOW", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE"),
-    ),
-    ("IfcDoor", "Door", ("SIZE", "TYPE", "FLIP", "HINGES", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
-    ("IfcWindow", "Window", ("SIZE", "TYPE", "FLIP", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
-    ("IfcSlab", "Floor", ("THICKNESS", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
-    ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
-    ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
-    ("IfcElement", "", ("TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE", "MEASURE")),
+    ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY", "DELETE")),
+    ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "FLIP", "HINGES", "SLIDE", "COPY", "DELETE")),
+    ("IfcWindow", "Window", ("TYPE", "SILL", "INSET", "SIZE", "FLIP", "SLIDE", "COPY", "DELETE")),
+    ("IfcSlab", "Floor", ("TYPE", "ABOVE", "THICKNESS", *OWN, "OUTLINE", "ROOF", "COPY", "DELETE")),
+    ("IfcCovering", "Covering", ("TYPE", "ABOVE", "THICKNESS", "OUTLINE", "COPY", "DELETE")),
+    ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "ABOVE", "TURN", "COPY", "DELETE")),
+    ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "ABOVE", "TURN", "COPY", "DELETE")),
+    ("IfcElement", "", ("TYPE", *OWN, "TURN", "COPY", "DELETE")),
+    ("IfcAnnotation", "Note", ("OPEN_VIEW", "TEXT", "COPY", "DELETE")),
 )
-
 # With Explore in hand: the numbers and texts of CARDS, only to read, and these
-EXPLORING = ("READ", "CLIP", "HIDE", "HIDE_CLASS", "ONLY", "ONLY_CLASS", *MEASURING)
-LOOKING = ("HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # not with a tool that builds
-ONLY_WITH = {"DOOR": ("WALL", "DOOR"), "WINDOW": ("WALL", "WINDOW")}  # with other tools that build these are left out
+EXPLORING = ("MEASURE_0", "READ", "HIDE", "HIDE_CLASS", "CLIP", "ONLY", "ONLY_CLASS", *list(MEASURING)[1:])
+LOOKING = ("HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # added when no tool is in hand
+ONLY_WITH = {"DOOR": ("", "WALL", "DOOR"), "WINDOW": ("", "WALL", "WINDOW")}  # with other tools these are left out
 
 measuring: str = ""  # GlobalId of the object whose card shows the measuring tools
 typing: str = ""  # the NUMBER that is open for typing
@@ -269,19 +385,35 @@ wrong: bool = False
 _seen: tuple = (None, 0.0, None)
 
 
+def subjects(context) -> list[tuple[bpy.types.Object, Any]]:
+    """What is selected, the active one first, when all of it is part of the building. In Drawings: one note."""
+    selected, active = context.selected_objects, context.active_object
+    if context.mode != "OBJECT" or not 1 <= len(selected) <= 500 or active not in selected:
+        return []
+    found = []
+    for obj in (active, *(o for o in selected if o != active)):
+        element = tool.Ifc.get_entity(obj)
+        if element is None or element.is_a("IfcFeatureElement"):
+            return []
+        if modes.mode_of(context.workspace) == "DRAWINGS":
+            if not element.is_a("IfcAnnotation") or _is_drawing(element) or len(selected) > 1:
+                return []
+        elif not element.is_a("IfcElement"):
+            return []
+        found.append((obj, element))
+    return found
+
+
 def subject(context) -> tuple[bpy.types.Object, Any] | None:
-    """The one object that is selected, when it is part of the building."""
-    selected = context.selected_objects
-    if context.mode != "OBJECT" or len(selected) != 1 or context.active_object != selected[0]:
-        return None
-    element = tool.Ifc.get_entity(selected[0])
-    if element is None or not element.is_a("IfcElement") or element.is_a("IfcFeatureElement"):
-        return None
-    return selected[0], element
+    """The one object that is selected."""
+    found = subjects(context) if len(context.selected_objects) == 1 else []
+    return found[0] if found else None
 
 
 def in_hand(context) -> str:
     """The thing on the bar whose tool is in hand, also when it was not taken with the bar; "" for any other tool."""
+    if modes.mode_of(context.workspace) != "MODEL":
+        return ""
     if build.is_chosen(context, build.current):
         return build.current
     now = context.workspace.tools.from_space_view3d_mode("OBJECT", create=False)
@@ -292,36 +424,98 @@ def in_hand(context) -> str:
 
 def choices(keys: tuple, thing: str, element) -> list[tuple[str, Item]]:
     """What the card has room for with this tool in hand."""
+    if element.is_a("IfcAnnotation"):
+        return [(k, ITEMS[k]) for k in keys]
     if thing == "EXPLORE":
         read = [(k, ITEMS[k]._replace(kind=FACT)) for k in keys if ITEMS[k].kind != BUTTON]
         return read + [(k, ITEMS[k]) for k in EXPLORING]
-    if thing:
-        keys = [k for k in keys if k not in LOOKING and thing in ONLY_WITH.get(k, (thing,))]
-    elif measuring == element.GlobalId:
-        keys = (*keys, *MEASURING)
+    keys = [k for k in keys if thing in ONLY_WITH.get(k, (thing,))]
+    if thing in keys:  # the Door or Window tool on a wall: that is what it was taken for
+        keys.remove(thing)
+        keys.insert(0, thing)
+    if not thing:
+        keys[-1:-1] = LOOKING
+        keys += MEASURING if measuring == element.GlobalId else ()
     return [(k, ITEMS[k]) for k in keys]
 
 
-def rows(obj: bpy.types.Object, element) -> tuple[str, list[tuple[str, Item, Any]]]:
+def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, Item]]]:
+    """(title, choices) when more than one is selected."""
+    elements = [e for _o, e in found]
+    walls = [e for o, e in found if tool.Model.get_usage_type(e) == "LAYER2"]
+    of_class = next((title for c, title, _k in CARDS if all(e.is_a(c) for e in elements)), "")
+    title = f"{len(found)} {of_class + 's' if of_class else 'Objects'}"
+    if thing == "EXPLORE":
+        keys = ("MEASURE_0", "HIDE", "ONLY", *list(MEASURING)[1:])
+        return title, [(k, ITEMS[k]) for k in keys]
+    keys = []
+    if len(walls) == len(found):
+        keys = ["FLOOR_WITHIN"] if thing in ("FLOOR", "CEILING") and len(found) > 2 else []
+        keys += ["HEIGHT", *(("JOIN", "MERGE") if len(found) == 2 else ()), "FLIP_WALL", "UNJOIN"]
+    elif walls and thing in ("", "WALL", "FLOOR", "CEILING"):
+        keys = ["UP_TO"]
+    elif all(e.is_a("IfcDoor") or e.is_a("IfcWindow") for e in elements):
+        keys = ["INSET", "FLIP"]
+        keys += ["HINGES"] if all(e.is_a("IfcDoor") for e in elements) else ["SILL"]
+    if len({e.is_a() for e in elements}) == 1:
+        keys.insert(0 if not keys or keys[0] != "FLOOR_WITHIN" else 1, "TYPE")
+    keys += ["COPY", *(() if thing else ("HIDE",)), "DELETE"]
+    return title, [(k, ITEMS[k]) for k in keys]
+
+
+def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[tuple[str, Item, Any]]]:
     """(title, [(key, item, value)]) for the card. Read again at most five times a second while the view is turned."""
     global _seen
     thing = in_hand(bpy.context)
     what = (thing, tool.Ifc.get(), element.id(), obj.data and obj.data.name, tuple(map(tuple, obj.matrix_world)))
-    if _seen[0] == what and time.monotonic() - _seen[1] < 0.2:
+    what = (*what, measuring, tuple(e.id() for _o, e in others))
+    if _seen[0] == what and time.monotonic() - _seen[1] < (1.0 if others else 0.2):
         return _seen[2]
-    title, keys = next((title, keys) for of_class, title, keys in CARDS if element.is_a(of_class))
+    if others:
+        title, chosen = choices_for_several([(obj, element), *others], thing)
+    else:
+        title, keys = next((title, keys) for of_class, title, keys in CARDS if element.is_a(of_class))
+        if title == "Covering" and build.is_ceiling(element):
+            title = "Ceiling"
+        chosen = choices(keys, thing, element)
     found = []
-    for key, item in choices(keys, thing, element):
-        try:
-            value = item.read(obj, element) if item.read else True
-        except Exception as error:  # an unusual object: the rest of the card still works
-            print(f"Simple: {item.label} of {element} can't be read: {error!r}")
-            value = None
-        if value is not None:
-            found.append((key, item, value))
+    for key, item in chosen:
+        values = []
+        for one, its_element in ((obj, element), *others):
+            try:
+                value = item.read(one, its_element) if item.read else True
+            except Exception as error:  # an unusual object: the rest of the card still works
+                print(f"Simple: {item.label} of {its_element} can't be read: {error!r}")
+                value = None
+            values.append(value)
+            if value is None:
+                break
+        if None in values:
+            continue
+        same = all(abs(v - values[0]) < 1e-5 if isinstance(v, float) else v == values[0] for v in values)
+        found.append((key, item, values[0] if same else "differs"))
     result = (title or element.is_a()[3:], found)
     _seen = (what, time.monotonic(), result)
     return result
+
+
+class Card(NamedTuple):
+    objects: list[bpy.types.Object]
+    ids: tuple  # the same as long as it is for the same things
+    title: str
+    items: list[tuple[str, Item, Any]]
+
+
+def shown(context) -> Card | None:
+    """The card for what is selected now."""
+    if modes.mode_of(context.workspace) == "SHEETS":
+        from . import sheet_menu
+
+        return sheet_menu.shown(context)
+    if not (found := subjects(context)):
+        return None
+    ids = tuple(sorted(element.id() for _obj, element in found))
+    return Card([obj for obj, _element in found], ids, *rows(*found[0], tuple(found[1:])))
 
 
 def forget() -> None:
@@ -329,8 +523,8 @@ def forget() -> None:
     typing, text, wrong, _seen = "", "", False, (None, 0.0, None)
 
 
-def beside(context, obj) -> tuple[float, float] | None:
-    """Where the object ends to the right on the screen, and its middle height; None when it is out of sight."""
+def extent(context, obj) -> tuple[float, float, float, float] | None:
+    """Where the object is on the screen (left, bottom, right, top); None when it is out of sight."""
     region, view = context.region, context.region_data
     corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
     seen = [bpy_extras.view3d_utils.location_3d_to_region_2d(region, view, c) for c in corners]
@@ -341,7 +535,7 @@ def beside(context, obj) -> tuple[float, float] | None:
     y0, y1 = min(p.y for p in seen), max(p.y for p in seen)
     if x1 < 0 or x0 > region.width or y1 < 0 or y0 > region.height:
         return None
-    return x1, (max(y0, 0) + min(y1, region.height)) / 2
+    return x0, y0, x1, y1
 
 
 def do(context, key: str) -> None:
@@ -392,11 +586,11 @@ class Number(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return context.area is not None and context.area.type == "VIEW_3D" and subject(context) is not None
+        return context.area is not None and context.area.type == "VIEW_3D" and bool(subjects(context))
 
     def invoke(self, context, event):
         self.area = context.area
-        self.guid = subject(context)[1].GlobalId
+        self.guids = {e.GlobalId for _o, e in subjects(context)}
         self.open(self.key)
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
@@ -410,7 +604,7 @@ class Number(bpy.types.Operator):
         """What was typed is used. Nothing typed: nothing changes."""
         global wrong
         if text:
-            typed = metres(text)
+            typed = metres(text, ITEMS[typing].least)
             wrong = typed is None
             if wrong:
                 return False
@@ -428,8 +622,7 @@ class Number(bpy.types.Operator):
 
     def modal(self, context, event):
         global text, wrong
-        now = subject(context)
-        if now is None or now[1].GlobalId != self.guid:
+        if {e.GlobalId for _o, e in subjects(context)} != self.guids:
             return self.end(context)
         if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "TIMER", "MOUSEMOVE"}:
             return {"PASS_THROUGH"}
@@ -448,8 +641,8 @@ class Number(bpy.types.Operator):
                 return {"RUNNING_MODAL"}
             return self.end(context)
         if event.type == "TAB":
-            if self.apply() and (after := subject(context)):
-                numbers = [key for key, item, _value in rows(*after)[1] if item.kind == NUMBER]
+            if self.apply() and (after := shown(context)):
+                numbers = [key for key, item, _value in after.items if item.kind == NUMBER]
                 if typing in numbers:
                     self.open(numbers[(numbers.index(typing) + (-1 if event.shift else 1)) % len(numbers)])
         elif event.type == "BACK_SPACE":
@@ -470,8 +663,8 @@ _choices: list[tuple[str, str, str]] = []  # Blender needs the texts of a list t
 
 def _type_choices(self, context):
     global _choices
-    found = subject(context)
-    types = _types_for(found[1]) if found else []
+    found = subjects(context)
+    types = _types_for(found[0][1]) if found else []
     _choices = [(str(t.id()), t.Name or "Unnamed", "") for t in sorted(types, key=lambda t: (t.Name or "").lower())]
     return _choices
 
@@ -487,17 +680,16 @@ class ChangeType(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return subject(context) is not None
+        return bool(subjects(context))
 
     def invoke(self, context, event):
         context.window_manager.invoke_search_popup(self)
         return {"FINISHED"}
 
     def execute(self, context):
-        obj, element = subject(context)
-        now = ifcopenshell.util.element.get_type(element)
-        if now is None or str(now.id()) != self.type_id:
-            bpy.ops.bim.assign_type("EXEC_DEFAULT", True, relating_type=int(self.type_id), related_object=obj.name)
+        now = {getattr(ifcopenshell.util.element.get_type(e), "id", int)() for _o, e in subjects(context)}
+        if now != {int(self.type_id)}:
+            bpy.ops.bim.assign_type("EXEC_DEFAULT", True, relating_type=int(self.type_id))  # all that is selected
         _forget_values()
         return {"FINISHED"}
 
@@ -513,13 +705,20 @@ class Hide(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return subject(context) is not None
+        return bool(subjects(context))
 
     def execute(self, context):
         from bonsai.bim.module.project import hidden_list
 
-        element = subject(context)[1]
-        if self.others:
+        elements = [e for _o, e in subjects(context)]
+        element = elements[0]
+        if len(elements) > 1 and not self.whole_class:
+            what = f"{len(elements)} objects"
+            if self.others:
+                hidden_list.isolate(context, elements, what)
+            else:
+                hidden_list.hide_elements(context, elements, what)
+        elif self.others:
             of_class, name = element.is_a(), element.Name or element.GlobalId
             keep = tool.Ifc.get().by_type(of_class, include_subtypes=False) if self.whole_class else [element]
             what = f"{of_class} (all {len(keep)})" if self.whole_class else f"{of_class} {name}"

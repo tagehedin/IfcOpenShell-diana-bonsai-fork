@@ -37,20 +37,20 @@ THINGS = {
     "STAIR": ("Stair", "builtin.select_box", None, "fork_turning_stair_draw", "BIM_PT_fork_turning_stair", [[(3, 20), (8, 20), (8, 16), (12, 16), (12, 12), (16, 12), (16, 8), (21, 8)]]),
     "OTHER": ("Other", "", None, "", "", [[(5, 11), (7, 11), (7, 13), (5, 13), (5, 11)], [(11, 11), (13, 11), (13, 13), (11, 13), (11, 11)], [(17, 11), (19, 11), (19, 13), (17, 13), (17, 11)]]),
 }  # fmt: skip
-# what the last one lists. To add a tool, add a line
+# what the last one lists, in the order they are used. To add a tool, add a line
 OTHERS = {
+    "GLASS": ("Glass Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
     "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
     "BEAM": ("Beam", "bim.beam_tool", "IfcBeamType", "", "", []),
-    "GLASS": ("Glass Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
-    "ROOF": ("Roof", "bim.roof_tool", "IfcRoofType", "", "", []),
     "RAILING": ("Railing", "bim.railing_tool", "IfcRailingType", "", "", []),
-    "MEMBER": ("Member", "bim.member_tool", "IfcMemberType", "", "", []),
-    "PLATE": ("Plate", "bim.plate_tool", "IfcPlateType", "", "", []),
-    "COVERING": ("Covering", "bim.covering_tool", "IfcCoveringType", "", "", []),
-    "FURNITURE_TYPE": ("Furniture Types", "bim.furniture_tool", "IfcFurnitureType", "", "", []),
     "SANITARY": ("Sanitary", "bim.sanitary_terminal_tool", "IfcSanitaryTerminalType", "", "", []),
     "APPLIANCE": ("Appliance", "bim.electric_appliance_tool", "IfcElectricApplianceType", "", "", []),
+    "ROOF": ("Roof", "bim.roof_tool", "IfcRoofType", "", "", []),
     "LIGHT": ("Light", "bim.light_fixture_tool", "IfcLightFixtureType", "", "", []),
+    "COVERING": ("Covering", "bim.covering_tool", "IfcCoveringType", "", "", []),
+    "FURNITURE_TYPE": ("Furniture Types", "bim.furniture_tool", "IfcFurnitureType", "", "", []),
+    "MEMBER": ("Member", "bim.member_tool", "IfcMemberType", "", "", []),
+    "PLATE": ("Plate", "bim.plate_tool", "IfcPlateType", "", "", []),
     "RAMP": ("Ramp Flight", "bim.ramp_flight_tool", "IfcRampFlightType", "", "", []),
     "FOOTING": ("Footing", "bim.footing_tool", "IfcFootingType", "", "", []),
     "PILE": ("Pile", "bim.pile_tool", "IfcPileType", "", "", []),

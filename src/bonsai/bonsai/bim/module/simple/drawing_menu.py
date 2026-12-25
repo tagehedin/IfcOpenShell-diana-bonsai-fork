@@ -43,10 +43,10 @@ BAR = (
     ("SECTIONS", "Sections", [[(3, 20), (21, 20)], [(5, 20), (5, 9), (12, 4), (19, 9), (19, 20)], [(5, 14), (19, 14)]]),
     ("ELEVATIONS", "Elevations", [[(3, 20), (21, 20)], [(5, 20), (5, 7), (19, 7), (19, 20)], [(8, 10), (11, 10), (11, 14), (8, 14), (8, 10)], [(14, 20), (14, 11), (17, 11), (17, 20)]]),
     ("OTHERS", "Other Views", [[(4, 9), (12, 5), (20, 9), (20, 17), (12, 21), (4, 17), (4, 9), (12, 13), (20, 9)], [(12, 13), (12, 21)]]),
-    ("NEW", "New View", [FRAME, [(12, 8), (12, 16)], [(8, 12), (16, 12)]]),
     ("ANNOTATE", "Annotate", [[(4, 17), (20, 17)], [(4, 14), (4, 20)], [(20, 14), (20, 20)], [(8, 4), (16, 4)], [(12, 4), (12, 12)]]),
     ("UPDATE", "Update", [[(19, 8), (15, 5), (10, 5), (6, 8), (5, 12), (6, 16), (10, 19), (15, 19), (19, 16)], [(19, 3), (19, 8), (14, 8)]]),
     ("DETAILS", "Details", [[(4, 5), (20, 5), (20, 19), (4, 19), (4, 5)], [(4, 10), (20, 10)], [(4, 14), (20, 14)], [(10, 5), (10, 19)]]),
+    ("NEW", "New View", [FRAME, [(12, 8), (12, 16)], [(8, 12), (16, 12)]]),
     ("PANELS", "Panels", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(9, 5), (9, 19)], [(5, 9), (7, 9)], [(5, 12), (7, 12)]]),
 )  # fmt: skip
 GROUPS = {
@@ -159,12 +159,12 @@ def tiles(context, key: str) -> list[Tile]:
             Tile("Dimension Chain", _run("fork_dimension_chain")),
             Tile("Dimension", _annotate("DIMENSION")),
             Tile("Text", _annotate("TEXT")),
+            Tile("Tags", _run("tag_drawing")),
+            Tile("Level", _annotate("LEVEL")),
             Tile("Leader", _annotate("TEXT_LEADER")),
             Tile("Line", _annotate("LINEWORK")),
-            Tile("Level", _annotate("LEVEL")),
-            Tile("Revision Cloud", _annotate("REVISION_CLOUD")),
-            Tile("Tags", _run("tag_drawing")),
             Tile("Callout", _run("fork_callout_frame")),
+            Tile("Revision Cloud", _annotate("REVISION_CLOUD")),
         ]
     if key == "UPDATE":
         return [
@@ -174,6 +174,12 @@ def tiles(context, key: str) -> list[Tile]:
         ]
     now = tool.Drawing.get_document_props().active_drawing_id
     return [Tile(name, _open(i), _note(i), i == now) for i, _view, name in drawings(key)]
+
+
+def ready(context, key: str) -> bool:
+    if key == "ANNOTATE":
+        return active() is not None
+    return bool(drawings()) if key in ("UPDATE", "DETAILS") else key in ("NEW", "PANELS") or bool(drawings(key))
 
 
 def strip(context) -> Tile | None:
@@ -190,6 +196,8 @@ def press(context, key: str, operator) -> None:
         bpy.ops.bim.fork_simple_drawing_details("INVOKE_DEFAULT")
     elif key == "PANELS":
         modes.toggle_panels(context.window, MODE)
+    elif key == "ANNOTATE" and active() is None:
+        operator.report({"INFO"}, "Open the drawing to write on first")
     elif key in ("ANNOTATE", "UPDATE") or drawings(key):
         menus.show(MODE, key)
     else:

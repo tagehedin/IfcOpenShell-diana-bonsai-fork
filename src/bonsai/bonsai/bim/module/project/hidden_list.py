@@ -86,6 +86,11 @@ def hide_element(context, element) -> int:
     return _hide(context, [element, *parts], f"Hidden: {element.is_a()} {element.Name or element.GlobalId}")
 
 
+def hide_elements(context, elements, what: str) -> int:
+    parts = [p for e in elements for p in (e, *ifcopenshell.util.element.get_decomposition(e))]
+    return _hide(context, list({p.id(): p for p in parts}.values()), f"Hidden: {what}")
+
+
 def hide_class(context, ifc_class: str) -> int:
     """Every element of exactly this class in this model, with its parts; doors in the walls stay, as in the links."""
     elements = {e.id(): e for e in tool.Ifc.get().by_type(ifc_class, include_subtypes=False)}
