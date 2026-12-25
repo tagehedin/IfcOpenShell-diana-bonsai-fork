@@ -86,4 +86,5 @@ class NewProject(bpy.types.Operator, tool.Ifc.Operator):
                 if obj := tool.Ifc.get_object(element):
                     tool.Root.set_object_name(obj, element)
                     tool.Collector.assign(obj)
+        tool.Spatial.import_spatial_decomposition()  # its list still has the names from before
         return {"FINISHED"}

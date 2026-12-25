@@ -16,7 +16,7 @@ import bonsai.core.type
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets import builder as cabinets
 from bonsai.bim.module.curtain_wall import builder as shared
-from bonsai.bim.module.furniture import foliage, logic
+from bonsai.bim.module.furniture import foliage, logic, side_shapes
 
 PSET = "AS_Mobel"
 
@@ -65,9 +65,13 @@ class Maker(cabinets.Maker):
     def _solids(self, solids):
         b, mm, items = self.shapes.builder, self.shapes.mm, []
         for part, outline, z0, z1, hole in solids:
-            inner = [self.shapes._curve(hole)] if hole else []
+            side = hole == side_shapes.SIDE  # seen from the side: goes along the piece's back
+            inner = [self.shapes._curve(hole)] if hole and not side else []
             profile = b.profile(self.shapes._curve(outline), inner_curves=inner)
-            item = b.extrude(profile, (z1 - z0) * mm, position=(0.0, 0.0, z0 * mm))
+            if side:
+                item = b.extrude(profile, (z1 - z0) * mm, position=(z0 * mm, 0.0, 0.0), **b.extrude_kwargs("X"))
+            else:
+                item = b.extrude(profile, (z1 - z0) * mm, position=(0.0, 0.0, z0 * mm))
             style = self.materials.get(self.names[part])[1]
             ifcopenshell.api.style.assign_item_style(self.file, item=item, style=style)
             items.append(item)

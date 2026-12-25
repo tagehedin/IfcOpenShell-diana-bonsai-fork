@@ -38,6 +38,8 @@ class GridDecorator(tool.Blender.ViewportDecorator):
         unselected_elements_color = self.addon_prefs.decorator_color_unselected
         special_elements_color = self.addon_prefs.decorator_color_special
 
+        from bonsai.bim.module.simple import overlay
+
         font_id = 0
         blf.size(font_id, 12)
         blf.enable(font_id, blf.SHADOW)
@@ -58,14 +60,14 @@ class GridDecorator(tool.Blender.ViewportDecorator):
             blf.color(font_id, *color)
 
             coords_2d = location_3d_to_region_2d(context.region, context.region_data, v1)
-            if coords_2d:
+            if coords_2d and not overlay.over(context.region, *coords_2d):  # not on top of Simple's cards
                 w, h = blf.dimensions(font_id, tag)
                 coords_2d -= Vector((w * 0.5, h * 0.5))
                 blf.position(font_id, coords_2d[0], coords_2d[1], 0)
                 blf.draw(font_id, tag)
 
             coords_2d = location_3d_to_region_2d(context.region, context.region_data, v2)
-            if coords_2d:
+            if coords_2d and not overlay.over(context.region, *coords_2d):  # not on top of Simple's cards
                 w, h = blf.dimensions(font_id, tag)
                 coords_2d -= Vector((w * 0.5, h * 0.5))
                 blf.position(font_id, coords_2d[0], coords_2d[1], 0)

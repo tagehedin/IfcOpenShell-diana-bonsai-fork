@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 
-from bonsai.bim.module.furniture import foliage
+from bonsai.bim.module.furniture import foliage, side_shapes
 
 # kind: name in the panel, name in the model, type class, class of each one, predefined type,
 #       (width, depth, height), {part: material}
@@ -26,6 +26,17 @@ KINDS = {
     "ARMCHAIR": ("Armchair", "Fåtölj", FURNITURE, "CHAIR", (780, 800, 780), {"main": "Grå textil", "legs": "Ek"}),
     "CHAIR": ("Chair", "Stol", FURNITURE, "CHAIR", (460, 520, 820), {"main": "Ek", "legs": "Svart stål"}),
     "STOOL": ("Bar Stool", "Barstol", FURNITURE, "CHAIR", (380, 380, 650), {"main": "Ek", "legs": "Svart stål"}),
+    "LOUNGE_CHAIR": (
+        "Lounge Chair",
+        "Loungefåtölj",
+        FURNITURE,
+        "CHAIR",
+        (750, 770, 770),
+        {"main": "Vitt läder", "legs": "Krom"},
+    ),
+    "OTTOMAN": ("Ottoman", "Pall", FURNITURE, "OTTOMAN", (600, 580, 430), {"main": "Vitt läder", "legs": "Krom"}),
+    "BENCH": ("Bench", "Bänk", FURNITURE, "BENCH", (3000, 700, 450), {"main": "Travertin", "legs": "Travertin"}),
+    "CURTAIN": ("Curtain", "Gardin", FURNITURE, "CURTAIN", (2000, 120, 2600), {"main": "Vit textil"}),
     "TABLE": ("Table", "Bord", FURNITURE, "TABLE", (2400, 900, 740), {"main": "Ek", "legs": "Ek"}),
     "FIVE_TABLE": (
         "Five-Sided Table",
@@ -265,7 +276,7 @@ def solids(kind: str, w: float, d: float, h: float, cord: float = 0.0, pot: bool
     """The solids of a piece (trees and plants are meshes: foliage.py). Raises when it is too small for its parts."""
     out = _solids(kind, w, d, h, cord, pot)
     if kind not in foliage.KINDS:
-        for _, outline, z0, z1, hole in out:
+        for _, outline, z0, z1, hole in map(side_shapes.flat, out):
             if z1 - z0 < 1 or _area(outline) < THINNEST or (hole and not THINNEST < _area(hole) < _area(outline)):
                 raise FurnitureError(f"{KINDS[kind][0]}: {w:.0f} x {d:.0f} x {h:.0f} mm is too small for its parts.")
     return out
@@ -279,11 +290,15 @@ def _solids(kind: str, w: float, d: float, h: float, cord: float = 0.0, pot: boo
     """The solids of a piece (trees and plants are meshes: foliage.py). cord: how far a pendant hangs below the ceiling."""
     if kind not in KINDS:
         raise FurnitureError(f"There is no piece called {kind}.")
-    least = {"RUG": (100, 100, SMALLEST), "LADDER": (200, 20, 250)}.get(kind, (250, 250, 250))
+    least = {"RUG": (100, 100, SMALLEST), "LADDER": (200, 20, 250), "CURTAIN": (300, 40, 250)}.get(
+        kind, (250, 250, 250)
+    )
     if w < least[0] or d < least[1] or h < least[2]:
         raise FurnitureError(f"Too small: at least {least[0]} x {least[1]} x {least[2]:.0f} mm.")
     if kind in foliage.KINDS:
         return foliage.meshes(kind, w, d, h, pot)
+    if kind in side_shapes.KINDS:
+        return side_shapes.solids(kind, w, d, h)
     x, m = w / 2, "main"
     if kind in ("SOFA", "ARMCHAIR"):
         arm, back, seat = min(140.0, w / 6), min(200.0, d / 4), h * 0.54

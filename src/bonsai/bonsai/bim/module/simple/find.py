@@ -29,7 +29,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import build, card, explore_menu, menus, modes, storeys
+from . import build, card, explore_menu, menus, modes, pieces, storeys
 
 ROWS = 9
 PATIENCE = 20.0  # seconds, for a mode that has to be opened first
@@ -48,7 +48,7 @@ class Entry(NamedTuple):
 ALSO = {
     "Explore": "look titta utforska", "Wall": "vägg", "Floor": "slab golv bjälklag platta", "Ceiling": "undertak innertak",
     "Door": "dörr", "Window": "fönster", "Furniture": "möbler inredning", "Stair": "trappa", "Curtain Wall": "glass glasparti",
-    "Pool": "bassäng damm vatten", "Grid": "stomlinjer rutnät modul", "Column": "pelare", "Beam": "balk", "Railing": "räcke", "Sanitary": "wc toilet basin handfat porslin", "Roof": "tak yttertak",
+    "Pool": "bassäng damm vatten", "Plants": "växter träd", "Ground": "mark terräng", "Grid": "stomlinjer rutnät modul", "Column": "pelare", "Beam": "balk", "Railing": "räcke", "Sanitary": "wc toilet basin handfat porslin", "Roof": "tak yttertak",
     "Appliance": "vitvaror", "Light": "belysning lampa armatur", "Covering": "beklädnad", "Ramp Flight": "ramp",
     "Footing": "grund sula", "Pile": "påle", "Pipe": "rör", "Duct": "kanal", "Cable Carrier": "kabelstege",
     "Length": "measure mät längd", "Area": "measure mät yta", "Clear All": "measurements mått rensa",
@@ -143,6 +143,17 @@ def _types() -> list[Entry]:
     ]
 
 
+def _pieces() -> list[Entry]:
+    def place(thing: str, kind: str) -> Callable:
+        return lambda context, operator: bpy.ops.bim.fork_simple_piece(thing=thing, kind=kind)
+
+    return [
+        Entry(name, build.ALL[thing][0], place(thing, kind), "MODEL", "", pieces.swedish(kind))
+        for thing in ("FURNITURE", "PLANTS", "GROUND")
+        for kind, name in pieces.of(thing)
+    ]
+
+
 def _places() -> list[Entry]:
     def go(storey: int) -> Callable:
         return lambda context, operator: bpy.ops.bim.fork_simple_storey(
@@ -185,7 +196,7 @@ def _bars(context) -> list[Entry]:
 
 
 def everything(context) -> list[Entry]:
-    entries = [*_card(context), *_tools(), *_places(), *PROJECT, *_types(), *_bars(context)]
+    entries = [*_card(context), *_tools(), *_places(), *PROJECT, *_types(), *_pieces(), *_bars(context)]
     return [e._replace(also=f"{e.also} {ALSO.get(e.name, '')}") for e in entries]
 
 
@@ -369,6 +380,9 @@ class DoAnything(bpy.types.Operator):
             marked = (marked - 1) % max(1, len(found))
         elif event.type == "BACK_SPACE":
             text = "" if event.ctrl else text[:-1]
+            look()
+        elif event.type == "V" and (event.ctrl or event.oskey):
+            text += " ".join(context.window_manager.clipboard.split())[:60]
             look()
         elif event.unicode and event.unicode.isprintable() and not event.ctrl and not event.oskey:
             text += event.unicode

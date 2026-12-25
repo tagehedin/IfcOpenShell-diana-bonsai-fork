@@ -122,11 +122,11 @@ class TurningStairSettings:
             setattr(self, key, settings.get(key, default))
 
     def draw_settings(self, layout) -> None:
-        custom = self.shape == "CUSTOM"
+        custom, guarded = self.shape == "CUSTOM", self.outer_guard or self.inner_guard
         for group in (
             ("rise", "risers", "width", *(("going",) if custom else ())),
             ("angle", "lower", "winders", "inner_radius") if custom else ("inner_radius",) if self.shape == "L" else (),
-            ("outer_guard", "inner_guard", "guard_thickness", "thickness"),
+            ("thickness", "outer_guard", "inner_guard", *(("guard_thickness",) if guarded else ())),
         ):
             col = layout.column(align=True)
             for name in group:
@@ -160,6 +160,9 @@ class ForkTurningStairProperties(TurningStairSettings, bpy.types.PropertyGroup):
     flip: bpy.props.BoolProperty(
         name="Turn the Other Way",
         description="U: the flights go out on the other side of the line you draw. L: the shorter flight comes first",
+    )
+    base: bpy.props.FloatProperty(
+        name="Base (mm)", min=-20000, max=20000, precision=0, description="How high above the storey the stair starts"
     )
 
 
@@ -296,7 +299,7 @@ class DrawStair(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
     def build(self, context, start, finish):
         props = context.window_manager.fork_turning_stair
-        z = tool.Root.get_default_container_elevation()
+        z = tool.Root.get_default_container_elevation() + props.base / 1000
         try:
             matrix, settings = builder.matrix_between(props.to_dict(), start, finish, props.flip, z)
             stair = builder.create(matrix, props.stair_name.strip(), settings)
@@ -315,9 +318,9 @@ class DrawStair(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         if props.to_next_storey:
             rise = next_storey_rise()
             if rise is None:
-                self.report({"ERROR"}, "There is no storey above the active one. Turn off Up to the Next Storey.")
-                return {"CANCELLED"}
-            props.rise = rise
+                self.report({"INFO"}, f"There is no storey above this one: the stair rises {props.rise:.0f} mm")
+            else:
+                props.rise = rise - props.base  # it may start above or below the storey
         PolylineOperator.invoke(self, context, event)
         self.tool_state.use_default_container = True
         self.set_initial_plane_method(context, event, "XY")

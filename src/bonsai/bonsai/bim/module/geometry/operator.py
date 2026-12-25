@@ -3606,6 +3606,10 @@ class DirectProfileEdit(bpy.types.Operator, tool.Ifc.Operator):
         # In object mode, check if it's an editable object type
         obj = context.active_object
 
+        if not obj.select_get():  # fork: it stays active when nothing is selected any more
+            cls.poll_message_set("Select an object first.")
+            return False
+
         # Only mesh and curve objects are editable
         if obj.type not in ("MESH", "CURVE"):
             cls.poll_message_set("Only mesh or curve objects can be profile edited.")

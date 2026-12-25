@@ -40,6 +40,7 @@ import ifcopenshell.util.unit
 from mathutils import Vector
 
 import bonsai.tool as tool
+from bonsai.bim.module.curtain_wall import operator as glass
 
 from . import build, explore_menu, modes
 
@@ -166,6 +167,55 @@ def _has_outline(obj, element) -> bool | None:
     return bool(tool.Model.get_usage_type(element) == "LAYER3" and _extrusion(element)) or None
 
 
+def _piece(element) -> dict | None:
+    """What a piece of furniture or a plant is made from."""
+    from bonsai.bim.module.furniture import builder
+
+    return builder.data_of(element) if element.is_a("IfcElement") else None
+
+
+def _of_piece(prop: str) -> Callable:
+    def read(obj, element):
+        data = _piece(element)
+        return data[prop] / 1000 if data else None
+
+    return read
+
+
+def _change_piece(prop: str) -> Callable:
+    return lambda metres: bpy.ops.bim.fork_simple_piece_size("EXEC_DEFAULT", True, prop=prop, value=metres * 1000)
+
+
+def alike(element) -> list[bpy.types.Object]:
+    """The others of its type that can be seen, on any storey."""
+    of_type = ifcopenshell.util.element.get_type(element)
+    others = ifcopenshell.util.element.get_types(of_type) if of_type else ()
+    found = [tool.Ifc.get_object(e) for e in others if e != element]
+    return [o for o in found if o is not None and o.visible_get()]
+
+
+def _has_alike(obj, element):
+    return True if alike(element) else None
+
+
+def _select_alike() -> None:
+    context = bpy.context
+    for obj in alike(subject(context)[1]):
+        obj.select_set(True)
+
+
+def _plain_name(element) -> str:
+    """What the user calls it, for objects that have no card of their own."""
+    from bonsai.bim.module.furniture import logic
+    from bonsai.bim.module.terrain import builder as terrain
+
+    if data := _piece(element):
+        return logic.KINDS[data["kind"]][0]
+    if terrain.data_of(element):
+        return "Ground"
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", element.is_a()[3:])
+
+
 def _pool_data(element) -> dict | None:
     from bonsai.bim.module.pool import builder
 
@@ -188,6 +238,54 @@ def _has_own_hole(obj, element) -> bool | None:
     from bonsai.bim.module.pool import operator
 
     return bool(_has_outline(obj, element) and operator.own_holes(element)) or None
+
+
+def _glass_height(obj, element) -> float | None:
+    from bonsai.bim.module.curtain_wall import builder
+
+    data = builder.data_of(element)
+    return float(data["settings"]["height"]) / 1000 if data else None
+
+
+def _set_glass_height(metres: float) -> None:
+    bpy.ops.bim.fork_simple_glass_height("EXEC_DEFAULT", True, height=metres * 1000)
+
+
+def _pane(name: str, **settings) -> Callable:
+    return lambda: getattr(bpy.ops.bim, name)("EXEC_DEFAULT", True, **settings)
+
+
+def _all_panes() -> None:
+    from bonsai.bim.module.curtain_wall import panels
+
+    wall = subject(bpy.context)[1]
+    panels.pick(wall, [p.key for p in panels.layout_of(wall).parts if p.grid])
+
+
+def _leave_panes() -> None:
+    from bonsai.bim.module.curtain_wall import panels
+
+    panels.leave()
+
+
+def panes(element) -> "Card | None":
+    """While panes of a curtain wall are picked, the card is about them."""
+    from bonsai.bim.module.curtain_wall import panels
+
+    if not panels.is_running or not element.is_a("IfcCurtainWall") or (layout := panels.layout_of(element)) is None:
+        return None
+    picked = panels.picked(element)
+    kinds = {p.kind for p in layout.parts if p.key in picked}
+    keys = [k for k in PANES if not (len(kinds) == 1 and k == f"PANE_{next(iter(kinds))}")] if picked else []
+    keys += ["PANE_MERGE"] if len(picked) > 1 else []
+    keys += ["PANE_FLIP", "PANE_HINGES"] if any("DOOR" in kind for kind in kinds) else []
+    keys += ["PANE_ALL", "PANE_DONE"]
+    now = "Click a Pane" if not picked else f"{len(picked)} Panes" if len(picked) > 1 else "Pane"
+    if len(kinds) == 1:
+        now += f": {ITEMS[f'PANE_{next(iter(kinds))}'].label}"
+    return Card(
+        [tool.Ifc.get_object(element)], ("PANES", element.id()), now, [(k, ITEMS[k], True) for k in keys], beside=True
+    )
 
 
 def _is_free(obj, element) -> bool | None:
@@ -360,12 +458,15 @@ def _measure(index: int) -> Callable:
 
 
 SEEN = "Look at the building. Nothing in the project changes"
+# as often as they are used
+PANE_ORDER = ("GLASS", "DOOR", "DOUBLE_DOOR", "WINDOW", "SOLID", "FROSTED", "SOLID_DOOR", "OPEN", "BLOCKS", "GRATING")
 ITEMS = {
     "LENGTH": Item("Length", NUMBER, _wall_length, _set_wall_length),
     "HEIGHT": Item("Height", NUMBER, _wall_height, _set_wall_height),
     "COLUMN_HEIGHT": Item("Height", NUMBER, _profile_length, _set_profile_length),
     "BEAM_LENGTH": Item("Length", NUMBER, _profile_length, _set_profile_length),
     "ABOVE": Item("Base", NUMBER, _above_storey, _set_above_storey, least=-1000),
+    "LEVEL": Item("Level", NUMBER, _above_storey, _set_above_storey, "Height of its top above the storey", least=-1000),
     "SILL": Item("Sill", NUMBER, _above_storey, _set_above_storey, least=-1000),
     "INSET": Item("Inset", NUMBER, _inset, _set_inset, least=-10),
     "THICKNESS": Item("Thickness", FACT, _thickness),
@@ -384,8 +485,8 @@ ITEMS = {
     "TURN_STAIR": Item("Turn Other Way", BUTTON, _can("fork_turning_stair_flip"), _run("fork_turning_stair_flip")),
     "EDIT_RAMP": Item("Edit Ramp", BUTTON, _can("fork_ramp_edit"), _run("fork_ramp_edit")),
     "EDIT_RAIL": Item("Edit Rail", BUTTON, _can("fork_bent_rail_edit"), _run("fork_bent_rail_edit")),
-    "PANELS": Item("Edit Panels", BUTTON, _can("fork_curtain_wall_panels"), _run("fork_curtain_wall_panels"), "Pick single panes and doors. Esc goes out"),
-    "EDIT_GLASS": Item("Edit Curtain Wall", BUTTON, _can("fork_curtain_wall_edit"), _run("fork_curtain_wall_edit")),
+    "PANELS": Item("Panes, Doors", BUTTON, _can("fork_curtain_wall_panels"), _run("fork_curtain_wall_panels"), "Pick single panes and doors. Esc goes out"),
+    "EDIT_GLASS": Item("Grid, Frame", BUTTON, _can("fork_curtain_wall_edit"), _run("fork_curtain_wall_edit")),
     "TURN": Item("Turn 90", BUTTON, _is_free, _turn),
     "COPY": Item("Copy", BUTTON, _copies, _run("override_object_duplicate_move_macro"), "Make a copy and move it with the mouse"),
     "JOIN": Item("Join Corner", BUTTON, None, _hotkey("S_T"), "Let the two walls meet in a corner"),
@@ -395,6 +496,16 @@ ITEMS = {
     "FILL_HOLE": Item("Fill a Hole", BUTTON, _has_own_hole, _run("fork_fill_hole"), "Take away the hole that was cut last"),
     "POOL_DEPTH": Item("Depth", NUMBER, _of_pool("depth"), _change_pool("depth"), least=0.05),
     "POOL_WATER": Item("Water", NUMBER, _of_pool("water"), _change_pool("water"), "How far below the floor the water lies", 0.0),
+    "ALIKE": Item("Select Alike", BUTTON, _has_alike, _select_alike, "Select all of the same type, to change them together"),
+    "PIECE_WIDTH": Item("Width", NUMBER, _of_piece("width"), _change_piece("width"), least=0.02),
+    "PIECE_DEPTH": Item("Depth", NUMBER, _of_piece("depth"), _change_piece("depth"), least=0.02),
+    "PIECE_HEIGHT": Item("Height", NUMBER, _of_piece("height"), _change_piece("height"), least=0.005),
+    "GLASS_HEIGHT": Item("Height", NUMBER, _glass_height, _set_glass_height, least=0.2),
+    "PANE_ALL": Item("All Panes", BUTTON, None, _all_panes, "Pick every pane of this wall (A)"),
+    "PANE_MERGE": Item("Merge", BUTTON, None, _pane("fork_curtain_wall_merge"), "Make one of the picked panes"),
+    "PANE_FLIP": Item("Open Other Way", BUTTON, None, _pane("fork_curtain_wall_flip", what="SIDE"), "The door opens to the other side"),
+    "PANE_HINGES": Item("Swap Hinges", BUTTON, None, _pane("fork_curtain_wall_flip", what="HAND"), "The hinges go to the other post"),
+    "PANE_DONE": Item("Done", BUTTON, None, _leave_panes, "Out of the wall again (Esc)"),
     "FLOOR_WITHIN": Item("Fill Between", BUTTON, None, _hotkey("S_A"), "Make one of the chosen type inside these walls"),
     "UP_TO": Item("Walls Up to It", BUTTON, None, _run("extend_walls_to_underside"), "Let the walls end against the underside"),
     "OPEN_VIEW": Item("Open View", BUTTON, _leads_to_view, _open_view, "Go to the drawing this mark stands for"),
@@ -412,10 +523,16 @@ MEASURING = {
     for i, (name, _do) in enumerate(explore_menu.MENU[explore_menu.MEASURE][2])
 }
 ITEMS.update(MEASURING)
+PANES = {
+    f"PANE_{kind}": Item(name, BUTTON, None, _pane("fork_curtain_wall_panel", kind=kind), about)
+    for kind, name, about in sorted(glass.KIND_ITEMS, key=lambda i: PANE_ORDER.index(i[0]))
+}
+ITEMS.update(PANES)
 
 # What can be changed, in the order it is used most (counted while houses were built): what is said first stands nearest
 # the mouse. X deletes, with a question, so that is not here. The first class that fits decides.
 OWN = ("EDIT_STAIR", "TURN_STAIR", "EDIT_RAMP", "EDIT_RAIL", "PANELS", "EDIT_GLASS")  # each only for its own objects
+PIECE = ("PIECE_WIDTH", "PIECE_DEPTH", "PIECE_HEIGHT")  # furniture and plants
 CARDS = (
     ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY")),
     ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "FLIP", "HINGES", "SLIDE", "COPY")),
@@ -428,7 +545,7 @@ CARDS = (
             "POOL_WATER",
             "TYPE",
             "STOREY",
-            "ABOVE",
+            "LEVEL",
             "THICKNESS",
             *OWN,
             "OUTLINE",
@@ -439,14 +556,15 @@ CARDS = (
         ),
     ),
     ("IfcCovering", "Covering", ("TYPE", "STOREY", "ABOVE", "THICKNESS", "OUTLINE", "HOLE", "FILL_HOLE", "COPY")),
+    ("IfcCurtainWall", "Curtain Wall", ("GLASS_HEIGHT", "PANELS", "EDIT_GLASS", "STOREY", "COPY")),
     ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
     ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
-    ("IfcElement", "", ("TYPE", "STOREY", *OWN, "TURN", "COPY")),
+    ("IfcElement", "", (*PIECE, "TYPE", "STOREY", *OWN, "TURN", "COPY")),
     ("IfcAnnotation", "Note", ("OPEN_VIEW", "TEXT", "COPY")),
 )
 # With Explore in hand: the numbers and texts of CARDS, only to read, and these
 EXPLORING = ("MEASURE_0", "READ", "HIDE", "HIDE_CLASS", "CLIP", "ONLY", "ONLY_CLASS", *list(MEASURING)[1:])
-LOOKING = ("READ", "HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # added when no tool is in hand
+LOOKING = ("ALIKE", "READ", "HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # added when no tool is in hand
 ONLY_WITH = {"DOOR": ("", "WALL", "DOOR"), "WINDOW": ("", "WALL", "WINDOW")}  # with other tools these are left out
 
 measuring: str = ""  # GlobalId of the object whose card shows the measuring tools
@@ -530,6 +648,10 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
     elif all(e.is_a("IfcDoor") or e.is_a("IfcWindow") for e in elements):
         keys = ["INSET", "FLIP"]
         keys += ["HINGES"] if all(e.is_a("IfcDoor") for e in elements) else ["SILL"]
+    kinds = {(_piece(e) or {}).get("kind") for e in elements}
+    if None not in kinds:
+        keys += PIECE
+        title = f"{len(found)} {_plain_name(elements[0])}s" if len(kinds) == 1 else title
     if len({e.is_a() for e in elements}) == 1:
         keys.insert(0 if not keys or keys[0] != "FLOOR_WITHIN" else 1, "TYPE")
     keys.insert(keys.index("TYPE") + 1 if "TYPE" in keys else len(keys), "STOREY")
@@ -553,6 +675,8 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
             title = "Ceiling"
         elif title == "Floor" and _pool_data(element):
             title, keys = "Pool", [k for k in keys if k != "TYPE"]
+        elif title == "Floor" and ifcopenshell.util.element.get_predefined_type(element) == "ROOF":
+            title = "Roof"
         chosen = choices(keys, thing, element)
     found = []
     for key, item in chosen:
@@ -570,7 +694,7 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
             continue
         same = all(abs(v - values[0]) < 1e-5 if isinstance(v, float) else v == values[0] for v in values)
         found.append((key, item, values[0] if same else "differs"))
-    result = (title or element.is_a()[3:], found)
+    result = (title or _plain_name(element), found)
     _seen = (what, time.monotonic(), result)
     return result
 
@@ -581,6 +705,7 @@ class Card(NamedTuple):
     title: str
     items: list[tuple[str, Item, Any]]
     one: Any = None  # the element, when it is one part of the building: there is more to show about it
+    beside: bool = False  # not where the mouse is, but beside the object: it is worked on
 
 
 def shown(context) -> Card | None:
@@ -591,6 +716,8 @@ def shown(context) -> Card | None:
         return sheet_menu.shown(context)
     if not (found := subjects(context)):
         return None
+    if len(found) == 1 and (picking := panes(found[0][1])):
+        return picking
     ids = tuple(sorted(element.id() for _obj, element in found))
     one = found[0][1] if len(found) == 1 and found[0][1].is_a("IfcElement") else None
     return Card([obj for obj, _element in found], ids, *rows(*found[0], tuple(found[1:])), one)
@@ -729,6 +856,53 @@ class Number(bpy.types.Operator):
             text, wrong = text + event.ascii, False
         self.area.tag_redraw()
         return {"RUNNING_MODAL"}
+
+
+class GlassHeight(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_glass_height"
+    bl_label = "Height of the Curtain Wall"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    height: bpy.props.FloatProperty(description="mm")
+
+    def _execute(self, context):
+        from bonsai.bim.module.curtain_wall import builder, logic
+
+        wall = subject(context)[1]
+        data = builder.data_of(wall)
+        try:
+            _new, dropped, notes = builder.resize(wall, dict(data, settings=dict(data["settings"], height=self.height)))
+        except logic.LayoutError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        for note in (*dropped, *notes):
+            self.report({"WARNING"}, note)
+        return {"FINISHED"}
+
+
+class PieceSize(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_piece_size"
+    bl_label = "Size of the Piece"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    prop: bpy.props.StringProperty(options={"HIDDEN"})
+    value: bpy.props.FloatProperty(description="mm")
+
+    def _execute(self, context):
+        from bonsai.bim.module.furniture import builder, logic
+
+        for _obj, element in subjects(context):
+            if (data := _piece(element)) is None:
+                continue
+            size = [self.value if p == self.prop else data[p] for p in ("width", "depth", "height")]
+            if self.prop == "width" and data["kind"] in logic.CENTRED and data["width"] == data["depth"]:
+                size[1] = self.value  # what is round stays round
+            try:
+                builder.change(element, {"size": size, "cord": data["cord"], "materials": data["materials"]})
+            except logic.FurnitureError as error:
+                self.report({"ERROR"}, str(error))
+                return {"CANCELLED"}
+        return {"FINISHED"}
 
 
 def _forget_values() -> None:

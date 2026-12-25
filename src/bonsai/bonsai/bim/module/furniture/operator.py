@@ -24,7 +24,7 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
     kind: bpy.props.EnumProperty(
         name="Piece", items=[(key, value[0], "") for key, value in logic.KINDS.items()], update=_usual
     )
-    width: bpy.props.FloatProperty(name="Width (mm)", default=2200, min=100, max=10000, precision=0)
+    width: bpy.props.FloatProperty(name="Width (mm)", default=2200, min=100, max=50000, precision=0)
     depth: bpy.props.FloatProperty(name="Depth (mm)", default=850, min=20, max=10000, precision=0)
     height: bpy.props.FloatProperty(name="Height (mm)", default=780, min=5, max=30000, precision=0)
     above_floor: bpy.props.FloatProperty(
@@ -61,7 +61,7 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
 
 AGAINST_WALL = 0.05  # metres: clicked this close to a wall, the back goes exactly on it
 SHORT_CORD = 0.1  # m
-LOOSE = (*logic.CENTRED, "RUG", "STOOL")  # never pulled to a wall
+LOOSE = (*logic.CENTRED, "RUG", "STOOL", "LOUNGE_CHAIR", "OTTOMAN")  # never pulled to a wall
 
 
 def walls_near(context, point: Vector) -> list[tuple[float, float, float]]:

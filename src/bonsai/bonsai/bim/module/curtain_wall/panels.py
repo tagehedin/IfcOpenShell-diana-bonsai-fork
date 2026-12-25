@@ -203,6 +203,19 @@ def _view_under(window, event):
     return None
 
 
+def _on_a_button(view) -> bool:
+    from bonsai.bim.module.simple import overlay
+
+    return overlay.over(view[1], *view[2])
+
+
+def leave() -> None:
+    """Out of the wall again, from a button."""
+    global is_running
+    is_running = False
+    _redraw()
+
+
 class EditPanels(bpy.types.Operator):
     bl_idname = "bim.fork_curtain_wall_panels"
     bl_label = "Edit Panels"
@@ -280,6 +293,11 @@ class EditPanels(bpy.types.Operator):
                 return {"PASS_THROUGH"} | self._leave(context)
         view = _view_under(context.window, event)
         if view is None:
+            if _hover is not None:
+                _hover = None
+                _redraw()
+            return {"PASS_THROUGH"}
+        if event.type in {"MOUSEMOVE", "LEFTMOUSE"} and _on_a_button(view):  # Simple's card with what the panes can be
             if _hover is not None:
                 _hover = None
                 _redraw()

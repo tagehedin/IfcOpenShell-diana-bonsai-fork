@@ -35,6 +35,7 @@ class Next(NamedTuple):
     about: str = ""
     choices: tuple = ()  # (value, how it is shown): a click takes the next one instead of typing
     of: str = ""  # a group of the window manager instead, which counts in mm
+    turns_off: str = ""  # what would give another value than the typed one
 
     def holder(self):
         return getattr(bpy.context.window_manager, self.of) if self.of else tool.Model.get_model_props()
@@ -44,7 +45,10 @@ class Next(NamedTuple):
 
     def write(self, metres: float) -> None:
         with value_live.by_bonsai():  # only for the next one: what is selected stays as it is
-            setattr(self.holder(), self.prop, metres * (1000 if self.of else 1))
+            holder, number = self.holder(), metres * (1000 if self.of else 1)
+            setattr(holder, self.prop, round(number) if isinstance(getattr(holder, self.prop), int) else number)
+            if self.turns_off:
+                setattr(holder, self.turns_off, False)
 
 
 HEIGHT = Next("Height", "extrusion_depth", 0.001, "Height of the next one")
@@ -60,6 +64,38 @@ VALUES = {
     "ROOF": (Next("Level", "rl_slab", about="Height of the next one's top above the storey"),),
     "DOOR": (Next("Level", "rl1", about="Height of the next door's threshold above the storey"),),
     "WINDOW": (Next("Sill", "rl2", about="Height of the next window's sill above the storey"),),
+    "FURNITURE": tuple(
+        Next(name, prop, least, f"{name} of the next piece", of="fork_furniture")
+        for name, prop, least in (("Width", "width", 0.1), ("Depth", "depth", 0.02), ("Height", "height", 0.005))
+    ),
+    "PLANTS": (
+        Next("Width", "width", 0.1, "Width of the next one", of="fork_furniture"),
+        Next("Height", "height", 0.1, "Height of the next one", of="fork_furniture"),
+    ),
+    "GROUND": (Next("Height", "height", about="Above the project's zero level", of="fork_terrain"),),
+    "STAIR": (
+        Next("Steps", "risers", 0.003, "Steps up, counting the last one onto the floor above", of="fork_turning_stair"),
+        Next("Width", "width", 0.4, "Width of the next stair", of="fork_turning_stair"),
+        Next("Rise", "rise", 0.3, "From floor to floor", of="fork_turning_stair", turns_off="to_next_storey"),
+        Next("Base", "base", about="How high above the storey the next stair starts", of="fork_turning_stair"),
+        Next(
+            "",
+            "shape",
+            about="The next stair is straight, turns once, or turns back",
+            choices=(("U", "U Shape"), ("L", "L Shape"), ("STRAIGHT", "Straight")),
+            of="fork_turning_stair",
+        ),
+    ),
+    "GLASS": (
+        Next("Height", "height", 0.2, "Height of the next curtain wall", of="fork_curtain_wall"),
+        Next(
+            "Widest Pane",
+            "column_max",
+            0.1,
+            "The panes are equally wide, and no wider than this",
+            of="fork_curtain_wall",
+        ),
+    ),
     "POOL": (
         Next("Depth", "depth", 0.05, "From the floor to the bottom of the next pool", of="fork_pool"),
         Next("Water", "water", 0.0, "How far below the floor the water lies", of="fork_pool"),
@@ -71,6 +107,8 @@ VALUES = {
     "MEMBER": (Next("Length", "extrusion_depth", 0.001, "Length of the next one"),),
 }
 
+_kept: dict = {}  # (thing, prop): its value when the tool was put down
+_kept_for = None  # the file they are for
 typing: str = ""  # the prop that is open for typing
 text: str = ""
 wrong: bool = False
@@ -79,6 +117,30 @@ wrong: bool = False
 def forget() -> None:
     global typing, text, wrong
     typing, text, wrong = "", "", False
+
+
+def change_tool(before: str, now: str) -> None:
+    """Bonsai has one level for walls and doors, and one height for walls, columns and beams. Here every tool has its
+    own: a door must not end up below the floor because the wall before it did."""
+    global _kept_for
+    if _kept_for is not tool.Ifc.get():
+        _kept.clear()
+        _kept_for = tool.Ifc.get()
+    if before == now:
+        return
+    props = tool.Model.get_model_props()
+    for value in VALUES.get(before, ()):
+        if not value.of:
+            _kept[before, value.prop] = getattr(props, value.prop)
+    for value in VALUES.get(now, ()):
+        if value.of:
+            continue
+        kept = _kept.get((now, value.prop))
+        if kept is None and value.prop in ("rl1", "rl_slab", "rl_column"):
+            kept = 0.0  # on the floor. The sill of windows and heights stay what they were
+        if kept is not None and getattr(props, value.prop) != kept:
+            with value_live.by_bonsai():
+                setattr(props, value.prop, kept)
 
 
 def shown(value: Next) -> str:

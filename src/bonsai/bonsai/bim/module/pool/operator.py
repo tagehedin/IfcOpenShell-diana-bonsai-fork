@@ -23,6 +23,7 @@ import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
+from bonsai.bim.module.model.slab import outline_is_closed
 from bonsai.bim.module.pool import builder
 
 LENGTHS = ("depth", "water", "thickness")
@@ -96,20 +97,25 @@ class DrawOutline(PolylineOperator):
             and event.value == "RELEASE"
             and event.type in {"RET", "NUMPAD_ENTER", "RIGHTMOUSE"}
         ):
-            points = self._points()
-            if len(points) < 3:
-                self.report({"INFO"}, "Click at least 3 corners")
-                return {"RUNNING_MODAL"}
-            if not shapely.Polygon(points).is_valid:
-                self.report({"WARNING"}, "The outline crosses itself. Backspace takes the last corner away")
-                return {"RUNNING_MODAL"}
-            self.tool_state.plane_method = None
-            self.cleanup(context)
-            return self.build(context, points)
+            return self._finish(context)
         self.handle_keyboard_input(context, event)
         self.handle_inserting_polyline(context, event)
+        if outline_is_closed(self, event):
+            return self._finish(context)
         cancel = self.handle_cancelation(context, event)
         return cancel if cancel is not None else {"RUNNING_MODAL"}
+
+    def _finish(self, context):
+        points = self._points()
+        if len(points) < 3:
+            self.report({"INFO"}, "Click at least 3 corners")
+            return {"RUNNING_MODAL"}
+        if not shapely.Polygon(points).is_valid:
+            self.report({"WARNING"}, "The outline crosses itself. Backspace takes the last corner away")
+            return {"RUNNING_MODAL"}
+        self.tool_state.plane_method = None
+        self.cleanup(context)
+        return self.build(context, points)
 
 
 class DrawPool(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):

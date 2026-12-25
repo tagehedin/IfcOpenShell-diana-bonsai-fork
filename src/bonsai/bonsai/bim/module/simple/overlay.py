@@ -40,9 +40,11 @@ from . import (
     menus,
     modes,
     more,
+    new_opening,
     new_profile,
     new_type,
     next_values,
+    pieces,
     storey_edit,
     storeys,
     welcome,
@@ -67,14 +69,20 @@ _first_row: dict[int, int] = {}  # ifc file: the uppermost storey shown in a lad
 
 
 def forget() -> None:
-    global _hover, _at
+    global _hover, _at, choosing_more
     _buttons.clear()
     _mouse.clear()
+    choosing_more = False
     _at = ((), None)
     _first_row.clear()
     _hover = None
     card.forget()
     menus.forget()
+
+
+def over(region, x: float, y: float) -> bool:
+    """Is there something of Simple here?"""
+    return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1, _a in _buttons.get(region.as_pointer(), ()))
 
 
 def action_at(context, event) -> tuple | None:
@@ -86,7 +94,7 @@ def action_at(context, event) -> tuple | None:
     return found
 
 
-MAKES = {*new_type.KINDS, *new_profile.THINGS}  # these have a window of their own for new types
+MAKES = {*new_type.KINDS, *new_opening.PSETS, *new_profile.THINGS}  # these have a window of their own for new types
 
 
 def make_type(thing: str, type_id: int = 0) -> None:
@@ -444,6 +452,10 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         return
     chosen = build.chosen_type()
     chips = [(name, ("build", thing, i), i == chosen) for i, name in build.types(thing)]
+    if choices := pieces.row(thing):
+        chips = [(name, ("piece", thing, kind), kind == pieces.chosen(thing)) for kind, name in choices]
+        if len(pieces.of(thing)) > pieces.SHOWN:
+            chips.append(("All Pieces", ("pieces", thing), False))
     if not build.ALL[thing][2] and not build.ALL[thing][4]:  # nothing to set beforehand
         chips.append((f"Add {build.ALL[thing][0]}", ("build", thing, 0), False))
     elif not chips and thing in MAKES:
@@ -451,7 +463,7 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
     else:
         chips.append(
             (
-                "All Types" if chips else "Settings" if not build.ALL[thing][2] else "Make a Type",
+                "Settings" if not build.ALL[thing][2] else "All Types" if chips else "Make a Type",
                 ("settings", thing),
                 False,
             )
@@ -461,7 +473,7 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         if thing in MAKES:
             chips.append(("+", ("new_type", thing), False))
     values = next_values.VALUES.get(thing, ()) if chosen or not build.ALL[thing][2] else ()
-    parts = [(v, f"{v.label} ", next_values.shown(v)) for v in values]
+    parts = [(v, f"{v.label} " if v.label else "", next_values.shown(v)) for v in values]
     room = sum(_width(label + value, size) + 20 * u for _v, label, value in parts)
     most = min(170 * u, (s.right - s.left - 24 * u - room) / len(chips))
     chips = [(_short(name, size, most - 20 * u), action, on) for name, action, on in chips]
@@ -473,7 +485,7 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         s.button(x, y0, x + w, y0 + 26 * u, action)
         if on:
             _card(x + 8 * u, y0 + 2 * u, x + w - 8 * u, y0 + 4.5 * u, HOT, 1.2 * u)
-        _write(name, x + 10 * u, y0 + 9 * u, size, TEXT if action[0] == "build" or not build.types(thing) else DIM)
+        _write(name, x + 10 * u, y0 + 9 * u, size, TEXT if action[0] in ("build", "piece") or len(chips) == 1 else DIM)
         x += w
     for v, label, value in parts:
         w = _width(label + value, size) + 20 * u
@@ -584,6 +596,9 @@ def _draw_tiles(s: _Sheet, y0: float, now: str, tiles: list) -> None:
 
 _mouse: dict[int, tuple[float, float]] = {}  # region: where the mouse was seen last
 _at: tuple = ((), None)  # what the card is for, and the point in the model it was opened at
+choosing_more = False  # Shift is down: the card would lie on what is to be clicked next
+_drew = False  # one of the drawing tools was at work until now
+_folded: tuple = ()  # what was just drawn: its card is one line, not to lie in the way of the next one
 
 
 def _card_place(context, now: card.Card) -> tuple[float, float, bool] | None:
@@ -594,23 +609,66 @@ def _card_place(context, now: card.Card) -> tuple[float, float, bool] | None:
     boxes = [b for obj in now.objects if (b := card.extent(context, obj))]
     if not boxes:
         return None  # out of sight
+    if _pressed[0] == ("card", "ALIKE") and _at[1] is not None and set(_at[0]) < set(now.ids):
+        _at = (now.ids, _at[1])  # grown from its own button: it stays under the mouse
     if _at[0] != now.ids:
         x, y = _mouse.get(region.as_pointer(), (-1.0, -1.0))
         point = None
-        if any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in boxes):
+        if not now.beside and any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in boxes):
             obj = now.objects[0]
             middle = obj.matrix_world @ (sum((Vector(c) for c in obj.bound_box), Vector()) / 8)
             point = view3d_utils.region_2d_to_location_3d(region, view, (x, y), middle)
         _at = (now.ids, point)
     if _at[1] is not None and (at := view3d_utils.location_3d_to_region_2d(region, view, _at[1])):
         return at.x, at.y, True
-    x0, y0, x1, y1 = boxes[0]
+    x0, y0, x1, y1 = min(b[0] for b in boxes), boxes[0][1], max(b[2] for b in boxes), boxes[0][3]
+    if x1 + 260 * bpy.context.preferences.system.ui_scale > region.width and x0 > 0:  # no room to the right of it
+        x1 = x0 - 250 * bpy.context.preferences.system.ui_scale
     return x1, (max(y0, 0) + min(y1, region.height)) / 2, False
+
+
+def _at_the_object(now: card.Card) -> None:
+    global _at
+    _at = (now.ids, None)
+
+
+def _draw_folded(s: _Sheet, now: card.Card, place: tuple) -> bool:
+    """One line for what was just drawn: its first number, to correct it at once, and the way to the whole card."""
+    u, size = s.u, 11 * s.u
+    number = next((i for i in now.items if i[1].kind == card.NUMBER and not isinstance(i[2], str)), None)
+    parts = [(now.title, TEXT, None)]
+    if number:
+        parts.append((f"{number[1].label} {number[2] * 1000:.0f}", TEXT, ("card", number[0])))
+    parts.append(("Change", DIM, ("unfold",)))
+    wide = sum(_width(text, size) + 18 * u for text, _c, _a in parts)
+    x = max(s.left + 170 * u, min(place[0] + 14 * u, s.right - wide - 60 * u))
+    y = max(s.bottom + 165 * u, min(place[1] - 13 * u, s.top - 80 * u))
+    _card(x - 3 * u, y - 2 * u, x + wide + 3 * u, y + 28 * u, CARD, 8 * u)
+    for text, colour, action in parts:
+        w = _width(text, size) + 18 * u
+        s.button(x, y, x + w, y + 26 * u, action or ("nothing",))
+        if action and _hover == action:
+            _card(x + 1 * u, y + 2 * u, x + w - 1 * u, y + 24 * u, HOVER, 5 * u)
+        _write(text, x + 9 * u, y + 9 * u, size, colour)
+        x += w
+    return True
 
 
 def _draw_object(s: _Sheet, context) -> None:
     """The card for what is selected: numbers and texts one to a line, buttons two."""
-    if not (now := card.shown(context)) or not (place := _card_place(context, now)):
+    global _drew, _folded
+    if choosing_more:
+        return
+    now = card.shown(context)
+    if _drew and now:
+        _folded = now.ids
+        _at_the_object(now)
+    _drew = False
+    if not now or not (place := _card_place(context, now)):
+        return
+    if card.typing or more.depth or now.ids != _folded:
+        _folded = ()
+    if _folded and _draw_folded(s, now, place):
         return
     items = now.items
     u, size, small, high, wide = s.u, 12 * s.u, 11 * s.u, 27 * s.u, 212 * s.u
@@ -727,6 +785,8 @@ class SimpleOverlay(bpy.types.Gizmo):
     def draw(self, context):
         now, key = modes.mode_of(context.workspace), context.region.as_pointer()
         if not now or is_drawing(context):
+            global _drew
+            _drew = bool(now)
             _buttons[key] = []
             return
         gpu.state.blend_set("ALPHA")
@@ -779,6 +839,44 @@ class SimpleOverlayGroup(bpy.types.GizmoGroup):
         gizmo.use_draw_modal = True
 
 
+class ChooseMore(bpy.types.Operator):
+    """Runs as long as Shift is down. It looks at every event, so that a release nobody saw doesn't leave the card away."""
+
+    bl_idname = "bim.fork_simple_choose_more"
+    bl_label = "Choose More"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return (
+            not choosing_more
+            and bool(modes.mode_of(context.workspace))
+            and context.mode == "OBJECT"
+            and bool(context.selected_objects)
+            and not card.typing
+            and not is_drawing(context)
+        )
+
+    def invoke(self, context, event):
+        global choosing_more
+        self.area = context.area
+        choosing_more = True
+        context.window_manager.modal_handler_add(self)
+        self.area.tag_redraw()
+        return {"RUNNING_MODAL", "PASS_THROUGH"}
+
+    def modal(self, context, event):
+        if event.shift and event.type != "WINDOW_DEACTIVATE" and choosing_more:
+            return {"PASS_THROUGH"}
+        self.cancel(context)
+        return {"FINISHED", "PASS_THROUGH"}
+
+    def cancel(self, context):
+        global choosing_more
+        choosing_more = False
+        self.area.tag_redraw()
+
+
 class Press(bpy.types.Operator):
     bl_idname = "bim.fork_simple_press"
     bl_label = "Simple"
@@ -804,6 +902,9 @@ class Press(bpy.types.Operator):
             "new_type": "Make a new type in one window",
             "more": "Show or hide more of what the project says about it",
             "edit_type": "Change the type, and everything that has it",
+            "piece": "Place this one. Ctrl and the wheel go through all of them",
+            "pieces": "Choose among all of them",
+            "unfold": "Show all that can be changed",
             "strip": "Change its name and settings",
             "others": "Choose another of the tools that are not on the bar",
             "explore": "Look at the building. Esc puts Explore down",
@@ -849,6 +950,7 @@ class Press(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def act(self, context):
+        global _folded
         what, *rest = self.action
         if what == "mode":
             bpy.ops.bim.fork_simple_mode(mode=rest[0])
@@ -897,6 +999,12 @@ class Press(bpy.types.Operator):
                 explore_menu.start(*rest, self)
         elif what == "settings":
             bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=rest[0])
+        elif what == "piece":
+            bpy.ops.bim.fork_simple_piece(thing=rest[0], kind=rest[1])
+        elif what == "pieces":
+            pieces.show_all(rest[0])
+        elif what == "unfold":
+            _folded = ()
         elif what == "card" and card.shown(context):
             if card.ITEMS[rest[0]].about == card.NOT_BUILT:
                 self.report({"INFO"}, f"{card.ITEMS[rest[0]].label} is not built yet")

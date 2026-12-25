@@ -102,7 +102,9 @@ class Stair:
         if self.ri < 10:
             raise StairError("The inner radius has to be at least 10 mm.")
         if not 0 < s["thickness"] < self.riser / 2 or s["guard_thickness"] <= 0:
-            raise StairError("The plates are thicker than the steps allow.")
+            raise StairError(
+                f"With steps of {self.riser:.0f} mm the plates can be at most {math.ceil(self.riser / 2) - 1} mm thick."
+            )
         if not (0 if self.drawn else EPS) <= s["angle"] <= 360:
             raise StairError("The turn has to be between 0 and 360 degrees.")
         self.centre = (self.lower * self.going, 0.0)

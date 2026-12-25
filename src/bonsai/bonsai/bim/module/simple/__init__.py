@@ -25,6 +25,7 @@ card.py     the card beside the selected object; CARDS lists what it offers for 
 menus.py    the bar with tiles in the other modes; drawing_menu.py, sheet_menu.py and clash_menu.py say what is on it
 next_values.py  height, level and sill of what is drawn next, at the end of that row
 new_profile.py  the same window for columns and beams: shape, size and material
+new_opening.py  the part of that window for doors and windows: kind, size and frame
 new_type.py  Edit and the plus on the row of types: a type in one window
 more.py     More and All IFC Data on that card
 welcome.py  New Project and Open IFC, while there is none
@@ -48,10 +49,12 @@ from . import (
     keys,
     menus,
     modes,
+    new_opening,
     new_profile,
     new_type,
     next_values,
     overlay,
+    pieces,
     sheet_menu,
     storey_edit,
     storeys,
@@ -62,6 +65,8 @@ from . import (
 classes = (
     welcome.NewProject,
     build.Build,
+    pieces.Piece,
+    pieces.PieceMenu,
     build.Draw,
     next_values.TypeNext,
     build.StepType,
@@ -69,6 +74,8 @@ classes = (
     explore_menu.Pick,
     build.Settings,
     card.Number,
+    card.GlassHeight,
+    card.PieceSize,
     card.ChangeType,
     card.Hide,
     to_storey.ToStorey,
@@ -84,6 +91,7 @@ classes = (
     drawing_menu.DrawingRow,
     drawing_menu.DrawingDetailsProps,
     drawing_menu.DrawingDetails,
+    new_opening.ForkNewOpeningProps,
     new_type.Layer,
     new_type.Value,
     new_type.NewTypeProps,
@@ -99,6 +107,7 @@ classes = (
     storey_edit.LockStoreys,
     modes.SwitchMode,
     overlay.Press,
+    overlay.ChooseMore,
     overlay.SimpleOverlay,
     overlay.SimpleOverlayGroup,
 )
@@ -107,6 +116,7 @@ classes = (
 def register():
     bpy.types.VIEW3D_MT_editor_menus.append(modes.draw_header)
     storey_edit.register()
+    new_opening.register()
     new_type.register()
     new_profile.register()
     drawing_menu.register()
@@ -122,5 +132,6 @@ def unregister():
     drawing_menu.unregister()
     new_profile.unregister()
     new_type.unregister()
+    new_opening.unregister()
     storey_edit.unregister()
     bpy.types.VIEW3D_MT_editor_menus.remove(modes.draw_header)

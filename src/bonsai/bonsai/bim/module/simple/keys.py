@@ -76,6 +76,7 @@ def register() -> None:
         _items.append((keymap, item))
     item = keymap.keymap_items.new("bim.fork_simple_back", "ESC", "PRESS")
     _items.append((keymap, item))
+    _items.append((keymap, keymap.keymap_items.new("bim.fork_simple_choose_more", "LEFT_SHIFT", "PRESS", any=True)))
     _items.append((keymap, keymap.keymap_items.new("bim.fork_simple_find", "F", "PRESS", ctrl=True)))
     # Space draws with the tool in hand; its other use, editing an outline, stands back then (DirectProfileEdit.poll).
     # In the keymap of Object Mode, because Blender's own Space, playing an animation, is asked before "3D View"

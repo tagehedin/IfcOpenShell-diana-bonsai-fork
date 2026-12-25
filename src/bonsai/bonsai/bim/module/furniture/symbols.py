@@ -14,7 +14,7 @@ import functools
 
 import numpy as np
 
-SOFT = ("SOFA", "L_SOFA", "ARMCHAIR", "CHAIR")
+SOFT = ("SOFA", "L_SOFA", "ARMCHAIR", "CHAIR", "LOUNGE_CHAIR", "OTTOMAN")
 FITTINGS = ("WC", "BASIN", "BATH")
 MANY_LEAVES = (
     "TREE",
@@ -100,11 +100,11 @@ def plant(kind: str, meshes: list[tuple], width: float, front: bool) -> Lines:
 
 @functools.lru_cache(maxsize=512)
 def _of_furniture(kind: str, w: float, d: float, h: float, cord: float, pot: bool, front: bool):
-    from bonsai.bim.module.furniture import foliage, logic
+    from bonsai.bim.module.furniture import foliage, logic, side_shapes
 
     if kind in foliage.KINDS:
         return plant(kind, foliage.meshes(kind, w, d, h, pot), w, front), (0.0, h)
-    solids = logic.solids(kind, w, d, h, cord, pot)
+    solids = [side_shapes.flat(s) for s in logic.solids(kind, w, d, h, cord, pot)]
     return (None if front else furniture_plan(kind, solids)), (min(s[2] for s in solids), max(s[3] for s in solids))
 
 

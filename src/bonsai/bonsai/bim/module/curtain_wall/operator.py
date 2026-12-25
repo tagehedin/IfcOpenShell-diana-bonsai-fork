@@ -33,6 +33,7 @@ from bonsai.bim.module.model.polyline import PolylineOperator
 
 KIND_ITEMS = [
     ("GLASS", "Glass", "A fixed pane of glass"),
+    ("FROSTED", "Frosted Glass", "A fixed pane of glass that lets light through, but no view"),
     ("BLOCKS", "Glass Blocks", "The panel is laid with glass blocks (size under Edit Size and Grid)"),
     ("GRATING", "Grating", "A metal grating (mesh under Edit Size and Grid)"),
     ("SOLID", "Solid Panel", "An opaque panel"),

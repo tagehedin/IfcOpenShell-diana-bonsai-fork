@@ -37,7 +37,7 @@ import math
 import re
 from dataclasses import dataclass, field
 
-KINDS = ("GLASS", "BLOCKS", "GRATING", "SOLID", "WINDOW", "DOOR", "SOLID_DOOR", "DOUBLE_DOOR", "OPEN")
+KINDS = ("GLASS", "FROSTED", "BLOCKS", "GRATING", "SOLID", "WINDOW", "DOOR", "SOLID_DOOR", "DOUBLE_DOOR", "OPEN")
 DOORS = ("DOOR", "SOLID_DOOR", "DOUBLE_DOOR")
 MAX_BLOCKS = 4000  # glass blocks in one panel; more is a typing mistake
 MAX_BARS = 1000  # bars in one grating panel; more is a typing mistake
@@ -514,7 +514,7 @@ class Layout:
                     s0, s1 = self.post_range(seg, c0)[1], self.post_range(seg, c1)[0]
                     z0 = 0.0 if kind in DOORS else self.rail_range(r0)[1]
                     z1 = self.rail_range(r1)[0]
-                    depth = thickness if kind in ("GLASS", "SOLID") else self.d
+                    depth = thickness if kind in ("GLASS", "FROSTED", "SOLID") else self.d
                     outline = self._rect(seg, s0, s1, depth)
                     grid = (cols[c0], cols[c1], self.rows[r0], self.rows[r1])
                     parts.append(Part(f"cell:{seg}:{c0}:{r0}", kind, seg, [outline], z0, z1, s0, s1, cell, span, grid))
@@ -572,7 +572,7 @@ class Layout:
             c0, c1, r0, r1 = p.span
             for c in range(c0, c1):
                 for r in range(r0, r1):
-                    if p.kind in ("GLASS", "BLOCKS", "GRATING", "SOLID", "OPEN") or (c, r) == (c0, r0):
+                    if p.kind in ("GLASS", "FROSTED", "BLOCKS", "GRATING", "SOLID", "OPEN") or (c, r) == (c0, r0):
                         grid = (self.cols[p.seg][c], self.cols[p.seg][c + 1], self.rows[r], self.rows[r + 1])
                         cell = p.cell or {}
                         hand, side = cell.get("hand", "H"), cell.get("side", "RIGHT")

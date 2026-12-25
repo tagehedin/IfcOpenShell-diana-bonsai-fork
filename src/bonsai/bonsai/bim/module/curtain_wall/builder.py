@@ -68,6 +68,7 @@ CLASSES = {
     "POST": ("IfcMember", "MULLION", "Post"),
     "RAIL": ("IfcMember", "MULLION", "Regel"),
     "GLASS": ("IfcPlate", "CURTAIN_PANEL", "Glas"),
+    "FROSTED": ("IfcPlate", "CURTAIN_PANEL", "Frostat glas"),
     "BLOCKS": ("IfcPlate", "CURTAIN_PANEL", "Glasblock"),
     "GRATING": ("IfcPlate", "CURTAIN_PANEL", "Gallerdurk"),
     "SOLID": ("IfcPlate", "CURTAIN_PANEL", "Fyllning"),
@@ -76,13 +77,14 @@ CLASSES = {
     "SOLID_DOOR": ("IfcDoor", "DOOR", "Tät dörr"),
     "DOUBLE_DOOR": ("IfcDoor", "DOOR", "Pardörr"),
 }
-PLATES = ("GLASS", "SOLID", "BLOCKS", "GRATING")
+PLATES = ("GLASS", "FROSTED", "SOLID", "BLOCKS", "GRATING")
 # settings that change a panel of this kind without changing its outline
 OWN_SETTINGS = {"BLOCKS": ("block_size", "block_joint"), "GRATING": ("grating_mesh", "grating_bar", "glass_thickness")}
 # name: (colour, transparency); the names are the project's (Swedish), an existing material of that name is used
 MATERIALS = {
     "Aluminium": ((0.42, 0.44, 0.46), 0.0),
     "Glas": ((0.55, 0.75, 0.80), 0.65),
+    "Frostat glas": ((0.86, 0.89, 0.88), 0.2),
     "Fyllning": ((0.70, 0.70, 0.68), 0.0),
     "Glasblock": ((0.62, 0.78, 0.76), 0.45),
     "Galvaniserat stål": ((0.55, 0.57, 0.58), 0.0),
@@ -93,6 +95,7 @@ MATERIALS = {
     "Grå textil": ((0.42, 0.42, 0.42), 0.0),  # furniture (bim/module/furniture)
     "Vit textil": ((0.85, 0.84, 0.80), 0.0),
     "Röd matta": ((0.45, 0.10, 0.09), 0.0),
+    "Vitt läder": ((0.84, 0.82, 0.76), 0.0),
     "Ek": ((0.60, 0.43, 0.26), 0.0),
     "Björk": ((0.78, 0.65, 0.46), 0.0),
     "Svart stål": ((0.06, 0.06, 0.06), 0.0),
@@ -113,6 +116,7 @@ LEAF = "<leaf>"  # frames and leaves of doors and windows: the wall's frame mate
 MORTAR = "Fog"
 MATERIALS_OF = {
     "GLASS": ("Glas",),
+    "FROSTED": ("Frostat glas",),
     "SOLID": ("Fyllning",),
     "BLOCKS": ("Glasblock", "Fog"),
     "GRATING": ("Galvaniserat stål",),

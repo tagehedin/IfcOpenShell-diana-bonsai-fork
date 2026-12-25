@@ -979,6 +979,15 @@ class ConvertEdgesToSlab(bpy.types.Operator, tool.Ifc.Operator):
             DumbSlabPlaner().regenerate_from_occurence(element, material_set_usage)
 
 
+def outline_is_closed(operator, event) -> bool:
+    """Has C just closed the outline that is drawn?"""
+    if event.type != "C" or event.value != "PRESS" or operator.tool_state.is_input_on:
+        return False
+    data = tool.Model.get_polyline_props().insertion_polyline
+    points = data[0].polyline_points if data else []
+    return len(points) > 3 and (points[0].x, points[0].y) == (points[-1].x, points[-1].y)
+
+
 class DrawPolylineSlab(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
     bl_idname = "bim.draw_polyline_slab"
     bl_label = "Draw Polyline Slab"
@@ -1084,6 +1093,10 @@ class DrawPolylineSlab(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
         self.handle_keyboard_input(context, event)
         self.handle_inserting_polyline(context, event)
+        if outline_is_closed(self, event):  # fork: a closed outline is a finished floor
+            self.create_slab_from_polyline(context)
+            self.cleanup(context)
+            return {"FINISHED"}
 
         cancel = self.handle_cancelation(context, event)
         if cancel is not None:

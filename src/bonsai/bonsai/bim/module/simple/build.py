@@ -42,6 +42,8 @@ OTHERS = {
     "GLASS": ("Curtain Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
     "GRID": ("Grid", "builtin.select_box", None, "add_grid", "", [[(7, 3), (7, 21)], [(16, 3), (16, 21)], [(3, 8), (21, 8)], [(3, 17), (21, 17)]]),
     "POOL": ("Pool", "builtin.select_box", None, "fork_draw_pool", "BIM_PT_fork_pool", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(6, 10), (9, 9), (12, 10), (15, 11), (18, 10)], [(6, 15), (9, 14), (12, 15), (15, 16), (18, 15)]]),
+    "PLANTS": ("Plants", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(12, 21), (12, 10)], [(12, 13), (6, 11), (4, 6), (9, 6), (12, 10), (14, 4), (20, 4), (19, 10), (12, 13)], [(8, 21), (16, 21)]]),
+    "GROUND": ("Ground", "builtin.select_box", None, "fork_terrain_draw", "BIM_PT_fork_terrain", [[(2, 15), (7, 10), (11, 13), (16, 7), (22, 12)], [(2, 20), (22, 20)]]),
     "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
     "BEAM": ("Beam", "bim.beam_tool", "IfcBeamType", "", "", [[(2, 8), (22, 8)], [(2, 16), (22, 16)], [(2, 5), (2, 19)], [(22, 5), (22, 19)]]),
     "RAILING": ("Railing", "bim.railing_tool", "IfcRailingType", "", "", [[(2, 6), (22, 6)], [(2, 19), (22, 19)], [(4, 6), (4, 19)], [(8, 6), (8, 19)], [(12, 6), (12, 19)], [(16, 6), (16, 19)], [(20, 6), (20, 19)]]),
@@ -162,6 +164,7 @@ class Build(bpy.types.Operator):
 
     thing: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in ALL.items()])
     type_id: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
+    draw: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"}, description="Also when it was not in hand")
     again: bpy.props.BoolProperty(default=True, options={"SKIP_SAVE"}, description="Draw when it is in hand already")
 
     @classmethod
@@ -182,21 +185,26 @@ class Build(bpy.types.Operator):
         name, tool_id, of_class, operator, _panel, _icon = ALL[self.thing]
         for obj in context.selected_objects:
             obj.select_set(False)
-        from . import explore_menu
+        from . import explore_menu, next_values, pieces
 
         explore_menu.show(explore_menu.GROUPS if self.thing == "EXPLORE" else explore_menu.CLOSED)
-        draw = bool(self.type_id) or (self.again and is_chosen(context, self.thing))
-        current = self.thing
+        draw = self.draw or bool(self.type_id) or (self.again and is_chosen(context, self.thing))
+        before, current = current, self.thing
+        if set(type_memory.STANDING).intersection({of_class, ALL[before][2] if before else ""}):
+            type_memory.restore_height()  # not that of a selected element
+        next_values.change_tool(before, current)
         context.area.tag_redraw()
         bpy.ops.wm.tool_set_by_id(name=tool_id)
+        if pieces.of(self.thing):
+            pieces.choose(self.thing)
         if not of_class:
             if not draw or not operator:  # Explore opens a row of its own
                 return {"FINISHED"}
-            start = getattr(bpy.ops.bim, operator)
+            start, settings = getattr(bpy.ops.bim, operator), pieces.settings(self.thing)
             if not start.poll():
                 self.report({"WARNING"}, f"{name} cannot be drawn right now")
                 return {"CANCELLED"}
-            start("INVOKE_DEFAULT")
+            start("INVOKE_DEFAULT", **settings)
             return {"FINISHED"}
         offered, of_class = [i for i, _name in types(self.thing)], class_of(self.thing)
         list_types(of_class)
@@ -212,10 +220,7 @@ class Build(bpy.types.Operator):
                 bpy.ops.bim.launch_type_manager("INVOKE_DEFAULT")
             return {"CANCELLED"}
         props = tool.Model.get_model_props()
-        # the length of a beam or the slope of a roof that was selected are not those of the new element
-        if of_class in type_memory.STANDING:
-            type_memory.restore_height()
-        type_memory.restore_slope()
+        type_memory.restore_slope()  # that of a selected roof is not that of the new element
         wanted = self.type_id
         if not wanted:  # as Bonsai remembers it for this class
             wanted = int(type_memory._wanted() or 0) or chosen_type()
@@ -262,13 +267,21 @@ class StepType(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        from . import overlay
+        from . import overlay, pieces
 
-        if not Build.poll(context) or not is_chosen(context, current) or not ALL[current][2]:
+        if not Build.poll(context) or not is_chosen(context, current):
+            return False
+        if not ALL[current][2] and not pieces.of(current):
             return False  # Blender's own use of the wheel goes on
         return not overlay.is_drawing(context)
 
     def execute(self, context):
+        from . import pieces
+
+        if pieces.of(current):
+            pieces.step(current, self.step)
+            context.area.tag_redraw()
+            return {"FINISHED"}
         ids = [i for i, _name in all_types(current)]
         if not ids:
             return {"CANCELLED"}

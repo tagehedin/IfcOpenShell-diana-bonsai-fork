@@ -1,0 +1,110 @@
+# This file was generated with the assistance of an AI coding tool.
+
+"""Pieces that are drawn from the side: steel bars that cross, cushions that lean, a wavy curtain (fork, 2026-12-25).
+
+A solid is as in logic.py, (part, outline, from, to, hole). With SIDE instead of a hole the outline is seen from the
+side, (y, z), and from and to are along the piece's back."""
+
+from __future__ import annotations
+
+import math
+
+SIDE = "SIDE"
+SOFT = ("LOUNGE_CHAIR", "OTTOMAN")
+
+
+def is_side(solid) -> bool:
+    return solid[4] == SIDE
+
+
+def flat(solid) -> tuple:
+    """As it is seen from above, with its underside and top."""
+    if not is_side(solid):
+        return solid
+    part, outline, x0, x1, _ = solid
+    y, z = [p[0] for p in outline], [p[1] for p in outline]
+    seen = [(x0, min(y)), (x1, min(y)), (x1, max(y)), (x0, max(y))]
+    return part, seen, min(z), max(z), None
+
+
+def _bar(points, thick: float) -> list:
+    """A bent bar with its middle along the points, thinner side in the drawing's plane."""
+    left, right = [], []
+    for i, (y, z) in enumerate(points):
+        (y0, z0), (y1, z1) = points[max(i - 1, 0)], points[min(i + 1, len(points) - 1)]
+        length = math.hypot(y1 - y0, z1 - z0)
+        ny, nz = -(z1 - z0) / length * thick / 2, (y1 - y0) / length * thick / 2
+        left.append((y + ny, max(z + nz, 0.0)))
+        right.append((y - ny, max(z - nz, 0.0)))
+    out = right + left[::-1]
+    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(out, out[1:] + out[:1]))
+    return out if area > 0 else out[::-1]
+
+
+def _bent(start, pull, end, steps: int = 12) -> list:
+    """From start to end, drawn towards pull on the way."""
+    out = []
+    for i in range(steps + 1):
+        t = i / steps
+        out.append(tuple((1 - t) ** 2 * a + 2 * t * (1 - t) * b + t * t * c for a, b, c in zip(start, pull, end)))
+    return out
+
+
+def _cushion(a, b, thick: float) -> list:
+    """Its upper side goes from a to b (from the front to the back, or from the foot to the top)."""
+    length = math.hypot(b[0] - a[0], b[1] - a[1])
+    down = (b[1] - a[1]) / length * thick, -(b[0] - a[0]) / length * thick
+    return [a, (a[0] + down[0], a[1] + down[1]), (b[0] + down[0], b[1] + down[1]), b]
+
+
+def solids(kind: str, w: float, d: float, h: float) -> list[tuple]:
+    x, wide, thick = w / 2, 35.0, 12.0
+    if kind == "BENCH":  # a stone slab on blocks, for any length
+        slab, side = min(100.0, h * 0.3), d * 0.12
+        n = max(2, round(w / 1800) + 1)
+        block = min(300.0, w / n / 2)
+        step = (w - 2 * side - block) / (n - 1)
+        out = [("main", _box(-x, -d, x, 0), h - slab, h, None)]
+        starts = [-x + side + i * step for i in range(n)]
+        return out + [("legs", _box(a, -d + side, a + block, -side), 0.0, h - slab, None) for a in starts]
+    if kind == "CURTAIN":  # folds of about 160 mm
+        steps = max(8, round(w / 160) * 8)
+        cloth = min(12.0, d / 4)
+        reach = d / 2 - cloth
+        middle = [
+            (-x + w * i / steps, -d / 2 + reach * math.sin(2 * math.pi * round(w / 160) * i / steps))
+            for i in range(steps + 1)
+        ]
+        near = [(px, py - cloth / 2) for px, py in middle]
+        far = [(px, py + cloth / 2) for px, py in middle]
+        return [("main", near + far[::-1], 0.0, h, None)]
+    pad = 90.0 if kind == "OTTOMAN" else 100.0
+    if kind == "OTTOMAN":
+        top = h - pad - thick / 2
+        one = _bent((-d + 15, thick / 2), (-d * 0.45, h * 0.32), (-15, top))
+        other = _bent((-15, thick / 2), (-d * 0.55, h * 0.32), (-d + 15, top))
+        cushions = [[(-d, h - pad), (0, h - pad), (0, h), (-d, h)]]
+        carried = [(-d * 0.8, h - pad - thick), (-d * 0.2, h - pad - thick)]
+    else:
+        front, rear = (-d, h * 0.56), (-d * 0.22, h * 0.43)
+        one = _bent((-d + 40, thick / 2), (-d * 0.30, h * 0.10), (-thick, h * 0.97))
+        other = _bent((-20, thick / 2), (-d * 0.40, h * 0.42), (-d + 15, h * 0.56 - pad - thick))
+        cushions = [_cushion(front, rear, pad), _cushion((-d * 0.32, h * 0.46), (-d * 0.12 - thick, h), pad)]
+        carried = [(-d * 0.75, h * 0.52 - pad - thick * 1.5), (-d * 0.35, h * 0.45 - pad - thick)]
+    out = []
+    for a in (-x + 60, x - 60 - wide):
+        out += [("legs", _bar(points, thick), a, a + wide, SIDE) for points in (one, other)]
+    for y, z in carried:  # flat bars from side to side
+        out.append(("legs", [(y - wide / 2, z), (y + wide / 2, z), (y + wide / 2, z + thick), (y - wide / 2, z + thick)],
+                    -x + 60, x - 60, SIDE))  # fmt: skip
+    for outline in cushions:
+        area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(outline, outline[1:] + outline[:1]))
+        out.append(("main", outline if area > 0 else outline[::-1], -x, x, SIDE))
+    return out
+
+
+def _box(x0, y0, x1, y1) -> list:
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+KINDS = ("LOUNGE_CHAIR", "OTTOMAN", "BENCH", "CURTAIN")

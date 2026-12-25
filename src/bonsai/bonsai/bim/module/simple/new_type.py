@@ -38,9 +38,12 @@ import ifcopenshell.util.unit
 import bonsai.bim.handler
 import bonsai.tool as tool
 from bonsai.bim.module.layered_type import logic
+from bonsai.bim.module.littera import auto
 from bonsai.bim.module.littera import logic as marks
 from bonsai.bim.module.material import material_styles
 from bonsai.bim.module.model import slab, wall
+
+from . import new_opening
 
 # thing on the bar: (kinds of logic.KINDS, property set)
 KINDS = {
@@ -256,7 +259,8 @@ def _pset_of(thing: str, element_type):
     templates = ifcopenshell.util.pset.get_template(tool.Ifc.get().schema_identifier)
     if thing in KINDS:
         return templates.get_by_name(KINDS[thing][1])
-    of_class = element_type.is_a().removeprefix("Ifc").removesuffix("Type").removesuffix("Style")
+    of_class = element_type.is_a() if element_type else f"Ifc{thing.title()}Type"
+    of_class = of_class.removeprefix("Ifc").removesuffix("Type").removesuffix("Style")
     names = (f"Pset_{of_class}Common", f"Pset_{of_class}TypeCommon")
     return next((t for t in map(templates.get_by_name, names) if t), None)
 
@@ -283,6 +287,8 @@ def _start(thing: str, type_id: int = 0) -> None:
                 layer.layer_id = old.id() if type_id else 0
         if not p.layers and not type_id:
             p.layers.add().thickness = 100
+    if thing in new_opening.PSETS:
+        new_opening.start(thing, element_type, not type_id)
     if type_id:
         p.name, p.mark = element_type.Name or "", _mark_of(element_type)
         p.mark_was = p.mark
@@ -305,17 +311,21 @@ def full_name() -> str:
     p = props()
     if p.type_id:
         return p.name.strip()
+    if p.thing in new_opening.PSETS:
+        return p.name.strip() or f"{p.thing.title()} {new_opening.size_text()}"
     return p.name.strip() or f"{NAMES[p.kind][0]} {sum(layer.thickness for layer in p.layers):g}"
 
 
 def problems() -> list[str]:
     """What has to be corrected before the type can be made or saved."""
+    from . import build
+
     p, ifc_file, found, element_type = props(), tool.Ifc.get(), [], edited()
-    others = [
-        t
-        for t in ifc_file.by_type(element_type.is_a() if element_type else logic.KINDS[p.kind][0])
-        if t != element_type
-    ]
+    if element_type is not None:
+        of_class = element_type.is_a()
+    else:
+        of_class = build.class_of(p.thing) if p.thing in new_opening.PSETS else logic.KINDS[p.kind][0]
+    others = [t for t in ifc_file.by_type(of_class) if t != element_type]
     if not full_name():
         found.append("The type has no name")
     if (element_type is None or full_name() != element_type.Name) and any(t.Name == full_name() for t in others):
@@ -330,7 +340,7 @@ def problems() -> list[str]:
             and (why := marks.problem(ifc_file, element_type, mark))
         ):
             found.append(f"Type Mark: {why}")
-    if not p.layers and element_type is None:
+    if not p.layers and element_type is None and p.thing in KINDS:
         found.append("Add at least one layer")
     if any(not layer.material.strip() for layer in p.layers):
         found.append("A layer has no material")
@@ -613,6 +623,8 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
             self.draw_layers(layout, p, ifc_file, element_type)
         elif p.thing in KINDS:
             layout.label(text="This type has a shape instead of layers")
+        if p.thing in new_opening.PSETS:
+            new_opening.draw(layout, p.thing)
         if len(p.values):
             self.draw_values(layout, p)
         for text in problems():
@@ -692,6 +704,8 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
         if p.type_id:
             return self.save(ifc_file, edited())
         name = full_name()
+        if p.thing in new_opening.PSETS:
+            return self.make_opening(context, ifc_file, name)
         layers = [(round(layer.thickness, 3), n) for layer, n in zip(p.layers, _write_materials(ifc_file))]
         element_type = logic.make_type(ifc_file, p.kind, name, layers)
         if p.mark.strip():
@@ -708,6 +722,28 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
         self.offer(element_type)
         self.report({"INFO"}, f"{name}: {len(layers)} layers, {sum(t for t, _n in layers):g} mm")
         return {"FINISHED"}
+
+    def make_opening(self, context, ifc_file, name):
+        p = props()
+        element_type = new_opening.make(p.thing, name, context)
+        if p.mark.strip():
+            _write_mark(ifc_file, element_type)
+        values = {v.name: v.value() for v in p.values if v.value() is not None}
+        if values:
+            pset = ifcopenshell.api.pset.add_pset(
+                ifc_file, product=element_type, name=_pset_of(p.thing, element_type).Name
+            )
+            ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties=values)
+        self.offer(element_type)
+        self.report({"INFO"}, f"{element_type.Name} is made")
+        return {"FINISHED"}
+
+    def write_opening(self, element_type, p) -> None:
+        """Size and shape. YDS9-1 made 1000 wide becomes YDS10-1, unless a mark was typed too."""
+        follows = auto.is_on(bpy.context) and p.mark.strip() == p.mark_was
+        before = {element_type: auto.module(tool.Ifc.get(), element_type)} if follows else {}
+        if new_opening.write(p.thing, element_type, bpy.context):
+            auto.widths_after(self, before)
 
     @staticmethod
     def offer(element_type) -> None:
@@ -727,6 +763,8 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
         _write_mark(ifc_file, element_type)
         if layer_set is not None and layer_set.LayerSetName == old_name:
             layer_set.LayerSetName = element_type.Name
+        if p.thing in new_opening.PSETS:
+            self.write_opening(element_type, p)
         values = {v.name: v.value() for v in p.values if v.shown() != v.was}
         if p.kind_was and p.kind != p.kind_was:
             of_class, predefined, values["IsExternal"] = logic.KINDS[p.kind]
