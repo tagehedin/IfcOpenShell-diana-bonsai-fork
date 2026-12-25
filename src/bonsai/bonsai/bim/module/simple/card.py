@@ -194,6 +194,42 @@ def alike(element) -> list[bpy.types.Object]:
     return [o for o in found if o is not None and o.visible_get()]
 
 
+def _thing_that_makes(element) -> str:
+    """The tool on the bar that makes one more like this; empty when there is none."""
+    from . import pieces
+
+    if data := _piece(element):
+        return next((thing for thing in pieces.FIRST if data["kind"] in dict(pieces.of(thing))), "")
+    if (of_type := ifcopenshell.util.element.get_type(element)) is not None:
+        return build.thing_of(of_type)
+    return "GLASS" if element.is_a("IfcCurtainWall") else ""
+
+
+def _can_have_another(obj, element):
+    return True if _thing_that_makes(element) else None
+
+
+def _another() -> None:
+    """Take the tool that made it, with its type and its size, and start."""
+    from . import pieces
+
+    _obj, element = subject(bpy.context)
+    thing, of_type = _thing_that_makes(element), ifcopenshell.util.element.get_type(element)
+    if data := _piece(element):
+        pieces.choose(thing, data["kind"])
+        for prop in ("width", "depth", "height"):  # the kind has set its usual size
+            if hasattr(pieces.props(), prop):
+                setattr(pieces.props(), prop, data[prop])
+        bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=thing, draw=True)
+        return
+    typed = of_type is not None and bool(build.ALL[thing][2])
+    bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=thing, type_id=of_type.id() if typed else 0, draw=True)
+
+
+def _plant() -> None:
+    bpy.ops.bim.fork_simple_piece("INVOKE_DEFAULT", thing="PLANTS", kind="TREE")
+
+
 def _has_alike(obj, element):
     return True if alike(element) else None
 
@@ -507,6 +543,8 @@ ITEMS = {
     "GROUND_AREA": Item("Level Ground", BUTTON, None, _on_ground("AREA"), "Draw round a level piece: a street, a lawn, a terrace"),
     "GROUND_STREAM": Item("Stream", BUTTON, None, _on_ground("STREAM"), "Draw water that runs over the ground"),
     "GROUND_FIT": Item("Fit to Building", BUTTON, None, lambda: bpy.ops.bim.fork_terrain_fit("INVOKE_DEFAULT", True), "The ground goes in under the floors instead of up through them"),
+    "GROUND_TREE": Item("Plant a Tree", BUTTON, None, _plant, "Put trees on the ground. The row above the bar has the other plants"),
+    "ANOTHER": Item("Another", BUTTON, _can_have_another, _another, "Take the tool that makes it, with the same type, and start"),
     "ALIKE": Item("Select Alike", BUTTON, _has_alike, _select_alike, "Select all of the same type, to change them together"),
     "PIECE_WIDTH": Item("Width", NUMBER, _of_piece("width"), _change_piece("width"), least=0.02),
     "PIECE_DEPTH": Item("Depth", NUMBER, _of_piece("depth"), _change_piece("depth"), least=0.02),
@@ -544,7 +582,7 @@ ITEMS.update(PANES)
 # the mouse. X deletes, with a question, so that is not here. The first class that fits decides.
 OWN = ("EDIT_STAIR", "TURN_STAIR", "EDIT_RAMP", "EDIT_RAIL", "PANELS", "EDIT_GLASS")  # each only for its own objects
 PIECE = ("PIECE_WIDTH", "PIECE_DEPTH", "PIECE_HEIGHT")  # furniture and plants
-GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_FIT")
+GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_TREE", "GROUND_FIT")
 CARDS = (
     ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY")),
     ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "FLIP", "HINGES", "SLIDE", "COPY")),
@@ -576,7 +614,7 @@ CARDS = (
 )
 # With Explore in hand: the numbers and texts of CARDS, only to read, and these
 EXPLORING = ("MEASURE_0", "READ", "HIDE", "HIDE_CLASS", "CLIP", "ONLY", "ONLY_CLASS", *list(MEASURING)[1:])
-LOOKING = ("ALIKE", "READ", "HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # added when no tool is in hand
+LOOKING = ("ANOTHER", "ALIKE", "READ", "HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # added when no tool is in hand
 ONLY_WITH = {"DOOR": ("", "WALL", "DOOR"), "WINDOW": ("", "WALL", "WINDOW")}  # with other tools these are left out
 
 measuring: str = ""  # GlobalId of the object whose card shows the measuring tools

@@ -26,6 +26,25 @@ from bonsai.bim.module.furniture import foliage, logic
 from bonsai.bim.module.terrain import builder as terrain
 
 SHOWN = 5  # in the row; all of them in the menu
+LATEST = 3  # and the last ones that were taken from the menu, so that the next one is in the row
+# the menu, by what they are for
+GROUPS = {
+    "FURNITURE": (
+        ("Seating", ("CHAIR", "SOFA", "L_SOFA", "ARMCHAIR", "LOUNGE_CHAIR", "OTTOMAN", "STOOL", "BENCH")),
+        ("Tables", ("TABLE", "ROUND_TABLE", "FIVE_TABLE", "DESK")),
+        ("Beds and Storage", ("BED", "SHELF", "SIDEBOARD")),
+        ("Bathroom", ("WC", "BASIN", "BATH")),
+        ("Light", ("PENDANT", "PAPER_LAMP", "FLOOR_LAMP")),
+        ("Rugs, Curtains, More", ("RUG", "CURTAIN", "MAILBOX", "LADDER")),
+    ),
+    "PLANTS": (
+        ("Trees", ("TREE", "SLIM_TREE", "FOREST_TREE", "CONIFER")),
+        ("On the Ground", ("BUSH", "UNDERGROWTH", "FERN", "LOW_PLANT", "BOULDER", "ROCK_LEDGE")),
+        ("Large Leaves", ("PLANT", "LONG_LEAF", "BANANA", "FAN_PALM", "UPRIGHT")),
+        ("People", ("PERSON",)),
+    ),
+}
+_latest: dict[str, list[str]] = {}  # thing: what was taken outside the first ones, the oldest first
 # the order they are usually wanted in; the rest follow in the menu
 FIRST = {
     "FURNITURE": ("CHAIR", "TABLE", "SOFA", "BED", "WC"),
@@ -63,12 +82,23 @@ def chosen(thing: str) -> str:
 
 
 def row(thing: str) -> list[tuple[str, str]]:
-    """The first ones never move; another one that is chosen takes the last place."""
-    found, now = of(thing), chosen(thing)
-    shown = found[:SHOWN]
-    if now and now not in [k for k, _name in shown]:
-        shown[-1] = next(f for f in found if f[0] == now)
-    return shown
+    """The first ones never move; the last ones that were taken from the menu stand after them."""
+    found, names = of(thing), dict(of(thing))
+    return found[:SHOWN] + [(k, names[k]) for k in _latest.get(thing, ()) if k in names]
+
+
+def grouped(thing: str) -> list[tuple[str, list[tuple[str, str]]]]:
+    """[(heading, pieces)] of the menu. A new kind that nobody has put in a group is shown too."""
+    names = dict(of(thing))
+    groups = [(title, [(k, names.pop(k)) for k in kinds if k in names]) for title, kinds in GROUPS.get(thing, ())]
+    return [*groups, *([("Other", list(names.items()))] if names else [])]
+
+
+def remember(thing: str, kind: str) -> None:
+    """In the row from now on. One that is there already keeps its place."""
+    if thing not in FIRST or not kind or kind in [k for k, _name in row(thing)]:
+        return
+    _latest[thing] = [*_latest.get(thing, ()), kind][-LATEST:]
 
 
 def choose(thing: str, kind: str = "") -> None:
@@ -77,8 +107,10 @@ def choose(thing: str, kind: str = "") -> None:
     kind = kind or chosen(thing) or of(thing)[0][0]
     if thing == "GROUND":
         _ground = kind
-    elif props().kind != kind:
+        return
+    if props().kind != kind:
         props().kind = kind
+    remember(thing, kind)
 
 
 def step(thing: str, by: int) -> None:
@@ -120,12 +152,14 @@ class PieceMenu(bpy.types.Menu):
     bl_label = "All Pieces"
 
     def draw(self, context):
-        found, columns = sorted(of(_asked), key=lambda f: f[1]), self.layout.row()
-        for start in range(0, len(found), 10):
+        columns = self.layout.row()
+        for title, found in grouped(_asked):
             column = columns.column()
             column.ui_units_x = 7
             column.operator_context = "INVOKE_REGION_WIN"
-            for kind, name in found[start : start + 10]:
+            column.label(text=title)
+            column.separator()
+            for kind, name in found:
                 op = column.operator(Piece.bl_idname, text=name)
                 op.thing, op.kind = _asked, kind
 

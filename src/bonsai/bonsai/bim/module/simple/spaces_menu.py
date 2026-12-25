@@ -233,6 +233,7 @@ def stop() -> None:
 def _run(name: str, **settings):
     def do(context, operator):
         menus.show(MODE, "")
+        look_again()
         getattr(bpy.ops.bim, name)("INVOKE_DEFAULT", True, **settings)
         look_again()
 
@@ -269,13 +270,16 @@ def _all(context, operator) -> None:
 
 def tiles(context, key: str) -> list[Tile]:
     if key == "CHECK":
-        there, out = {label.id: label for label in labels()}, []
+        there, out = {label.id for label in labels()}, []
         for r in context.scene.BIMRoomsProperties.results:
-            if r.status not in WRONG or (label := there.get(r.space_id)) is None:
+            if r.status not in WRONG or r.space_id not in there:
                 continue
             note = r.message.split(".")[0]
-            if r.status in SHAPE and not rc.follows_walls(tool.Ifc.get().by_id(r.space_id)):
-                if not label.lacks:  # drawn by hand: that it differs from the walls is meant
+            space = tool.Ifc.get().by_id(r.space_id)
+            if r.status in SHAPE and not rc.follows_walls(space):
+                if ifcopenshell.util.element.get_pset(
+                    space, rc.PSET_ROOM, "Rumsfunktion"
+                ):  # drawn by hand: that it differs from the walls is meant
                     continue
                 note = "It has no room function"
             out.append(Tile(r.label, _select(r.space_id), note))
