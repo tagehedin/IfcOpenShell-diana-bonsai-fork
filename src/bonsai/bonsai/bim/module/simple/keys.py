@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""1 to 9 start the nine things on the bar, in the Simple workspace only (Build.poll): elsewhere the press goes on to
+"""1 to 9 start the nine things on the bar (or what is on the row Explore opened, see explore_menu.py), in the Simple workspace only (Build.poll): elsewhere the press goes on to
 whatever else listens. Blender has no use for the plain digits in Object Mode. A key that another add-on or the user has
 given a meaning is left alone, and the bar does not show it."""
 
@@ -27,7 +27,7 @@ from . import build
 DIGITS = ("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE")
 # what listens while objects are worked with in the 3D view; Sculpt and the other modes have keys of their own
 HEARD = ("Window", "Screen", "Screen Editing", "User Interface", "Frames", "Object Mode", "Object Non-modal")
-OURS = "bim.fork_simple_build"
+OURS = "bim.fork_simple_key"
 _items: list = []
 _free: dict[str, str] = {}
 _looked_at = 0.0
@@ -70,10 +70,12 @@ def register() -> None:
     if not config:  # background
         return
     keymap = config.keymaps.new(name="3D View", space_type="VIEW_3D")
-    for thing, digit in zip(build.THINGS, DIGITS):
+    for number, digit in enumerate(DIGITS, 1):
         item = keymap.keymap_items.new(OURS, digit, "PRESS")
-        item.properties.thing = thing
+        item.properties.number = number
         _items.append((keymap, item))
+    item = keymap.keymap_items.new("bim.fork_simple_back", "ESC", "PRESS")
+    _items.append((keymap, item))
     for wheel, step in (("WHEELUPMOUSE", -1), ("WHEELDOWNMOUSE", 1)):  # Ctrl: the types of the tool in hand
         item = keymap.keymap_items.new("bim.fork_simple_step_type", wheel, "PRESS", ctrl=True)
         item.properties.step = step

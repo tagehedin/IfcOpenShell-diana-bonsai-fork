@@ -60,14 +60,6 @@ OTHERS = {
 }  # fmt: skip
 ALL = {**THINGS, **OTHERS}
 CHIPS = 5
-EXPLORE = (
-    ("Measure", "S_M"),
-    ("Laser", "S_L"),
-    ("Aligned Dimension", "S_D"),
-    ("Add Clipping Plane", "S_C"),
-    ("Unhide All", "A_H"),
-)
-
 current = ""  # the thing on the bar that was started last
 _first: dict[str, int] = {}  # thing: how many types are left out before the ones that are offered
 
@@ -118,7 +110,7 @@ def chosen_type() -> int:
     return int(chosen) if chosen and chosen.isdigit() else 0
 
 
-def _list_types(of_class: str) -> None:
+def list_types(of_class: str) -> None:
     """Bonsai lists the types of the tool that was used last until its header is drawn again."""
     from bonsai.bim.module.model.data import AuthoringData
 
@@ -164,12 +156,15 @@ class Build(bpy.types.Operator):
         name, tool_id, of_class, operator, _panel, _icon = ALL[self.thing]
         for obj in context.selected_objects:
             obj.select_set(False)
+        from . import explore_menu
+
+        explore_menu.show(explore_menu.GROUPS if self.thing == "EXPLORE" else explore_menu.CLOSED)
         draw = bool(self.type_id) or (self.again and is_chosen(context, self.thing))
         current = self.thing
         context.area.tag_redraw()
         bpy.ops.wm.tool_set_by_id(name=tool_id)
         if not of_class:
-            if not draw or not operator:  # Explore is ready at once: a right click asks about an object
+            if not draw or not operator:  # Explore opens a row of its own
                 return {"FINISHED"}
             start = getattr(bpy.ops.bim, operator)
             if not start.poll():
@@ -178,7 +173,7 @@ class Build(bpy.types.Operator):
             start("INVOKE_DEFAULT")
             return {"FINISHED"}
         offered, of_class = [i for i, _name in types(self.thing)], class_of(self.thing)
-        _list_types(of_class)
+        list_types(of_class)
         if not offered and not draw:  # the row above the bar says Make a Type
             return {"FINISHED"}
         if not offered:
@@ -224,7 +219,7 @@ class StepType(bpy.types.Operator):
             return {"CANCELLED"}
         for obj in context.selected_objects:  # the choice is for what is drawn next, not for what is selected
             obj.select_set(False)
-        _list_types(class_of(current))
+        list_types(class_of(current))
         now = chosen_type()
         wanted = ids[max(0, min(ids.index(now) + self.step, len(ids) - 1))] if now in ids else ids[0]
         if wanted != now:
@@ -252,5 +247,5 @@ class Settings(bpy.types.Operator):
         for obj in context.selected_objects:
             obj.select_set(False)
         bpy.ops.wm.tool_set_by_id(name=tool_id)
-        _list_types(class_of(self.thing))
+        list_types(class_of(self.thing))
         return bpy.ops.bim.launch_type_manager("INVOKE_DEFAULT")

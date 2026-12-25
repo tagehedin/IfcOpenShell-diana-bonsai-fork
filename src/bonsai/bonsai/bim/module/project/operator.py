@@ -3831,6 +3831,11 @@ class DeselectQueriedLinkedElement(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context) -> set["rna_enums.OperatorReturnItems"]:
+        from bonsai.bim.module.simple import explore_menu
+
+        if explore_menu.close_one(context):  # fork: Esc first closes the rows that Explore opened in Simple
+            context.area.tag_redraw()
+            return {"FINISHED"}
         if hidden_list.queried(context.scene):  # fork: an element of the open model
             hidden_list.query(context, None)
             for area in context.screen.areas:
@@ -5202,6 +5207,7 @@ class DIMTool(bpy.types.Operator, PolylineOperator):
                 return {"RUNNING_MODAL"}
             context.window.cursor_set("DEFAULT")
             self._remove_snap_timer(context)
+            tool.Blender.update_viewport()
             return {"CANCELLED"}
 
         if event.type == "RIGHTMOUSE":

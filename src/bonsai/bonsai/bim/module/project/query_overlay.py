@@ -505,7 +505,7 @@ class QueryInfoOverlay:
             return y
         middle = context.region.width / 2
         if x < middle + 330 * scale or (y + height > 95 * scale and x < middle + 460 * scale):
-            return max(y, 155 * scale)
+            return max(y, 175 * scale)
         return y
 
 

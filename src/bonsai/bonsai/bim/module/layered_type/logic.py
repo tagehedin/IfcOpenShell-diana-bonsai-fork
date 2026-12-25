@@ -112,6 +112,7 @@ KINDS = {
     "FLOOR": ("IfcSlabType", "FLOOR", False),
     "GROUND": ("IfcSlabType", "BASESLAB", True),
     "ROOF": ("IfcSlabType", "ROOF", True),
+    "CEILING": ("IfcCoveringType", "CEILING", False),
 }
 
 
@@ -188,7 +189,12 @@ def make_type(
         if material_name.casefold().startswith("luft"):
             attributes["IsVentilated"] = True
         ifcopenshell.api.material.edit_layer(ifc_file, layer=layer, attributes=attributes)
-    pset_name = "Pset_WallCommon" if ifc_class == "IfcWallType" else "Pset_SlabCommon"
+    if ifc_class == "IfcCoveringType":  # a covering can stand or lie, so it has to be said
+        pset = ifcopenshell.api.pset.add_pset(ifc_file, product=element_type, name="EPset_Parametric")
+        ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={"LayerSetDirection": "AXIS3"})
+    pset_name = {"IfcWallType": "Pset_WallCommon", "IfcSlabType": "Pset_SlabCommon"}.get(
+        ifc_class, "Pset_CoveringCommon"
+    )
     pset = ifcopenshell.api.pset.add_pset(ifc_file, product=element_type, name=pset_name)
     ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={"IsExternal": is_external})
     return element_type

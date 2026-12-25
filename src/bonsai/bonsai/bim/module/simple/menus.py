@@ -1,0 +1,121 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""The bar at the bottom in Drawings and Clashes: a few things to press, each may open rows of tiles above it.
+
+The numbers mean the bar, or the tiles while they are open; Esc closes the tiles. What is on the bar and what the tiles
+do is said by one module for each mode (drawing_menu.py), which has:
+    BAR = ((key, name, icon), ...)
+    press(context, key, operator)   a press on the bar; may call show(key) to open its tiles
+    tiles(context, key) -> [Tile]
+    strip(context) -> Tile | None   one line above the bar while no tiles are open"""
+
+from collections.abc import Callable
+from typing import NamedTuple
+
+import bpy
+
+import bonsai.tool as tool
+
+
+class Tile(NamedTuple):
+    name: str
+    do: Callable  # (context, operator)
+    note: str = ""
+    on: bool = False
+
+
+_open: dict[str, str] = {}  # mode: the key on the bar whose tiles are open
+first: dict[str, int] = {}  # mode: tiles left out before those that are shown
+
+
+def module(mode: str):
+    from . import drawing_menu
+
+    return {"DRAWINGS": drawing_menu}.get(mode)
+
+
+def mode(context) -> str:
+    """The mode, when its bar can be used now."""
+    from . import modes
+
+    now = modes.mode_of(context.workspace)
+    ready = tool.Ifc.get() is not None and context.mode == "OBJECT" and context.area and context.area.type == "VIEW_3D"
+    return now if ready and module(now) else ""
+
+
+def opened(now: str) -> str:
+    return _open.get(now, "")
+
+
+def show(now: str, key: str) -> None:
+    _open[now], first[now] = key, 0
+
+
+def forget() -> None:
+    _open.clear()
+    first.clear()
+
+
+def press_bar(context, key: str, operator) -> None:
+    now = mode(context)
+    if opened(now) == key:  # the same once more closes it
+        show(now, "")
+    elif now:
+        show(now, "")
+        module(now).press(context, key, operator)
+
+
+def press_tile(context, index: int, operator) -> None:
+    now = mode(context)
+    found = module(now).tiles(context, opened(now)) if opened(now) else []
+    if index < len(found):
+        run(context, found[index], operator)
+
+
+def run(context, tile: Tile, operator) -> None:
+    try:
+        tile.do(context, operator)
+    except RuntimeError as error:  # it can't be used now; Blender says why
+        text = str(error).strip().splitlines()
+        message = text[-1] if text else "not possible now"
+        operator.report({"WARNING"}, f"{tile.name}: {message.split('poll() ')[-1].removeprefix('Error:').strip()}")
+
+
+def press_number(context, number: int, operator) -> None:
+    now = mode(context)
+    if opened(now):
+        press_tile(context, first.get(now, 0) + number - 1, operator)
+    elif number <= len(module(now).BAR):
+        press_bar(context, module(now).BAR[number - 1][0], operator)
+
+
+class Back(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_back"
+    bl_label = "Simple: One Step Back"
+    bl_description = "Close the row that was opened last"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(opened(mode(context)))
+
+    def execute(self, context):
+        show(mode(context), "")
+        context.area.tag_redraw()
+        return {"FINISHED"}

@@ -29,7 +29,7 @@ from gpu_extras.batch import batch_for_shader
 
 import bonsai.tool as tool
 
-from . import build, card, keys, modes, storey_edit, storeys
+from . import build, card, explore_menu, keys, menus, modes, new_type, storey_edit, storeys
 
 CARD = (0.13, 0.14, 0.15, 0.94)
 HOVER = (0.27, 0.29, 0.31, 1.0)
@@ -40,7 +40,7 @@ LIGHT = (0.93, 0.94, 0.93, 1.0)
 DARK = (0.0, 0.0, 0.0, 1.0)
 HOT = (0.95, 0.31, 0.12, 1.0)
 DRAWING = ("draw", "place", "polyline", "occurrence", "measure", "dimension", "add_opening", "move_pattern",
-           "laser", "create_clipping")  # fmt: skip
+           "laser", "create_clipping", "simple_pick", "dim_tool", "xyz_tool", "z_tool")  # fmt: skip
 
 _buttons: dict[int, list[tuple]] = {}  # region: (x0, y0, x1, y1, action)
 _hover: tuple | None = None
@@ -54,6 +54,7 @@ def forget() -> None:
     _first_row.clear()
     _hover = None
     card.forget()
+    menus.forget()
 
 
 def action_at(context, event) -> tuple | None:
@@ -311,10 +312,14 @@ def _draw_bar(s: _Sheet, context) -> None:
 def _draw_chips(s: _Sheet, y0: float) -> None:
     """What the chosen thing can be made of. A click starts drawing with it."""
     u, size, thing = s.u, 11 * s.u, build.current
+    if thing == "EXPLORE":
+        if explore_menu.is_open(bpy.context):
+            _draw_explore(s, y0)
+        return
     chosen = build.chosen_type()
     chips = [(name, ("build", thing, i), i == chosen) for i, name in build.types(thing)]
-    if thing == "EXPLORE":
-        chips = [(name, ("explore", hotkey), False) for name, hotkey in build.EXPLORE]
+    if not chips and thing in new_type.KINDS:
+        chips.append(("Make a Type", ("new_type", thing), False))
     else:
         chips.append(
             (
@@ -323,6 +328,8 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
                 False,
             )
         )
+        if thing in new_type.KINDS:
+            chips.append(("+", ("new_type", thing), False))
     if thing in build.OTHERS:
         chips.insert(0, ("Other Tools", ("others",), False))
     most = min(170 * u, (s.right - s.left - 24 * u) / len(chips))
@@ -334,8 +341,102 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         s.button(x, y0, x + w, y0 + 26 * u, action)
         if on:
             _card(x + 8 * u, y0 + 2 * u, x + w - 8 * u, y0 + 4.5 * u, HOT, 1.2 * u)
-        _write(name, x + 10 * u, y0 + 9 * u, size, TEXT if action[0] in ("build", "explore") else DIM)
+        _write(name, x + 10 * u, y0 + 9 * u, size, TEXT if action[0] == "build" else DIM)
         x += w
+
+
+def _draw_explore(s: _Sheet, y0: float) -> None:
+    """The groups, and above them the tools of the one that is open. The numbers stand on the row the keys mean."""
+    u, size, level = s.u, 11 * s.u, explore_menu.level
+    colours = [bpy.context.preferences.themes[0].strip_color[g[1] - 1].color for g in explore_menu.MENU]
+    rows = [[(g[0], ("explore", i, -1), i == level, colours[i]) for i, g in enumerate(explore_menu.MENU)]]
+    if level >= 0:
+        tools = explore_menu.MENU[level][2]
+        rows.append([(t[0], ("explore", level, i), False, colours[level]) for i, t in enumerate(tools)])
+    for number, row in enumerate(rows):
+        live = number == len(rows) - 1
+        most = min(170 * u, (s.right - s.left - 24 * u) / len(row))
+        names = [_short(r[0], size, most - 42 * u) for r in row]
+        widths = [_width(name, size) + 42 * u for name in names]
+        x, y = (s.left + s.right - sum(widths)) / 2, y0 + number * 38 * u
+        _card(x - 3 * u, y - 3 * u, x + sum(widths) + 3 * u, y + 29 * u, CARD, 8 * u)
+        for i, ((_name, action, on, colour), name, w) in enumerate(zip(row, names, widths), 1):
+            s.button(x, y, x + w, y + 26 * u, action)
+            _card(x + 8 * u, y + 6 * u, x + 22 * u, y + 20 * u, (*colour, 1.0), 2 * u)
+            if live:
+                _write(str(i), x + 15 * u - _width(str(i), 10 * u) / 2, y + 9.5 * u, 10 * u, DARK)
+            _write(name, x + 28 * u, y + 9 * u, size, TEXT if live or on else DIM)
+            if on:
+                _card(x + 8 * u, y + 1.5 * u, x + w - 8 * u, y + 3.5 * u, (*colour, 1.0), 1 * u)
+            x += w
+
+
+def _draw_menu(s: _Sheet, context, now: str) -> None:
+    """The bar of Drawings or Clashes and the tiles that are open over it."""
+    u, size, small = s.u, 11 * s.u, 9.5 * s.u
+    module, live = menus.module(now), menus.opened(now)
+    w = max(_width(name, size) for _k, name, _i in module.BAR) + 14 * u
+    w = min(w, (s.right - s.left - 24 * u) / len(module.BAR))
+    x = (s.left + s.right - w * len(module.BAR)) / 2
+    y0 = s.bottom + 14 * u
+    y1 = y0 + 58 * u
+    _card(x - 4 * u, y0 - 4 * u, x + w * len(module.BAR) + 4 * u, y1 + 4 * u, CARD, 9 * u)
+    for number, (key, name, icon) in enumerate(module.BAR, 1):
+        on = key == live
+        s.button(x, y0, x + w, y1, ("bar", key), HOT if on else None)
+        colour, middle = DARK if on else TEXT, x + w / 2
+        _icon(icon, middle - 11 * u, y1 - 5 * u, 22 * u, colour)
+        name = _short(name, size, w - 4 * u)
+        _write(name, middle - _width(name, size) / 2, y0 + 18 * u, size, colour)
+        if not live:  # the numbers stand where the keys go
+            _write(str(number), middle - _width(str(number), small) / 2, y0 + 5 * u, small, DIM)
+        x += w
+    y0 = y1 + 14 * u
+    if live:
+        _draw_tiles(s, y0, now, module.tiles(context, live))
+    elif tile := module.strip(context):
+        text = f"{tile.name}      {tile.note}" if tile.note else tile.name
+        wide = _width(text, size) + 24 * u
+        x = (s.left + s.right - wide) / 2
+        _card(x - 3 * u, y0 - 3 * u, x + wide + 3 * u, y0 + 29 * u, CARD, 8 * u)
+        s.button(x, y0, x + wide, y0 + 26 * u, ("strip",))
+        _write(tile.name, x + 12 * u, y0 + 9 * u, size, TEXT)
+        _write(tile.note, x + 12 * u + _width(f"{tile.name}      ", size), y0 + 9 * u, size, DIM)
+
+
+def _draw_tiles(s: _Sheet, y0: float, now: str, tiles: list) -> None:
+    u, size, small = s.u, 11 * s.u, 9.5 * s.u
+    notes = any(t.note for t in tiles)
+    high = (40 if notes else 28) * u
+    room = s.right - s.left - 60 * u
+    texts = [max(_width(t.name, size), _width(t.note, small)) for t in tiles]
+    wide = min(max([90 * u, *texts]) + 40 * u, 230 * u, room)
+    across = max(1, min(int(room // wide), 5 if len(tiles) > 6 and notes else 9, len(tiles)))
+    most = across * max(1, int((s.top - y0 - 110 * u) // high))
+    first = min(menus.first.get(now, 0), max(0, (len(tiles) - 1) // across * across))
+    shown = tiles[first : first + most]
+    lines = (len(shown) + across - 1) // across
+    more = 20 * u if len(tiles) > most else 0
+    x0, tall = (s.left + s.right - across * wide) / 2, lines * high + more
+    _card(x0 - 3 * u, y0 - 3 * u, x0 + across * wide + 3 * u, y0 + tall + 3 * u, CARD, 8 * u)
+    s.buttons.append((x0 - 3 * u, y0 - 3 * u, x0 + across * wide + 3 * u, y0 + tall + 3 * u, ("nothing",)))
+    for i, tile in enumerate(shown):
+        x, y = x0 + i % across * wide, y0 + tall - (i // across + 1) * high
+        s.button(x + u, y + u, x + wide - u, y + high - u, ("tile", first + i), LIGHT if tile.on else None)
+        colour, middle = DARK if tile.on else TEXT, y + high / 2 - 4 * u
+        if i < 9:
+            _write(str(i + 1), x + 10 * u, middle, small, colour if tile.on else HOT)
+        up = 7 * u if tile.note else 0
+        _write(_short(tile.name, size, wide - 34 * u), x + 24 * u, middle + up, size, colour)
+        if tile.note:
+            _write(
+                _short(tile.note, small, wide - 34 * u), x + 24 * u, middle - 8 * u, small, colour if tile.on else DIM
+            )
+    if more:
+        for text, step, x in (("Earlier", -most, x0 + 10 * u), ("More", most, x0 + across * wide - 50 * u)):
+            if 0 <= first + step < len(tiles) or (step < 0 < first):
+                s.button(x - 6 * u, y0, x + 44 * u, y0 + more - 2 * u, ("tiles", max(0, first + step)))
+                _write(text, x, y0 + 6 * u, small, TEXT)
 
 
 def _draw_object(s: _Sheet, context) -> None:
@@ -350,7 +451,7 @@ def _draw_object(s: _Sheet, context) -> None:
     x0 = max(
         s.left + 170 * u, min(place[0] + 18 * u, s.right - wide - 60 * u)
     )  # clear of the storeys and Blender's icons
-    y = max(s.bottom + 130 * u + tall, min(place[1] + tall / 2, s.top - 50 * u))
+    y = max(s.bottom + 165 * u + tall, min(place[1] + tall / 2, s.top - 50 * u))
     _card(x0 - 6 * u, y - tall - 2 * u, x0 + wide + 6 * u, y + 4 * u, CARD, 9 * u)
     s.buttons.append((x0 - 6 * u, y - tall - 2 * u, x0 + wide + 6 * u, y + 4 * u, ("nothing",)))
     _write(title, x0 + 8 * u, y - 17 * u, size, TEXT)
@@ -394,6 +495,8 @@ class SimpleOverlay(bpy.types.Gizmo):
         s = _Sheet(context)
         try:
             _draw_modes(s, now, context.window)
+            if menus.mode(context) == now:
+                _draw_menu(s, context, now)
             if tool.Ifc.get() is not None and now in ("MODEL", "CLASHES"):
                 _draw_ladder(s, context.scene)
                 if now == "MODEL" and context.mode == "OBJECT":
@@ -449,8 +552,10 @@ class Press(bpy.types.Operator):
             "build": "Take the tool and choose a type; once it is taken, start drawing. A type: draw with it",
             "card": "Change this object",
             "settings": "More choices",
+            "new_type": "Make a new type: name, layers and properties",
+            "strip": "Change its name, scale, status and date",
             "others": "Choose another of the tools that are not on the bar",
-            "explore": "Look at the building: nothing in it is changed",
+            "explore": "Look at the building. Esc closes the row",
         }.get(_hover[0] if _hover else "", "")
 
     @staticmethod
@@ -504,10 +609,24 @@ class Press(bpy.types.Operator):
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
         elif what == "build":
             bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=rest[0], type_id=rest[1])
+        elif what == "new_type":
+            bpy.ops.bim.fork_simple_new_type("INVOKE_DEFAULT", thing=rest[0])
+        elif what == "bar":
+            menus.press_bar(context, rest[0], self)
+        elif what == "tile":
+            menus.press_tile(context, rest[0], self)
+        elif what == "tiles":
+            menus.first[menus.mode(context)] = rest[0]
+        elif what == "strip":
+            if tile := menus.module(menus.mode(context)).strip(context):
+                menus.run(context, tile, self)
         elif what == "others":
             bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing="OTHER", again=False)
         elif what == "explore":
-            bpy.ops.bim.explore_hotkey("INVOKE_DEFAULT", hotkey=rest[0])
+            if rest[1] < 0:
+                explore_menu.show(rest[0])
+            else:
+                explore_menu.start(*rest, self)
         elif what == "settings":
             bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=rest[0])
         elif what == "card" and card.subject(context):

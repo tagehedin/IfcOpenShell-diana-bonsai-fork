@@ -20,7 +20,10 @@
 
 overlay.py  the ladder of storeys, the bar of things to build and the switch between modes, drawn over the 3D view
 build.py    the things on the bar: first press takes the tool, the next draws
+explore_menu.py  the rows that Explore opens: groups, and the tools in a group
 card.py     the card beside the selected object; CARDS lists what it offers for each class
+menus.py    the bar with tiles in the other modes; drawing_menu.py says what is on it in Drawings
+new_type.py  the plus beside All Types: a wall, floor or ceiling type in one window
 storeys.py  one click: draw on this storey, and hide what is above it
 storey_edit.py  the plus, the padlock and typing in the ladder
 modes.py    Model, Drawings, Sheets, Clashes: each a workspace, made when it is missing
@@ -29,16 +32,29 @@ keys.py     1 to 9 in Simple only; left alone where another add-on or the user h
 
 import bpy
 
-from . import build, card, keys, modes, overlay, storey_edit, storeys
+from . import build, card, drawing_menu, explore_menu, keys, menus, modes, new_type, overlay, storey_edit, storeys
 
 classes = (
     build.Build,
     build.StepType,
+    explore_menu.Key,
+    explore_menu.Pick,
     build.Settings,
     card.Number,
     card.ChangeType,
     card.Hide,
     card.ClipHere,
+    menus.Back,
+    drawing_menu.NewView,
+    drawing_menu.UpdateDrawings,
+    drawing_menu.DrawingRow,
+    drawing_menu.DrawingDetailsProps,
+    drawing_menu.DrawingDetails,
+    new_type.Layer,
+    new_type.Value,
+    new_type.NewTypeProps,
+    new_type.EditLayers,
+    new_type.NewType,
     storeys.GoToStorey,
     storey_edit.AddStorey,
     storey_edit.EditStorey,
@@ -54,6 +70,8 @@ classes = (
 def register():
     bpy.types.VIEW3D_MT_editor_menus.append(modes.draw_header)
     storey_edit.register()
+    new_type.register()
+    drawing_menu.register()
     keys.register()
 
 
@@ -61,5 +79,7 @@ def unregister():
     keys.unregister()
     modes.stop()
     overlay.forget()
+    drawing_menu.unregister()
+    new_type.unregister()
     storey_edit.unregister()
     bpy.types.VIEW3D_MT_editor_menus.remove(modes.draw_header)

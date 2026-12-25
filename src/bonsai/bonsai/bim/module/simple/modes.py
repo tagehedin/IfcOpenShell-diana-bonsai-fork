@@ -52,6 +52,23 @@ def _biggest(screen):
     return max(views, key=lambda a: a.width * a.height)
 
 
+def _add_panels(window, mode: str):
+    screen = window.screen
+    view = _biggest(screen)
+    before = {a.as_pointer() for a in screen.areas}
+    region = next(r for r in view.regions if r.type == "WINDOW")
+    with bpy.context.temp_override(window=window, screen=screen, area=view, region=region):
+        bpy.ops.screen.area_split(direction="VERTICAL", factor=0.26)
+    yield
+    new = [a for a in screen.areas if a.as_pointer() not in before] or list(screen.areas)
+    side = min(screen.areas, key=lambda a: a.x) if len(new) != 1 else min(screen.areas, key=lambda a: a.width)
+    side.type = "PROPERTIES"
+    yield
+    side.spaces.active.context = "SCENE"
+    tool.Blender.setup_tabs()
+    screen.BIMAreaProperties[list(screen.areas).index(side)].tab = TABS[mode]
+
+
 def _make(window, mode: str):
     """Steps with a pause after each: Blender changes workspaces and areas between two events."""
     with bpy.context.temp_override(window=window):
@@ -84,24 +101,32 @@ def _make(window, mode: str):
     if view.type != "VIEW_3D":
         view.type = "VIEW_3D"
         yield
-    if mode in TABS:
-        before = {a.as_pointer() for a in screen.areas}
-        region = next(r for r in view.regions if r.type == "WINDOW")
-        with bpy.context.temp_override(window=window, screen=screen, area=view, region=region):
-            bpy.ops.screen.area_split(direction="VERTICAL", factor=0.26)
-        yield
-        new = [a for a in screen.areas if a.as_pointer() not in before] or list(screen.areas)
-        side = min(screen.areas, key=lambda a: a.x) if len(new) != 1 else min(screen.areas, key=lambda a: a.width)
-        side.type = "PROPERTIES"
-        yield
-        side.spaces.active.context = "SCENE"
-        tool.Blender.setup_tabs()
-        screen.BIMAreaProperties[list(screen.areas).index(side)].tab = TABS[mode]
+    if mode in TABS and mode != "DRAWINGS":  # there the bar has what is needed, and a button for the panels
+        yield from _add_panels(window, mode)
     space = _biggest(screen).spaces.active
     space.show_region_toolbar = mode not in ("MODEL", "CLASHES")
     space.show_region_ui = mode == "SHEETS"
     space.show_region_tool_header = True
     space.show_gizmo = True
+
+
+def _toggle_panels(window, mode: str):
+    """Bonsai's own panels beside the view: away when they are there, else on the left."""
+    screen = window.screen
+    if found := [a for a in screen.areas if a.type == "PROPERTIES"]:
+        for area in found:
+            with bpy.context.temp_override(window=window, screen=screen, area=area):
+                bpy.ops.screen.area_close()
+            yield
+        _biggest(screen).spaces.active.show_region_toolbar = False
+        return
+    yield from _add_panels(window, mode)
+    _biggest(screen).spaces.active.show_region_toolbar = True
+
+
+def toggle_panels(window, mode: str) -> None:
+    if _making is None:
+        _start(_toggle_panels(window, mode))
 
 
 def _arrive(window, mode: str):
