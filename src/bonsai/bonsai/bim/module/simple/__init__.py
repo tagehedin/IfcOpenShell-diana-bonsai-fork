@@ -22,7 +22,7 @@ overlay.py  the ladder of storeys, the bar of things to build and the switch bet
 build.py    the things on the bar: first press takes the tool, the next draws
 explore_menu.py  the rows that Explore opens: groups, and the tools in a group
 card.py     the card beside the selected object; CARDS lists what it offers for each class
-menus.py    the bar with tiles in the other modes; drawing_menu.py, sheet_menu.py and clash_menu.py say what is on it
+menus.py    the bar with tiles in the other modes; spaces_menu.py, drawing_menu.py, sheet_menu.py and clash_menu.py say what is on it
 next_values.py  height, level and sill of what is drawn next, at the end of that row
 new_profile.py  the same window for columns and beams: shape, size and material
 new_opening.py  the part of that window for doors and windows: kind, size and frame
@@ -33,7 +33,7 @@ find.py     Do Anything (Ctrl F): a search over all of the above
 storeys.py  one click: draw on this storey, and hide what is above it
 to_storey.py  Storey on the card: move what is selected to another storey
 storey_edit.py  the plus, the padlock and typing in the ladder
-modes.py    Model, Drawings, Sheets, Clashes: each a workspace, made when it is missing
+modes.py    Model, Spaces, Drawings, Sheets, Clashes: each a workspace, made when it is missing
 keys.py     1 to 9 in Simple only; left alone where another add-on or the user has them
 """
 
@@ -58,6 +58,7 @@ from . import (
     pieces,
     sheet_menu,
     sheet_set,
+    spaces_menu,
     storey_edit,
     storeys,
     to_storey,
@@ -93,6 +94,7 @@ classes = (
     new_view.MakeViews,
     new_view.DrawSection,
     *view_card.CLASSES,
+    *spaces_menu.CLASSES,
     sheet_set.ViewsOnSheets,
     drawing_menu.UpdateDrawings,
     drawing_menu.DrawingRow,
@@ -134,6 +136,7 @@ def unregister():
     keys.unregister()
     find.stop()
     modes.stop()
+    spaces_menu.stop()
     overlay.forget()
     next_values.forget()
     drawing_menu.unregister()

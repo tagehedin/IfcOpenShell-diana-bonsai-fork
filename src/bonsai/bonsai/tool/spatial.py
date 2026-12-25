@@ -66,6 +66,16 @@ if TYPE_CHECKING:
 _GEOM_CACHE_TOKEN = 0
 
 
+def _bounds_nothing(obj: bpy.types.Object) -> bool:
+    """fork: a room or a note is never a wall or a slab. Every room that was made or renamed had the shapes of the whole
+    building read again for the next one (3-4 s in a house)."""
+    try:
+        element = tool.Ifc.get_entity(obj.original)
+    except Exception:  # no project, or an object on its way out: read them again to be sure
+        return False
+    return element is not None and (element.is_a("IfcSpace") or element.is_a("IfcAnnotation"))
+
+
 @bpy.app.handlers.persistent
 def _bump_geom_cache_token(*args) -> None:
     global _GEOM_CACHE_TOKEN
@@ -76,6 +86,7 @@ def _bump_geom_cache_token(*args) -> None:
                 (getattr(u, "is_updated_geometry", False) or getattr(u, "is_updated_transform", False))
                 and hasattr(u, "id")
                 and isinstance(u.id, bpy.types.Object)
+                and not _bounds_nothing(u.id)
                 for u in depsgraph.updates
             ):
                 return

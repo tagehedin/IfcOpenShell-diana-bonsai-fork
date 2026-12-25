@@ -16,10 +16,10 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""The bar at the bottom in Drawings, Sheets and Clashes: a few things to press, each may open rows of tiles above it.
+"""The bar at the bottom in Spaces, Drawings, Sheets and Clashes: a few things to press, each may open rows of tiles above it.
 
 The numbers mean the bar, or the tiles while they are open; Esc closes the tiles. What is on the bar and what the tiles
-do is said by one module for each mode (drawing_menu.py, sheet_menu.py, clash_menu.py), which has:
+do is said by one module for each mode (spaces_menu.py, drawing_menu.py, sheet_menu.py, clash_menu.py), which has:
     BAR = ((key, name, icon), ...)      in the order the work is done
     ready(context, key) -> bool         dimmed when something has to be done first
     press(context, key, operator)   a press on the bar; may call show(key) to open its tiles
@@ -58,9 +58,9 @@ first: dict[str, int] = {}  # mode: tiles left out before those that are shown
 
 
 def module(mode: str):
-    from . import clash_menu, drawing_menu, sheet_menu
+    from . import clash_menu, drawing_menu, sheet_menu, spaces_menu
 
-    return {"DRAWINGS": drawing_menu, "SHEETS": sheet_menu, "CLASHES": clash_menu}.get(mode)
+    return {"SPACES": spaces_menu, "DRAWINGS": drawing_menu, "SHEETS": sheet_menu, "CLASHES": clash_menu}.get(mode)
 
 
 def mode(context) -> str:

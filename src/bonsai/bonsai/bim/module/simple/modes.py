@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Model, Drawings, Sheets and Clashes as one switch. Each is an ordinary Blender workspace, so everything that is
+"""Model, Spaces, Drawings, Sheets and Clashes as one switch. Each is an ordinary Blender workspace, so everything that is
 set up in one stays as it was. A missing one is made. One that was there already, with Bonsai's panels, is cleared the
 first time it is reached through the switch: only the view and the floating parts are left. Panels brings them back."""
 
@@ -28,9 +28,14 @@ import bonsai.tool as tool
 
 from . import storeys
 
-MODES = {"MODEL": "Model", "DRAWINGS": "Drawings", "SHEETS": "Sheets", "CLASHES": "Clashes"}
-NAMES = {"MODEL": "Simple", "DRAWINGS": "Drawings", "SHEETS": "Sheets", "CLASHES": "Clashes"}  # of the workspaces
-TABS = {"DRAWINGS": "DRAWINGS", "SHEETS": "DRAWINGS", "CLASHES": "QUALITY"}  # Bonsai's tab in the properties
+MODES = {"MODEL": "Model", "SPACES": "Spaces", "DRAWINGS": "Drawings", "SHEETS": "Sheets", "CLASHES": "Clashes"}
+NAMES = {**MODES, "MODEL": "Simple"}  # of the workspaces
+TABS = {
+    "SPACES": "PROJECT",
+    "DRAWINGS": "DRAWINGS",
+    "SHEETS": "DRAWINGS",
+    "CLASHES": "QUALITY",
+}  # Bonsai's tab in the properties
 MARK = "fork_simple_mode"
 CLEAN = "fork_simple_clean"
 _making = None
@@ -137,7 +142,7 @@ def _toggle_panels(window, mode: str):
 
 def _show_bars(space, on: bool, mode: str) -> None:
     space.show_region_toolbar = space.show_region_header = space.show_region_tool_header = on
-    space.show_region_ui = on and mode == "SHEETS"  # what is on the sheet, in numbers
+    space.show_region_ui = on and mode in ("SHEETS", "SPACES")  # what is on the sheet, in numbers; the Rooms panel
 
 
 def toggle_panels(window, mode: str) -> None:
@@ -149,21 +154,26 @@ def _arrive(window, mode: str):
     """A drawing hides half the model and shows flat symbols, and a hidden storey is missing in a section. So each
     mode gets the model as it needs it, and finds its own things as they were."""
     global _drawing
+    from . import spaces_menu
+
     yield  # the workspace has to be on the screen first
     if tool.Ifc.get() is None:
         return
+    spaces_menu.leave()  # the roof is put back before anything else looks at the model
     props, view = tool.Drawing.get_document_props(), _biggest(window.screen)
     region = next((r for r in view.regions if r.type == "WINDOW"), None)
     if view.type != "VIEW_3D" or region is None:
         return
     with bpy.context.temp_override(window=window, screen=window.screen, area=view, region=region):
-        if mode in ("MODEL", "CLASHES"):
+        if mode in ("MODEL", "SPACES", "CLASHES"):
             if props.active_drawing_id:
                 _drawing = tool.Ifc.get().by_id(props.active_drawing_id).GlobalId
                 bpy.ops.bim.activate_model()
             if _hidden:
                 storeys.hide(_hidden)
                 _hidden.clear()
+            if mode == "SPACES":
+                spaces_menu.enter(bpy.context)
             return
         if hidden := storeys.hidden():
             _hidden[:] = hidden
@@ -205,7 +215,9 @@ def stop() -> None:
 class SwitchMode(bpy.types.Operator):
     bl_idname = "bim.fork_simple_mode"
     bl_label = "Switch Mode"
-    bl_description = "Go to the model, the drawings, the sheets or the clashes. Nothing in the project changes"
+    bl_description = (
+        "Go to the model, its rooms, the drawings, the sheets or the clashes. Nothing in the project changes"
+    )
     bl_options = {"INTERNAL"}
 
     mode: bpy.props.EnumProperty(items=[(k, v, "") for k, v in MODES.items()])

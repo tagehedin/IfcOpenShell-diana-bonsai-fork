@@ -788,6 +788,32 @@ def _draw_more(s: _Sheet, x0: float, y: float, wide: float, broad: float, below:
         _write(f"{left_out} more lines", x0 + 8 * u, y + 5 * u, small, DIM)
 
 
+def _draw_rooms(s: _Sheet, context) -> None:
+    """In Spaces every room says what it is, where it lies."""
+    from . import spaces_menu
+
+    u, size, small = s.u, 12 * s.u, 11 * s.u
+    for label in spaces_menu.labels():
+        try:
+            if not label.obj.visible_get():
+                continue
+            at = view3d_utils.location_3d_to_region_2d(s.region, context.region_data, spaces_menu.middle_of(label.obj))
+        except ReferenceError:  # deleted since they were looked up
+            spaces_menu.look_again()
+            return
+        if at is None:
+            continue
+        wide = max(_width(label.name, size), _width(label.note, small)) + 16 * u
+        tall = (36 if label.note else 22) * u
+        x0, y0, action = at.x - wide / 2, at.y - tall / 2, ("room", label.id)
+        chosen = label.obj.select_get()
+        s.button(x0, y0, x0 + wide, y0 + tall, action, HOT if chosen else HOVER if _hover == action else CARD)
+        _write(label.name, at.x - _width(label.name, size) / 2, y0 + tall - 15 * u, size, TEXT)
+        if label.note:
+            ink = TEXT if chosen else DIM
+            _write(label.note, at.x - _width(label.note, small) / 2, y0 + 7 * u, small, ink)
+
+
 # --- Blender's side --------------------------------------------------------------------------------------------
 
 
@@ -810,11 +836,13 @@ class SimpleOverlay(bpy.types.Gizmo):
                 _draw_menu(s, context, bar)
             if tool.Ifc.get() is None:
                 _draw_welcome(s)
-            if tool.Ifc.get() is not None and now in ("MODEL", "CLASHES"):
+            if tool.Ifc.get() is not None and now == "SPACES":
+                _draw_rooms(s, context)
+            if tool.Ifc.get() is not None and now in ("MODEL", "SPACES", "CLASHES"):
                 _draw_ladder(s, context.scene)
                 if now == "MODEL" and context.mode == "OBJECT":
                     _draw_bar(s, context)
-            if tool.Ifc.get() is not None and now in ("MODEL", "DRAWINGS", "SHEETS"):
+            if tool.Ifc.get() is not None and now in ("MODEL", "SPACES", "DRAWINGS", "SHEETS"):
                 _draw_object(s, context)
             if find.is_open(context.region):
                 _draw_found(s)
@@ -903,7 +931,8 @@ class Press(bpy.types.Operator):
         if _hover and _hover[0] == "strip" and len(found := menus.strip_of(context, menus.mode(context))) > 1:
             return found[_hover[1]].note if _hover[1] < len(found) else ""
         return {
-            "mode": "Go to the model, the drawings, the sheets or the clashes",
+            "room": "Choose this room. Shift: one more",
+            "mode": "Go to the model, its rooms, the drawings, the sheets or the clashes",
             "storey": "Draw on this storey and hide those above. The small square: show only this storey.\n"
             "Double click its name or height to change it",
             "welcome": "Start a project, or open one",
@@ -937,7 +966,7 @@ class Press(bpy.types.Operator):
             return {"PASS_THROUGH"}
         if _hover == ("nothing",):  # between the lines of the card: the wall behind it must not be clicked
             return {"FINISHED"}
-        self.action = _hover
+        self.action, self.more = _hover, event.shift
         before, _pressed = _pressed, (_hover, time.monotonic())
         within = context.preferences.inputs.mouse_double_click_time / 1000
         if before[0] == _hover and _pressed[1] - before[1] <= within and self.is_storey_text(context):
@@ -969,7 +998,17 @@ class Press(bpy.types.Operator):
         if what == "mode":
             bpy.ops.bim.fork_simple_mode(mode=rest[0])
         elif what == "storey":
-            bpy.ops.bim.fork_simple_storey("EXEC_DEFAULT", True, storey=rest[0], show=rest[1])
+            in_spaces = modes.mode_of(context.workspace) == "SPACES"
+            show = "ONLY" if in_spaces and rest[1] == "BELOW" else rest[1]  # one plan at a time
+            bpy.ops.bim.fork_simple_storey("EXEC_DEFAULT", True, storey=rest[0], show=show)
+            if in_spaces:
+                from . import spaces_menu
+
+                spaces_menu.lift(show != "ALL")
+        elif what == "room":
+            from . import spaces_menu
+
+            spaces_menu.choose(context, rest[0], self.more)
         elif what == "welcome":
             if rest[0] == "NEW":
                 bpy.ops.bim.fork_simple_new_project("INVOKE_DEFAULT")

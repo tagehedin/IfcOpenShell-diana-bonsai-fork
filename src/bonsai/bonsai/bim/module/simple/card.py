@@ -728,6 +728,10 @@ def shown(context) -> Card | None:
         from . import sheet_menu
 
         return sheet_menu.shown(context)
+    if modes.mode_of(context.workspace) == "SPACES":
+        from . import spaces_menu
+
+        return spaces_menu.shown(context)
     if not (found := subjects(context)):
         return None
     if len(found) == 1 and (picking := panes(found[0][1])):

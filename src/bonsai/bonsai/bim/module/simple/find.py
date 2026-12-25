@@ -161,7 +161,13 @@ def _places() -> list[Entry]:
         )
 
     entries = [Entry(row[1], "Go to storey", go(row[0]), "MODEL", "", "våning level") for row in storeys.rows()]
-    names = {"DRAWINGS": "ritningar", "SHEETS": "blad ritningsblad", "CLASHES": "kollisioner bcf", "MODEL": "modell 3d"}
+    names = {
+        "SPACES": "rum utrymmen",
+        "DRAWINGS": "ritningar",
+        "SHEETS": "blad ritningsblad",
+        "CLASHES": "kollisioner bcf",
+        "MODEL": "modell 3d",
+    }
     entries += [Entry(name, "Mode", lambda c, o: None, mode, "", names[mode]) for mode, name in modes.MODES.items()]
     return entries
 
