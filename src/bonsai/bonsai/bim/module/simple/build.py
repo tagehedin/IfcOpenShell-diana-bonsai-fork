@@ -146,7 +146,7 @@ def put_down() -> None:
 class Build(bpy.types.Operator):
     bl_idname = "bim.fork_simple_build"
     bl_label = "Build"
-    bl_description = "Take this tool and choose a type. Once it is taken: start drawing"
+    bl_description = "Take this tool and choose a type. Once it is taken: start drawing, as Space does"
     bl_options = {"INTERNAL"}
 
     thing: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in ALL.items()])
@@ -209,6 +209,30 @@ class Build(bpy.types.Operator):
             props.relating_type_id = str(wanted)
         if draw:
             bpy.ops.bim.hotkey("INVOKE_DEFAULT", hotkey="S_A")
+        return {"FINISHED"}
+
+
+class Draw(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_draw"
+    bl_label = "Draw"
+    bl_description = "Start drawing with the tool and the type that are chosen"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        from . import card
+
+        # without a tool that builds, Space keeps its other meaning
+        return Build.poll(context) and card.in_hand(context) not in ("", "EXPLORE")
+
+    def invoke(self, context, event):
+        global current
+        from . import card, overlay
+
+        if overlay.is_drawing(context):
+            return {"FINISHED"}
+        current = card.in_hand(context)  # it may have been taken from Blender's toolbar
+        bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=current)
         return {"FINISHED"}
 
 

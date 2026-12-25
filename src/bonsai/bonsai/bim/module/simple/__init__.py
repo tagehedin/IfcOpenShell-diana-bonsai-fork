@@ -25,6 +25,7 @@ card.py     the card beside the selected object; CARDS lists what it offers for 
 menus.py    the bar with tiles in the other modes; drawing_menu.py, sheet_menu.py and clash_menu.py say what is on it
 new_type.py  Edit and the plus on the row of types: a type in one window
 more.py     More and All IFC Data on that card
+find.py     Do Anything (Ctrl F): a search over all of the above
 storeys.py  one click: draw on this storey, and hide what is above it
 to_storey.py  Storey on the card: move what is selected to another storey
 storey_edit.py  the plus, the padlock and typing in the ladder
@@ -40,6 +41,7 @@ from . import (
     clash_menu,
     drawing_menu,
     explore_menu,
+    find,
     keys,
     menus,
     modes,
@@ -53,6 +55,7 @@ from . import (
 
 classes = (
     build.Build,
+    build.Draw,
     build.StepType,
     explore_menu.Key,
     explore_menu.Pick,
@@ -63,6 +66,8 @@ classes = (
     to_storey.ToStorey,
     card.ClipHere,
     menus.Back,
+    find.Arrived,
+    find.DoAnything,
     clash_menu.ClashSetSettings,
     clash_menu.Issue,
     sheet_menu.Caption,
@@ -99,6 +104,7 @@ def register():
 
 def unregister():
     keys.unregister()
+    find.stop()
     modes.stop()
     overlay.forget()
     drawing_menu.unregister()

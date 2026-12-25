@@ -76,6 +76,11 @@ def register() -> None:
         _items.append((keymap, item))
     item = keymap.keymap_items.new("bim.fork_simple_back", "ESC", "PRESS")
     _items.append((keymap, item))
+    _items.append((keymap, keymap.keymap_items.new("bim.fork_simple_find", "F", "PRESS", ctrl=True)))
+    # Space draws with the tool in hand; its other use, editing an outline, stands back then (DirectProfileEdit.poll).
+    # In the keymap of Object Mode, because Blender's own Space, playing an animation, is asked before "3D View"
+    objects = config.keymaps.new(name="Object Mode", space_type="EMPTY")
+    _items.append((objects, objects.keymap_items.new("bim.fork_simple_draw", "SPACE", "PRESS")))
     for wheel, step in (("WHEELUPMOUSE", -1), ("WHEELDOWNMOUSE", 1)):  # Ctrl: the types of the tool in hand
         item = keymap.keymap_items.new("bim.fork_simple_step_type", wheel, "PRESS", ctrl=True)
         item.properties.step = step

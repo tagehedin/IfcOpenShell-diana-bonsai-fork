@@ -31,7 +31,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 
-from . import build, card, explore_menu, keys, menus, modes, more, new_type, storey_edit, storeys
+from . import build, card, explore_menu, find, keys, menus, modes, more, new_type, storey_edit, storeys
 
 CARD = (0.13, 0.14, 0.15, 0.94)
 HOVER = (0.27, 0.29, 0.31, 1.0)
@@ -201,11 +201,13 @@ class _Sheet:
             _card(x0, y0, x1, y1, back or HOVER, 5 * self.u)
 
 
-def _draw_modes(s: _Sheet, now: str, window) -> None:
+def _draw_modes(s: _Sheet, now: str, context) -> None:
     u, size = s.u, 12 * s.u
     widths = [_width(name, size) + 24 * u for name in modes.MODES.values()]
     total = sum(widths)
-    x = window.width / 2 - s.region.x - total / 2  # over the middle of the window: in the same place in every mode
+    x = (
+        context.window.width / 2 - s.region.x - total / 2
+    )  # over the middle of the window: in the same place in every mode
     x = max(s.left + 8 * u, min(x, s.right - total - 8 * u))
     y1 = s.top - 10 * u
     y0 = y1 - 28 * u
@@ -214,6 +216,69 @@ def _draw_modes(s: _Sheet, now: str, window) -> None:
         s.button(x, y0, x + w, y1, ("mode", mode), LIGHT if mode == now else None)
         _write(name, x + 12 * u, y0 + 9 * u, size, DARK if mode == now else TEXT)
         x += w
+    _draw_find(s, context, x + 11 * u, y0, y1)
+
+
+SEARCH = [[(10, 4), (14, 6), (16, 10), (14, 14), (10, 16), (6, 14), (4, 10), (6, 6), (10, 4)], [(14.5, 14.5), (21, 21)]]
+
+
+def _draw_find(s: _Sheet, context, least: float, y0: float, y1: float) -> None:
+    """Do Anything in the upper right corner; only the glass where the view is narrow."""
+    if tool.Ifc.get() is None:
+        return
+    u, size = s.u, 12 * s.u
+    name, key = "Do Anything", "Ctrl F"
+    x1 = s.right - 11 * u
+    view, space = context.preferences.view, context.space_data
+    if space.show_gizmo and space.show_gizmo_navigate and view.mini_axis_type != "NONE":  # it is left of Blender's axes
+        x1 -= (view.gizmo_size_navigate_v3d if view.mini_axis_type == "GIZMO" else 60) * u + 14 * u
+    wide = _width(name, size) + _width(key, size) + 50 * u
+    if x1 - wide < least:
+        name, key, wide = "", "", 30 * u
+    x0 = x1 - wide
+    if x0 < least:
+        return
+    _card(x0 - 3 * u, y0 - 3 * u, x1 + 3 * u, y1 + 3 * u, CARD, 8 * u)
+    s.button(x0, y0, x1, y1, ("find",))
+    _icon(SEARCH, x0 + 7 * u, y1 - 6 * u, 16 * u, TEXT)
+    if name:
+        _write(name, x0 + 30 * u, y0 + 9 * u, size, TEXT)
+        _write(key, x1 - 8 * u - _width(key, size), y0 + 9 * u, size, DIM)
+
+
+def _draw_found(s: _Sheet) -> None:
+    """The box of Do Anything: what is typed, and what that finds."""
+    u, size, small, line = s.u, 13 * s.u, 11 * s.u, 28 * s.u
+    wide = min(460 * u, s.right - s.left - 24 * u)
+    x0 = (s.left + s.right - wide) / 2
+    x1, y1 = x0 + wide, s.top - 56 * u
+    y0 = y1 - 38 * u - line * len(find.found) - (8 * u if find.found else 0)
+    s.buttons.clear()  # nothing else can be pressed meanwhile
+    s.buttons.append((x0, y0, x1, y1, ("found", -1)))
+    _card(x0, y0, x1, y1, (*CARD[:3], 1.0), 8 * u)
+    _icon(SEARCH, x0 + 11 * u, y1 - 11 * u, 16 * u, DIM)
+    words = find.text + "|"
+    while len(words) > 2 and _width(words, size) > wide - 50 * u:
+        words = words[1:]
+    _write(words, x0 + 36 * u, y1 - 24 * u, size, TEXT)
+    if not find.text:
+        _write("Type what you want to do", x0 + 44 * u, y1 - 24 * u, size, OFF)
+    y = y1 - 38 * u
+    for i, entry in enumerate(find.found):
+        y -= line
+        on = i == find.marked
+        s.buttons.append((x0 + 4 * u, y, x1 - 4 * u, y + line, ("found", i)))
+        if on:
+            _card(x0 + 4 * u, y, x1 - 4 * u, y + line, LIGHT, 5 * u)
+        right = x1 - 12 * u
+        if entry.key:
+            right -= _width(entry.key, small)
+            _write(entry.key, right, y + 9 * u, small, DARK if on else DIM)
+            right -= 14 * u
+        note = _short(entry.note, small, wide * 0.45)
+        right -= _width(note, small)
+        _write(note, right, y + 9 * u, small, OFF if on else DIM)
+        _write(_short(entry.name, size, right - x0 - 24 * u), x0 + 12 * u, y + 9 * u, size, DARK if on else TEXT)
 
 
 PLUS = [[(12, 5), (12, 19)], [(5, 12), (19, 12)]]
@@ -594,7 +659,7 @@ class SimpleOverlay(bpy.types.Gizmo):
         gpu.state.depth_test_set("NONE")
         s = _Sheet(context)
         try:
-            _draw_modes(s, now, context.window)
+            _draw_modes(s, now, context)
             if menus.mode(context) == now:
                 _draw_menu(s, context, now)
             if tool.Ifc.get() is not None and now in ("MODEL", "CLASHES"):
@@ -603,6 +668,8 @@ class SimpleOverlay(bpy.types.Gizmo):
                     _draw_bar(s, context)
             if tool.Ifc.get() is not None and now in ("MODEL", "DRAWINGS", "SHEETS"):
                 _draw_object(s, context)
+            if find.is_open(context.region):
+                _draw_found(s)
         finally:
             _buttons[key] = s.buttons
             gpu.state.blend_set("NONE")
@@ -649,10 +716,11 @@ class Press(bpy.types.Operator):
             "mode": "Go to the model, the drawings, the sheets or the clashes",
             "storey": "Draw on this storey and hide those above. The small square: show only this storey.\n"
             "Double click its name or height to change it",
+            "find": "Type what you want to do: a tool, a type, a storey, a drawing, or something with what is selected",
             "lock": "Lock the storeys, or open them for changes: add one, or double click a name or a height",
             "add_storey": "Add a storey",
             "scroll": "Show more storeys",
-            "build": "Take the tool and choose a type; once it is taken, start drawing. A type: draw with it",
+            "build": "Take the tool and choose a type; once it is taken, start drawing (or press Space). A type: draw with it",
             "settings": "More choices",
             "new_type": "Make a new type: name, layers and properties",
             "more": "Show or hide more of what the project says about it",
@@ -707,6 +775,8 @@ class Press(bpy.types.Operator):
             bpy.ops.bim.fork_simple_mode(mode=rest[0])
         elif what == "storey":
             bpy.ops.bim.fork_simple_storey("EXEC_DEFAULT", True, storey=rest[0], show=rest[1])
+        elif what == "find":
+            bpy.ops.bim.fork_simple_find("INVOKE_DEFAULT")
         elif what == "lock":
             bpy.ops.bim.fork_simple_lock_storeys()
         elif what == "add_storey":

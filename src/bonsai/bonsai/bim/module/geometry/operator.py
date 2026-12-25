@@ -3589,6 +3589,11 @@ class DirectProfileEdit(bpy.types.Operator, tool.Ifc.Operator):
             cls.poll_message_set("Only available in Object or Edit mode.")
             return False
 
+        # fork: with a tool in hand in the Simple workspace, Space draws instead (simple/keys.py)
+        if context.mode == "OBJECT" and bpy.ops.bim.fork_simple_draw.poll():
+            cls.poll_message_set("Put down the tool in hand first (Esc).")
+            return False
+
         # Must have an active object
         if not context.active_object:
             cls.poll_message_set("No active object selected.")
