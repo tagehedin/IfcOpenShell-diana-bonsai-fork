@@ -63,7 +63,9 @@ class IfcExporter:
             os.close(tmp_fd)
             try:
                 self.file.write(tmp_path)
-                shutil.move(tmp_path, output_file)
+                # fork: only the contents. The time and the rights of a file that belongs to a colleague can't be set,
+                # and the save stopped there although the file was written
+                shutil.move(tmp_path, output_file, copy_function=shutil.copyfile)
             except Exception:
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)
