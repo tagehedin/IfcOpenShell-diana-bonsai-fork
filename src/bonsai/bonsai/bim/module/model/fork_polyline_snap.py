@@ -40,7 +40,7 @@ from mathutils import Vector
 
 import bonsai
 import bonsai.tool as tool
-from bonsai.bim.module.model import fork_grid_snap
+from bonsai.bim.module.model import fork_direction_lock, fork_grid_snap
 from bonsai.bim.module.model.decorator import PolylineDecorator
 
 
@@ -104,6 +104,7 @@ class ForkPolylineSnap:
             bpy.context.window_manager.bonsai_snap_color = color
 
     def _remove_snap_timer(self, context: bpy.types.Context) -> None:
+        self._drop_direction()
         if self._snap_timer is not None:
             context.window_manager.event_timer_remove(self._snap_timer)
             self._snap_timer = None
@@ -119,6 +120,7 @@ class ForkPolylineSnap:
         # growing with every long move). The next MOUSEMOVE carries the latest position anyway.
         if event.type == "INBETWEEN_MOUSEMOVE":
             return True
+        self._follow_shift(context, event)
         if event.type != "TIMER":
             return False
         if event.ctrl and not self._is_navigating and not self._use_gpu_snapping():
@@ -135,11 +137,62 @@ class ForkPolylineSnap:
                 self._do_snap(context, event)
         return True
 
+    _locked_line = None  # fork_direction_lock.Line while Shift is held
+    _shift_used = False  # this press of Shift has done its work: a point was placed, or the wheel turned the angle
+
+    def _drop_direction(self) -> None:
+        self._locked_line = None
+        PolylineDecorator.direction_locked = False
+
+    def _follow_shift(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
+        """Lock the direction while Shift is held. Letting go moves nothing until the mouse does, so a length can be
+        typed or the point clicked right after."""
+        if not event.shift:
+            self._shift_used = False
+            if self._locked_line:
+                self._drop_direction()
+            return
+        if self._locked_line:
+            if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"} or (
+                self._locked_line.start != fork_direction_lock.last_point()
+            ):
+                self._shift_used = True
+                self._drop_direction()
+            return
+        if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
+            self._shift_used = True
+        bending = (
+            getattr(self, "arc_bend", None) is not None
+        )  # the wall tool: the pointer sets a radius, not a direction
+        if self._shift_used or self._is_navigating or self.tool_state.is_input_on or bending:
+            return
+        self._locked_line = fork_direction_lock.from_marker(self.tool_state)
+        if self._locked_line:
+            PolylineDecorator.direction_locked = True
+            self._do_snap(context, event)
+
+    def _keep_direction(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
+        """Move what was just snapped to onto the locked line."""
+        line = self._locked_line
+        if line is None or line.start != fork_direction_lock.last_point():
+            return
+        snap = self.snapping_points[0]
+        placed = fork_direction_lock.on_line(context, event, line, snap)
+        point, from_geometry = placed or (line.start + line.direction, False)
+        PolylineDecorator.set_angle_axis_line(line.start + line.direction * 1000, line.start - line.direction * 1000)
+        kind, obj = ("Mix", snap.get("object")) if from_geometry else ("Axis", None)
+        if from_geometry:
+            tool.Snap.update_snapping_ref(snap["point"], snap["type"])
+        else:
+            tool.Snap.clear_snapping_ref()
+        self.snapping_points = [{"point": point, "type": kind, "object": obj, "group": "Axis", "distance": 0}]
+        tool.Snap.update_snapping_point(point, kind, obj)
+
     # Plane + axis intersection only — no object raycasting.
     def _run_plane_snap(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
         detected_snaps = tool.Snap.detect_snapping_points(context, event, [], self.tool_state)
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
-        self._update_distance_and_angle(context)
+        self._update_distance_and_angle(context, event)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
 
@@ -429,7 +482,7 @@ class ForkPolylineSnap:
         detected_snaps.append(object_snap)
 
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
-        self._update_distance_and_angle(context)
+        self._update_distance_and_angle(context, event)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
 
@@ -496,7 +549,8 @@ class ForkPolylineSnap:
     # edge, midpoint, intersection, perpendicular, face, polyline or measurement points, axis mixes) is
     # never moved, and typed values never get here (handle_mouse_move skips snapping while typing).
     # Shared by the plane, scene-ray and GPU snap paths (audit SNAP-4: the plane path used to skip it).
-    def _update_distance_and_angle(self, context: bpy.types.Context) -> None:
+    def _update_distance_and_angle(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
+        self._keep_direction(context, event)
         snap_type = self.snapping_points[0]["type"]
         should_round = (
             getattr(self, "_requested_should_round", False)
@@ -577,7 +631,7 @@ class ForkPolylineSnap:
 
         detected_snaps = tool.Snap.detect_snapping_points(context, event, self.objs_2d_bbox, self.tool_state)
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
-        self._update_distance_and_angle(context)
+        self._update_distance_and_angle(context, event)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
 

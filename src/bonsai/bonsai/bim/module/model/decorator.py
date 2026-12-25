@@ -388,6 +388,7 @@ class PolylineDecorator(tool.Blender.ViewportDecorator):
     relating_type = None
     polyline_points = None
     mouse_pos = None
+    direction_locked = False  # fork: Shift is held, see fork_direction_lock.py
     wall_text: tuple[str, ...] = ()  # fork: shown instead of the input fields while a door/window is aimed at a wall
 
     @classmethod
@@ -969,7 +970,7 @@ class PolylineDecorator(tool.Blender.ViewportDecorator):
             polyline_edges.append([i, i + 1])
 
         # Line for angle axis snap
-        if snap_prop.snap_type == "Axis":
+        if snap_prop.snap_type == "Axis" or (self.direction_locked and snap_prop.snap_type == "Mix"):
             axis_color = decorator_color
             if math.isclose(self.axis_start.y, self.axis_end.y, rel_tol=0.001) and math.isclose(
                 self.axis_start.z, self.axis_end.z, rel_tol=0.001
@@ -984,8 +985,14 @@ class PolylineDecorator(tool.Blender.ViewportDecorator):
             ):
                 axis_color = decorator_color_z_axis
 
-            self.line_shader.uniform_float("lineWidth", 0.75)
+            self.line_shader.uniform_float("lineWidth", 2.0 if self.direction_locked else 0.75)
             self.draw_batch("LINES", [self.axis_start, self.axis_end], axis_color, [(0, 1)])
+            if self.direction_locked and polyline_props.snap_mouse_ref:  # from the corner to its foot on the line
+                ref = polyline_props.snap_mouse_ref[0]
+                self.line_shader.uniform_float("lineWidth", 1.0)
+                self.draw_batch(
+                    "LINES", [Vector((ref.x, ref.y, ref.z)), mouse_point[0]], decorator_color_unselected, [(0, 1)]
+                )
 
         # Mouse points
         if snap_prop.snap_type in ["Plane", "Axis", "Mix"]:

@@ -90,6 +90,7 @@ class PolylineOperator(ForkPolylineSnap):
             "Hold to Snap to Objects": {"icons": True, "keys": ["EVENT_CTRL"]},  # fork: Snap Setup 2 needs Ctrl
             "Cycle Input": {"icons": True, "keys": ["EVENT_TAB"]},
             "Distance Input": {"icons": True, "keys": ["EVENT_D"]},
+            "Lock Direction": {"icons": True, "keys": ["EVENT_SHIFT"]},  # fork: fork_direction_lock.py
             "Angle Lock": {"icons": True, "keys": ["EVENT_A"]},
             "Increment Angle": {"icons": True, "keys": ["EVENT_SHIFT", "MOUSE_MMB_SCROLL"]},
             "Modify Snap Point": {"icons": True, "keys": ["EVENT_M"]},
