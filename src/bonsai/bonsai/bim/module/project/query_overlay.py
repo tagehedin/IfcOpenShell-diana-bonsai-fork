@@ -20,7 +20,8 @@
 
 """Green info text in the bottom left of every 3D viewport for the linked element picked with
 Query Object (Explore Tool): class, name, type, description, the chosen property fields, model and GUID.
-Bottom right: what the Explore Tool has hidden (red) or isolated (blue) - whole IFC classes or objects.
+Bottom right: what the Explore Tool has hidden (red) or isolated (blue) - whole IFC classes or objects - together with
+what is hidden in this model and the clipping planes (hidden_list.py). The cross in front of a line shows it again.
 Installed for the whole session and drawn only while an element is queried, so it follows Query Object /
 Hide Queried Element without hooking into them. Lines come from the link's SQLite cache.
 
@@ -31,12 +32,17 @@ copes with authoring tools that put e.g. Width in BIP, Pset_ProvisionForVoid or 
 
 import os
 import sqlite3
+import time
 
 import blf
 import bpy
+import gpu
+import ifcopenshell.util.element
 from bpy.app.handlers import persistent
 
 import bonsai.tool as tool
+
+from . import hidden_list
 
 SIZE = 13
 PAD = 14
@@ -52,6 +58,7 @@ DEFAULT_FIELDS = (
     ("", "Diameter"),
 )
 ANY_SET = "any set"
+HERE = "HERE"  # fork: the open model among the links' databases
 # Hidden text follows the Explore toolbar's red text swatch (MeasureToolSettings.text_color_red).
 # The cached lines keep this marker and the colour is looked up at draw time, so moving the
 # swatch recolours the list immediately without rebuilding it.
@@ -96,8 +103,10 @@ def _label(pset: str, name: str) -> str:
 
 
 def _link_dbs() -> dict[str, str]:
-    """db path -> IFC file name for every loaded link."""
+    """db path -> IFC file name for every loaded link, and the open model first."""
     dbs = {}
+    if tool.Ifc.get():  # fork
+        dbs[HERE] = "This model"
     for obj in bpy.data.objects:
         db = obj.get("db")
         if db and db not in dbs:
@@ -140,6 +149,32 @@ def _lines(db: str, guid: str, ifc_filepath: str, fields) -> list[str]:
     finally:
         connection.close()
 
+    return _text(ifc_class, predefined_type, name, description, type_row, rows, fields, ifc_filepath, guid)
+
+
+def _lines_here(guid: str, fields) -> list[str]:
+    """fork: the same about an element of the open model."""
+    try:
+        element = tool.Ifc.get().by_guid(guid)
+    except RuntimeError:  # deleted since
+        return []
+    of_type = ifcopenshell.util.element.get_type(element)
+    rows = []
+    for owner in (element, of_type):
+        for pset, props in (ifcopenshell.util.element.get_psets(owner, should_inherit=False) if owner else {}).items():
+            rows += [(pset, prop, value) for prop, value in props.items() if prop != "id"]
+    if container := ifcopenshell.util.element.get_container(element):
+        about = ("Name", container.Name), ("Class", container.is_a()), ("Long Name", getattr(container, "LongName", ""))
+        rows += [(CONTAINER_SET, prop, value or "") for prop, value in about]
+    type_row = (of_type.is_a(), of_type.Name) if of_type else None
+    predefined = ifcopenshell.util.element.get_predefined_type(element)
+    predefined = None if predefined == "NOTDEFINED" else predefined
+    name, description = element.Name, getattr(element, "Description", "")
+    path = tool.Ifc.get_path() or "this model"
+    return _text(element.is_a(), predefined, name, description, type_row, rows, fields, path, guid)
+
+
+def _text(ifc_class, predefined_type, name, description, type_row, rows, fields, ifc_filepath, guid) -> list[str]:
     lines = [f"{ifc_class} ({predefined_type})" if predefined_type else ifc_class]
     if name:
         lines.append(f"Name: {name}")
@@ -174,6 +209,11 @@ def _lines(db: str, guid: str, ifc_filepath: str, fields) -> list[str]:
     return [l if len(l) <= MAX_CHARS else l[: MAX_CHARS - 1] + "…" for l in (" ".join(str(l).split()) for l in lines)]
 
 
+def _cross(members, isolated: bool) -> tuple:
+    """fork: what the cross in front of the line does (hidden_list.show_again)."""
+    return ("isolation",) if isolated else ("link", tuple(guid for guid, _name in members))
+
+
 def _describe(link, guids: frozenset[str], kind: str, color) -> list[tuple]:
     """Lines for hidden/isolated guids in one link: whole IFC classes as one line each, else the objects."""
     from bonsai.bim.module.project import link_visibility
@@ -197,6 +237,7 @@ def _describe(link, guids: frozenset[str], kind: str, color) -> list[tuple]:
             for guid, ifc_class, name in rows:
                 by_class.setdefault(ifc_class, []).append((guid, name or ""))
         lines = []
+        isolated = color == ISOLATED_COLOR
         for ifc_class in sorted(by_class):
             members = by_class[ifc_class]
             all_of_class = {
@@ -205,13 +246,22 @@ def _describe(link, guids: frozenset[str], kind: str, color) -> list[tuple]:
                 if g in entry["lookup"]
             }
             if len(members) == len(all_of_class):
-                lines.append((color, f"{kind}: {ifc_class} (all {len(members)})", f"  ·  {model}"))
+                lines.append(
+                    (color, f"{kind}: {ifc_class} (all {len(members)})", f"  ·  {model}", _cross(members, isolated))
+                )
                 continue
             for guid, name in members[:VISIBILITY_OBJECTS]:
-                lines.append((color, f"{kind}: {ifc_class} {name or guid}", f"  ·  {model}"))
+                lines.append(
+                    (color, f"{kind}: {ifc_class} {name or guid}", f"  ·  {model}", _cross([(guid, name)], isolated))
+                )
             if len(members) > VISIBILITY_OBJECTS:
                 lines.append(
-                    (color, f"{kind}: + {len(members) - VISIBILITY_OBJECTS} more {ifc_class}", f"  ·  {model}")
+                    (
+                        color,
+                        f"{kind}: + {len(members) - VISIBILITY_OBJECTS} more {ifc_class}",
+                        f"  ·  {model}",
+                        _cross(members[VISIBILITY_OBJECTS:], isolated),
+                    )
                 )
     finally:
         connection.close()
@@ -261,7 +311,7 @@ def _visibility_lines(token: str) -> list[tuple]:
         lines += _describe(link, spec["hidden"], "Hidden", HIDDEN_COLOR)
     if len(lines) > VISIBILITY_LINES:
         lines = lines[: VISIBILITY_LINES - 1] + [
-            (MORE_COLOR, f"... and {len(lines) - VISIBILITY_LINES + 1} more lines", "")
+            (MORE_COLOR, f"... and {len(lines) - VISIBILITY_LINES + 1} more lines", "", None)
         ]
     return lines
 
@@ -287,6 +337,7 @@ def _redraw_viewports(context=None) -> None:
 class QueryInfoOverlay:
     installed = None
     cache: dict[tuple, list[str]] = {}
+    here: tuple = ("", (), 0.0, [])  # fork: GlobalId, fields, when, lines
     visibility_token: str | None = None
     visibility_lines: list[tuple[tuple[float, float, float, float], str]] = []
 
@@ -312,11 +363,12 @@ class QueryInfoOverlay:
         if scene is None or not hasattr(scene, "BIMProjectProperties"):
             return
         space = context.space_data
+        if context.region is not None:
+            hidden_list.rows[context.region.as_pointer()] = []
         if space is None or not space.overlay.show_overlays:
             return
         settings = getattr(scene, "BIMQueryInfoFields", None)
-        if settings is not None and not settings.show_overlay:
-            return
+        links_too = settings is None or settings.show_overlay
         scale = context.preferences.system.ui_scale
         size = SIZE * scale
         font = 0
@@ -325,8 +377,8 @@ class QueryInfoOverlay:
         blf.shadow(font, 3, 0.0, 0.0, 0.0, 0.9)
         blf.shadow_offset(font, 1, -1)
         try:
-            green = cls.draw_info(context, scene, scale, size)
-            cls.draw_visibility(context, scale, size, green)
+            green = cls.draw_info(context, scene, scale, size) if links_too else None
+            cls.draw_visibility(context, scale, size, green, links_too)
         finally:
             blf.disable(font, blf.SHADOW)
 
@@ -347,6 +399,12 @@ class QueryInfoOverlay:
         """Draws the green block; returns its (right edge, top) so the red/blue block can keep clear."""
         props = tool.Project.get_project_props()
         obj, guid = props.queried_obj, props.queried_guid
+        fields = _shown_fields(scene)
+        if here := hidden_list.queried(scene):  # fork: an element of the open model
+            now = time.monotonic()
+            if cls.here[:2] != (here, fields) or not 0 <= now - cls.here[2] < 0.5:  # it may be changed while it shows
+                cls.here = (here, fields, now, _lines_here(here, fields))
+            return cls._draw_green(context, scene, scale, size, cls.here[3])
         if obj is None or not guid:
             return None
         # diana-bonsai-fork: the current cache path (obj["db"] goes stale when the project folder
@@ -356,13 +414,15 @@ class QueryInfoOverlay:
             mtime = os.path.getmtime(db)
         except OSError:
             mtime = None
-        fields = _shown_fields(scene)
         key = (db, mtime, guid, fields)
         if key not in cls.cache:
             if len(cls.cache) > 200:
                 cls.cache.clear()
             cls.cache[key] = _lines(db, guid, obj.get("ifc_filepath", ""), fields)
-        lines = cls.cache[key]
+        return cls._draw_green(context, scene, scale, size, cls.cache[key])
+
+    @classmethod
+    def _draw_green(cls, context, scene, scale: float, size: float, lines) -> tuple[float, float] | None:
         if not lines:
             return None
         x = PAD * scale + cls._side_regions(context)[0]
@@ -382,7 +442,9 @@ class QueryInfoOverlay:
         return x + width + BG_PAD * scale, y + BG_PAD * scale
 
     @classmethod
-    def draw_visibility(cls, context, scale: float, size: float, green: tuple[float, float] | None) -> None:
+    def draw_visibility(
+        cls, context, scale: float, size: float, green: tuple[float, float] | None, links_too=True
+    ) -> None:
         token = tool.Project.get_project_props().link_visibility_token
         if token != cls.visibility_token:
             cls.visibility_token = token
@@ -391,7 +453,8 @@ class QueryInfoOverlay:
             except Exception as e:  # never break viewport drawing over a summary
                 print(f"[Query Info] Couldn't summarise hidden/isolated elements: {e!r}")
                 cls.visibility_lines = []
-        if not cls.visibility_lines:
+        found = hidden_list.lines(context, HIDDEN_COLOR, ISOLATED_COLOR) + (cls.visibility_lines if links_too else [])
+        if not found:
             return
         left, right = cls._side_regions(context)
         x_right = context.region.width - PAD * scale - right
@@ -404,19 +467,53 @@ class QueryInfoOverlay:
                 max_width = beside
             else:
                 y = green[1] + size * 0.6
-        lines = [(color, l) for color, text, tail in cls.visibility_lines for l in _wrap(text, tail, max_width)]
-        if not lines:
-            return
+        # fork: a cross in front of each line shows that again. Without gizmos there is nothing to click.
+        clickable = context.space_data.show_gizmo
+        indent = size * 1.5 if clickable else 0
+        lines = [  # (colour, text, action, is the first line of it)
+            (color, l, action, i == 0)
+            for color, text, tail, action in found
+            for i, l in enumerate(_wrap(text, tail, max_width - indent))
+        ]
         step = size * 1.45
-        width = max(blf.dimensions(0, line)[0] for _, line in lines)
+        width = max(blf.dimensions(0, line)[0] for _, line, _, _ in lines) + indent
         top_h = blf.dimensions(0, lines[0][1])[1]
-        _draw_backdrop(x_right - width, y, width, (len(lines) - 1) * step + top_h, scale)
+        y = cls._above_simple_bar(context, scale, x_right - width, y, len(lines) * step)
+        x = x_right - width
+        _draw_backdrop(x, y, width, (len(lines) - 1) * step + top_h, scale)
         red = (*context.scene.MeasureToolSettings.text_color_red, 1.0)
-        for color, line in reversed(lines):
-            blf.color(0, *(red if color == HIDDEN_COLOR else color))
-            blf.position(0, x_right - blf.dimensions(0, line)[0], y, 0)
+        rows = hidden_list.rows.setdefault(context.region.as_pointer(), [])
+        for color, line, action, first in reversed(lines):
+            color = red if color == HIDDEN_COLOR else color
+            if clickable and action:
+                rows.append((x - BG_PAD * scale, y - step * 0.25, x_right + BG_PAD * scale, y + step * 0.75, action))
+                if hidden_list.hover == action:
+                    color = (1.0, 1.0, 1.0, 1.0)
+            blf.color(0, *color)
+            blf.position(0, x + indent if clickable else x_right - blf.dimensions(0, line)[0], y, 0)
             blf.draw(0, line)
+            if clickable and action and first:
+                _draw_cross(x, y - size * 0.05, size * 0.8, color)
             y += step
+
+    @staticmethod
+    def _above_simple_bar(context, scale: float, x: float, y: float, height: float) -> float:
+        """fork: where the list starts, clear of the bar and the types that the Simple workspace shows in the middle."""
+        from bonsai.bim.module.simple import modes
+
+        if modes.mode_of(context.workspace) != "MODEL":
+            return y
+        middle = context.region.width / 2
+        if x < middle + 330 * scale or (y + height > 95 * scale and x < middle + 460 * scale):
+            return max(y, 155 * scale)
+        return y
+
+
+def _draw_cross(x: float, y: float, size: float, color) -> None:
+    from bonsai.bim.module.simple.overlay import _icon
+
+    gpu.state.blend_set("ALPHA")
+    _icon([[(3, 3), (21, 21)], [(21, 3), (3, 21)]], x, y + size, size, color)
 
 
 # --- Fields dialog -----------------------------------------------------------------------------
@@ -427,6 +524,8 @@ _source_items: list[tuple[str, str, str]] = []
 
 def _fields_in_db(db: str) -> list[tuple[str, str, int]]:
     """(property set, property, element count) in one link's cache, cached until the file changes."""
+    if db == HERE:
+        return _fields_here()
     try:
         key = (db, os.path.getmtime(db))
     except OSError:
@@ -443,6 +542,20 @@ def _fields_in_db(db: str) -> list[tuple[str, str, int]]:
         except sqlite3.Error:
             _db_fields[key] = []
     return _db_fields[key]
+
+
+def _fields_here() -> list[tuple[str, str, int]]:
+    """fork: the same for the open model. A property set that several elements share counts once."""
+    counts: dict[tuple[str, str], int] = {}
+    ifc_file = tool.Ifc.get()
+    for of_class, attribute in (("IfcPropertySet", "HasProperties"), ("IfcElementQuantity", "Quantities")):
+        for pset in ifc_file.by_type(of_class) if ifc_file else ():
+            for prop in getattr(pset, attribute) or ():
+                counts[(pset.Name or "", prop.Name)] = counts.get((pset.Name or "", prop.Name), 0) + 1
+    if ifc_file:
+        for prop in ("Name", "Class", "Long Name"):
+            counts[(CONTAINER_SET, prop)] = len(ifc_file.by_type("IfcElement"))
+    return [(pset, prop, count) for (pset, prop), count in counts.items()]
 
 
 def refresh_available(context) -> None:

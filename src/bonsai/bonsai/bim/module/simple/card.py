@@ -163,6 +163,14 @@ def _clip() -> None:
     bpy.ops.bim.fork_simple_clip("EXEC_DEFAULT", True)
 
 
+def _hide() -> None:
+    bpy.ops.bim.fork_simple_hide("EXEC_DEFAULT", True)
+
+
+def _hide_class() -> None:
+    bpy.ops.bim.fork_simple_hide("EXEC_DEFAULT", True, whole_class=True)
+
+
 def _delete() -> None:
     bpy.ops.bim.override_object_delete("EXEC_DEFAULT", True)
 
@@ -183,18 +191,20 @@ ITEMS = {
     "FLIP": Item("Flip Side", BUTTON, _fills, _flip),
     "HINGES": Item("Hinge Side", BUTTON, None, _hinges),
     "CLIP": Item("Clip Here", BUTTON, None, _clip),
+    "HIDE": Item("Hide", BUTTON, None, _hide),
+    "HIDE_CLASS": Item("Hide IFC Class", BUTTON, None, _hide_class),
     "DELETE": Item("Delete", BUTTON, None, _delete),
 }
 
 # the first class that fits decides
 CARDS = (
-    ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "DOOR", "WINDOW", "CLIP", "DELETE")),
-    ("IfcDoor", "Door", ("SIZE", "TYPE", "FLIP", "HINGES", "CLIP", "DELETE")),
-    ("IfcWindow", "Window", ("SIZE", "TYPE", "FLIP", "CLIP", "DELETE")),
-    ("IfcSlab", "Floor", ("THICKNESS", "TYPE", "CLIP", "DELETE")),
-    ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "CLIP", "DELETE")),
-    ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "CLIP", "DELETE")),
-    ("IfcElement", "", ("TYPE", "CLIP", "DELETE")),
+    ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "DOOR", "WINDOW", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
+    ("IfcDoor", "Door", ("SIZE", "TYPE", "FLIP", "HINGES", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
+    ("IfcWindow", "Window", ("SIZE", "TYPE", "FLIP", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
+    ("IfcSlab", "Floor", ("THICKNESS", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
+    ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
+    ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
+    ("IfcElement", "", ("TYPE", "HIDE", "HIDE_CLASS", "CLIP", "DELETE")),
 )
 
 typing: str = ""  # the NUMBER that is open for typing
@@ -269,7 +279,7 @@ def do(context, key: str) -> None:
 # --- operators -------------------------------------------------------------------------------------------------
 
 
-def _metres(written: str) -> float | None:
+def metres(written: str, least: float = 0.001) -> float | None:
     """1200, 1,2 m or 2400/2: millimetres when nothing else is said."""
 
     def value(node) -> float:
@@ -281,6 +291,7 @@ def _metres(written: str) -> float | None:
             return _MATHS[type(node.op)](value(node.left), value(node.right))
         raise ValueError
 
+    written = re.sub(r"(?<=\d)\s+(?=\d)", "", written)  # 3 500
     millimetres = re.sub(
         r"(\d*\.?\d+|\d+\.)\s*(mm|m)", lambda m: m[1] if m[2] == "mm" else f"({m[1]}*1000)", written.replace(",", ".")
     )
@@ -288,7 +299,7 @@ def _metres(written: str) -> float | None:
         found = value(ast.parse(millimetres.strip(), mode="eval").body) / 1000
     except (ValueError, SyntaxError, ZeroDivisionError, OverflowError, RecursionError):
         return None
-    return found if 0.001 <= found <= 10000 else None
+    return found if least <= found <= 10000 else None
 
 
 _MATHS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
@@ -321,11 +332,11 @@ class Number(bpy.types.Operator):
         """What was typed is used. Nothing typed: nothing changes."""
         global wrong
         if text:
-            metres = _metres(text)
-            wrong = metres is None
+            typed = metres(text)
+            wrong = typed is None
             if wrong:
                 return False
-            ITEMS[typing].do(metres)
+            ITEMS[typing].do(typed)
             _forget_values()
         return True
 
@@ -410,6 +421,29 @@ class ChangeType(bpy.types.Operator):
         if now is None or str(now.id()) != self.type_id:
             bpy.ops.bim.assign_type("EXEC_DEFAULT", True, relating_type=int(self.type_id), related_object=obj.name)
         _forget_values()
+        return {"FINISHED"}
+
+
+class Hide(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_hide"
+    bl_label = "Hide"
+    bl_description = "Hide this object, or every object of its IFC class. The cross at the bottom right shows it again"
+    bl_options = {"REGISTER", "UNDO"}
+
+    whole_class: bpy.props.BoolProperty(name="Whole IFC Class", options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return subject(context) is not None
+
+    def execute(self, context):
+        from bonsai.bim.module.project import hidden_list
+
+        element = subject(context)[1]
+        if self.whole_class:
+            hidden_list.hide_class(context, element.is_a())
+        else:
+            hidden_list.hide_element(context, element)
         return {"FINISHED"}
 
 

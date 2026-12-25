@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""1 to 8 start the eight things on the bar, in the Simple workspace only (Build.poll): elsewhere the press goes on to
+"""1 to 9 start the nine things on the bar, in the Simple workspace only (Build.poll): elsewhere the press goes on to
 whatever else listens. Blender has no use for the plain digits in Object Mode. A key that another add-on or the user has
 given a meaning is left alone, and the bar does not show it."""
 
@@ -24,7 +24,7 @@ import bpy
 
 from . import build
 
-DIGITS = ("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT")
+DIGITS = ("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE")
 # what listens while objects are worked with in the 3D view; Sculpt and the other modes have keys of their own
 HEARD = ("Window", "Screen", "Screen Editing", "User Interface", "Frames", "Object Mode", "Object Non-modal")
 OURS = "bim.fork_simple_build"
@@ -73,6 +73,10 @@ def register() -> None:
     for thing, digit in zip(build.THINGS, DIGITS):
         item = keymap.keymap_items.new(OURS, digit, "PRESS")
         item.properties.thing = thing
+        _items.append((keymap, item))
+    for wheel, step in (("WHEELUPMOUSE", -1), ("WHEELDOWNMOUSE", 1)):  # Ctrl: the types of the tool in hand
+        item = keymap.keymap_items.new("bim.fork_simple_step_type", wheel, "PRESS", ctrl=True)
+        item.properties.step = step
         _items.append((keymap, item))
     bpy.app.timers.register(_look_later, first_interval=1.0, persistent=True)
 

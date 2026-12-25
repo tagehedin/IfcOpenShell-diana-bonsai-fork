@@ -69,7 +69,7 @@ from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.model import preview_base
 from bonsai.bim.module.model.decorator import FaceAreaDecorator, PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
-from bonsai.bim.module.project import clipping_plane_fill, default_units, link_visibility, mep_sizes
+from bonsai.bim.module.project import clipping_plane_fill, default_units, hidden_list, link_visibility, mep_sizes
 from bonsai.bim.module.project.data import LinksData, ProjectLibraryData
 from bonsai.bim.module.project.decorator import (
     ClippingPlaneDecorator,
@@ -3774,6 +3774,7 @@ class QueryLinkedElement(bpy.types.Operator):
         LinksData.linked_data = {}
         props = tool.Project.get_project_props()
         props.queried_obj = None
+        hidden_list.query(context, None)  # fork
 
         assert context.screen
         for area in context.screen.areas:
@@ -3798,7 +3799,15 @@ class QueryLinkedElement(bpy.types.Operator):
             return {"FINISHED"}
 
         if not tool.Project.Link.is_linked_element(obj):
-            self.report({"INFO"}, "Object is not a linked IFC element.")
+            # fork: an element of the open model answers too
+            obj = obj.original
+            element = tool.Ifc.get_entity(obj)
+            if element is None or not getattr(element, "GlobalId", None):
+                self.report({"INFO"}, "Object is not an IFC element.")
+                return {"FINISHED"}
+            tool.Project.Link.deselect_queried_linked_element()
+            hidden_list.query(context, obj)
+            self.report({"INFO"}, f"Loaded data for {element.GlobalId}")
             return {"FINISHED"}
 
         guid = tool.Project.Link.get_guid_by_face_index(obj, face_index)
@@ -3818,10 +3827,16 @@ class QueryLinkedElement(bpy.types.Operator):
 class DeselectQueriedLinkedElement(bpy.types.Operator):
     bl_idname = "bim.deselect_queried_linked_element"
     bl_label = "Deselect Queried Element"
-    bl_description = "Clear the queried linked element: its highlight and its info (ESC in the Explore Tool)"
+    bl_description = "Clear the queried element: its highlight and its info (ESC in the Explore Tool)"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context) -> set["rna_enums.OperatorReturnItems"]:
+        if hidden_list.queried(context.scene):  # fork: an element of the open model
+            hidden_list.query(context, None)
+            for area in context.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
+            return {"FINISHED"}
         if not tool.Project.get_project_props().queried_obj:
             return {"CANCELLED"}
         tool.Project.Link.deselect_queried_linked_element()
@@ -3837,10 +3852,10 @@ class HideQueriedLinkedElement(bpy.types.Operator):
     bl_idname = "bim.hide_queried_linked_element"
     bl_label = "Hide Queried Linked Element"
     bl_description = (
-        "Hide geometry for currently queried linked element.\n\n"
+        "Hide the queried element.\n\n"
         "SHIFT+Click (or SHIFT+H in Explore Tool) to hide everything "
         "in the currently selected model, but the queried element.\n"
-        "ALT+Click (or ALT+H in Explore Tool) to unhide all linked model geometry."
+        "ALT+Click (or ALT+H in Explore Tool) to show everything that was hidden again."
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -3862,6 +3877,14 @@ class HideQueriedLinkedElement(bpy.types.Operator):
         if self.unhide_all:
             return self.run_unhide_all()
 
+        if element := hidden_list.queried_element(context):  # fork: an element of the open model
+            if self.hide_all_except:
+                hidden_list.isolate(context, [element], f"{element.is_a()} {element.Name or element.GlobalId}")
+            else:
+                hidden_list.hide_element(context, element)
+                hidden_list.query(context, None)
+            return {"FINISHED"}
+
         if self.hide_all_except:
             return self.run_hide_all_except()
 
@@ -3880,12 +3903,12 @@ class HideQueriedLinkedElement(bpy.types.Operator):
 
     def run_unhide_all(self) -> set["rna_enums.OperatorReturnItems"]:
         props = tool.Project.get_project_props()
+        hidden_list.show_all(bpy.context)  # fork: what was hidden in the open model
         if not props.links:
-            self.report({"INFO"}, "No linked models are loaded.")
             return {"FINISHED"}
         # Only touches what's actually hidden - a no-op costs a few ms instead of rewriting every chunk.
         link_visibility.unhide_all(bpy.context)
-        self.report({"INFO"}, "All linked model geometry is unhidden.")
+        self.report({"INFO"}, "Everything that was hidden shows again.")
         return {"FINISHED"}
 
     def run_hide_all_except(self) -> set["rna_enums.OperatorReturnItems"]:
@@ -3913,12 +3936,16 @@ class HideQueriedLinkedElement(bpy.types.Operator):
 class HideQueriedElementIfcClass(bpy.types.Operator):
     bl_idname = "bim.hide_queried_element_ifc_class"
     bl_label = "Hide IFC Class"
-    bl_description = "Hide every element of the queried element's IFC class within its linked model"
+    bl_description = "Hide every element of the queried element's IFC class within its own model"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context) -> set["rna_enums.OperatorReturnItems"]:
         from bonsai.bim.module.project.data import LinksData
 
+        if element := hidden_list.queried_element(context):  # fork: an element of the open model
+            hidden_list.hide_class(context, element.is_a())
+            hidden_list.query(context, None)
+            return {"FINISHED"}
         props = tool.Project.get_project_props()
         obj = props.queried_obj
         if not obj:
@@ -3954,6 +3981,10 @@ class IsolateQueriedElementIfcClass(bpy.types.Operator):
     def execute(self, context) -> set["rna_enums.OperatorReturnItems"]:
         from bonsai.bim.module.project.data import LinksData
 
+        if element := hidden_list.queried_element(context):  # fork: an element of the open model
+            same = tool.Ifc.get().by_type(element.is_a(), include_subtypes=False)
+            hidden_list.isolate(context, same, f"{element.is_a()} (all {len(same)})")
+            return {"FINISHED"}
         props = tool.Project.get_project_props()
         obj = props.queried_obj
         if not obj:

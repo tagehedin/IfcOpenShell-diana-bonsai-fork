@@ -43,7 +43,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.project import link_visibility
+from bonsai.bim.module.project import hidden_list, link_visibility
 
 
 @dataclass
@@ -132,6 +132,8 @@ def target_from_selection(context) -> Optional[str]:
     props = tool.Project.get_project_props()
     if props.queried_guid:
         return props.queried_guid
+    if guid := hidden_list.queried(context.scene):  # an element of the open model
+        return guid
     obj = context.active_object
     element = tool.Ifc.get_entity(obj) if obj else None
     return getattr(element, "GlobalId", None) if element is not None else None

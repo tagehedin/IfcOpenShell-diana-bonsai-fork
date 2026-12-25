@@ -22,21 +22,28 @@ overlay.py  the ladder of storeys, the bar of things to build and the switch bet
 build.py    the things on the bar: first press takes the tool, the next draws
 card.py     the card beside the selected object; CARDS lists what it offers for each class
 storeys.py  one click: draw on this storey, and hide what is above it
+storey_edit.py  the plus, the padlock and typing in the ladder
 modes.py    Model, Drawings, Sheets, Clashes: each a workspace, made when it is missing
-keys.py     1 to 8 in Simple only; left alone where another add-on or the user has them
+keys.py     1 to 9 in Simple only; left alone where another add-on or the user has them
 """
 
 import bpy
 
-from . import build, card, keys, modes, overlay, storeys
+from . import build, card, keys, modes, overlay, storey_edit, storeys
 
 classes = (
     build.Build,
+    build.StepType,
     build.Settings,
     card.Number,
     card.ChangeType,
+    card.Hide,
     card.ClipHere,
     storeys.GoToStorey,
+    storey_edit.AddStorey,
+    storey_edit.EditStorey,
+    storey_edit.StoreyText,
+    storey_edit.LockStoreys,
     modes.SwitchMode,
     overlay.Press,
     overlay.SimpleOverlay,
@@ -46,6 +53,7 @@ classes = (
 
 def register():
     bpy.types.VIEW3D_MT_editor_menus.append(modes.draw_header)
+    storey_edit.register()
     keys.register()
 
 
@@ -53,4 +61,5 @@ def unregister():
     keys.unregister()
     modes.stop()
     overlay.forget()
+    storey_edit.unregister()
     bpy.types.VIEW3D_MT_editor_menus.remove(modes.draw_header)

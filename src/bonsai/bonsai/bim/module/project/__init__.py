@@ -25,6 +25,7 @@ from . import (
     decorator,
     default_units,  # fork: New Project in millimetres
     gizmo,
+    hidden_list,  # fork: the list of hidden things with a cross to show them again
     link_check,  # fork: Link Check panel and change report
     link_jobs,
     link_visibility,
@@ -161,6 +162,7 @@ classes = (
         gizmo.ClippingPlane,
     )
     + query_overlay.classes
+    + hidden_list.classes
     + link_check.classes
     + work_area.classes
     + visibility_why.classes
@@ -175,6 +177,7 @@ def register():
         bpy.utils.register_tool(workspace.ExploreTool, after={"builtin.transform"}, separator=True, group=False)
     bpy.types.Scene.BIMProjectProperties = bpy.props.PointerProperty(type=prop.BIMProjectProperties)
     bpy.types.Scene.MeasureToolSettings = bpy.props.PointerProperty(type=prop.MeasureToolSettings)
+    hidden_list.register()
     query_overlay.register()
     link_jobs.register()
     link_check.register()  # fork
@@ -238,6 +241,7 @@ def unregister():
     ):
         dec.uninstall()
     query_overlay.unregister()
+    hidden_list.unregister()
     link_jobs.unregister()
     link_check.unregister()  # fork
     work_area.unregister()  # fork

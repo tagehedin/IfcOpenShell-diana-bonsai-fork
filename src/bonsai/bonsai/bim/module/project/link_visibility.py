@@ -532,6 +532,18 @@ def isolate(context, link: Link, guids: Iterable[str], label: str = "Hide All Ex
     return _commit(context, spec, label)
 
 
+def show_elements(context, guids: Iterable[str], label: str = "Show Again") -> dict:
+    """fork: the cross in the list of hidden things. Everything else stays as it is."""
+    spec: Spec = dict(_current)
+    spec["hidden"] = _current["hidden"] - frozenset(guids)
+    return _commit(context, spec, label)
+
+
+def end_isolation(context, label: str = "End Isolation") -> dict:
+    """fork: the whole link shows again, except what is hidden in it."""
+    return _commit(context, {"hidden": _current["hidden"], "only": None, "only_scope": None}, label)
+
+
 def reapply(context) -> None:
     """Re-apply the current state after something else changed chunk visibility (the plan-drawing
     2D swap shows and hides whole "(3D for 2D)" chunks, which would undo whole-chunk hides)."""

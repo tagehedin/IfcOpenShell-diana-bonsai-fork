@@ -26,6 +26,7 @@ from bonsai.bim.module.model import type_memory
 
 # name, tool, type class (None: a tool of its own), operator, its panel, drawing on a 24 x 24 square (y down)
 THINGS = {
+    "EXPLORE": ("Explore", "bim.explore_tool", None, "", "", [[(10, 4), (14, 6), (16, 10), (14, 14), (10, 16), (6, 14), (4, 10), (6, 6), (10, 4)], [(14.5, 14.5), (21, 21)]]),
     "WALL": ("Wall", "bim.wall_tool", "IfcWallType", "", "", [[(3, 9), (16, 4), (21, 7), (21, 16), (8, 21), (3, 18), (3, 9), (8, 12), (21, 7)], [(8, 12), (8, 21)]]),
     "FLOOR": ("Floor", "bim.slab_tool", "IfcSlabType", "", "", [[(2, 13), (13, 7), (22, 11), (11, 18), (2, 13), (2, 16), (11, 21), (22, 14), (22, 11)], [(11, 18), (11, 21)]]),
     "DOOR": ("Door", "bim.door_tool", "IfcDoorType", "", "", [[(6, 21), (6, 3), (18, 3), (18, 21)], [(3, 21), (21, 21)], [(15, 12), (15, 14)]]),
@@ -36,9 +37,16 @@ THINGS = {
     "GLASS": ("Glass Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
 }  # fmt: skip
 CHIPS = 5
+EXPLORE = (
+    ("Measure", "S_M"),
+    ("Laser", "S_L"),
+    ("Aligned Dimension", "S_D"),
+    ("Add Clipping Plane", "S_C"),
+    ("Unhide All", "A_H"),
+)
 
 current = ""  # the thing on the bar that was started last
-_front: dict[str, list[str]] = {}  # type class: GlobalIds to offer before the others
+_first: dict[str, int] = {}  # thing: how many types are left out before the ones that are offered
 
 
 def is_chosen(context, thing: str) -> bool:
@@ -57,14 +65,22 @@ def class_of(thing: str) -> str:
     return of_class
 
 
-def types(thing: str) -> list[tuple[int, str]]:
-    """(id, name) of the types to offer. They keep their places: only a type that was not among them moves to the front."""
+def all_types(thing: str) -> list[tuple[int, str]]:
+    """(id, name) of every type this can be made of, by name."""
     if not (ifc_file := tool.Ifc.get()) or not (of_class := class_of(thing)):
         return []
-    found = {t.GlobalId: t for t in ifc_file.by_type(of_class)}
-    first = [found.pop(g) for g in _front.get(of_class, []) if g in found]
-    rest = sorted(found.values(), key=lambda t: (t.Name or "").lower())
-    return [(t.id(), t.Name or "Unnamed") for t in (first + rest)[:CHIPS]]
+    return sorted(((t.id(), t.Name or "Unnamed") for t in ifc_file.by_type(of_class)), key=lambda t: t[1].lower())
+
+
+def types(thing: str) -> list[tuple[int, str]]:
+    """The types to offer above the bar. The row moves along, no further than needed, to keep the chosen one in it."""
+    found = all_types(thing)
+    ids, chosen = [i for i, _name in found], chosen_type()
+    first = _first.get(thing, 0)
+    if chosen in ids:
+        first = min(max(first, ids.index(chosen) - CHIPS + 1), ids.index(chosen))
+    first = _first[thing] = max(0, min(first, len(found) - CHIPS))
+    return found[first : first + CHIPS]
 
 
 def chosen_type() -> int:
@@ -110,7 +126,7 @@ class Build(bpy.types.Operator):
         context.area.tag_redraw()
         bpy.ops.wm.tool_set_by_id(name=tool_id)
         if not of_class:
-            if not draw:
+            if not draw or not operator:  # Explore is ready at once: a right click asks about an object
                 return {"FINISHED"}
             start = getattr(bpy.ops.bim, operator)
             if not start.poll():
@@ -138,13 +154,39 @@ class Build(bpy.types.Operator):
                 wanted = offered[0]
         if chosen_type() != wanted:
             props.relating_type_id = str(wanted)
-        if wanted not in offered:
-            front, guid = _front.setdefault(of_class, []), tool.Ifc.get().by_id(wanted).GlobalId
-            if guid in front:
-                front.remove(guid)
-            front.insert(0, guid)
         if draw:
             bpy.ops.bim.hotkey("INVOKE_DEFAULT", hotkey="S_A")
+        return {"FINISHED"}
+
+
+class StepType(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_step_type"
+    bl_label = "Next Type"
+    bl_description = "Choose the next or the previous type of the tool in hand"
+    bl_options = {"INTERNAL"}
+
+    step: bpy.props.IntProperty(default=1)
+
+    @classmethod
+    def poll(cls, context):
+        from . import overlay
+
+        if not Build.poll(context) or not is_chosen(context, current) or not THINGS[current][2]:
+            return False  # Blender's own use of the wheel goes on
+        return not overlay.is_drawing(context)
+
+    def execute(self, context):
+        ids = [i for i, _name in all_types(current)]
+        if not ids:
+            return {"CANCELLED"}
+        for obj in context.selected_objects:  # the choice is for what is drawn next, not for what is selected
+            obj.select_set(False)
+        _list_types(class_of(current))
+        now = chosen_type()
+        wanted = ids[max(0, min(ids.index(now) + self.step, len(ids) - 1))] if now in ids else ids[0]
+        if wanted != now:
+            tool.Model.get_model_props().relating_type_id = str(wanted)
+        context.area.tag_redraw()
         return {"FINISHED"}
 
 

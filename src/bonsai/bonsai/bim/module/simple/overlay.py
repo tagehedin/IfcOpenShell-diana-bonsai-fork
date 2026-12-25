@@ -20,6 +20,8 @@
 and everything else in the view works as usual. While something is being drawn it steps aside, so that a click meant
 for the building can never land on a button."""
 
+import time
+
 import blf
 import bpy
 import gpu
@@ -27,7 +29,7 @@ from gpu_extras.batch import batch_for_shader
 
 import bonsai.tool as tool
 
-from . import build, card, keys, modes, storeys
+from . import build, card, keys, modes, storey_edit, storeys
 
 CARD = (0.13, 0.14, 0.15, 0.94)
 HOVER = (0.27, 0.29, 0.31, 1.0)
@@ -37,10 +39,12 @@ DIM = (0.68, 0.71, 0.72, 1.0)
 LIGHT = (0.93, 0.94, 0.93, 1.0)
 DARK = (0.0, 0.0, 0.0, 1.0)
 HOT = (0.95, 0.31, 0.12, 1.0)
-DRAWING = ("draw", "place", "polyline", "occurrence", "measure", "dimension", "add_opening", "move_pattern")
+DRAWING = ("draw", "place", "polyline", "occurrence", "measure", "dimension", "add_opening", "move_pattern",
+           "laser", "create_clipping")  # fmt: skip
 
 _buttons: dict[int, list[tuple]] = {}  # region: (x0, y0, x1, y1, action)
 _hover: tuple | None = None
+_pressed: tuple = (None, 0.0)  # the button that was pressed last, and when
 _first_row: dict[int, int] = {}  # ifc file: the uppermost storey shown in a ladder that does not fit
 
 
@@ -206,12 +210,27 @@ def _draw_modes(s: _Sheet, now: str, window) -> None:
         x += w
 
 
-def _draw_ladder(s: _Sheet) -> None:
+PLUS = [[(12, 5), (12, 19)], [(5, 12), (19, 12)]]
+PADLOCK = [[(5, 11), (19, 11), (19, 21), (5, 21), (5, 11)]]
+OPEN = PADLOCK + [[(8, 11), (8, 6), (10, 3), (14, 3), (16, 6), (16, 7)]]
+SHUT = PADLOCK + [[(8, 11), (8, 6), (10, 3), (14, 3), (16, 6), (16, 11)]]
+
+
+def _typed(s: _Sheet, x: float, y: float, right: float, size: float) -> None:
+    """What is being typed in the ladder; the end of it when it is long."""
+    words, u = storey_edit.text + "|", s.u
+    while len(words) > 2 and _width(words, size) > right - x - 4 * u:
+        words = words[1:]
+    _card(x - 4 * u, y - 4 * u, right, y + size, HOT if storey_edit.wrong else DARK, 3 * u)
+    _write(words, x, y, size, TEXT)
+
+
+def _draw_ladder(s: _Sheet, scene) -> None:
     rows = storeys.rows()
     if not rows:
         return
     u, size, small, high = s.u, 12 * s.u, 10 * s.u, 38 * s.u
-    wide = min(190 * u, max([_width(r[1], size) for r in rows] + [_width("Whole Building", size)]) + 44 * u)
+    wide = min(190 * u, max([_width(r[1], size) for r in rows] + [_width("Whole Building", size) + 14 * u]) + 44 * u)
     room = s.top - s.bottom - 190 * u
     fit = max(3, int((room - 60 * u) // high))
     key = id(tool.Ifc.get())
@@ -229,6 +248,12 @@ def _draw_ladder(s: _Sheet) -> None:
     everything = all(r[4] for r in rows)
     s.button(x0, y - 26 * u, x0 + wide, y, ("storey", 0, "ALL"))
     _write("Whole Building", x0 + 10 * u, y - 17 * u, size, TEXT if everything else DIM)
+    locked = storey_edit.is_locked(scene)
+    small_buttons = [(("lock",), SHUT if locked else OPEN)] + ([] if locked else [(("add_storey",), PLUS)])
+    for i, (action, mark) in enumerate(small_buttons):
+        right = x0 + wide - 2 * u - i * 22 * u
+        s.button(right - 21 * u, y - 24 * u, right, y - 2 * u, action)
+        _icon(mark, right - 18 * u, y - 5 * u, 15 * u, TEXT if _hover == action else DIM)
     y -= 28 * u
     if more:
         if first:
@@ -241,6 +266,10 @@ def _draw_ladder(s: _Sheet) -> None:
         colour = DARK if active else TEXT if visible else DIM
         _write(_short(name, size, wide - 38 * u), x0 + 10 * u, y - 15 * u, size, colour)
         _write(height, x0 + 10 * u, y - 29 * u, small, colour if active else DIM)
+        if storey_edit.editing == (storey, "NAME"):
+            _typed(s, x0 + 10 * u, y - 15 * u, x0 + wide - 4 * u, size)
+        elif storey_edit.editing == (storey, "HEIGHT"):
+            _typed(s, x0 + 10 * u, y - 29 * u, x0 + wide - 4 * u, small)
         ex = x0 + wide - 26 * u  # a small square: only this storey
         s.button(ex, y - 28 * u, ex + 22 * u, y - 6 * u, only)
         if active and _hover != only or _hover in (only, ("storey", storey, "BELOW")):
@@ -282,13 +311,16 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
     u, size, thing = s.u, 11 * s.u, build.current
     chosen = build.chosen_type()
     chips = [(name, ("build", thing, i), i == chosen) for i, name in build.types(thing)]
-    chips.append(
-        (
-            "All Types" if chips else "Settings" if not build.THINGS[thing][2] else "Make a Type",
-            ("settings", thing),
-            False,
+    if thing == "EXPLORE":
+        chips = [(name, ("explore", hotkey), False) for name, hotkey in build.EXPLORE]
+    else:
+        chips.append(
+            (
+                "All Types" if chips else "Settings" if not build.THINGS[thing][2] else "Make a Type",
+                ("settings", thing),
+                False,
+            )
         )
-    )
     most = min(170 * u, (s.right - s.left - 24 * u) / len(chips))
     chips = [(_short(name, size, most - 20 * u), action, on) for name, action, on in chips]
     widths = [_width(name, size) + 20 * u for name, _a, _o in chips]
@@ -298,7 +330,7 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         s.button(x, y0, x + w, y0 + 26 * u, action)
         if on:
             _card(x + 8 * u, y0 + 2 * u, x + w - 8 * u, y0 + 4.5 * u, HOT, 1.2 * u)
-        _write(name, x + 10 * u, y0 + 9 * u, size, TEXT if action[0] == "build" else DIM)
+        _write(name, x + 10 * u, y0 + 9 * u, size, TEXT if action[0] in ("build", "explore") else DIM)
         x += w
 
 
@@ -359,7 +391,7 @@ class SimpleOverlay(bpy.types.Gizmo):
         try:
             _draw_modes(s, now, context.window)
             if tool.Ifc.get() is not None and now in ("MODEL", "CLASHES"):
-                _draw_ladder(s)
+                _draw_ladder(s, context.scene)
                 if now == "MODEL" and context.mode == "OBJECT":
                     _draw_bar(s, context)
                     _draw_object(s, context)
@@ -405,19 +437,36 @@ class Press(bpy.types.Operator):
     def description(cls, context, properties):
         return {
             "mode": "Go to the model, the drawings, the sheets or the clashes",
-            "storey": "Draw on this storey and hide those above. The small square: show only this storey",
+            "storey": "Draw on this storey and hide those above. The small square: show only this storey.\n"
+            "Double click its name or height to change it",
+            "lock": "Lock the storeys, or open them for changes: add one, or double click a name or a height",
+            "add_storey": "Add a storey",
             "scroll": "Show more storeys",
             "build": "Take the tool and choose a type; once it is taken, start drawing. A type: draw with it",
             "card": "Change this object",
             "settings": "More choices",
+            "explore": "Look at the building: nothing in it is changed",
         }.get(_hover[0] if _hover else "", "")
 
+    @staticmethod
+    def is_storey_text(context) -> bool:
+        return _hover[0] == "storey" and _hover[2] == "BELOW" and not storey_edit.is_locked(context.scene)
+
     def invoke(self, context, event):
+        global _pressed
         if not _hover:
             return {"PASS_THROUGH"}
         if _hover == ("nothing",):  # between the lines of the card: the wall behind it must not be clicked
             return {"FINISHED"}
         self.action = _hover
+        before, _pressed = _pressed, (_hover, time.monotonic())
+        within = context.preferences.inputs.mouse_double_click_time / 1000
+        if before[0] == _hover and _pressed[1] - before[1] <= within and self.is_storey_text(context):
+            top = next(b[3] for b in _buttons[context.region.as_pointer()] if b[4] == _hover)
+            low = top - event.mouse_region_y > 19 * context.preferences.system.ui_scale
+            what = "HEIGHT" if low else "NAME"
+            bpy.ops.bim.fork_simple_storey_text("INVOKE_DEFAULT", storey=_hover[1], what=what)
+            return {"FINISHED"}
         if event.value != "PRESS":
             return self.act(context)
         context.window_manager.modal_handler_add(self)
@@ -441,11 +490,17 @@ class Press(bpy.types.Operator):
             bpy.ops.bim.fork_simple_mode(mode=rest[0])
         elif what == "storey":
             bpy.ops.bim.fork_simple_storey("EXEC_DEFAULT", True, storey=rest[0], show=rest[1])
+        elif what == "lock":
+            bpy.ops.bim.fork_simple_lock_storeys()
+        elif what == "add_storey":
+            bpy.ops.bim.fork_simple_add_storey("INVOKE_DEFAULT")
         elif what == "scroll":
             key = id(tool.Ifc.get())
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
         elif what == "build":
             bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=rest[0], type_id=rest[1])
+        elif what == "explore":
+            bpy.ops.bim.explore_hotkey("INVOKE_DEFAULT", hotkey=rest[0])
         elif what == "settings":
             bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=rest[0])
         elif what == "card" and card.subject(context):
