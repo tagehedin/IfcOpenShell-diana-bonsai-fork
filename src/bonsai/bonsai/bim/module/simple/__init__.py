@@ -23,8 +23,10 @@ build.py    the things on the bar: first press takes the tool, the next draws
 explore_menu.py  the rows that Explore opens: groups, and the tools in a group
 card.py     the card beside the selected object; CARDS lists what it offers for each class
 menus.py    the bar with tiles in the other modes; drawing_menu.py, sheet_menu.py and clash_menu.py say what is on it
-new_type.py  the plus beside All Types: a wall, floor or ceiling type in one window
+new_type.py  Edit and the plus on the row of types: a type in one window
+more.py     More and All IFC Data on that card
 storeys.py  one click: draw on this storey, and hide what is above it
+to_storey.py  Storey on the card: move what is selected to another storey
 storey_edit.py  the plus, the padlock and typing in the ladder
 modes.py    Model, Drawings, Sheets, Clashes: each a workspace, made when it is missing
 keys.py     1 to 9 in Simple only; left alone where another add-on or the user has them
@@ -46,6 +48,7 @@ from . import (
     sheet_menu,
     storey_edit,
     storeys,
+    to_storey,
 )
 
 classes = (
@@ -57,6 +60,7 @@ classes = (
     card.Number,
     card.ChangeType,
     card.Hide,
+    to_storey.ToStorey,
     card.ClipHere,
     menus.Back,
     clash_menu.ClashSetSettings,
@@ -71,6 +75,7 @@ classes = (
     new_type.Value,
     new_type.NewTypeProps,
     new_type.EditLayers,
+    new_type.LayerMaterial,
     new_type.NewType,
     storeys.GoToStorey,
     storey_edit.AddStorey,

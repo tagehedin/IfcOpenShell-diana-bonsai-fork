@@ -31,7 +31,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 
-from . import build, card, explore_menu, keys, menus, modes, new_type, storey_edit, storeys
+from . import build, card, explore_menu, keys, menus, modes, more, new_type, storey_edit, storeys
 
 CARD = (0.13, 0.14, 0.15, 0.94)
 HOVER = (0.27, 0.29, 0.31, 1.0)
@@ -224,10 +224,12 @@ SHUT = PADLOCK + [[(8, 11), (8, 6), (10, 3), (14, 3), (16, 6), (16, 11)]]
 
 def _typed(s: _Sheet, x: float, y: float, right: float, size: float) -> None:
     """What is being typed in the ladder; the end of it when it is long."""
-    words, u = storey_edit.text + "|", s.u
+    words, u = storey_edit.text + ("" if storey_edit.fresh else "|"), s.u
     while len(words) > 2 and _width(words, size) > right - x - 4 * u:
         words = words[1:]
     _card(x - 4 * u, y - 4 * u, right, y + size, HOT if storey_edit.wrong else DARK, 3 * u)
+    if storey_edit.fresh:  # marked: the first key takes its place
+        _card(x - 2 * u, y - 3 * u, x + _width(words, size) + 2 * u, y + size - u, HOT, 1 * u)
     _write(words, x, y, size, TEXT)
 
 
@@ -336,6 +338,8 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
                 False,
             )
         )
+        if chosen and chosen in [i for i, _name in build.types(thing)]:
+            chips.insert(0, ("Edit", ("edit_type", thing, chosen), False))
         if thing in new_type.KINDS:
             chips.append(("+", ("new_type", thing), False))
     most = min(170 * u, (s.right - s.left - 24 * u) / len(chips))
@@ -482,8 +486,18 @@ def _draw_object(s: _Sheet, context) -> None:
     lines = [i for i in items if i[1].kind != card.BUTTON]
     buttons = [i for i in items if i[1].kind == card.BUTTON]
     tall = 26 * u + len(lines) * high + (len(buttons) + 1) // 2 * high + 6 * u
+    # below the buttons: More, All IFC Data and what they show
+    line, broad, below, left_out = 19 * u, wide, [], 0
+    if now.one is not None:
+        tall += high
+        if below := more.rows(now.one):
+            broad = 330 * u if more.depth == more.ALL else 250 * u
+            room = int((s.top - 50 * u - s.bottom - 165 * u - tall - 8 * u) // line)
+            room = max(3, room)
+            below, left_out = more.part(below, room)
+            tall += (room if left_out else len(below)) * line + 8 * u  # does not jump while the lines are turned
     x0 = max(
-        s.left + 170 * u, min(place[0] + 18 * u, s.right - wide - 60 * u)
+        s.left + 170 * u, min(place[0] + 18 * u, s.right - broad - 60 * u)
     )  # clear of the storeys and Blender's icons
     thing = card.in_hand(context)
     top = place[1] + tall / 2
@@ -491,8 +505,8 @@ def _draw_object(s: _Sheet, context) -> None:
         first = len(lines) if buttons and (thing == "EXPLORE" or buttons[0][0] == thing) else 0
         top = place[1] + 26 * u + (first + 0.5) * high
     y = max(s.bottom + 165 * u + tall, min(top, s.top - 50 * u))
-    _card(x0 - 6 * u, y - tall - 2 * u, x0 + wide + 6 * u, y + 4 * u, CARD, 9 * u)
-    s.buttons.append((x0 - 6 * u, y - tall - 2 * u, x0 + wide + 6 * u, y + 4 * u, ("nothing",)))
+    _card(x0 - 6 * u, y - tall - 2 * u, x0 + broad + 6 * u, y + 4 * u, CARD, 9 * u)
+    s.buttons.append((x0 - 6 * u, y - tall - 2 * u, x0 + broad + 6 * u, y + 4 * u, ("nothing",)))
     _write(_short(now.title, size, wide - 16 * u), x0 + 8 * u, y - 17 * u, size, TEXT)
     if thing:  # why the card has these choices
         name = build.ALL[thing][0]
@@ -528,6 +542,41 @@ def _draw_object(s: _Sheet, context) -> None:
         else:
             colour = OFF if item.about == card.NOT_BUILT else TEXT
             _write(item.label, bx + (half - _width(item.label, small)) / 2, by + 9 * u, small, colour)
+    if now.one is not None:
+        _draw_more(s, x0, y - (len(buttons) + 1) // 2 * high, wide, broad, below, left_out)
+
+
+def _draw_more(s: _Sheet, x0: float, y: float, wide: float, broad: float, below: list, left_out: int) -> None:
+    """More and All IFC Data, and the rows they open."""
+    u, small, high, line, half = s.u, 11 * s.u, 27 * s.u, 19 * s.u, wide / 2
+    names = [("MORE", "Less" if more.depth else "More")]
+    if more.depth:
+        names.append(("ALL", "Hide IFC Data" if more.depth == more.ALL else "All IFC Data"))
+    for i, (what, name) in enumerate(names):
+        bx, by, action = x0 + i * half, y - high, ("more", what, "", 0)
+        s.button(
+            bx + 2 * u, by + 2 * u, bx + half - 2 * u, by + high - 2 * u, action, None if _hover != action else HOVER
+        )
+        _write(name, bx + (half - _width(name, small)) / 2, by + 9 * u, small, DIM)
+    y -= high + 4 * u
+    middle = x0 + (130 if more.depth == more.ALL else 88) * u
+    for row in below:
+        y -= line
+        if row.press:
+            action = ("more", "OPEN", row.press, 0)
+            s.button(x0, y, x0 + broad, y + line, action, HOVER if _hover == action else None)
+            _write(_short(row.label, small, broad - 34 * u), x0 + 8 * u, y + 5 * u, small, TEXT)
+            sign = "–" if more.opened == row.press else "+"
+            _write(sign, x0 + broad - 16 * u, y + 5 * u, small, DIM)
+            continue
+        at = x0 + (18 if row.within else 8) * u
+        _write(_short(row.label, small, (middle - at - 6 * u) if row.value else broad), at, y + 5 * u, small, DIM)
+        _write(_short(row.value, small, x0 + broad - 8 * u - middle), middle, y + 5 * u, small, TEXT)
+    if left_out:
+        y -= line
+        action = ("more", "TURN", "", len(below))
+        s.button(x0, y, x0 + broad, y + line, action, HOVER if _hover == action else None)
+        _write(f"{left_out} more lines", x0 + 8 * u, y + 5 * u, small, DIM)
 
 
 # --- Blender's side --------------------------------------------------------------------------------------------
@@ -606,6 +655,8 @@ class Press(bpy.types.Operator):
             "build": "Take the tool and choose a type; once it is taken, start drawing. A type: draw with it",
             "settings": "More choices",
             "new_type": "Make a new type: name, layers and properties",
+            "more": "Show or hide more of what the project says about it",
+            "edit_type": "Change the type that is chosen, and everything that has it",
             "strip": "Change its name and settings",
             "others": "Choose another of the tools that are not on the bar",
             "explore": "Look at the building. Esc puts Explore down",
@@ -667,6 +718,10 @@ class Press(bpy.types.Operator):
             bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=rest[0], type_id=rest[1])
         elif what == "new_type":
             bpy.ops.bim.fork_simple_new_type("INVOKE_DEFAULT", thing=rest[0])
+        elif what == "more":
+            more.press(*rest)
+        elif what == "edit_type":
+            bpy.ops.bim.fork_simple_new_type("INVOKE_DEFAULT", thing=rest[0], type_id=rest[1])
         elif what == "bar":
             menus.press_bar(context, rest[0], self)
         elif what == "tile":

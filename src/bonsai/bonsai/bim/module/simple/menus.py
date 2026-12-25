@@ -128,6 +128,16 @@ def _something_in_hand(context) -> bool:
     return bool(card.in_hand(context)) or build.page > 0
 
 
+def _info(context) -> bool:
+    """Is what the project says about an object shown?"""
+    from bonsai.bim.module.project import hidden_list
+
+    from . import modes
+
+    in_model = modes.mode_of(context.workspace) == "MODEL" and context.mode == "OBJECT"
+    return in_model and context.area is not None and bool(hidden_list.queried(context.scene))
+
+
 class Back(bpy.types.Operator):
     bl_idname = "bim.fork_simple_back"
     bl_label = "Simple: One Step Back"
@@ -136,7 +146,7 @@ class Back(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return bool(opened(mode(context))) or _something_in_hand(context)
+        return bool(opened(mode(context))) or _something_in_hand(context) or _info(context)
 
     def execute(self, context):
         if opened(mode(context)):
@@ -144,6 +154,16 @@ class Back(bpy.types.Operator):
         else:
             from . import build
 
-            build.put_down()
+            info = _info(context)
+            if _something_in_hand(context):
+                build.put_down()
+            if info:
+                from bonsai.bim.module.project import hidden_list
+
+                selected, active = context.selected_objects, context.active_object
+                hidden_list.query(context, None)
+                for obj in selected:  # only the text goes away
+                    obj.select_set(True)
+                context.view_layer.objects.active = active
         context.area.tag_redraw()
         return {"FINISHED"}

@@ -165,10 +165,6 @@ def _enter() -> None:
     bpy.ops.bim.fork_sheet_enter_view("INVOKE_DEFAULT", True, ref=_active()[session.REF])
 
 
-def _delete() -> None:
-    bpy.ops.bim.override_object_delete("EXEC_DEFAULT", True)
-
-
 def _write() -> None:
     bpy.ops.bim.fork_sheet_write("INVOKE_DEFAULT", True, edit=_active().name)
 
@@ -180,7 +176,6 @@ ITEMS = {
     "SHEET_REMOVE": card.Item("Take Off Sheet", card.BUTTON, None, _do("fork_sheet_view_remove_view"), "The drawing itself stays in the project"),
     "SHEET_CAPTION": card.Item("Edit Caption", card.BUTTON, None, _do("fork_simple_caption"), "The text under the picture"),
     "SHEET_TEXT": card.Item("Edit Text", card.BUTTON, None, _write, "Or double click it"),
-    "SHEET_DELETE": card.Item("Delete", card.BUTTON, None, _delete, "Take it off the sheet"),
 }  # fmt: skip
 PENS = {f"SHEET_PEN_{p}": card.Item(f"Pen {p:g}", card.BUTTON, None, _do("fork_sheet_mark_style", pen=p), "Thickness in mm") for p in marks.PENS}  # fmt: skip
 DASHES = {
@@ -206,11 +201,11 @@ def shown(context) -> card.Card | None:
         )
         title = active.name
     elif active in pictures.objects():
-        keys, title = ("SHEET_CAPTION", "SHEET_DELETE"), "Picture"
+        keys, title = ("SHEET_CAPTION",), "Picture"
     elif active in draw_on_sheet.chosen(context, "text"):
-        keys, title = ("SHEET_TEXT", *HEIGHTS, "SHEET_DELETE"), "Text"
+        keys, title = ("SHEET_TEXT", *HEIGHTS), "Text"
     elif active in draw_on_sheet.chosen(context, "line"):
-        keys, title = (*PENS, *DASHES, "SHEET_DELETE"), "Line"
+        keys, title = (*PENS, *DASHES), "Line"
     else:
         return None
     if len(chosen) > 1:

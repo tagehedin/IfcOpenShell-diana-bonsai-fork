@@ -34,11 +34,12 @@ LOCKED = "fork_storeys_locked"
 editing: tuple[int, str] | None = None  # (storey, "NAME" or "HEIGHT") that is open for typing
 text: str = ""
 wrong: bool = False
+fresh: bool = False  # nothing typed yet: the text is marked, and the first key takes its place
 
 
 def forget() -> None:
-    global editing, text, wrong
-    editing, text, wrong = None, "", False
+    global editing, text, wrong, fresh
+    editing, text, wrong, fresh = None, "", False, False
 
 
 def is_locked(scene) -> bool:
@@ -210,10 +211,12 @@ class StoreyText(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def open(self, what: str) -> None:
-        """A name is there to go on with, a height is typed anew."""
-        global editing, text, wrong
-        editing, wrong = (self.storey, what), False
-        text = (self.file.by_id(self.storey).Name or "") if what == "NAME" else ""
+        """What is there is marked: typing replaces it, an arrow or End goes on with it."""
+        global editing, text, wrong, fresh
+        editing, wrong, fresh = (self.storey, what), False, True
+        storey = self.file.by_id(self.storey)
+        storey_order.sorted_storeys(self.file)
+        text = (storey.Name or "") if what == "NAME" else str(storeys._millimetres(storey_order.elevation(storey)))
         self.area.tag_redraw()
 
     def end(self, context):
@@ -226,6 +229,8 @@ class StoreyText(bpy.types.Operator):
 
     def apply(self) -> bool:
         global wrong
+        if fresh:
+            return True
         storey = self.file.by_id(self.storey)
         if editing[1] == "NAME":
             if text.strip() == (storey.Name or ""):
@@ -245,7 +250,7 @@ class StoreyText(bpy.types.Operator):
         return True
 
     def modal(self, context, event):
-        global text, wrong
+        global text, wrong, fresh
         if tool.Ifc.get() is not self.file or editing is None:
             return self.end(context)
         if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "TIMER", "MOUSEMOVE"}:
@@ -260,9 +265,13 @@ class StoreyText(bpy.types.Operator):
             if self.apply():
                 self.open("HEIGHT" if editing[1] == "NAME" else "NAME")
         elif event.type == "BACK_SPACE":
-            text, wrong = "" if event.ctrl else text[:-1], False
+            text, wrong, fresh = "" if event.ctrl or fresh else text[:-1], False, False
+        elif event.type == "DEL" and fresh:
+            text, wrong, fresh = "", False, False
+        elif event.type in {"LEFT_ARROW", "RIGHT_ARROW", "HOME", "END"}:
+            fresh = False
         elif event.unicode and event.unicode.isprintable() and not event.ctrl and not event.oskey:
-            text, wrong = text + event.unicode, False
+            text, wrong, fresh = ("" if fresh else text) + event.unicode, False, False
         self.area.tag_redraw()
         return {"RUNNING_MODAL"}
 

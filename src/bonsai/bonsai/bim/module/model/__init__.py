@@ -118,7 +118,6 @@ classes = (
     fill_autoregen.ResizeMacro,
     fill_autoregen.ClearLocationMacro,
     fill_autoregen.ClearRotationMacro,
-    fill_autoregen.DragMoveMacro,
     fill_inset.ApplyFillInset,
     fill_rehost.RehostFilling,  # fork: re-host / Superglue (2026-12-16)
     fill_rehost.SlideFilling,

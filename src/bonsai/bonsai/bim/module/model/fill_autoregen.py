@@ -50,7 +50,7 @@ macros (one line each in geometry/__init__.py) and the fork's R, S, Alt+G and Al
 writes one undo step after the Regen, and Bonsai's history holds both IFC transactions (the move's and the
 Regen's) under that one step, so one Ctrl+Z / Ctrl+Shift+Z restores Blender and IFC together.
 
-A Tweak-tool drag of the selection runs ``DragMoveMacro`` the same way (7a-8).
+A drag of the selection moves nothing: it selects with a box.
 The timer remains as a fallback for moves that do not come from those (the Move tool, its gizmo arrows, menu
 entries, typing in the N panel). Moves by a plain Blender transform operator (``REPLAY_OPS``: the Move/Rotate/Scale
 tools and their gizmos, the Transform menu) are replayed into one undo step (7b, 2026-12-22): the timer undoes the
@@ -694,17 +694,6 @@ class ClearLocationMacro(bpy.types.Macro):
     bl_options = {"REGISTER", "UNDO"}
 
 
-class DragMoveMacro(bpy.types.Macro):
-    """7a-8: a mouse drag that moves the selection (Tweak tool)."""
-
-    bl_idname = "bim.fork_drag_move_macro"
-    bl_label = "Move"
-    bl_description = (
-        "Move selected items by dragging; moved windows and doors get their openings updated in the same undo step"
-    )
-    bl_options = {"REGISTER", "UNDO"}
-
-
 class ClearRotationMacro(bpy.types.Macro):
     bl_idname = "bim.fork_clear_rotation_macro"
     bl_label = "Clear Rotation"
@@ -731,17 +720,14 @@ def _install_macros() -> None:
     for macro, wrapped, _key, _alt in _MACROS:
         macro.define(wrapped)
         macro.define(AFTER_TRANSFORM_STEP)
-    # Drag: like Bonsai's G (select the aggregate's parts, move), confirmed on mouse release, then the Regen.
-    DragMoveMacro.define("BIM_OT_override_move_select")
-    DragMoveMacro.define("TRANSFORM_OT_translate").properties.release_confirm = True
-    DragMoveMacro.define(AFTER_TRANSFORM_STEP)
     wm = bpy.context.window_manager
     if wm.keyconfigs.addon:
         km = wm.keyconfigs.addon.keymaps.new(name="Object Mode", space_type="EMPTY")
         for macro, _wrapped, key, alt in _MACROS:
             _keymaps.append((km, km.keymap_items.new(macro.bl_idname, key, "PRESS", alt=alt)))
-        # Tweak tool: its drag falls through to Object Mode's select-mouse CLICK_DRAG item (Blender 5.2 keymap).
-        _keymaps.append((km, km.keymap_items.new(DragMoveMacro.bl_idname, _select_mouse(wm), "CLICK_DRAG")))
+        # A drag never moves anything (Martin, 2026-12-25): that is what G is for. Blender moves the selection when the
+        # tool in hand (Explore, Tweak) has no use for the drag, so it selects with a box instead, as with other tools.
+        _keymaps.append((km, km.keymap_items.new("view3d.select_box", _select_mouse(wm), "CLICK_DRAG")))
         # The Move tool (its drag-anywhere item and gizmo arrows) and the Transform menu are left to the timer,
         # which replays their move as one undo step (_replay_move); their keys are not taken over.
 

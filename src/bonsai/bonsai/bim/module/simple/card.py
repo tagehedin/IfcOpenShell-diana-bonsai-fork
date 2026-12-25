@@ -212,6 +212,18 @@ def _set_profile_length(metres: float) -> None:
     bpy.ops.bim.change_profile_depth("EXEC_DEFAULT", True, depth=metres)
 
 
+def _storey(obj, element) -> str | None:
+    from . import to_storey
+
+    return to_storey.name(obj, element)
+
+
+def _choose_storey() -> None:
+    from . import to_storey
+
+    to_storey.choose()
+
+
 def _choose_type() -> None:
     bpy.ops.bim.fork_simple_type("INVOKE_DEFAULT")
 
@@ -310,10 +322,6 @@ def _measure(index: int) -> Callable:
     return do
 
 
-def _delete() -> None:
-    bpy.ops.bim.override_object_delete("EXEC_DEFAULT", True)
-
-
 # --- the choices -----------------------------------------------------------------------------------------------
 
 
@@ -329,6 +337,7 @@ ITEMS = {
     "THICKNESS": Item("Thickness", FACT, _thickness),
     "SIZE": Item("Size", FACT, _size),
     "TYPE": Item("Type", CHOICE, _type_name, _choose_type, "Choose another type"),
+    "STOREY": Item("Storey", CHOICE, _storey, _choose_storey, "Move it to another storey. The base stays the same"),
     "DOOR": Item("Add Door", BUTTON, None, _add_door, "Take the Door tool and put one in this wall"),
     "WINDOW": Item("Add Window", BUTTON, None, _add_window, "Take the Window tool and put one in this wall"),
     "FLIP_WALL": Item("Flip Side", BUTTON, _is_layered_wall, _run("flip_wall"), "Turn the wall's layers around"),
@@ -359,7 +368,6 @@ ITEMS = {
     "ONLY_CLASS": Item("Show Only Class", BUTTON, None, _show_only_class, SEEN),
     "CLIP": Item("Clip Here", BUTTON, None, _clip, "Cut the view open at this object"),
     "MEASURE": Item("Measure", BUTTON, None, _open_measuring, "Show the measuring tools"),
-    "DELETE": Item("Delete", BUTTON, None, _delete, "Take it out of the project"),
 }  # fmt: skip
 MEASURING = {
     f"MEASURE_{i}": Item(name, BUTTON, None, _measure(i), "Measure in the model. The object is not changed")
@@ -368,22 +376,22 @@ MEASURING = {
 ITEMS.update(MEASURING)
 
 # What can be changed, in the order it is used most (counted while houses were built): what is said first stands nearest
-# the mouse. Delete is always last. The first class that fits decides.
+# the mouse. X deletes, with a question, so that is not here. The first class that fits decides.
 OWN = ("EDIT_STAIR", "TURN_STAIR", "EDIT_RAMP", "EDIT_RAIL", "PANELS", "EDIT_GLASS")  # each only for its own objects
 CARDS = (
-    ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY", "DELETE")),
-    ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "FLIP", "HINGES", "SLIDE", "COPY", "DELETE")),
-    ("IfcWindow", "Window", ("TYPE", "SILL", "INSET", "SIZE", "FLIP", "SLIDE", "COPY", "DELETE")),
-    ("IfcSlab", "Floor", ("TYPE", "ABOVE", "THICKNESS", *OWN, "OUTLINE", "ROOF", "COPY", "DELETE")),
-    ("IfcCovering", "Covering", ("TYPE", "ABOVE", "THICKNESS", "OUTLINE", "COPY", "DELETE")),
-    ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "ABOVE", "TURN", "COPY", "DELETE")),
-    ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "ABOVE", "TURN", "COPY", "DELETE")),
-    ("IfcElement", "", ("TYPE", *OWN, "TURN", "COPY", "DELETE")),
-    ("IfcAnnotation", "Note", ("OPEN_VIEW", "TEXT", "COPY", "DELETE")),
+    ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY")),
+    ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "FLIP", "HINGES", "SLIDE", "COPY")),
+    ("IfcWindow", "Window", ("TYPE", "SILL", "INSET", "SIZE", "FLIP", "SLIDE", "COPY")),
+    ("IfcSlab", "Floor", ("TYPE", "STOREY", "ABOVE", "THICKNESS", *OWN, "OUTLINE", "ROOF", "COPY")),
+    ("IfcCovering", "Covering", ("TYPE", "STOREY", "ABOVE", "THICKNESS", "OUTLINE", "COPY")),
+    ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
+    ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
+    ("IfcElement", "", ("TYPE", "STOREY", *OWN, "TURN", "COPY")),
+    ("IfcAnnotation", "Note", ("OPEN_VIEW", "TEXT", "COPY")),
 )
 # With Explore in hand: the numbers and texts of CARDS, only to read, and these
 EXPLORING = ("MEASURE_0", "READ", "HIDE", "HIDE_CLASS", "CLIP", "ONLY", "ONLY_CLASS", *list(MEASURING)[1:])
-LOOKING = ("HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # added when no tool is in hand
+LOOKING = ("READ", "HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # added when no tool is in hand
 ONLY_WITH = {"DOOR": ("", "WALL", "DOOR"), "WINDOW": ("", "WALL", "WINDOW")}  # with other tools these are left out
 
 measuring: str = ""  # GlobalId of the object whose card shows the measuring tools
@@ -442,8 +450,10 @@ def choices(keys: tuple, thing: str, element) -> list[tuple[str, Item]]:
         keys.remove(thing)
         keys.insert(0, thing)
     if not thing:
-        keys[-1:-1] = LOOKING
+        keys += LOOKING
         keys += MEASURING if measuring == element.GlobalId else ()
+    else:
+        keys.append("READ")
     return [(k, ITEMS[k]) for k in keys]
 
 
@@ -467,7 +477,8 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
         keys += ["HINGES"] if all(e.is_a("IfcDoor") for e in elements) else ["SILL"]
     if len({e.is_a() for e in elements}) == 1:
         keys.insert(0 if not keys or keys[0] != "FLOOR_WITHIN" else 1, "TYPE")
-    keys += ["COPY", *(() if thing else ("HIDE",)), "DELETE"]
+    keys.insert(keys.index("TYPE") + 1 if "TYPE" in keys else len(keys), "STOREY")
+    keys += ["COPY", *(() if thing else ("HIDE",))]
     return title, [(k, ITEMS[k]) for k in keys]
 
 
@@ -512,6 +523,7 @@ class Card(NamedTuple):
     ids: tuple  # the same as long as it is for the same things
     title: str
     items: list[tuple[str, Item, Any]]
+    one: Any = None  # the element, when it is one part of the building: there is more to show about it
 
 
 def shown(context) -> Card | None:
@@ -523,7 +535,8 @@ def shown(context) -> Card | None:
     if not (found := subjects(context)):
         return None
     ids = tuple(sorted(element.id() for _obj, element in found))
-    return Card([obj for obj, _element in found], ids, *rows(*found[0], tuple(found[1:])))
+    one = found[0][1] if len(found) == 1 and found[0][1].is_a("IfcElement") else None
+    return Card([obj for obj, _element in found], ids, *rows(*found[0], tuple(found[1:])), one)
 
 
 def forget() -> None:
