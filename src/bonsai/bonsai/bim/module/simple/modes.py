@@ -101,7 +101,7 @@ def _make(window, mode: str):
     if view.type != "VIEW_3D":
         view.type = "VIEW_3D"
         yield
-    if mode in TABS and mode != "DRAWINGS":  # there the bar has what is needed, and a button for the panels
+    if mode == "SHEETS":  # the others have a bar with what is needed, and a button for the panels
         yield from _add_panels(window, mode)
     space = _biggest(screen).spaces.active
     space.show_region_toolbar = mode not in ("MODEL", "CLASHES")

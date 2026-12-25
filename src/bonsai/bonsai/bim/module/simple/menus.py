@@ -19,7 +19,7 @@
 """The bar at the bottom in Drawings and Clashes: a few things to press, each may open rows of tiles above it.
 
 The numbers mean the bar, or the tiles while they are open; Esc closes the tiles. What is on the bar and what the tiles
-do is said by one module for each mode (drawing_menu.py), which has:
+do is said by one module for each mode (drawing_menu.py, clash_menu.py), which has:
     BAR = ((key, name, icon), ...)
     press(context, key, operator)   a press on the bar; may call show(key) to open its tiles
     tiles(context, key) -> [Tile]
@@ -45,9 +45,9 @@ first: dict[str, int] = {}  # mode: tiles left out before those that are shown
 
 
 def module(mode: str):
-    from . import drawing_menu
+    from . import clash_menu, drawing_menu
 
-    return {"DRAWINGS": drawing_menu}.get(mode)
+    return {"DRAWINGS": drawing_menu, "CLASHES": clash_menu}.get(mode)
 
 
 def mode(context) -> str:

@@ -553,7 +553,7 @@ class Press(bpy.types.Operator):
             "card": "Change this object",
             "settings": "More choices",
             "new_type": "Make a new type: name, layers and properties",
-            "strip": "Change its name, scale, status and date",
+            "strip": "Change its name and settings",
             "others": "Choose another of the tools that are not on the bar",
             "explore": "Look at the building. Esc closes the row",
         }.get(_hover[0] if _hover else "", "")

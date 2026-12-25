@@ -22,7 +22,7 @@ overlay.py  the ladder of storeys, the bar of things to build and the switch bet
 build.py    the things on the bar: first press takes the tool, the next draws
 explore_menu.py  the rows that Explore opens: groups, and the tools in a group
 card.py     the card beside the selected object; CARDS lists what it offers for each class
-menus.py    the bar with tiles in the other modes; drawing_menu.py says what is on it in Drawings
+menus.py    the bar with tiles in the other modes; drawing_menu.py and clash_menu.py say what is on it
 new_type.py  the plus beside All Types: a wall, floor or ceiling type in one window
 storeys.py  one click: draw on this storey, and hide what is above it
 storey_edit.py  the plus, the padlock and typing in the ladder
@@ -32,7 +32,20 @@ keys.py     1 to 9 in Simple only; left alone where another add-on or the user h
 
 import bpy
 
-from . import build, card, drawing_menu, explore_menu, keys, menus, modes, new_type, overlay, storey_edit, storeys
+from . import (
+    build,
+    card,
+    clash_menu,
+    drawing_menu,
+    explore_menu,
+    keys,
+    menus,
+    modes,
+    new_type,
+    overlay,
+    storey_edit,
+    storeys,
+)
 
 classes = (
     build.Build,
@@ -45,6 +58,8 @@ classes = (
     card.Hide,
     card.ClipHere,
     menus.Back,
+    clash_menu.ClashSetSettings,
+    clash_menu.Issue,
     drawing_menu.NewView,
     drawing_menu.UpdateDrawings,
     drawing_menu.DrawingRow,
