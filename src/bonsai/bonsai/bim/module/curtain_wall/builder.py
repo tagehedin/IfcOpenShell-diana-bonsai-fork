@@ -56,6 +56,7 @@ import bonsai.core.geometry
 import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import logic
 from bonsai.bim.module.layered_type.logic import colour as material_colour
+from bonsai.bim.module.layered_type.logic import transparency as see_through
 from bonsai.bim.module.material.material_styles import link_style
 
 PSET = "AS_Glasparti"
@@ -249,7 +250,7 @@ class Materials:
         return self.cache[name]
 
     def _add_style(self, material, name):
-        (r, g, b), transparency = MATERIALS.get(name) or (material_colour(name), OTHER_MATERIAL[1])
+        (r, g, b), transparency = MATERIALS.get(name) or (material_colour(name), see_through(name) or OTHER_MATERIAL[1])
         style = ifcopenshell.api.style.add_style(self.file, name=name)
         ifc2x3 = self.file.schema == "IFC2X3"  # shading has no transparency there
         attributes = {"SurfaceColour": {"Name": None, "Red": r, "Green": g, "Blue": b}, "Transparency": transparency}

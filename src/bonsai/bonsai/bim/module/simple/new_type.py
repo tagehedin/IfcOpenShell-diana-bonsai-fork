@@ -77,6 +77,29 @@ def look_of(material) -> str:
     return ""
 
 
+def _style_of(material):
+    name = look_of(material) if material else ""
+    return next((s for s in tool.Ifc.get().by_type("IfcSurfaceStyle") if name and s.Name == name), None)
+
+
+def _shading(style):
+    return next((s for s in style.Styles if s.is_a("IfcSurfaceStyleShading")), None) if style else None
+
+
+def _colour_now(name: str, look: str = "") -> tuple:
+    """Of the material, of the look that is chosen for it, or what its name says."""
+    style = _style_of(logic.find_material(tool.Ifc.get(), name)) if name else None
+    if style is None and look:
+        style = next((s for s in tool.Ifc.get().by_type("IfcSurfaceStyle") if s.Name == look), None)
+    if shading := _shading(style):
+        return tuple(shading.SurfaceColour)[1:]
+    return logic.colour(name)
+
+
+def _show_colour(layer) -> None:
+    layer.colour = layer.colour_was = _colour_now(layer.source or layer.material.strip(), layer.look)
+
+
 def _material_names(self, context, text):
     return sorted({m.Name for m in tool.Ifc.get().by_type("IfcMaterial") if m.Name}, key=str.lower)
 
@@ -89,12 +112,14 @@ def _material_changed(self, context) -> None:
     material = logic.find_material(tool.Ifc.get(), self.material.strip()) if self.material.strip() else None
     if self.how:
         if material is None or (self.how == "RENAME" and material.Name == self.source):
+            _show_colour(self)
             return  # still the name of the copy, or the new name
         self.how = self.source = ""  # another one was chosen instead
     look = look_of(material) if material else ""
     if look or self.look == self.shown:  # what the person chose for a new material stays
         self.look = look
     self.shown = look
+    _show_colour(self)
 
 
 class Layer(bpy.types.PropertyGroup):
@@ -111,7 +136,12 @@ class Layer(bpy.types.PropertyGroup):
         "It belongs to the material: one that has a look already is changed under Materials, for all its elements",
         search=_look_names,
         search_options={"SUGGESTION"},
+        update=lambda self, context: _show_colour(self),
     )
+    colour: bpy.props.FloatVectorProperty(
+        name="Colour", subtype="COLOR", size=3, min=0, max=1, description="Of the material, wherever it is used"
+    )
+    colour_was: bpy.props.FloatVectorProperty(size=3)
     shown: bpy.props.StringProperty()
     how: bpy.props.StringProperty()  # COPY or RENAME: the name in the row is a new name for source
     source: bpy.props.StringProperty()
@@ -464,7 +494,22 @@ def _write_materials(ifc_file) -> list[str]:
         _set_look(ifc_file, material, next(s for s in ifc_file.by_type("IfcSurfaceStyle") if s.Name == look))
     for name in names:
         material_styles.ensure_style(ifc_file, logic.get_material(ifc_file, name))
+    for name, layer in zip(names, layers):
+        if any(abs(a - b) > 1e-4 for a, b in zip(layer.colour, layer.colour_was)):
+            _set_colour(ifc_file, _style_of(logic.find_material(ifc_file, name)), tuple(layer.colour))
     return names
+
+
+def _set_colour(ifc_file, style, rgb: tuple) -> None:
+    if (shading := _shading(style)) is None:
+        return
+    value = dict(zip(("Name", "Red", "Green", "Blue"), (None, *rgb)))
+    attributes = {"SurfaceColour": value}
+    if shading.is_a("IfcSurfaceStyleRendering") and shading.DiffuseColour:
+        attributes["DiffuseColour"] = dict(value)
+    ifcopenshell.api.style.edit_surface_style(ifc_file, style=shading, attributes=attributes)
+    if material := tool.Ifc.get_object(style):
+        tool.Style.reload_material_from_ifc(material)
 
 
 def _write_layers(ifc_file, layer_set, names: list[str]) -> bool:
@@ -603,7 +648,13 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
             cell = row.row(align=True)
             cell.enabled = layer.how != "RENAME" and not (material and look_of(material))
             as_it_is = f"As {layer.source}" if layer.how == "COPY" else "Colour after the name"
-            cell.prop(layer, "look", text="", icon="SHADING_RENDERED", placeholder=as_it_is)
+            cell.prop(layer, "look", text="", placeholder=as_it_is)
+            cell = row.row(align=True)
+            cell.ui_units_x = 1.6
+            if name:
+                cell.prop(layer, "colour", text="")
+            else:
+                cell.label(text="")
             for what, icon, on in (
                 ("UP", "TRIA_UP", i > 0),
                 ("DOWN", "TRIA_DOWN", i < len(p.layers) - 1),

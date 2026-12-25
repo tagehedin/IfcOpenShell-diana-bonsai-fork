@@ -48,7 +48,7 @@ class Entry(NamedTuple):
 ALSO = {
     "Explore": "look titta utforska", "Wall": "vägg", "Floor": "slab golv bjälklag platta", "Ceiling": "undertak innertak",
     "Door": "dörr", "Window": "fönster", "Furniture": "möbler inredning", "Stair": "trappa", "Curtain Wall": "glass glasparti",
-    "Column": "pelare", "Beam": "balk", "Railing": "räcke", "Sanitary": "wc toilet basin handfat porslin", "Roof": "tak yttertak",
+    "Pool": "bassäng damm vatten", "Grid": "stomlinjer rutnät modul", "Column": "pelare", "Beam": "balk", "Railing": "räcke", "Sanitary": "wc toilet basin handfat porslin", "Roof": "tak yttertak",
     "Appliance": "vitvaror", "Light": "belysning lampa armatur", "Covering": "beklädnad", "Ramp Flight": "ramp",
     "Footing": "grund sula", "Pile": "påle", "Pipe": "rör", "Duct": "kanal", "Cable Carrier": "kabelstege",
     "Length": "measure mät längd", "Area": "measure mät yta", "Clear All": "measurements mått rensa",

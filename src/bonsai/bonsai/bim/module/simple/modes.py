@@ -227,5 +227,5 @@ class SwitchMode(bpy.types.Operator):
 
 
 def draw_header(self, context) -> None:
-    if not mode_of(context.workspace) and tool.Ifc.get() is not None:
+    if not mode_of(context.workspace):
         self.layout.operator("bim.fork_simple_mode", text="Simple", icon="HOME").mode = "MODEL"

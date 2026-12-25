@@ -2807,9 +2807,11 @@ def first_blend_file(old_ifc: str, new_ifc: str, blend_file: str) -> str:
     """fork: where the .blend goes when a new project is saved for the first time, or "" to keep the open one.
 
     A .blend from another folder is a template or another project's file, so this project gets its own beside the IFC."""
-    if old_ifc or not blend_file or not new_ifc.lower().endswith(".ifc"):
+    from bonsai.bim.module.simple import welcome
+
+    if old_ifc or not new_ifc.lower().endswith(".ifc") or not (blend_file or welcome.is_new(bpy.context.scene)):
         return ""
-    if os.path.realpath(os.path.dirname(blend_file)) == os.path.realpath(os.path.dirname(new_ifc)):
+    if blend_file and os.path.realpath(os.path.dirname(blend_file)) == os.path.realpath(os.path.dirname(new_ifc)):
         return ""
     stem = os.path.splitext(new_ifc)[0]
     blend, n = f"{stem}.blend", 2
@@ -2868,6 +2870,10 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
         props = tool.Blender.get_bim_props()
         filepath = props.ifc_file
         if not filepath or self.should_save_as:
+            if not filepath and not self.filepath and not bpy.data.filepath:  # fork: not "Untitled"
+                from bonsai.bim.module.simple import welcome
+
+                self.filepath = os.path.join(os.path.expanduser("~"), welcome.file_name())
             return ExportHelper.invoke(self, context, event)
         self.filepath = str(tool.Blender.ensure_blender_path_is_abs(Path(filepath)))
         return self.execute(context)
@@ -3057,7 +3063,7 @@ class ExportIFC(bpy.types.Operator, ExportHelper):
         else:
             # fork: also when Blender sees no change. The IFC just got a new time stamp, and a .blend that still holds the
             # old one is met with a false "Your IFC Has Changed Since Last Save" the next time it is opened.
-            save_blend_file = bool(bpy.data.is_saved and bpy.data.filepath)
+            save_blend_file = bool(own_blend_file or (bpy.data.is_saved and bpy.data.filepath))
             if save_blend_file:
                 try:
                     if own_blend_file:

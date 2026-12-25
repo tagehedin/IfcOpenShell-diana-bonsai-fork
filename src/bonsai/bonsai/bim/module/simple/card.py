@@ -166,6 +166,30 @@ def _has_outline(obj, element) -> bool | None:
     return bool(tool.Model.get_usage_type(element) == "LAYER3" and _extrusion(element)) or None
 
 
+def _pool_data(element) -> dict | None:
+    from bonsai.bim.module.pool import builder
+
+    return builder.data_of(element)
+
+
+def _of_pool(what: str) -> Callable:
+    def read(obj, element) -> float | None:
+        data = _pool_data(element)
+        return data[what] / 1000 if data else None
+
+    return read
+
+
+def _change_pool(what: str) -> Callable:
+    return lambda metres: bpy.ops.bim.fork_change_pool("EXEC_DEFAULT", True, what=what, value=metres * 1000)
+
+
+def _has_own_hole(obj, element) -> bool | None:
+    from bonsai.bim.module.pool import operator
+
+    return bool(_has_outline(obj, element) and operator.own_holes(element)) or None
+
+
 def _is_free(obj, element) -> bool | None:
     """Can it be turned by itself? Not what sits in a wall or is drawn between points."""
     if any(element.is_a(c) for c in ("IfcCurtainWall", "IfcStair", "IfcRamp", "IfcRailing", "IfcRoof")):
@@ -367,6 +391,10 @@ ITEMS = {
     "JOIN": Item("Join Corner", BUTTON, None, _hotkey("S_T"), "Let the two walls meet in a corner"),
     "MERGE": Item("Merge", BUTTON, None, _run("merge_wall"), "Make one wall of two in line"),
     "UNJOIN": Item("Unjoin", BUTTON, None, _run("unjoin_walls")),
+    "HOLE": Item("Cut a Hole", BUTTON, _has_outline, _run("fork_cut_hole"), "Click round a hole through the floor, then Enter"),
+    "FILL_HOLE": Item("Fill a Hole", BUTTON, _has_own_hole, _run("fork_fill_hole"), "Take away the hole that was cut last"),
+    "POOL_DEPTH": Item("Depth", NUMBER, _of_pool("depth"), _change_pool("depth"), least=0.05),
+    "POOL_WATER": Item("Water", NUMBER, _of_pool("water"), _change_pool("water"), "How far below the floor the water lies", 0.0),
     "FLOOR_WITHIN": Item("Fill Between", BUTTON, None, _hotkey("S_A"), "Make one of the chosen type inside these walls"),
     "UP_TO": Item("Walls Up to It", BUTTON, None, _run("extend_walls_to_underside"), "Let the walls end against the underside"),
     "OPEN_VIEW": Item("Open View", BUTTON, _leads_to_view, _open_view, "Go to the drawing this mark stands for"),
@@ -392,8 +420,25 @@ CARDS = (
     ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY")),
     ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "FLIP", "HINGES", "SLIDE", "COPY")),
     ("IfcWindow", "Window", ("TYPE", "SILL", "INSET", "SIZE", "FLIP", "SLIDE", "COPY")),
-    ("IfcSlab", "Floor", ("TYPE", "STOREY", "ABOVE", "THICKNESS", *OWN, "OUTLINE", "ROOF", "COPY")),
-    ("IfcCovering", "Covering", ("TYPE", "STOREY", "ABOVE", "THICKNESS", "OUTLINE", "COPY")),
+    (
+        "IfcSlab",
+        "Floor",
+        (
+            "POOL_DEPTH",
+            "POOL_WATER",
+            "TYPE",
+            "STOREY",
+            "ABOVE",
+            "THICKNESS",
+            *OWN,
+            "OUTLINE",
+            "HOLE",
+            "FILL_HOLE",
+            "ROOF",
+            "COPY",
+        ),
+    ),
+    ("IfcCovering", "Covering", ("TYPE", "STOREY", "ABOVE", "THICKNESS", "OUTLINE", "HOLE", "FILL_HOLE", "COPY")),
     ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
     ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
     ("IfcElement", "", ("TYPE", "STOREY", *OWN, "TURN", "COPY")),
@@ -506,6 +551,8 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
         title, keys = next((title, keys) for of_class, title, keys in CARDS if element.is_a(of_class))
         if title == "Covering" and build.is_ceiling(element):
             title = "Ceiling"
+        elif title == "Floor" and _pool_data(element):
+            title, keys = "Pool", [k for k in keys if k != "TYPE"]
         chosen = choices(keys, thing, element)
     found = []
     for key, item in chosen:

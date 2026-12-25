@@ -23,8 +23,11 @@ build.py    the things on the bar: first press takes the tool, the next draws
 explore_menu.py  the rows that Explore opens: groups, and the tools in a group
 card.py     the card beside the selected object; CARDS lists what it offers for each class
 menus.py    the bar with tiles in the other modes; drawing_menu.py, sheet_menu.py and clash_menu.py say what is on it
+next_values.py  height, level and sill of what is drawn next, at the end of that row
+new_profile.py  the same window for columns and beams: shape, size and material
 new_type.py  Edit and the plus on the row of types: a type in one window
 more.py     More and All IFC Data on that card
+welcome.py  New Project and Open IFC, while there is none
 find.py     Do Anything (Ctrl F): a search over all of the above
 storeys.py  one click: draw on this storey, and hide what is above it
 to_storey.py  Storey on the card: move what is selected to another storey
@@ -45,17 +48,22 @@ from . import (
     keys,
     menus,
     modes,
+    new_profile,
     new_type,
+    next_values,
     overlay,
     sheet_menu,
     storey_edit,
     storeys,
     to_storey,
+    welcome,
 )
 
 classes = (
+    welcome.NewProject,
     build.Build,
     build.Draw,
+    next_values.TypeNext,
     build.StepType,
     explore_menu.Key,
     explore_menu.Pick,
@@ -82,6 +90,8 @@ classes = (
     new_type.EditLayers,
     new_type.LayerMaterial,
     new_type.NewType,
+    new_profile.ForkNewProfileProps,
+    new_profile.NewProfileType,
     storeys.GoToStorey,
     storey_edit.AddStorey,
     storey_edit.EditStorey,
@@ -98,6 +108,7 @@ def register():
     bpy.types.VIEW3D_MT_editor_menus.append(modes.draw_header)
     storey_edit.register()
     new_type.register()
+    new_profile.register()
     drawing_menu.register()
     keys.register()
 
@@ -107,7 +118,9 @@ def unregister():
     find.stop()
     modes.stop()
     overlay.forget()
+    next_values.forget()
     drawing_menu.unregister()
+    new_profile.unregister()
     new_type.unregister()
     storey_edit.unregister()
     bpy.types.VIEW3D_MT_editor_menus.remove(modes.draw_header)

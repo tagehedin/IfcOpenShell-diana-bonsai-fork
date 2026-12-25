@@ -57,6 +57,12 @@ COLOURS = (
     ("mörkblå", (0.04, 0.11, 0.26)),
     ("ljusblå", (0.42, 0.56, 0.68)),
     ("turkos", (0.16, 0.45, 0.52)),
+    ("grön marmor", (0.07, 0.17, 0.12)),
+    ("onyx", (0.70, 0.40, 0.15)),
+    ("travertin", (0.80, 0.70, 0.55)),
+    ("glasull", (0.82, 0.76, 0.46)),
+    ("frostat", (0.88, 0.90, 0.89)),
+    ("mjölk", (0.88, 0.90, 0.89)),
     ("rosa", (0.66, 0.38, 0.36)),
     ("ockra", (0.62, 0.42, 0.20)),
     ("umbra", (0.22, 0.14, 0.09)),
@@ -92,6 +98,19 @@ COLOURS = (
     ("stål", (0.50, 0.51, 0.52)),
     ("plåt", (0.45, 0.47, 0.48)),
     ("zink", (0.42, 0.45, 0.48)),
+    ("krom", (0.72, 0.73, 0.75)),
+    ("rostfri", (0.62, 0.63, 0.64)),
+    ("koppar", (0.55, 0.27, 0.17)),
+    ("mässing", (0.66, 0.50, 0.22)),
+    ("aluminium", (0.62, 0.63, 0.64)),
+    ("marmor", (0.84, 0.83, 0.80)),
+    ("granit", (0.45, 0.44, 0.43)),
+    ("skiffer", (0.20, 0.21, 0.22)),
+    ("kalksten", (0.70, 0.66, 0.57)),
+    ("sand", (0.72, 0.64, 0.48)),
+    ("sten", (0.52, 0.51, 0.48)),
+    ("vatten", (0.10, 0.30, 0.32)),
+    ("glas", (0.60, 0.74, 0.70)),
     ("ceder", (0.45, 0.24, 0.13)),
     ("ek", (0.60, 0.43, 0.26)),
     ("björk", (0.78, 0.65, 0.46)),
@@ -145,6 +164,13 @@ def find_material(ifc_file: ifcopenshell.file, name: str) -> ifcopenshell.entity
     )
 
 
+SEE_THROUGH = {"vatten": 0.35, "frostat": 0.35, "mjölk": 0.35, "glasull": 0.0, "glasfiber": 0.0, "glas": 0.7}
+
+
+def transparency(name: str) -> float:
+    return next((much for word, much in SEE_THROUGH.items() if word in name.casefold()), 0.0)
+
+
 def colour(name: str) -> tuple[float, float, float]:
     lowered = name.casefold()
     for word, rgb in COLOURS:
@@ -164,7 +190,8 @@ def get_material(ifc_file: ifcopenshell.file, name: str) -> ifcopenshell.entity_
             ifc_file,
             style=style,
             ifc_class="IfcSurfaceStyleRendering",
-            attributes={"SurfaceColour": rgb, "DiffuseColour": dict(rgb), "ReflectanceMethod": "NOTDEFINED"},
+            attributes={"SurfaceColour": rgb, "DiffuseColour": dict(rgb), "ReflectanceMethod": "NOTDEFINED"}
+            | ({"Transparency": much} if (much := transparency(name)) else {}),
         )
     return material
 

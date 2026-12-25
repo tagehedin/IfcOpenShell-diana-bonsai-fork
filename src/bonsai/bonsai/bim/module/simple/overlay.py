@@ -31,7 +31,22 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 
-from . import build, card, explore_menu, find, keys, menus, modes, more, new_type, storey_edit, storeys
+from . import (
+    build,
+    card,
+    explore_menu,
+    find,
+    keys,
+    menus,
+    modes,
+    more,
+    new_profile,
+    new_type,
+    next_values,
+    storey_edit,
+    storeys,
+    welcome,
+)
 
 CARD = (0.13, 0.14, 0.15, 0.94)
 HOVER = (0.27, 0.29, 0.31, 1.0)
@@ -43,7 +58,7 @@ LIGHT = (0.93, 0.94, 0.93, 1.0)
 DARK = (0.0, 0.0, 0.0, 1.0)
 HOT = (0.95, 0.31, 0.12, 1.0)
 DRAWING = ("draw", "place", "polyline", "occurrence", "measure", "dimension", "add_opening", "move_pattern",
-           "laser", "create_clipping", "slide_filling", "simple_pick", "dim_tool", "xyz_tool", "z_tool")  # fmt: skip
+           "laser", "create_clipping", "slide_filling", "cut_hole", "simple_pick", "dim_tool", "xyz_tool", "z_tool")  # fmt: skip
 
 _buttons: dict[int, list[tuple]] = {}  # region: (x0, y0, x1, y1, action)
 _hover: tuple | None = None
@@ -69,6 +84,17 @@ def action_at(context, event) -> tuple | None:
         if x0 <= event.mouse_region_x <= x1 and y0 <= event.mouse_region_y <= y1:
             found = action  # the last one lies on top
     return found
+
+
+MAKES = {*new_type.KINDS, *new_profile.THINGS}  # these have a window of their own for new types
+
+
+def make_type(thing: str, type_id: int = 0) -> None:
+    """New type, or change this one."""
+    if thing in new_profile.THINGS and (not type_id or new_profile.has_profile(tool.Ifc.get().by_id(type_id))):
+        bpy.ops.bim.fork_simple_new_profile("INVOKE_DEFAULT", thing=thing, type_id=type_id)
+    else:
+        bpy.ops.bim.fork_simple_new_type("INVOKE_DEFAULT", thing=thing, type_id=type_id)
 
 
 def is_drawing(context) -> bool:
@@ -281,6 +307,31 @@ def _draw_found(s: _Sheet) -> None:
         _write(_short(entry.name, size, right - x0 - 24 * u), x0 + 12 * u, y + 9 * u, size, DARK if on else TEXT)
 
 
+def _draw_welcome(s: _Sheet) -> None:
+    u, size, small, line = s.u, 13 * s.u, 11 * s.u, 30 * s.u
+    files = welcome.recent()
+    wide = 340 * u
+    tall = 58 * u + (len(files) * line + 26 * u if files else 0)
+    x0 = (s.left + s.right - wide) / 2
+    y1 = (s.top + s.bottom + tall) / 2
+    _card(x0, y1 - tall, x0 + wide, y1, CARD, 9 * u)
+    half = (wide - 24 * u) / 2
+    for i, (key, name) in enumerate((("NEW", "New Project"), ("OPEN", "Open IFC"))):
+        bx, by = x0 + 8 * u + i * (half + 8 * u), y1 - 48 * u
+        s.button(bx, by, bx + half, by + 40 * u, ("welcome", key, ""), HOT if key == "NEW" else HOVER_LESS)
+        _write(name, bx + (half - _width(name, size)) / 2, by + 15 * u, size, TEXT)
+    y = y1 - 76 * u
+    if files:
+        _write("Recent", x0 + 14 * u, y + 6 * u, small, DIM)
+    for path in files:
+        y -= line
+        s.button(x0 + 8 * u, y, x0 + wide - 8 * u, y + line, ("welcome", "RECENT", path))
+        folder, name = path.replace("\\", "/").rpartition("/")[::2]
+        _write(_short(name, size, wide * 0.55), x0 + 14 * u, y + 10 * u, size, TEXT)
+        where = _short(folder.rpartition("/")[2], small, wide * 0.32)
+        _write(where, x0 + wide - 14 * u - _width(where, small), y + 10 * u, small, DIM)
+
+
 PLUS = [[(12, 5), (12, 19)], [(5, 12), (19, 12)]]
 PADLOCK = [[(5, 11), (19, 11), (19, 21), (5, 21), (5, 11)]]
 OPEN = PADLOCK + [[(8, 11), (8, 6), (10, 3), (14, 3), (16, 6), (16, 7)]]
@@ -393,7 +444,9 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         return
     chosen = build.chosen_type()
     chips = [(name, ("build", thing, i), i == chosen) for i, name in build.types(thing)]
-    if not chips and thing in new_type.KINDS:
+    if not build.ALL[thing][2] and not build.ALL[thing][4]:  # nothing to set beforehand
+        chips.append((f"Add {build.ALL[thing][0]}", ("build", thing, 0), False))
+    elif not chips and thing in MAKES:
         chips.append(("Make a Type", ("new_type", thing), False))
     else:
         chips.append(
@@ -405,18 +458,31 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         )
         if chosen and chosen in [i for i, _name in build.types(thing)]:
             chips.insert(0, ("Edit", ("edit_type", thing, chosen), False))
-        if thing in new_type.KINDS:
+        if thing in MAKES:
             chips.append(("+", ("new_type", thing), False))
-    most = min(170 * u, (s.right - s.left - 24 * u) / len(chips))
+    values = next_values.VALUES.get(thing, ()) if chosen or not build.ALL[thing][2] else ()
+    parts = [(v, f"{v.label} ", next_values.shown(v)) for v in values]
+    room = sum(_width(label + value, size) + 20 * u for _v, label, value in parts)
+    most = min(170 * u, (s.right - s.left - 24 * u - room) / len(chips))
     chips = [(_short(name, size, most - 20 * u), action, on) for name, action, on in chips]
     widths = [_width(name, size) + 20 * u for name, _a, _o in chips]
-    x = (s.left + s.right - sum(widths)) / 2
-    _card(x - 3 * u, y0 - 3 * u, x + sum(widths) + 3 * u, y0 + 29 * u, CARD, 8 * u)
+    total = sum(widths) + room
+    x = (s.left + s.right - total) / 2
+    _card(x - 3 * u, y0 - 3 * u, x + total + 3 * u, y0 + 29 * u, CARD, 8 * u)
     for (name, action, on), w in zip(chips, widths):
         s.button(x, y0, x + w, y0 + 26 * u, action)
         if on:
             _card(x + 8 * u, y0 + 2 * u, x + w - 8 * u, y0 + 4.5 * u, HOT, 1.2 * u)
-        _write(name, x + 10 * u, y0 + 9 * u, size, TEXT if action[0] == "build" else DIM)
+        _write(name, x + 10 * u, y0 + 9 * u, size, TEXT if action[0] == "build" or not build.types(thing) else DIM)
+        x += w
+    for v, label, value in parts:
+        w = _width(label + value, size) + 20 * u
+        s.button(x, y0, x + w, y0 + 26 * u, ("next", thing, v.prop))
+        open_ = next_values.typing == v.prop
+        if open_:
+            _card(x + 2 * u, y0 + 2 * u, x + w - 2 * u, y0 + 24 * u, HOT if next_values.wrong else LIGHT, 4 * u)
+        _write(label, x + 10 * u, y0 + 9 * u, size, OFF if open_ else DIM)
+        _write(value, x + 10 * u + _width(label, size), y0 + 9 * u, size, DARK if open_ else TEXT)
         x += w
 
 
@@ -670,6 +736,8 @@ class SimpleOverlay(bpy.types.Gizmo):
             _draw_modes(s, now, context)
             if menus.mode(context) == now:
                 _draw_menu(s, context, now)
+            if tool.Ifc.get() is None:
+                _draw_welcome(s)
             if tool.Ifc.get() is not None and now in ("MODEL", "CLASHES"):
                 _draw_ladder(s, context.scene)
                 if now == "MODEL" and context.mode == "OBJECT":
@@ -720,17 +788,20 @@ class Press(bpy.types.Operator):
     def description(cls, context, properties):
         if _hover and _hover[0] == "card":
             return card.ITEMS[_hover[1]].about
+        if _hover and _hover[0] == "next":  # next_values says what each is
+            return next(v.about for v in next_values.VALUES[_hover[1]] if v.prop == _hover[2])
         return {
             "mode": "Go to the model, the drawings, the sheets or the clashes",
             "storey": "Draw on this storey and hide those above. The small square: show only this storey.\n"
             "Double click its name or height to change it",
+            "welcome": "Start a project, or open one",
             "find": "Type what you want to do: a tool, a type, a storey, a drawing, or something with what is selected",
             "lock": "Lock the storeys, or open them for changes: add one, or double click a name or a height",
             "add_storey": "Add a storey",
             "scroll": "Show more storeys",
             "build": "Take the tool and choose a type; once it is taken, start drawing (or press Space). A type: draw with it",
             "settings": "More choices",
-            "new_type": "Make a new type: name, layers and properties",
+            "new_type": "Make a new type in one window",
             "more": "Show or hide more of what the project says about it",
             "edit_type": "Change the type, and everything that has it",
             "strip": "Change its name and settings",
@@ -783,6 +854,14 @@ class Press(bpy.types.Operator):
             bpy.ops.bim.fork_simple_mode(mode=rest[0])
         elif what == "storey":
             bpy.ops.bim.fork_simple_storey("EXEC_DEFAULT", True, storey=rest[0], show=rest[1])
+        elif what == "welcome":
+            if rest[0] == "NEW":
+                bpy.ops.bim.fork_simple_new_project("INVOKE_DEFAULT")
+            elif rest[0] == "OPEN":
+                bpy.ops.bim.load_project("INVOKE_DEFAULT")
+            else:
+                bpy.ops.bim.load_project("EXEC_DEFAULT", filepath=rest[1])
+            return {"FINISHED"}
         elif what == "find":
             bpy.ops.bim.fork_simple_find("INVOKE_DEFAULT")
         elif what == "lock":
@@ -795,11 +874,13 @@ class Press(bpy.types.Operator):
         elif what == "build":
             bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=rest[0], type_id=rest[1])
         elif what == "new_type":
-            bpy.ops.bim.fork_simple_new_type("INVOKE_DEFAULT", thing=rest[0])
+            make_type(rest[0])
         elif what == "more":
             more.press(*rest)
         elif what == "edit_type":
-            bpy.ops.bim.fork_simple_new_type("INVOKE_DEFAULT", thing=rest[0], type_id=rest[1])
+            make_type(rest[0], rest[1])
+        elif what == "next":
+            bpy.ops.bim.fork_simple_next("INVOKE_DEFAULT", thing=rest[0], prop=rest[1])
         elif what == "bar":
             menus.press_bar(context, rest[0], self)
         elif what == "tile":

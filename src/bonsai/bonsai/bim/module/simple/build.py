@@ -40,6 +40,8 @@ THINGS = {
 # what the last one turns to, eight at a time, in the order they are used. To add a tool, add a line
 OTHERS = {
     "GLASS": ("Curtain Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
+    "GRID": ("Grid", "builtin.select_box", None, "add_grid", "", [[(7, 3), (7, 21)], [(16, 3), (16, 21)], [(3, 8), (21, 8)], [(3, 17), (21, 17)]]),
+    "POOL": ("Pool", "builtin.select_box", None, "fork_draw_pool", "BIM_PT_fork_pool", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(6, 10), (9, 9), (12, 10), (15, 11), (18, 10)], [(6, 15), (9, 14), (12, 15), (15, 16), (18, 15)]]),
     "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
     "BEAM": ("Beam", "bim.beam_tool", "IfcBeamType", "", "", [[(2, 8), (22, 8)], [(2, 16), (22, 16)], [(2, 5), (2, 19)], [(22, 5), (22, 19)]]),
     "RAILING": ("Railing", "bim.railing_tool", "IfcRailingType", "", "", [[(2, 6), (22, 6)], [(2, 19), (22, 19)], [(4, 6), (4, 19)], [(8, 6), (8, 19)], [(12, 6), (12, 19)], [(16, 6), (16, 19)], [(20, 6), (20, 19)]]),
@@ -201,8 +203,13 @@ class Build(bpy.types.Operator):
         if not offered and not draw:  # the row above the bar says Make a Type
             return {"FINISHED"}
         if not offered:
-            self.report({"WARNING"}, f"This project has no types for {name.lower()} yet. Make one in the list")
-            bpy.ops.bim.launch_type_manager("INVOKE_DEFAULT")
+            from . import overlay
+
+            self.report({"WARNING"}, f"This project has no types for {name.lower()} yet. Make one first")
+            if self.thing in overlay.MAKES:
+                overlay.make_type(self.thing)
+            else:
+                bpy.ops.bim.launch_type_manager("INVOKE_DEFAULT")
             return {"CANCELLED"}
         props = tool.Model.get_model_props()
         # the length of a beam or the slope of a roof that was selected are not those of the new element
