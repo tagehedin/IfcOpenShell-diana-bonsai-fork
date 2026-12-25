@@ -24,9 +24,9 @@ import time
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.sheet_view import draw_on_sheet, marks, pictures, session, views
+from bonsai.bim.module.sheet_view import draw_on_sheet, marks, pictures, session, up_to_date, views
 
-from . import card, menus
+from . import card, menus, sheet_set
 from .menus import Tile
 
 MODE = "SHEETS"
@@ -36,13 +36,11 @@ BAR = (
     ("VIEWS", "Add Views", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(6, 8), (13, 8), (13, 16), (6, 16), (6, 8)], [(17, 9), (17, 15)], [(15, 12), (19, 12)]]),
     ("PICTURE", "Add Picture", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(3, 17), (9, 10), (14, 15), (17, 12), (21, 16)]]),
     ("WRITE", "Text and Lines", [[(4, 6), (4, 4), (14, 4), (14, 6)], [(9, 4), (9, 14)], [(7, 14), (11, 14)], [(4, 20), (20, 20)]]),
-    ("TITLE", "Title Block", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(13, 19), (13, 12), (21, 12)], [(15, 15), (19, 15)]]),
-    ("UPDATE", "Update", [[(19, 8), (15, 5), (10, 5), (6, 8), (5, 12), (6, 16), (10, 19), (15, 19), (19, 16)], [(19, 3), (19, 8), (14, 8)]]),
-    ("PUBLISH", "Publish", [[(12, 15), (12, 3)], [(7, 8), (12, 3), (17, 8)], [(4, 14), (4, 20), (20, 20), (20, 14)]]),
     ("NEW", "New Sheets", [PAPER, [(12, 9), (12, 17)], [(8, 13), (16, 13)]]),
+    ("PUBLISH", "Publish", [[(12, 15), (12, 3)], [(7, 8), (12, 3), (17, 8)], [(4, 14), (4, 20), (20, 20), (20, 14)]]),
     ("PANELS", "Panels", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(9, 5), (9, 19)], [(5, 9), (7, 9)], [(5, 12), (7, 12)]]),
 )  # fmt: skip
-ON_A_SHEET = ("VIEWS", "PICTURE", "WRITE", "UPDATE")
+ON_A_SHEET = ("VIEWS", "PICTURE", "WRITE")
 _known: tuple = (None, 0.0, [])  # looked up at most once a second
 
 
@@ -57,6 +55,11 @@ def sheets() -> list[tuple[int, str]]:
     return _known[2]
 
 
+def look_again() -> None:
+    global _known
+    _known = (None, 0.0, [])
+
+
 def is_open() -> bool:
     return session.collection() is not None and session.sheet() is not None
 
@@ -67,7 +70,7 @@ def ready(context, key: str) -> bool:
     return is_open() or key not in ON_A_SHEET
 
 
-def _open(sheet: int):
+def open_sheet(sheet: int):
     def do(context, operator):
         props = tool.Drawing.get_document_props()
         if not any(s.is_sheet and s.ifc_definition_id == sheet for s in props.sheets):
@@ -84,10 +87,11 @@ def _open(sheet: int):
 def _new_sheet(context, operator) -> None:
     global _known
     before = {i for i, _name in sheets()}
+    tool.Drawing.get_document_props().titleblock = sheet_set.paper()
     bpy.ops.bim.add_sheet("EXEC_DEFAULT", True)
     _known = (None, 0.0, [])
     if made := [i for i, _name in sheets() if i not in before]:
-        _open(made[0])(context, operator)
+        open_sheet(made[0])(context, operator)
         operator.report({"INFO"}, "Fill in its number and name under Title Block")
 
 
@@ -107,24 +111,37 @@ def tiles(context, key: str) -> list[Tile]:
             Tile("Rectangle", _run("fork_sheet_draw", shape="RECTANGLE")),
         ]
     if key == "NEW":
+        left = len(sheet_set.waiting())
+        every = [Tile("All Views on Sheets", _run("fork_simple_views_on_sheets"), f"{left} to place")] if left else []
         return [
-            Tile("Empty Sheet", _new_sheet),
+            *every,
+            Tile("Empty Sheet", _new_sheet, sheet_set.paper()),
             Tile("One for Each Storey", _run("fork_sheet_series"), "as the chosen plan sheet"),
             Tile("Types", _run("fork_type_sheets"), "doors, windows, walls"),
             Tile("Rooms", _run("fork_rumsuppstallning"), "every wall of a room"),
+            Tile("Paper", lambda c, o: sheet_set.next_paper(), sheet_set.paper()),
         ]
     now = session.sheet().id() if is_open() else 0
-    return [Tile(name, _open(i), "", i == now) for i, name in sheets()]
+    return [Tile(name, open_sheet(i), "", i == now) for i, name in sheets()]
 
 
-def strip(context) -> Tile | None:
-    if views.BackToSheet.poll(context):
-        return Tile("Back to Sheet", _run("fork_sheet_back"))
+def at_first() -> str:
+    """The row that is open when one comes here: the sheets to choose from, or what makes them."""
+    return "" if is_open() else "SHEETS" if sheets() else "NEW"
+
+
+def strip(context) -> list[Tile]:
     if not is_open():
-        return None
+        return []
     now = session.sheet()
     name = next((name for i, name in sheets() if i == now.id()), now.Name or "")
-    return Tile(name, _run("fork_title_block_edit"))
+    out = [Tile(name, _run("fork_sheet_view_frame"), "Show the whole sheet")]
+    out.append(Tile("Title Block", _run("fork_title_block_edit"), "Fill in its number, name, status and date"))
+    if old := len(up_to_date.stale):
+        what = "1 Old View" if old == 1 else f"{old} Old Views"
+        about = "The model has changed since the views with an orange frame were drawn. Draw them again"
+        out.append(Tile(f"Update {what}", _run("fork_sheet_views_update"), about, True))
+    return out
 
 
 def press(context, key: str, operator) -> None:
@@ -143,8 +160,6 @@ def press(context, key: str, operator) -> None:
         name = {
             "VIEWS": "fork_sheet_view_add",
             "PICTURE": "fork_sheet_picture_add",
-            "TITLE": "fork_title_block_edit",
-            "UPDATE": "fork_sheet_views_update",
             "PUBLISH": "publish_drawing_set",
         }[key]
         menus.run(context, Tile(next(n for k, n, _i in BAR if k == key), _run(name)), operator)

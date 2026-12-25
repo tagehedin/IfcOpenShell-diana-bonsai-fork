@@ -1,0 +1,180 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""New View in Simple: every view a building usually needs in one press, or one at a time. A section is cut where one
+clicks in the model, and looks the way one points (fork). The names are Swedish, as the drawings are."""
+
+import bpy
+import ifcopenshell.util.element
+from mathutils import Vector
+
+import bonsai.core.drawing
+import bonsai.tool as tool
+from bonsai.bim.module.cabinets import operator as cabinets
+
+from . import menus
+from .menus import Tile
+
+SIDES = {"NORTH": ("North", "norr"), "EAST": ("East", "öster"), "SOUTH": ("South", "söder"), "WEST": ("West", "väster")}
+SCALES = ("1:50", "1:100", "1:200", "1:400")
+LOOKS = {"NORTH": (0, 1), "EAST": (1, 0), "SOUTH": (0, -1), "WEST": (-1, 0)}
+
+
+def _views() -> set[tuple[str, str]]:
+    """(kind, name) of those there are."""
+    found = set()
+    for a in tool.Ifc.get().by_type("IfcAnnotation"):
+        if a.ObjectType == "DRAWING":
+            found.add((ifcopenshell.util.element.get_pset(a, "EPset_Drawing", "TargetView") or "", a.Name or ""))
+    return found
+
+
+def _storeys() -> list:
+    from . import storeys
+
+    return [tool.Ifc.get().by_id(row[0]) for row in reversed(storeys.rows())]
+
+
+def usual() -> list[tuple[str, object, str]]:
+    """(kind, storey or side, name) of what a building needs and does not have."""
+    wanted = [("PLAN_VIEW", s.id(), s.Name or "Plan") for s in _storeys()]
+    wanted += [("ELEVATION_VIEW", side, f"Fasad mot {swedish}") for side, (_english, swedish) in SIDES.items()]
+    there = _views()
+    return [w for w in wanted if (w[0], w[2]) not in there]
+
+
+def add(kind: str, where, name: str = ""):
+    """Makes a view, framed on its storey or the building, and returns it."""
+    ifc_file, props = tool.Ifc.get(), tool.Drawing.get_document_props()
+    before = {a.id() for a in ifc_file.by_type("IfcAnnotation")}
+    props.target_view = kind  # its places are listed after this
+    if kind != "MODEL_VIEW":
+        props.location_hint = str(where)
+    bpy.ops.bim.add_drawing("EXEC_DEFAULT")
+    made = next(a for a in ifc_file.by_type("IfcAnnotation") if a.id() not in before and a.ObjectType == "DRAWING")
+    if name and made.Name != name:
+        name = tool.Drawing.ensure_unique_drawing_name(name)
+        bonsai.core.drawing.update_drawing_name(tool.Ifc, tool.Drawing, drawing=made, name=name)
+    return made
+
+
+def section_name() -> str:
+    taken = {name for kind, name in _views() if kind == "SECTION_VIEW"}
+    letters = (f"Sektion {chr(65 + i // 26 - 1) if i > 25 else ''}{chr(65 + i % 26)}" for i in range(600))
+    return next(n for n in letters if n not in taken)
+
+
+def finish(made) -> None:
+    from . import drawing_menu
+
+    drawing_menu.look_again()
+    tool.Drawing.import_drawings()
+    bpy.ops.bim.activate_drawing("INVOKE_DEFAULT", True, drawing=made.id())
+
+
+class MakeViews(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_make_views"
+    bl_label = "Make Views"
+    bl_description = "Make the view, framed on the building"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    kind: bpy.props.StringProperty(options={"HIDDEN"})  # empty: the usual ones
+    where: bpy.props.StringProperty(options={"HIDDEN"})
+    name: bpy.props.StringProperty(options={"HIDDEN"})
+
+    def _execute(self, context):
+        wanted = [(self.kind, self.where, self.name)] if self.kind else usual()
+        if not wanted:
+            self.report({"INFO"}, "Every storey has its plan, and there are four elevations")
+            return {"CANCELLED"}
+        made = [add(*w) for w in wanted]
+        finish(made[0])
+        self.report({"INFO"}, f"{len(made)} view{'' if len(made) == 1 else 's'} made")
+        return {"FINISHED"}
+
+
+class DrawSection(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_draw_section"
+    bl_label = "New Section"
+    bl_description = "Click where it cuts through the building, then the way it looks"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    prompts = ("Click Where It Cuts", "Click the Way It Looks")
+
+    def __init__(self, *args, **kwargs):
+        bpy.types.Operator.__init__(self, *args, **kwargs)
+        cabinets.PolylineOperator.__init__(self)
+
+    def build(self, context, cut, towards):
+        way = Vector((towards.x - cut.x, towards.y - cut.y))
+        if way.length < 0.01:
+            self.report({"ERROR"}, "Click two different places: where it cuts, then the way it looks")
+            return {"CANCELLED"}
+        looks = max(LOOKS, key=lambda k: way.dot(Vector(LOOKS[k])))  # square to the building
+        cursor, before = context.scene.cursor, context.scene.cursor.location.copy()
+        cursor.location = cut
+        try:
+            made = add("SECTION_VIEW", looks, section_name())
+        finally:
+            cursor.location = before
+        finish(made)
+        return {"FINISHED"}
+
+
+def _make(kind: str, where="", name: str = ""):
+    def do(context, operator):
+        menus.show("DRAWINGS", "")
+        bpy.ops.bim.fork_simple_make_views("INVOKE_DEFAULT", True, kind=kind, where=str(where), name=name)
+
+    return do
+
+
+def _section(context, operator):
+    from . import drawing_menu
+
+    menus.show("DRAWINGS", "")
+    if drawing_menu.active() is not None and drawing_menu.active()[1] != "PLAN_VIEW":
+        operator.report({"INFO"}, "A section is easiest to place in a plan, or in the 3D view")
+    bpy.ops.bim.fork_simple_draw_section("INVOKE_DEFAULT")
+
+
+def _scale(context, operator) -> None:
+    props = tool.Drawing.get_document_props()
+    now = props.new_drawing_scale.split("|")[0]
+    following = SCALES[(SCALES.index(now) + 1) % len(SCALES)] if now in SCALES else "1:100"
+    props.new_drawing_scale = f"{following}|{following.replace(':', '/')}"
+
+
+def tiles() -> list[Tile]:
+    scale = tool.Drawing.get_document_props().new_drawing_scale.split("|")[0]
+    left, there = usual(), _views()
+    plans = sum(w[0] == "PLAN_VIEW" for w in left)
+    what = [f"{plans} plan{'' if plans == 1 else 's'}"] if plans else []
+    what += [f"{len(left) - plans} elevations"] if len(left) > plans else []
+    out = [Tile("All Usual Views", _make(""), " + ".join(what))] if left else []
+    out += [Tile("Section", _section, "Click where it cuts")]
+    for storey in _storeys():
+        name = storey.Name or "Plan"
+        out.append(Tile(name, _make("PLAN_VIEW", storey.id(), name), "Plan", ("PLAN_VIEW", name) in there))
+    for side, (english, swedish) in SIDES.items():
+        name = f"Fasad mot {swedish}"
+        out.append(Tile(english, _make("ELEVATION_VIEW", side, name), "Elevation", ("ELEVATION_VIEW", name) in there))
+    out.append(Tile("View from Here", _make("MODEL_VIEW", "", "Perspektiv"), "As you see it now"))
+    out.append(Tile(f"Scale {scale}", _scale, "Press to change"))
+    out.append(Tile("Other", lambda c, o: bpy.ops.bim.fork_simple_new_view("INVOKE_DEFAULT"), "Ceiling plan, scale"))
+    return out

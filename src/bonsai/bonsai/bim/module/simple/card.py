@@ -204,15 +204,22 @@ def _select_alike() -> None:
         obj.select_set(True)
 
 
+def _on_ground(kind: str) -> Callable:
+    return lambda: bpy.ops.bim.fork_simple_piece(thing="GROUND", kind=kind)
+
+
+def _is_ground(element) -> bool:
+    from bonsai.bim.module.terrain import builder
+
+    return element.is_a() in ("IfcGeographicElement", "IfcBuildingElementProxy") and bool(builder.data_of(element))
+
+
 def _plain_name(element) -> str:
     """What the user calls it, for objects that have no card of their own."""
     from bonsai.bim.module.furniture import logic
-    from bonsai.bim.module.terrain import builder as terrain
 
     if data := _piece(element):
         return logic.KINDS[data["kind"]][0]
-    if terrain.data_of(element):
-        return "Ground"
     return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", element.is_a()[3:])
 
 
@@ -496,6 +503,10 @@ ITEMS = {
     "FILL_HOLE": Item("Fill a Hole", BUTTON, _has_own_hole, _run("fork_fill_hole"), "Take away the hole that was cut last"),
     "POOL_DEPTH": Item("Depth", NUMBER, _of_pool("depth"), _change_pool("depth"), least=0.05),
     "POOL_WATER": Item("Water", NUMBER, _of_pool("water"), _change_pool("water"), "How far below the floor the water lies", 0.0),
+    "GROUND_LINE": Item("Height Line", BUTTON, None, _on_ground("LINE"), "Draw a line where the ground has the height in the row"),
+    "GROUND_AREA": Item("Level Ground", BUTTON, None, _on_ground("AREA"), "Draw round a level piece: a street, a lawn, a terrace"),
+    "GROUND_STREAM": Item("Stream", BUTTON, None, _on_ground("STREAM"), "Draw water that runs over the ground"),
+    "GROUND_FIT": Item("Fit to Building", BUTTON, None, lambda: bpy.ops.bim.fork_terrain_fit("INVOKE_DEFAULT", True), "The ground goes in under the floors instead of up through them"),
     "ALIKE": Item("Select Alike", BUTTON, _has_alike, _select_alike, "Select all of the same type, to change them together"),
     "PIECE_WIDTH": Item("Width", NUMBER, _of_piece("width"), _change_piece("width"), least=0.02),
     "PIECE_DEPTH": Item("Depth", NUMBER, _of_piece("depth"), _change_piece("depth"), least=0.02),
@@ -533,6 +544,7 @@ ITEMS.update(PANES)
 # the mouse. X deletes, with a question, so that is not here. The first class that fits decides.
 OWN = ("EDIT_STAIR", "TURN_STAIR", "EDIT_RAMP", "EDIT_RAIL", "PANELS", "EDIT_GLASS")  # each only for its own objects
 PIECE = ("PIECE_WIDTH", "PIECE_DEPTH", "PIECE_HEIGHT")  # furniture and plants
+GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_FIT")
 CARDS = (
     ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY")),
     ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "FLIP", "HINGES", "SLIDE", "COPY")),
@@ -671,7 +683,9 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
         title, chosen = choices_for_several([(obj, element), *others], thing)
     else:
         title, keys = next((title, keys) for of_class, title, keys in CARDS if element.is_a(of_class))
-        if title == "Covering" and build.is_ceiling(element):
+        if _is_ground(element):
+            title, keys = "Ground", list(GROUND)
+        elif title == "Covering" and build.is_ceiling(element):
             title = "Ceiling"
         elif title == "Floor" and _pool_data(element):
             title, keys = "Pool", [k for k in keys if k != "TYPE"]

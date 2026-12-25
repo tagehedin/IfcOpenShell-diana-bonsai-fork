@@ -41,10 +41,10 @@ THINGS = {
 OTHERS = {
     "GLASS": ("Curtain Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
     "GRID": ("Grid", "builtin.select_box", None, "add_grid", "", [[(7, 3), (7, 21)], [(16, 3), (16, 21)], [(3, 8), (21, 8)], [(3, 17), (21, 17)]]),
-    "POOL": ("Pool", "builtin.select_box", None, "fork_draw_pool", "BIM_PT_fork_pool", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(6, 10), (9, 9), (12, 10), (15, 11), (18, 10)], [(6, 15), (9, 14), (12, 15), (15, 16), (18, 15)]]),
-    "PLANTS": ("Plants", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(12, 21), (12, 10)], [(12, 13), (6, 11), (4, 6), (9, 6), (12, 10), (14, 4), (20, 4), (19, 10), (12, 13)], [(8, 21), (16, 21)]]),
-    "GROUND": ("Ground", "builtin.select_box", None, "fork_terrain_draw", "BIM_PT_fork_terrain", [[(2, 15), (7, 10), (11, 13), (16, 7), (22, 12)], [(2, 20), (22, 20)]]),
     "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
+    "PLANTS": ("Plants", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(12, 21), (12, 10)], [(12, 13), (6, 11), (4, 6), (9, 6), (12, 10), (14, 4), (20, 4), (19, 10), (12, 13)], [(8, 21), (16, 21)]]),
+    "POOL": ("Pool", "builtin.select_box", None, "fork_draw_pool", "BIM_PT_fork_pool", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(6, 10), (9, 9), (12, 10), (15, 11), (18, 10)], [(6, 15), (9, 14), (12, 15), (15, 16), (18, 15)]]),
+    "GROUND": ("Ground", "builtin.select_box", None, "fork_terrain_draw", "BIM_PT_fork_terrain", [[(2, 15), (7, 10), (11, 13), (16, 7), (22, 12)], [(2, 20), (22, 20)]]),
     "BEAM": ("Beam", "bim.beam_tool", "IfcBeamType", "", "", [[(2, 8), (22, 8)], [(2, 16), (22, 16)], [(2, 5), (2, 19)], [(22, 5), (22, 19)]]),
     "RAILING": ("Railing", "bim.railing_tool", "IfcRailingType", "", "", [[(2, 6), (22, 6)], [(2, 19), (22, 19)], [(4, 6), (4, 19)], [(8, 6), (8, 19)], [(12, 6), (12, 19)], [(16, 6), (16, 19)], [(20, 6), (20, 19)]]),
     "SANITARY": ("Sanitary", "bim.sanitary_terminal_tool", "IfcSanitaryTerminalType", "", "", [[(3, 11), (21, 11), (19, 17), (15, 19), (9, 19), (5, 17), (3, 11)], [(12, 11), (12, 5), (16, 5), (16, 7)]]),

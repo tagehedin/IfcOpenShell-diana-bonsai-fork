@@ -33,7 +33,7 @@ from bonsai.bim.module.drawing import titleblock_data, view_framing
 from bonsai.bim.module.drawing.prop import new_drawing_scales
 from bonsai.bim.module.sheet_view import title_block
 
-from . import menus
+from . import menus, new_view, view_card
 from .menus import Tile
 
 MODE = "DRAWINGS"
@@ -44,9 +44,8 @@ BAR = (
     ("ELEVATIONS", "Elevations", [[(3, 20), (21, 20)], [(5, 20), (5, 7), (19, 7), (19, 20)], [(8, 10), (11, 10), (11, 14), (8, 14), (8, 10)], [(14, 20), (14, 11), (17, 11), (17, 20)]]),
     ("OTHERS", "Other Views", [[(4, 9), (12, 5), (20, 9), (20, 17), (12, 21), (4, 17), (4, 9), (12, 13), (20, 9)], [(12, 13), (12, 21)]]),
     ("ANNOTATE", "Annotate", [[(4, 17), (20, 17)], [(4, 14), (4, 20)], [(20, 14), (20, 20)], [(8, 4), (16, 4)], [(12, 4), (12, 12)]]),
-    ("UPDATE", "Update", [[(19, 8), (15, 5), (10, 5), (6, 8), (5, 12), (6, 16), (10, 19), (15, 19), (19, 16)], [(19, 3), (19, 8), (14, 8)]]),
-    ("DETAILS", "Details", [[(4, 5), (20, 5), (20, 19), (4, 19), (4, 5)], [(4, 10), (20, 10)], [(4, 14), (20, 14)], [(10, 5), (10, 19)]]),
     ("NEW", "New View", [FRAME, [(12, 8), (12, 16)], [(8, 12), (16, 12)]]),
+    ("UPDATE", "All Drawings", [[(19, 8), (15, 5), (10, 5), (6, 8), (5, 12), (6, 16), (10, 19), (15, 19), (19, 16)], [(19, 3), (19, 8), (14, 8)]]),
     ("PANELS", "Panels", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(9, 5), (9, 19)], [(5, 9), (7, 9)], [(5, 12), (7, 12)]]),
 )  # fmt: skip
 GROUPS = {
@@ -168,10 +167,12 @@ def tiles(context, key: str) -> list[Tile]:
         ]
     if key == "UPDATE":
         return [
-            Tile("This Drawing", _run("fork_simple_update_drawings", every=False)),
-            Tile("All Drawings", _run("fork_simple_update_drawings", every=True)),
+            Tile("Update All", _run("fork_simple_update_drawings", every=True)),
             Tile("Publish PDF and DXF", _run("publish_drawing_set")),
+            Tile("Names, Status, Dates", _run("fork_simple_drawing_details")),
         ]
+    if key == "NEW":
+        return new_view.tiles()
     now = tool.Drawing.get_document_props().active_drawing_id
     return [Tile(name, _open(i), _note(i), i == now) for i, _view, name in drawings(key)]
 
@@ -179,21 +180,23 @@ def tiles(context, key: str) -> list[Tile]:
 def ready(context, key: str) -> bool:
     if key == "ANNOTATE":
         return active() is not None
-    return bool(drawings()) if key in ("UPDATE", "DETAILS") else key in ("NEW", "PANELS") or bool(drawings(key))
+    return bool(drawings()) if key == "UPDATE" else key in ("NEW", "PANELS") or bool(drawings(key))
 
 
-def strip(context) -> Tile | None:
-    now = active()
-    return Tile(now[2], _run("fork_simple_drawing_details", only=now[0]), _note(now[0])) if now else None
+def at_first() -> str:
+    """The row that is open when one comes here: without drawings, what makes them."""
+    return "" if drawings() else "NEW"
+
+
+def strip(context) -> list[Tile]:
+    return view_card.tiles()
 
 
 def press(context, key: str, operator) -> None:
     from . import modes
 
     if key == "NEW":
-        bpy.ops.bim.fork_simple_new_view("INVOKE_DEFAULT")
-    elif key == "DETAILS":
-        bpy.ops.bim.fork_simple_drawing_details("INVOKE_DEFAULT")
+        menus.show(MODE, key)
     elif key == "PANELS":
         modes.toggle_panels(context.window, MODE)
     elif key == "ANNOTATE" and active() is None:

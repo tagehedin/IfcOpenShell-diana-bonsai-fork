@@ -548,12 +548,24 @@ def _draw_menu(s: _Sheet, context, now: str) -> None:
     y0 = y1 + 14 * u
     if live:
         _draw_tiles(s, y0, now, module.tiles(context, live))
-    elif tile := module.strip(context):
+    elif len(strip := menus.strip_of(context, now)) > 1:
+        wide = sum(_width(t.name, size) + 24 * u for t in strip)
+        x = (s.left + s.right - wide) / 2
+        _card(x - 3 * u, y0 - 3 * u, x + wide + 3 * u, y0 + 29 * u, CARD, 8 * u)
+        for i, tile in enumerate(strip):
+            w = _width(tile.name, size) + 24 * u
+            s.button(x, y0, x + w, y0 + 26 * u, ("strip", i))
+            if _hover == ("strip", i):
+                _card(x + 1 * u, y0 + 1 * u, x + w - 1 * u, y0 + 25 * u, HOVER, 6 * u)
+            _write(tile.name, x + 12 * u, y0 + 9 * u, size, HOT if tile.on else DIM if i else TEXT)
+            x += w
+    elif strip:
+        tile = strip[0]
         text = f"{tile.name}      {tile.note}" if tile.note else tile.name
         wide = _width(text, size) + 24 * u
         x = (s.left + s.right - wide) / 2
         _card(x - 3 * u, y0 - 3 * u, x + wide + 3 * u, y0 + 29 * u, CARD, 8 * u)
-        s.button(x, y0, x + wide, y0 + 26 * u, ("strip",))
+        s.button(x, y0, x + wide, y0 + 26 * u, ("strip", 0))
         _write(tile.name, x + 12 * u, y0 + 9 * u, size, TEXT)
         _write(tile.note, x + 12 * u + _width(f"{tile.name}      ", size), y0 + 9 * u, size, DIM)
 
@@ -794,8 +806,8 @@ class SimpleOverlay(bpy.types.Gizmo):
         s = _Sheet(context)
         try:
             _draw_modes(s, now, context)
-            if menus.mode(context) == now:
-                _draw_menu(s, context, now)
+            if bar := menus.mode(context):
+                _draw_menu(s, context, bar)
             if tool.Ifc.get() is None:
                 _draw_welcome(s)
             if tool.Ifc.get() is not None and now in ("MODEL", "CLASHES"):
@@ -888,6 +900,8 @@ class Press(bpy.types.Operator):
             return card.ITEMS[_hover[1]].about
         if _hover and _hover[0] == "next":  # next_values says what each is
             return next(v.about for v in next_values.VALUES[_hover[1]] if v.prop == _hover[2])
+        if _hover and _hover[0] == "strip" and len(found := menus.strip_of(context, menus.mode(context))) > 1:
+            return found[_hover[1]].note if _hover[1] < len(found) else ""
         return {
             "mode": "Go to the model, the drawings, the sheets or the clashes",
             "storey": "Draw on this storey and hide those above. The small square: show only this storey.\n"
@@ -990,8 +1004,9 @@ class Press(bpy.types.Operator):
         elif what == "tiles":
             menus.first[menus.mode(context)] = rest[0]
         elif what == "strip":
-            if tile := menus.module(menus.mode(context)).strip(context):
-                menus.run(context, tile, self)
+            found = menus.strip_of(context, menus.mode(context))
+            if rest[0] < len(found):
+                menus.run(context, found[rest[0]], self)
         elif what == "explore":
             if rest[1] < 0:
                 explore_menu.show(rest[0])

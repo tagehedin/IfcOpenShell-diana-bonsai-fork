@@ -69,7 +69,7 @@ PROJECT = (
 )
 # the keys of the bars that open a row; what is in the row is offered instead
 WITH_ROWS = {
-    "DRAWINGS": ("PLANS", "SECTIONS", "ELEVATIONS", "OTHERS", "ANNOTATE", "UPDATE"),
+    "DRAWINGS": ("PLANS", "SECTIONS", "ELEVATIONS", "OTHERS", "ANNOTATE", "UPDATE", "NEW"),
     "SHEETS": ("SHEETS", "WRITE", "NEW"),
     "CLASHES": ("SETS", "ISSUES"),
 }

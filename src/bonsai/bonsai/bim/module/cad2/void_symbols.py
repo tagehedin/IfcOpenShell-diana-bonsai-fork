@@ -177,6 +177,11 @@ def collect(cut_z: float) -> tuple[list, list, list]:
         if name == "above" and not floors.is_empty:
             whole = floors.buffer(0.02, join_style="mitre").buffer(-0.02, join_style="mitre").simplify(0.005)
             edges = _coords(shapely.line_merge(whole.boundary.difference(shown)))
+    if wanted["above"] is None:  # the uppermost storey: the roof over it, without crosses
+        roofs = union("floor", lambda a, b: a > cut_z)
+        if not roofs.is_empty:
+            whole = roofs.buffer(0.02, join_style="mitre").buffer(-0.02, join_style="mitre").simplify(0.005)
+            edges = _coords(shapely.line_merge(whole.boundary.difference(shown)))
     return found["here"], found["above"], edges
 
 

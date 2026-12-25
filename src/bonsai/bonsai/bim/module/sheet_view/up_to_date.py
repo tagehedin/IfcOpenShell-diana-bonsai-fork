@@ -225,9 +225,22 @@ def _shown_above(element) -> bool:
     return above_cut.is_drawn_above(element) or any(element.is_a(c) for c in ("IfcSlab", "IfcRoof", "IfcStair"))
 
 
+def _settle_notes(drawing) -> None:
+    """The first time a drawing is made it gets its grid lines and section marks, and they are moved into place without
+    being written to the project. That came later, and the drawing counted as old from the start."""
+    import bonsai.core.geometry
+
+    group = tool.Drawing.get_drawing_group(drawing)
+    for e in (tool.Drawing.get_group_elements(group) or ()) if group else ():
+        obj = tool.Ifc.get_object(e) if e != drawing else None
+        if obj is not None and tool.Ifc.is_moved(obj):
+            bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+
+
 def sign(drawing, path: str) -> None:
     """After a drawing has been created. Never stops it."""
     try:
+        _settle_notes(drawing)
         mark = Fingerprints().drawing(drawing)
         with open(path, encoding="utf-8") as f:
             text = f.read()

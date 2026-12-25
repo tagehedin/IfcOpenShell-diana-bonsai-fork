@@ -24,7 +24,8 @@ do is said by one module for each mode (drawing_menu.py, sheet_menu.py, clash_me
     ready(context, key) -> bool         dimmed when something has to be done first
     press(context, key, operator)   a press on the bar; may call show(key) to open its tiles
     tiles(context, key) -> [Tile]
-    strip(context) -> Tile | None   one line above the bar while no tiles are open"""
+    strip(context) -> Tile, [Tile] or None   the line above the bar while no tiles are open: what is open now, and what
+                                    can be done with it. In a list the notes are said when the pointer rests on them"""
 
 from collections.abc import Callable
 from typing import NamedTuple
@@ -68,11 +69,23 @@ def mode(context) -> str:
 
     now = modes.mode_of(context.workspace)
     ready = tool.Ifc.get() is not None and context.mode == "OBJECT" and context.area and context.area.type == "VIEW_3D"
+    if now == "SHEETS" and ready:
+        from bonsai.bim.module.sheet_view import views
+
+        if views.BackToSheet.poll(context):  # gone into a view of the sheet: now it is a drawing one works in
+            return "DRAWINGS"
     return now if ready and module(now) else ""
 
 
 def opened(now: str) -> str:
+    if now not in _open and hasattr(module(now), "at_first"):
+        _open[now] = module(now).at_first()
     return _open.get(now, "")
+
+
+def strip_of(context, now: str) -> list[Tile]:
+    found = module(now).strip(context)
+    return found if isinstance(found, list) else [found] if found else []
 
 
 def show(now: str, key: str) -> None:
