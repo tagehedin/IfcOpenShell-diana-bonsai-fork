@@ -66,11 +66,10 @@ def _add_panels(window, mode: str):
     region = next(r for r in view.regions if r.type == "WINDOW")
     with bpy.context.temp_override(window=window, screen=screen, area=view, region=region):
         bpy.ops.screen.area_split(direction="VERTICAL", factor=0.26)
-    yield
     new = [a for a in screen.areas if a.as_pointer() not in before] or list(screen.areas)
     side = min(screen.areas, key=lambda a: a.x) if len(new) != 1 else min(screen.areas, key=lambda a: a.width)
-    side.type = "PROPERTIES"
-    yield
+    side.type = "PROPERTIES"  # in the same step, or a second model is seen for a moment
+    yield  # its tabs are there when it has been drawn once
     side.spaces.active.context = "SCENE"
     tool.Blender.setup_tabs()
     screen.BIMAreaProperties[list(screen.areas).index(side)].tab = TABS[mode]
@@ -93,13 +92,23 @@ def _make(window, mode: str):
     workspace = window.workspace
     workspace.name = NAMES[mode]
     workspace[MARK] = mode
-    yield from _clean(window, mode)
+    _clean(window, workspace, mode)
 
 
-def _clean(window, mode: str):
-    """Only the 3D view, without Blender's own bars and tools in it."""
-    window.workspace[CLEAN] = True
-    screen = window.screen
+def _clean(window, workspace, mode: str) -> None:
+    """Only the 3D view, without Blender's own bars and tools in it. All at once, and before the workspace is on the
+    screen when it can be: panels that go away one by one look like a fault."""
+    workspace[CLEAN] = True
+    screen = workspace.screens[0]
+    view = _biggest(screen)
+    if view.type != "VIEW_3D":
+        view.type = "VIEW_3D"
+    # the bars first: Blender crashes when they change in the same step after an area was closed
+    space = view.spaces.active
+    space.show_region_toolbar = False  # the bar has what is needed, and a button for the panels
+    space.show_region_ui = False
+    space.show_region_header = space.show_region_tool_header = mode == "MODEL"
+    space.show_gizmo = True
     for _ in range(12):
         keep = _biggest(screen)
         others = [a for a in screen.areas if a != keep]
@@ -108,36 +117,22 @@ def _clean(window, mode: str):
         with bpy.context.temp_override(
             window=window, screen=screen, area=min(others, key=lambda a: a.width * a.height)
         ):
-            bpy.ops.screen.area_close()
-        yield
-    view = _biggest(screen)
-    if view.type != "VIEW_3D":
-        view.type = "VIEW_3D"
-        yield
-    space = _biggest(screen).spaces.active
-    space.show_region_toolbar = False  # the bar has what is needed, and a button for the panels
-    space.show_region_ui = False
-    space.show_region_header = space.show_region_tool_header = mode == "MODEL"
-    space.show_gizmo = True
-
-
-def _clean_there(window, mode: str):
-    yield  # the workspace has to be on the screen first
-    yield from _clean(window, mode)
+            if bpy.ops.screen.area_close() != {"FINISHED"}:
+                break
 
 
 def _toggle_panels(window, mode: str):
     """Bonsai's own panels beside the view: away when they are there, else on the left."""
     screen = window.screen
-    if found := [a for a in screen.areas if a.type == "PROPERTIES"]:
-        for area in found:
-            with bpy.context.temp_override(window=window, screen=screen, area=area):
-                bpy.ops.screen.area_close()
-            yield
-        _show_bars(_biggest(screen).spaces.active, False, mode)
-        return
-    yield from _add_panels(window, mode)
-    _show_bars(_biggest(screen).spaces.active, True, mode)
+    found = [a for a in screen.areas if a.type == "PROPERTIES"]
+    _show_bars(_biggest(screen).spaces.active, not found, mode)  # before an area comes or goes, see _clean
+    if not found:
+        yield from _add_panels(window, mode)
+    while found:  # looked up again: Blender may have moved the others
+        with bpy.context.temp_override(window=window, screen=screen, area=found[0]):
+            if bpy.ops.screen.area_close() != {"FINISHED"}:
+                return
+        found = [a for a in screen.areas if a.type == "PROPERTIES"]
 
 
 def _show_bars(space, on: bool, mode: str) -> None:
@@ -229,10 +224,10 @@ class SwitchMode(bpy.types.Operator):
         if (found := workspace_of(self.mode)) is not None:
             found[MARK] = self.mode
             if window.workspace != found:
+                if self.mode != "MODEL" and not found.get(CLEAN):
+                    _clean(window, found, self.mode)
                 window.workspace = found
-                clean = self.mode == "MODEL" or found.get(CLEAN)
-                first = () if clean else _clean_there(window, self.mode)
-                _start(itertools.chain(first, _arrive(window, self.mode)))
+                _start(_arrive(window, self.mode))
             return {"FINISHED"}
         _start(itertools.chain(_make(window, self.mode), _arrive(window, self.mode)))
         return {"FINISHED"}
