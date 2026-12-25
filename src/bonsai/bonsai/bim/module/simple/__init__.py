@@ -22,7 +22,7 @@ overlay.py  the ladder of storeys, the bar of things to build and the switch bet
 build.py    start drawing a thing: clears the selection, takes the tool and the type used last
 storeys.py  one click: draw on this storey, and hide what is above it
 modes.py    Model, Drawings, Sheets, Clashes: each a workspace, made when it is missing
-keys.py     Alt+1 to Alt+8, only where neither Blender, Bonsai nor the user has them already
+keys.py     1 to 8 in Simple only; left alone where another add-on or the user has them
 """
 
 import bpy

@@ -16,8 +16,9 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Alt+1 to Alt+8 start the eight things on the bar. A key that Blender, another add-on or the user has given a
-meaning is left alone, and the bar does not show it."""
+"""1 to 8 start the eight things on the bar, in the Simple workspace only (Build.poll): elsewhere the press goes on to
+whatever else listens. Blender has no use for the plain digits in Object Mode. A key that another add-on or the user has
+given a meaning is left alone, and the bar does not show it."""
 
 import bpy
 
@@ -33,13 +34,15 @@ _looked_at = 0.0
 
 
 def _taken(digit: str) -> bool:
+    if bpy.context.preferences.inputs.use_emulate_numpad:  # the digits then turn the view
+        return True
     for keymap in bpy.context.window_manager.keyconfigs.user.keymaps:
         if keymap.is_modal or not (keymap.name in HEARD or keymap.name.startswith("3D View")):
             continue
         for item in keymap.keymap_items:
             if item.type != digit or not item.active or item.idname == OURS or item.map_type != "KEYBOARD":
                 continue
-            if item.any or (item.alt and not (item.shift or item.ctrl or item.oskey)):
+            if item.any or not (item.alt or item.shift or item.ctrl or item.oskey):
                 return True
     return False
 
@@ -54,7 +57,7 @@ def look() -> None:
         free = not _taken(digit)
         if item.active != free:
             item.active = free
-        _free[thing] = f"Alt {DIGITS.index(digit) + 1}" if free else ""
+        _free[thing] = str(DIGITS.index(digit) + 1) if free else ""
 
 
 def _look_later():
@@ -68,7 +71,7 @@ def register() -> None:
         return
     keymap = config.keymaps.new(name="3D View", space_type="VIEW_3D")
     for thing, digit in zip(build.THINGS, DIGITS):
-        item = keymap.keymap_items.new(OURS, digit, "PRESS", alt=True)
+        item = keymap.keymap_items.new(OURS, digit, "PRESS")
         item.properties.thing = thing
         _items.append((keymap, item))
     bpy.app.timers.register(_look_later, first_interval=1.0, persistent=True)
