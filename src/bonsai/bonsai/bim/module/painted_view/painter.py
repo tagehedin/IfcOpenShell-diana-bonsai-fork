@@ -26,14 +26,15 @@ from __future__ import annotations
 import gpu
 import numpy as np
 from gpu_extras.batch import batch_for_shader
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
-from bonsai.bim.module.cad2 import engraving, presentation
+from bonsai.bim.module.cad2 import engraving, presentation, white_model
 
 PORTION = 150_000  # triangles at a time
 SHADOW_MAP = 4096
 PART = 2048  # pixels, drawn twice as large
 UNSTYLED = (0.8, 0.8, 0.8, 1.0)
+SHELL = ("IfcRoof", "IfcSlab", "IfcWall", "IfcCovering", "IfcSite", "IfcGeographicElement", "IfcCurtainWall")
 _shaders: dict = {}
 
 
@@ -111,9 +112,10 @@ def _shader(name: str):
 # ---------------------------------------------------------------- what is seen
 
 
-def gather(context, lifted=None):
+def gather(context, lifted=None, shell: list | None = None):
     """(triangles, colours, kinds, whether it is a tree or a person) of every visible object with faces.
-    lifted: object -> metres to raise it, None to leave it out."""
+    lifted: object -> metres to raise it, None to leave it out.
+    shell: gets which triangles belong to roofs, floors, walls and the ground."""
     graph = context.evaluated_depsgraph_get()
     triangles, colours, kinds, ghosts = [], [], [], []
     shapes: dict = {}
@@ -159,6 +161,8 @@ def gather(context, lifted=None):
             colour = np.column_stack((rgb * tint, colour[:, 3]))
         colours.append(colour)
         kinds.append(kind)
+        if shell is not None:
+            shell.append(np.full(len(kind), obj.name.startswith(SHELL)))
         ghosts.append(np.full(len(kind), bool(((kind == 2.0) | (kind == 6.0)).any())))
     if not triangles:
         return None
@@ -173,9 +177,14 @@ def paint(context, to_eye: np.ndarray, projection: np.ndarray, width: int, heigh
     """The view as a PIL image. to_eye: world to camera. projection: camera to clip. seen: from gather."""
     from PIL import Image
 
-    seen = seen or gather(context)
+    shell: list = []
+    seen = seen or gather(context, None, shell)
     if seen is None:
         return None
+    if look == presentation.WHITE_MODEL:
+        envelope = np.concatenate(shell) if shell and indoors else None
+        ground = _ground(context) if shell and not indoors else (0.0, 0.0, 0.0, 0.0)
+        return _white(seen, to_eye, projection, width, height, envelope, faded, sun_from, ground)
     options = (to_eye, projection, width, height, indoors, sun_from, look)
     ghosts = seen[3]
     if look == presentation.COMPETITION and ghosts.any() and not ghosts.all():
@@ -209,6 +218,60 @@ def paint(context, to_eye: np.ndarray, projection: np.ndarray, width: int, heigh
     return Image.fromarray((image * 255 + 0.5).astype(np.uint8))
 
 
+def _white(seen, to_eye, projection, width: int, height: int, envelope, faded: bool, sun_from: str, ground):
+    from PIL import Image
+
+    tris, colours, kinds = seen[:3]
+    n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]).astype(np.float64)
+    size = np.linalg.norm(n, axis=1)
+    keep = size > 1e-10
+    tris, colours, kinds, n = tris[keep], colours[keep], kinds[keep], n[keep] / size[keep, None]
+    from_eye = np.linalg.inv(to_eye)
+    eye, ahead = from_eye[:3, 3], -from_eye[:3, 2]
+    seen_from = (eye, True) if projection[3, 3] == 0 else (ahead, False)
+    near = None
+    if envelope is not None:  # in a room only what is near is worth the shadow map's pixels
+        envelope = envelope[keep]
+        near = eye - 60, eye + 60
+    picture, there, away = white_model.paint(
+        tris, colours, 2 * kinds, n, projection @ to_eye, width, height, seen_from, sun_way(from_eye, sun_from), None,
+        near, envelope, warmth=0.9 if envelope is not None else 0.45,
+        sun_strength=1.9 if envelope is not None else 1.25, fade=ground,
+    )  # fmt: skip
+    fade = None
+    if seen_from[1] and envelope is None and ground[3] == 0 and there.any():  # the town goes over into the paper
+        middle = float(np.median(away[np.isfinite(away)]))
+        fade = 1.35 * middle, max(3.2 * middle, 1.35 * middle + 40)
+    edges = presentation._edges(height, width)[:, :, 0:1] if faded else None
+    return Image.fromarray((white_model.on_paper(picture, there, away, fade, edges) * 255 + 0.5).astype(np.uint8))
+
+
+def _ground(context) -> tuple[float, float, float, float]:
+    """Where the ground is to melt into the paper before its edge shows: middle in plan, from where, all gone."""
+    found = [
+        np.array([o.matrix_world @ Vector(c) for c in o.bound_box])[:, :2]
+        for o in context.visible_objects
+        if o.type == "MESH" and o.name.startswith(("IfcGeographicElement", "IfcSite")) and max(o.dimensions[:2]) > 30
+    ]
+    if not found:
+        return 0.0, 0.0, 0.0, 0.0
+    low, high = np.min([f.min(axis=0) for f in found], axis=0), np.max([f.max(axis=0) for f in found], axis=0)
+    reach = float((high - low).min()) / 2
+    return (*((low + high) / 2), 0.55 * reach, 0.98 * reach)
+
+
+def sun_way(from_eye: np.ndarray, sun_from: str) -> np.ndarray:
+    """Towards the sun, over the viewer's shoulder."""
+    right, ahead = from_eye[:3, 0], -from_eye[:3, 2]
+    level = np.array((ahead[0], ahead[1], 0.0))
+    level = level / (np.linalg.norm(level) or 1.0)
+    aside, back = {"LEFT": (-0.85, 0.55), "RIGHT": (0.85, 0.55), "BEHIND": (-0.25, 1.0), "AHEAD": (-0.6, -0.7)}[
+        sun_from
+    ]
+    sun = right * aside - level * back + np.array((0.0, 0.0, 1.05))
+    return sun / np.linalg.norm(sun)
+
+
 def _paint(seen, to_eye, projection, width: int, height: int, indoors: bool, sun_from: str, look: int):
     """What the card draws (H,W,3), the distances (H,W) and the size of a pixel in metres. In parts: a large picture
     at once is more than a small graphics card has room for."""
@@ -235,16 +298,8 @@ def _paint_part(seen, to_eye, projection, width: int, height: int, indoors: bool
     keep = size > 1e-10
     tris, colours, kinds, n = tris[keep], colours[keep], kinds[keep], n[keep] / size[keep, None]
     from_eye = np.linalg.inv(to_eye)
-    right, eye = from_eye[:3, 0], from_eye[:3, 3]
-    ahead = -from_eye[:3, 2]
-    level = np.array((ahead[0], ahead[1], 0.0))
-    level = level / (np.linalg.norm(level) or 1.0)
-    # over the viewer's shoulder
-    aside, back = {"LEFT": (-0.85, 0.55), "RIGHT": (0.85, 0.55), "BEHIND": (-0.25, 1.0), "AHEAD": (-0.6, -0.7)}[
-        sun_from
-    ]
-    sun = right * aside - level * back + np.array((0.0, 0.0, 1.05))
-    sun /= np.linalg.norm(sun)
+    eye, ahead = from_eye[:3, 3], -from_eye[:3, 2]
+    sun = sun_way(from_eye, sun_from)
 
     # The sun's picture holds the closest 90 m, or the shadows of near things would be coarse
     corners = tris.reshape(-1, 3)

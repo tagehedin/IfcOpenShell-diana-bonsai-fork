@@ -37,6 +37,7 @@ LOOKS = {
     "PAINTED": ("Painted", "Sky, soft corners, trees with leaves"),
     "COMPETITION": ("Competition", "A pale model with black cuts"),
     "ENGRAVED": ("Engraved Map", "Hatching, water lines and thin washes on old paper"),
+    "WHITE_MODEL": ("White Model", "A model in white card, cut open under a soft sky"),
 }
 SCALES = ("1:20", "1:50", "1:100", "1:200", "1:400", "1:500", "1:1000", "1:2000", "1:5000", "1:10000", "1:20000")
 
@@ -150,7 +151,9 @@ class SetLook(bpy.types.Operator, _OnOpenDrawing):
             *(d for d in _like(now) if self.every and look_of(d) != self.look),
             now,
         ]:  # ends in the open one
-            surface_colours.set_shown(file, drawing, self.look != "LINES", self.look in ("SHADOWS", "ENGRAVED"))
+            surface_colours.set_shown(
+                file, drawing, self.look != "LINES", self.look in ("SHADOWS", "ENGRAVED", "WHITE_MODEL")
+            )
             painted = self.look in presentation.LOOKS
             presentation.set_shown(file, drawing, painted, self.look if painted else "PAINTED")
             _again(context, self, drawing)

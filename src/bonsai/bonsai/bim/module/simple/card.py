@@ -769,6 +769,7 @@ ITEMS = {
     "VAULT_COLOUR": Item("Colour", CHOICE, _of_vaulted("colour"), _choose_colour, "Of all the tiles"),
     "VAULT_TILE": Item("Tile", NUMBER, _of_vaulted("tile"), _change_vaulted("tile"), "Width of the tiles", 0.3),
     "VAULT_THICKNESS": Item("Thickness", NUMBER, _of_vaulted("thickness"), _change_vaulted("thickness"), least=0.02),
+    "VAULT_RIBS": Item("Ribs Every", NUMBER, lambda obj, element: (_vaulted(element) or {}).get("ribs", 0.0), _change_vaulted("ribs"), "Timber arches under the vaults. 0: none", 0),
     "VAULT_BEAMS": Item("Seam Beams", BUTTON, None, lambda: bpy.ops.bim.fork_vaulted_roof_change("EXEC_DEFAULT", True, what="beams"), "Steel under every seam. It follows the roof. Again: away"),
     "VAULT_REMOVE": Item("Take Line Away", BUTTON, None, lambda: bpy.ops.bim.fork_vaulted_roof_change("EXEC_DEFAULT", True, what="remove"), "The orange line. The vaults beside it become one"),
     "ARCH_SPAN": Item("Span", FACT, lambda obj, element: f"{(_vaulted(element) or {}).get('span', 0) * 1000:.0f}"),
@@ -828,7 +829,7 @@ PIECE = ("PIECE_WIDTH", "PIECE_DEPTH", "PIECE_HEIGHT")  # furniture and plants
 FLAT = ("ROAD_WIDTH", "ROAD_LENGTH", "FLAT_AREA")
 BLOCK = ("BLOCK_PATTERN", "BLOCK_HEIGHT", "BLOCK_DEPTH", "BLOCK_CORNER")
 VAULTS = ("VAULT_LINE", "VAULT_START", "VAULT_MIDDLE", "VAULT_END", "VAULT_RISE", "VAULT_CURVE", "VAULT_MOSAIC",
-          "VAULT_COLOUR", "VAULT_TILE", "VAULT_THICKNESS", "VAULT_BEAMS", "VAULT_REMOVE")  # fmt: skip
+          "VAULT_COLOUR", "VAULT_TILE", "VAULT_THICKNESS", "VAULT_RIBS", "VAULT_BEAMS", "VAULT_REMOVE")  # fmt: skip
 ARCH = ("ARCH_RISE", "ARCH_DEPTH", "ARCH_SPAN", "ABOVE", "COPY")
 AXIS = ("AXIS_NAME", "AXIS_NEXT", "AXIS_BEFORE", "AXIS_ADD", "AXIS_REMOVE", "GRID_REMOVE", "GRID_READ")
 GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_TREE", "GROUND_FIT")

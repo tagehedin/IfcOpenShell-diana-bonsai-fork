@@ -126,12 +126,12 @@ def _stall(w: float, d: float, h: float) -> list[tuple]:
         shapes = (
             ("main", ((edge + 80, 0), (edge + reach, 0), (edge + reach, high), (edge, low), (edge, low - 120))),
             (
-                "goods",
+                "legs",  # the crates; what lies in them: goods.py
                 (
                     (edge + 40, low + 6),
                     (edge + reach - 60, high - 38),
-                    (edge + reach - 60, high + 60),
-                    (edge + 40, low + 90),
+                    (edge + reach - 60, high + 10),
+                    (edge + 40, low + 54),
                 ),
             ),  # fmt: skip
             ("glass", ((edge, low), (edge + 12, low), (edge + 12, low + counter * 0.45), (edge, low + counter * 0.45))),
@@ -144,6 +144,13 @@ def _stall(w: float, d: float, h: float) -> list[tuple]:
             y0 = -d if side == 1 else -post
             out.append(("legs", _box(a, y0, a + post, y0 + post), 0.0, roof - lift * post / (d / 2), None))
     return out
+
+
+def crates(w: float, d: float, h: float) -> tuple[tuple[float, float, float, float], float]:
+    """Where the goods lie on the stall's counters, and how much is free at its ends. See goods.meshes."""
+    post = min(80.0, d / 10)
+    counter, reach, edge = min(1000.0, h * 0.4), min(1100.0, d * 0.3), post + 20.0
+    return (edge + 50, counter * 0.7 + 54, edge + reach - 70, counter + 8), edge + 30
 
 
 def _box(x0, y0, x1, y1) -> list:

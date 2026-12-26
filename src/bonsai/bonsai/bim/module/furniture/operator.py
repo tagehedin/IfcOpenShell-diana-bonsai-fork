@@ -34,6 +34,7 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
     spacing: bpy.props.FloatProperty(
         name="Spacing (mm)", description="From middle to middle", default=2350, min=100, max=20000, precision=0
     )
+    people: bpy.props.IntProperty(name="People", description="In the area", default=12, min=1, max=300)
     pot: bpy.props.BoolProperty(
         name="In a Pot",
         description="Off: it grows in the ground and becomes landscape in the IFC file instead of furniture. "

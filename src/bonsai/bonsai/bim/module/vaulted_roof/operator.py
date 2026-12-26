@@ -50,7 +50,7 @@ def _length(name: str, metres: float, least: float, about: str = ""):
     )
 
 
-LENGTHS = ("start", "middle", "end", "rise", "thickness", "tile", "seam", "arch_base", "arch_rise", "arch_depth",
+LENGTHS = ("start", "middle", "end", "rise", "thickness", "tile", "seam", "ribs", "arch_base", "arch_rise", "arch_depth",
            "fork", "spread", "trunk", "tree_height")  # fmt: skip
 
 
@@ -63,6 +63,7 @@ class ForkVaultedRoofProperties(bpy.types.PropertyGroup):
     thickness: _length("Thickness", 0.3, 0.02)
     tile: _length("Tile", 1.2, 0.3, "Width of the six-sided tiles")
     seam: _length("Seam", 0.9, 0, "Width of the band between two vaults. 0: none")
+    ribs: _length("Ribs Every", 0, 0, "Timber arches under the vaults. 0: none")
     mosaic: bpy.props.EnumProperty(name="Mosaic", items=[(k, v, "") for k, v in MOSAICS.items()])
     arch_base: _length("Base", 6, -100, "Height of the feet above the storey")
     arch_rise: _length("Arch Rise", 6, 0.2, "From the feet to the top")
@@ -188,7 +189,10 @@ class ChangeVaultedRoof(bpy.types.Operator, tool.Ifc.Operator):
                     return {"CANCELLED"}
                 builder.rebuild(element, {**data, "lines": data["lines"][:at] + data["lines"][at + 1 :]})
                 props.line = max(0, at - 1)
-            elif self.what in ("thickness", "tile", "seam"):
+            elif self.what in ("thickness", "tile", "seam", "ribs"):
+                if self.what == "ribs" and 0 < metres < 0.3:
+                    self.report({"ERROR"}, "Ribs stand at least 300 mm apart. 0 takes them away")
+                    return {"CANCELLED"}
                 builder.rebuild(element, {**data, self.what: metres})
             elif self.what == "mosaic":
                 builder.rebuild(element, {**data, "mosaic": self.choice})

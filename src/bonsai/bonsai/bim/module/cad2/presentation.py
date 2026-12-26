@@ -27,8 +27,8 @@ import numpy as np
 
 SHOWN = "SurfacePresentation"  # in EPset_Drawing, and in the view templates' "content" group
 STYLE = "SurfacePresentationStyle"  # there too: one of LOOKS, painted when it is missing
-PAINTED, COMPETITION, ENGRAVED = 1, 2, 3
-LOOKS = {"PAINTED": PAINTED, "COMPETITION": COMPETITION, "ENGRAVED": ENGRAVED}
+PAINTED, COMPETITION, ENGRAVED, WHITE_MODEL = 1, 2, 3, 4
+LOOKS = {"PAINTED": PAINTED, "COMPETITION": COMPETITION, "ENGRAVED": ENGRAVED, "WHITE_MODEL": WHITE_MODEL}
 NAMES = {v: k for k, v in LOOKS.items()}
 PAPER = np.array((1.0, 1.0, 1.0), np.float32)
 HAZE = np.array((0.945, 0.948, 0.935), np.float32)
@@ -51,6 +51,7 @@ GROUND = ("mossa", "gräs", "lövt", "grus", "jord", "grass", "moss", "gravel", 
 WATER = ("vatten", "water")
 FOAM = ("fors", "foam")
 PEOPLE = ("person", "people", "människ")
+GLAZE = ("keramik", "ceramic", "mosaik", "mosaic", "varor", "goods", "fruit")
 # How stone, ground and falling water are painted: here and in painted_view. kind: see kind_of
 MATERIALS = (
     "float dice(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }"
@@ -98,6 +99,7 @@ MATERIALS = (
     "  float grey = dot(base, vec3(0.30, 0.59, 0.11));"
     "  float accent = kind == 0.0 ? smoothstep(0.42, 0.50, (high - low) / max(high, 0.01)) * smoothstep(0.12, 0.25, high) : 0.0;"
     "  vec3 c = vec3(mix(0.80, 0.985, smoothstep(0.15, 0.75, grey)));"
+    "  if (kind == 7.0) accent = 1.0;"
     "  if (kind == 1.0) { float m = dot(material(vec3(1.0), 1.0, at, n), vec3(0.333)); c = vec3(0.90, 0.895, 0.88) * mix(1.0, m, 0.28); }"
     "  if (kind == 2.0) c = vec3(0.70, 0.76, 0.70) * (0.90 + 0.2 * grain(at * 2.5));"
     "  if (kind == 3.0) c = vec3(0.70, 0.81, 0.86);"
@@ -111,9 +113,17 @@ MATERIALS = (
 
 
 def kind_of(name: str) -> float:
-    """0 plain, 1 stone, 2 leaves, 3 water, 4 foam, 5 ground, 6 people, by the name of a material."""
+    """0 plain, 1 stone, 2 leaves, 3 water, 4 foam, 5 ground, 6 people, 7 glazed tiles, by the name of a material."""
     name = name.lower()
-    for value, words in ((6.0, PEOPLE), (5.0, GROUND), (4.0, FOAM), (3.0, WATER), (2.0, LEAVES), (1.0, STONE)):
+    for value, words in (
+        (7.0, GLAZE),
+        (6.0, PEOPLE),
+        (5.0, GROUND),
+        (4.0, FOAM),
+        (3.0, WATER),
+        (2.0, LEAVES),
+        (1.0, STONE),
+    ):
         if any(word in name for word in words):
             return value
     return 0.0
@@ -268,6 +278,15 @@ def lighten_lines(root, look: int = PAINTED) -> None:
 
     for group in root.iter("{http://www.w3.org/2000/svg}g"):
         words = (group.get("class") or "").split()
+        if look == WHITE_MODEL:  # the light draws it: the lines only make the edges crisp
+            town = words[0].startswith(("IfcBuildingElementProxy", "IfcGeographicElement", "IfcSite"))
+            if "projection" in words:
+                group.set("opacity", "0" if town or words[0] == surface_patterns.STEM else "0.22")
+            elif "cut" in words and town:
+                group.set("opacity", "0.12")
+            elif "cut" in words and words[0].startswith((*THIN, "IfcFurn")):
+                group.set("opacity", "0.4")
+            continue
         if look == ENGRAVED:
             if "projection" in words or "cut" in words:
                 pen = f"{group.get('style')};" if group.get("style") else ""

@@ -86,10 +86,11 @@ class BIM_PT_cad2_drawing_view(Panel):
                         ("PAINTED", "BRUSH_DATA"),
                         ("COMPETITION", "MESH_CUBE"),
                         ("ENGRAVED", "GREASEPENCIL"),
+                        ("WHITE_MODEL", "SHADING_SOLID"),
                     ):
                         row.operator(
                             "bim.cad2_toggle_presentation",
-                            text=style.title(),
+                            text=style.replace("_", " ").title(),
                             icon=icon,
                             depress=look == presentation.LOOKS[style],
                         ).style = style

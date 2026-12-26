@@ -167,6 +167,24 @@ def body(grid: np.ndarray, thickness: float) -> tuple[np.ndarray, np.ndarray]:
     return outward(*tidy(np.vstack((grid.reshape(-1, 3), under.reshape(-1, 3))), faces))
 
 
+def ribs(grid: np.ndarray, every: float, thickness: float, wide: float, deep: float) -> list:
+    """Timber arches under the vault, from one line to the other. They reach a little up into the shell."""
+    middle = grid[:, grid.shape[1] // 2]
+    far = np.concatenate(((0.0,), np.cumsum(np.linalg.norm(np.diff(middle, axis=0), axis=1))))
+    count = int((far[-1] - wide) // every)
+    out = []
+    for at in far[-1] / 2 + (np.arange(count + 1) - count / 2) * every:
+        k = int(np.clip(np.searchsorted(far, at) - 1, 0, len(far) - 2))
+        t = (at - far[k]) / max(far[k + 1] - far[k], 1e-9)
+        row = grid[k] * (1 - t) + grid[k + 1] * t
+        if np.linalg.norm(row[-1] - row[0]) < 4 * wide:
+            continue  # where the lines come together
+        row = row - (0, 0, thickness)
+        half = wide / 2
+        out.append(sweep(row, [(-half, -deep), (half, -deep), (half, 0.04), (-half, 0.04)]))
+    return out
+
+
 def sweep(line: np.ndarray, ring, closed_ends: bool = True) -> tuple[np.ndarray, np.ndarray]:
     """A profile [(to the side, up)] along a line in space."""
     line, ring = np.asarray(line, float), np.asarray(ring, float)

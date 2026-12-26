@@ -38,7 +38,10 @@ class BIM_PT_fork_vaulted_roof(bpy.types.Panel):
     def draw(self, context):
         layout, props = self.layout, context.window_manager.fork_vaulted_roof
         for whats, names in (
-            (("LINE", "NEW"), ("start", "middle", "end", "rise", "curve", "thickness", "tile", "seam", "mosaic")),
+            (
+                ("LINE", "NEW"),
+                ("start", "middle", "end", "rise", "curve", "thickness", "tile", "seam", "ribs", "mosaic"),
+            ),
             (("ARCH",), ("arch_base", "arch_rise", "arch_depth")),
             (("TREE",), ("fork", "spread", "trunk", "branches", "tree_height")),
         ):

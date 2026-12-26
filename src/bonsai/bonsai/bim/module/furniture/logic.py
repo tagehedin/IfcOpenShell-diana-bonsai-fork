@@ -53,7 +53,7 @@ KINDS = {
         FURNITURE,
         "USERDEFINED",
         (9000, 4200, 3000),
-        {"main": "Rostfritt stål", "legs": "Ek", "goods": "Varor", "glass": "Glas"},
+        {"main": "Rostfritt stål", "legs": "Ek", "glass": "Glas"},
     ),
     "LADDER": ("Ladder", "Stege", FURNITURE, "LADDER", (400, 40, 2000), {"main": "Vitt stål"}),
     "ROUND_TABLE": (

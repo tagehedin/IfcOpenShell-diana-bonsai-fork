@@ -12,6 +12,13 @@ import math
 import random
 
 SHAPE = 3  # raise when the shapes change: types drawn the old way are then not mixed with new ones
+PERSON_SHAPE = 4  # people have their own, so that new people leave the trees of older projects as they are
+
+
+def shape_of(kind: str) -> int:
+    return PERSON_SHAPE if kind == "PERSON" else SHAPE
+
+
 MIDDLE = (0.5, 0.5)
 
 
@@ -502,27 +509,56 @@ def _ledge(w: float, h: float, dice: random.Random):
     return stone, Mesh()
 
 
+def _loft(mesh: Mesh, rings, sides: int) -> None:
+    """rings: ((x, y, z, across, deep), ...) half sizes of level ellipses, closed at both ends."""
+    first = len(mesh.points)
+    tube(mesh, [((0, 0, 0), 1.0)] * len(rings), sides)
+    for k, (x, y, z, across, deep) in enumerate(rings):
+        for i in range(sides):
+            px, py, _ = mesh.points[first + k * sides + i]
+            mesh.points[first + k * sides + i] = (x + px * across, y + py * deep, z)
+
+
 def _person(w: float, h: float, dice: random.Random):
-    """Somebody for scale: standing or walking, by the size, so that a few sizes make a mixed company."""
-    body, k = Mesh(), h / 1750
-    step, swing = dice.choice(((60, 20), (230, 120), (300, 170))), dice.choice((-1, 1))
-    step, arm = step
+    """Somebody for scale: standing or walking, in a coat, a jacket or a skirt, with or without a bag, by the size, so
+    that a few sizes make a mixed company."""
+    body, small = Mesh(), h < 1400
+    k = h / 1750
+    head = 1.28 if small else 1.0  # a child's head is larger for its length
+    wears = dice.choice(("TROUSERS", "TROUSERS", "COAT", "SKIRT"))
+    step = dice.choice((35, 190, 270))
+    swing = dice.choice((-1, 1))
+    broad = min(1.12, max(0.82, w / 560))
+    parts = []
     for side in (-1, 1):
         ahead = side * swing * step
-        knee = ahead * 0.35 + 25
-        leg = (((85 * side, ahead, 40), 42), ((88 * side, knee, 470), 58), ((90 * side, 0, 900), 88))
-        tube(body, [((x * k, y * k, z * k), r * k) for (x, y, z), r in leg], 8)
-        foot = (((85 * side, ahead + 45, 0), 62), ((85 * side, ahead + 30, 45), 48))
-        tube(body, [((x * k, y * k, z * k), r * k) for (x, y, z), r in foot], 8)
-        hand = -ahead * arm / max(step, 1)
-        limb = (((255 * side, hand, 800), 30), ((250 * side, hand * 0.3 - 20, 1100), 40), ((195 * side, 0, 1410), 52))
-        tube(body, [((x * k, y * k, z * k), r * k) for (x, y, z), r in limb], 7)
-    first = len(body.points)
-    trunk = ((830, 150), (950, 165), (1100, 148), (1280, 178), (1400, 185), (1450, 120), (1480, 62), (1530, 58))
-    tube(body, [((0, 0, z * k), r * k) for z, r in trunk], 12)
-    body.points[first:] = [(x, y * 0.62, z) for x, y, z in body.points[first:]]
-    head = ((1505, 35), (1540, 72), (1600, 92), (1660, 95), (1715, 72), (1750, 25))
-    tube(body, [((0, 12 * k, z * k), r * k) for z, r in head], 10)
+        rear = max(0.0, -ahead) * 0.22  # the heel lifts
+        parts.append((((78 * side, ahead + 62, rear * 0.2, 44, 128), (78 * side, ahead + 56, rear * 0.4 + 40, 42, 118),
+                       (78 * side, ahead + 5, rear + 92, 38, 52), (79 * side, ahead - 6, rear + 260, 50, 58),
+                       (80 * side, ahead * 0.62 + 4, 470, 60, 68), (82 * side, ahead * 0.30, 690, 74, 84),
+                       (80 * side, 0, 900, 90, 98)), 9))  # fmt: skip
+        hand = -ahead * 0.72
+        parts.append((((236 * side, hand + 26, 760, 20, 30), (240 * side, hand + 16, 815, 30, 40),
+                       (240 * side, hand * 0.9 + 4, 870, 30, 33), (238 * side, hand * 0.34 - 14, 1120, 43, 46),
+                       (212 * side, -4, 1330, 52, 56), (182 * side, 0, 1425, 40, 50)), 8))  # fmt: skip
+    hem = {"TROUSERS": ((800, 178, 126),), "COAT": ((560, 214, 172), (800, 186, 138)), "SKIRT": ((500, 206, 168), (820, 172, 124))}[wears]  # fmt: skip
+    parts.append((((0, 0, hem[0][0] - 4, hem[0][1] * 0.94, hem[0][2] * 0.94), *((0, 0, z, a, d) for z, a, d in hem),
+                   (0, 0, 960, 166, 114), (0, 2, 1080, 150, 102), (0, 4, 1220, 168, 114), (0, 2, 1340, 188, 112),
+                   (0, 0, 1405, 184, 96), (0, 0, 1448, 128, 74), (0, 2, 1476, 66, 60), (0, 8, 1530, 53, 56)), 16))  # fmt: skip
+    for rings, sides in parts:
+        _loft(body, [(x * k * broad, y * k, z * k, a * k * broad, d * k) for x, y, z, a, d in rings], sides)
+    neck, top = 1500, 1750
+    skull = ((0.0, 44, 46, 14), (0.10, 56, 70, 20), (0.26, 68, 84, 16), (0.45, 77, 95, 8), (0.64, 79, 97, 2),
+             (0.82, 67, 82, -2), (0.94, 42, 52, -4), (1.0, 14, 18, -4))  # fmt: skip
+    low = top - (top - neck) * head
+    _loft(body, [(0, y * k, (low + (top - low) * t) * k, a * k * head, d * k * head) for t, a, d, y in skull], 14)
+    if wears == "SKIRT" or dice.random() < 0.25:  # longer hair
+        _loft(body, [(0, y * k, z * k, a * k, d * k) for y, z, a, d in ((-52, 1410, 66, 26), (-46, 1520, 86, 50), (-26, 1640, 88, 76), (-14, 1725, 58, 62))], 10)  # fmt: skip
+    if not small and dice.random() < 0.45:  # a bag in the hand
+        side, x = dice.choice((-1, 1)), 0
+        hand = side * swing * step * -0.72
+        x = side * 262 * broad
+        _loft(body, [(x * k, (hand + 20) * k, z * k, a * k, d * k) for z, a, d in ((400, 52, 150), (420, 60, 165), (690, 48, 170), (700, 12, 60), (775, 8, 30))], 10)  # fmt: skip
     return body, Mesh()
 
 

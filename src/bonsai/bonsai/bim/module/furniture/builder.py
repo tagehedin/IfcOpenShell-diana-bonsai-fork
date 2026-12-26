@@ -16,9 +16,11 @@ import bonsai.core.type
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets import builder as cabinets
 from bonsai.bim.module.curtain_wall import builder as shared
-from bonsai.bim.module.furniture import foliage, logic, side_shapes
+from bonsai.bim.module.furniture import foliage, goods, logic, side_shapes
 
 PSET = "AS_Mobel"
+for _part, _name in goods.NAMES.items():
+    shared.MATERIALS.setdefault(_name, (goods.COLOURS[_part], 0.0))
 
 
 def data_of(element) -> dict | None:
@@ -36,7 +38,13 @@ def add_uvs(element) -> bool:
     """Put the leaves' uvs on the Blender mesh of a plant or tree (or its type). An IFC file can only hold uvs together
     with a picture, so they come from the type's settings instead, and can be put back after a file is opened."""
     data, obj = data_of(element), tool.Ifc.get_object(element)
-    if not data or data.get("shape") != foliage.SHAPE or obj is None or not obj.data or not obj.data.polygons:
+    if (
+        not data
+        or data.get("shape") != foliage.shape_of(data["kind"])
+        or obj is None
+        or not obj.data
+        or not obj.data.polygons
+    ):
         return False
     mesh, uvs = obj.data, {}
 
@@ -62,7 +70,8 @@ def add_uvs(element) -> bool:
 
 
 class Maker(cabinets.Maker):
-    def _solids(self, solids):
+    def _solids(self, solids, loose=()):
+        """loose: meshes that lie on them, as goods.meshes gives them."""
         b, mm, items = self.shapes.builder, self.shapes.mm, []
         for part, outline, z0, z1, hole in solids:
             side = hole == side_shapes.SIDE  # seen from the side: goes along the piece's back
@@ -75,10 +84,17 @@ class Maker(cabinets.Maker):
             style = self.materials.get(self.names[part])[1]
             ifcopenshell.api.style.assign_item_style(self.file, item=item, style=style)
             items.append(item)
-        return b.get_representation(self.body, items)
+        if not loose:
+            return b.get_representation(self.body, items)
+        items += self._triangles(loose)
+        return b.get_representation(self.body, items, "SurfaceModel" if self.ifc2x3 else "SurfaceOrSolidModel")
 
     def _meshes(self, meshes):
         """Leaves and trunks: triangles, one item per material."""
+        kind = "SurfaceModel" if self.ifc2x3 else "Tessellation"
+        return self.shapes.builder.get_representation(self.body, self._triangles(meshes), kind)
+
+    def _triangles(self, meshes) -> list:
         mm, items = self.shapes.mm, []
         for part, points, triangles, _ in meshes:
             points = [tuple(c * mm for c in p) for p in points]
@@ -93,8 +109,7 @@ class Maker(cabinets.Maker):
             style = self.materials.get(self.names[part])[1]
             ifcopenshell.api.style.assign_item_style(self.file, item=item, style=style)
             items.append(item)
-        kind = "SurfaceModel" if self.ifc2x3 else "Tessellation"
-        return self.shapes.builder.get_representation(self.body, items, kind)
+        return items
 
     def piece_type(self, kind: str, width: float, depth: float, height: float, cord: float = 0.0, pot: bool = True):
         _, name, _, predefined, _, _ = logic.KINDS[kind]
@@ -103,19 +118,25 @@ class Maker(cabinets.Maker):
             predefined = "VEGETATION"
         ifc_class = self.type_class(ifc_class)
         solids = logic.solids(kind, width, depth, height, cord, pot)
-        parts = list(dict.fromkeys(s[0] for s in solids))
+        loose = []
+        if kind == "MARKET_STALL":
+            loose = goods.meshes(width, depth, *side_shapes.crates(width, depth, height))
+            self.names.update({k: v for k, v in goods.NAMES.items() if k not in self.names})
+        parts = list(dict.fromkeys(s[0] for s in (*solids, *loose)))
         data = {"kind": kind, "width": width, "depth": depth, "height": height, "cord": cord}
         if kind in foliage.KINDS:
-            data["shape"], data["pot"] = foliage.SHAPE, pot
+            data["shape"], data["pot"] = foliage.shape_of(kind), pot
             if pot != logic.usually_potted(kind):
                 name += " i kruka" if pot else " utan kruka"
+        if loose:
+            data["goods"] = goods.SHAPE
         data["materials"] = {p: self.names[p] for p in parts}
         for found in self.file.by_type(ifc_class + "Type"):
             if {k: v for k, v in (data_of(found) or {}).items() if k != "title"} == data:
                 return found
         title = f"{name} {width:.0f}x{depth:.0f}" + (f"x{height:.0f}" if height != logic.KINDS[kind][4][2] else "")
         title = data["title"] = shared.free_name(self.file, ifc_class + "Type", title)
-        shape = self._meshes(solids) if kind in foliage.KINDS else self._solids(solids)
+        shape = self._meshes(solids) if kind in foliage.KINDS else self._solids(solids, loose)
         element = self.make_type(ifc_class + "Type", title, predefined, parts, shape, PSET, data)
         if predefined == "USERDEFINED":  # has to be said what it is
             element.ElementType = kind

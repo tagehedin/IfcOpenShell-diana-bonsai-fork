@@ -125,7 +125,7 @@ def of_type(element, front: bool = False) -> tuple[Lines, tuple[float, float]] |
     from bonsai.bim.module.furniture import builder, foliage
 
     if data := builder.data_of(element):
-        if data["kind"] in foliage.KINDS and data.get("shape") != foliage.SHAPE:
+        if data["kind"] in foliage.KINDS and data.get("shape") != foliage.shape_of(data["kind"]):
             return None  # made by an older version: its 3D shape is another plant
         size = (data["width"], data["depth"], data["height"], data.get("cord", 0.0), bool(data.get("pot", True)))
         lines, heights = _of_furniture(data["kind"], *size, front)
@@ -150,7 +150,7 @@ def leaves_and_wood(element) -> list[tuple[bool, np.ndarray]] | None:
     from bonsai.bim.module.furniture import builder, foliage
 
     data = builder.data_of(element)
-    if not data or data["kind"] not in foliage.KINDS or data.get("shape") != foliage.SHAPE:
+    if not data or data["kind"] not in foliage.KINDS or data.get("shape") != foliage.shape_of(data["kind"]):
         return None
     return _faces(data["kind"], data["width"], data["depth"], data["height"], bool(data.get("pot", True)))
 

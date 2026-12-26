@@ -98,7 +98,12 @@ class TogglePresentation(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     style: bpy.props.EnumProperty(
-        items=[("PAINTED", "Painted", ""), ("COMPETITION", "Competition", ""), ("ENGRAVED", "Engraved", "")],
+        items=[
+            ("PAINTED", "Painted", ""),
+            ("COMPETITION", "Competition", ""),
+            ("ENGRAVED", "Engraved", ""),
+            ("WHITE_MODEL", "White Model", ""),
+        ],
         options={"SKIP_SAVE"},
     )
 
@@ -110,6 +115,8 @@ class TogglePresentation(bpy.types.Operator, tool.Ifc.Operator):
             )
         elif properties.style == "ENGRAVED":
             what = "an engraved map of the 19th century: hatching, water lines and thin washes on old paper"
+        elif properties.style == "WHITE_MODEL":
+            what = "a model in white card that was cut open, under a soft sky. Only strong colours are kept"
         else:
             what = "sky, soft corners, paler with distance, trees with their leaves, light lines"
         return (
@@ -126,7 +133,10 @@ class TogglePresentation(bpy.types.Operator, tool.Ifc.Operator):
         drawing = tool.Ifc.get_entity(context.scene.camera)
         shown = presentation.look_of(drawing) != presentation.LOOKS[self.style]
         presentation.set_shown(tool.Ifc.get(), drawing, shown, self.style)
-        self.report({"INFO"}, f"{self.style.title()} {'on' if shown else 'off'}: create the drawing again to see it")
+        self.report(
+            {"INFO"},
+            f"{self.style.replace('_', ' ').title()} {'on' if shown else 'off'}: create the drawing again to see it",
+        )
 
 
 class ToggleSurfaceColours(bpy.types.Operator, tool.Ifc.Operator):

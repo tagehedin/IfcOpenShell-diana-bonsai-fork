@@ -38,6 +38,7 @@ from bonsai.bim.module.vaulted_roof.logic import RoofError
 PSET = "AS_VaultedRoof"
 TIMBER, STEEL, CONCRETE = "Limträ", "Stål, målat", "Betong"
 TILE = "Keramik "
+RIB = 0.14, 0.32  # m wide and deep
 PLAIN = "röd"  # until another one colour is chosen
 CODE = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"  # a letter for each colour of the palette
 shared.MATERIALS.setdefault(TIMBER, ((0.80, 0.62, 0.42), 0.0))
@@ -184,6 +185,10 @@ def _roof_meshes(data: dict, matrix: Matrix) -> list:
         return [(TILE + logic.SEAM, *_seam(curves[0], data["seam"]), True)]
     grids = [logic.vault(a, b, line["rise"]) for a, b, line in zip(curves, curves[1:], lines)]
     meshes = [(TIMBER, *logic.body(grid, data["thickness"]), True) for grid in grids]
+    if data.get("ribs"):
+        for grid in grids:
+            if found := logic.ribs(grid, data["ribs"], data["thickness"], RIB[0], RIB[1]):
+                meshes.append((TIMBER, *logic.join(found), True))
     pieces = [piece for grid in grids for piece in logic.tiles(grid, data["tile"])]
     if pieces:
         cells, which = np.unique(np.array([c for c, _p, _f in pieces]), axis=0, return_inverse=True)
@@ -204,7 +209,7 @@ def add_line(points, settings: dict, roof=None):
         storey = tool.Ifc.get_object(maker.container) if maker.container is not None else None
         level = storey.matrix_world.translation.z if storey else 0.0
         matrix = Matrix.Translation((*points[0][:2], level))
-        data = {"role": "ROOF", **{k: settings[k] for k in ("thickness", "tile", "seam", "mosaic")}}
+        data = {"role": "ROOF", **{k: settings[k] for k in ("thickness", "tile", "seam", "mosaic", "ribs")}}
         data["lines"] = [{"points": _into(matrix, points), **line}]
         return maker.new("IfcRoof", "Valvtak", matrix, data, _roof_meshes(data, matrix), "VAULTED"), 0
     data = data_of(roof)

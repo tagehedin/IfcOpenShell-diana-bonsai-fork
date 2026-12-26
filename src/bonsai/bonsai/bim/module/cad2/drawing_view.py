@@ -55,7 +55,7 @@ import numpy as np
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_keys, plot_styles, wall_layers
+from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_keys, plot_styles, presentation, wall_layers
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 from bonsai.bim.module.furniture import symbols as furniture_symbols
 from bonsai.bim.module.surface_pattern import draw as surface_patterns
@@ -1330,6 +1330,11 @@ def compute_drawing_lines(
                 whole = surfaces_out.presentation and (
                     abs(normal[2]) < 0.01 or matrix[2, 3] + furniture_symbols.heights(entity)[1] < point[2]
                 )
+                if surfaces_out.presentation == presentation.WHITE_MODEL and surfaces_out.add_whole(
+                    entity, matrix, point, normal
+                ):  # it is lit as a model, so it stands there in the round, also where the cut goes through it
+                    of_nature = furniture_symbols.is_plant(ifcopenshell.util.element.get_type(entity) or entity)
+                    return (np.empty((0, 2, 3)) if of_nature and abs(normal[2]) < 0.01 else drawn[0]), drawn[1]
                 if whole and surfaces_out.add_plant(entity, matrix):
                     return np.empty((0, 2, 3)), drawn[1]
                 surfaces_out.add_flat(entity, drawn[1])

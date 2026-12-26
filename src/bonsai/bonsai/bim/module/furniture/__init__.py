@@ -4,7 +4,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import foliage, logic, operator
+from . import crowd, foliage, logic, operator
 
 
 class BIM_PT_fork_furniture(bpy.types.Panel):
@@ -23,6 +23,10 @@ class BIM_PT_fork_furniture(bpy.types.Panel):
         layout, props = self.layout, context.window_manager.fork_furniture
         layout.prop(props, "kind")
         layout.operator("bim.fork_furniture_place", icon="GREASEPENCIL")
+        if props.kind == "PERSON":
+            row = layout.row(align=True)
+            row.prop(props, "people")
+            row.operator("bim.fork_people", icon="COMMUNITY")
         col = layout.column(align=True)
         for name in ("width", "depth", "height"):
             col.prop(props, name)
@@ -45,6 +49,7 @@ class BIM_PT_fork_furniture(bpy.types.Panel):
 classes = (
     operator.ForkFurnitureProperties,
     operator.PlaceFurniture,
+    crowd.PlaceCrowd,
     operator.ChangeFurniture,
     operator.StoreFurnitureShapes,
     BIM_PT_fork_furniture,

@@ -156,8 +156,8 @@ class PictureMenu(bpy.types.Menu):
     bl_label = "Picture from Here"
 
     def draw(self, context):
-        for look in ("PAINTED", "COMPETITION", "ENGRAVED"):
-            self.layout.operator(TakePicture.bl_idname, text=look.title()).look = look
+        for look in ("PAINTED", "COMPETITION", "ENGRAVED", "WHITE_MODEL"):
+            self.layout.operator(TakePicture.bl_idname, text=look.replace("_", " ").title()).look = look
         self.layout.separator()
         for item in type(context.window_manager.fork_painted_view).bl_rna.properties["sun"].enum_items:
             self.layout.prop_enum(

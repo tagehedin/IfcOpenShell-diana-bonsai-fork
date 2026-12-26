@@ -31,8 +31,9 @@ import numpy as np
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 
-from bonsai.bim.module.cad2 import presentation
-from bonsai.bim.module.cad2.presentation import BOARD_EARTH, COMPETITION, ENGRAVED
+import bonsai.tool as tool
+from bonsai.bim.module.cad2 import presentation, white_model
+from bonsai.bim.module.cad2.presentation import BOARD_EARTH, COMPETITION, ENGRAVED, WHITE_MODEL
 
 PSET = "EPset_Drawing"
 SHOWN, SHADOWS = "SurfaceColours", "SurfaceShadows"  # also in the view templates' "content" group
@@ -40,6 +41,7 @@ SUFFIX = "-colours.png"
 failed: list[str] = []  # GlobalIds of drawings that got no picture the last time they were drawn
 PIXELS_PER_MM = 10  # on paper: 254 dpi
 MAX_PIXELS = 4096  # the longer side of the picture
+WHITE_PIXELS = 6000  # the same for the White Model, which is shown large
 SHADOW_MAP = 4096
 TILE = 2048  # pixels drawn at a time
 UNSTYLED = (0.8, 0.8, 0.8, 1.0)
@@ -86,6 +88,9 @@ GROUND = "IfcGeographicElement"
 EARTH = (0.42, 0.36, 0.28, 1.0)  # the ground's cut: lighter than the building's, which should stand out
 
 
+CUT_PIECE = (0.22, 0.22, 0.22, 1.0)  # furniture where the cut of a white model goes through it
+
+
 def cut_kind(stem: str | None) -> float:
     """1: the cut's colour. 0.75: its own colour, as a wardrobe cut through its side would be one black block."""
     return 0.75 if (stem or "").partition("~")[0] in (*FURNISHING, GROUND) else 1.0
@@ -99,6 +104,12 @@ class Surfaces:
         self.colours: list[np.ndarray] = []
         self.is_cut: list[np.ndarray] = []
         self.kinds: list[np.ndarray] = []  # presentation.kind_of
+
+    def cut_kind(self, stem: str | None) -> float:
+        """In a white model the town round it, whole blocks as one volume, is not as black as the building's own walls."""
+        if self.presentation == WHITE_MODEL and (stem or "").startswith("IfcBuildingElementProxy"):
+            return 0.75
+        return cut_kind(stem)
 
     def add(self, mesh, matrix, wco, tris, poly, elem, normal, point, stems) -> None:
         """The faces of one object, before anything is simplified. elem: which of the stems (layers) each belongs to."""
@@ -120,7 +131,7 @@ class Surfaces:
         self.colours.append(table[np.minimum(slot[poly], len(table) - 1)])
         kinds = np.array([presentation.kind_of(m.name) if m else 0.0 for m in mesh.materials] or [0.0], np.float32)
         self.kinds.append(kinds[np.minimum(slot[poly], len(table) - 1)])
-        kind = np.array([cut_kind(stem) for stem in stems] + [1.0], np.float32)
+        kind = np.array([self.cut_kind(stem) for stem in stems] + [1.0], np.float32)
         ground = np.array([(stem or "").partition("~")[0] == GROUND for stem in stems] + [False])
         if ground.any():  # its inside, seen where the cut took its front away, is earth too
             through = (low < 0) & (high > 0) & ground[np.minimum(np.arange(n), len(stems))]
@@ -140,10 +151,12 @@ class Surfaces:
         world[turned] = world[turned][:, ::-1]
         self.triangles.append(world.astype(np.float32))
         colour = UNSTYLED
-        if (kind := cut_kind(stem)) < 1 and len(mesh.materials):
+        if (kind := self.cut_kind(stem)) < 1 and len(mesh.materials):
             slots = [mesh.polygons[int(i)].material_index for i in polygons]
             material = mesh.materials[min(max(set(slots), key=slots.count), len(mesh.materials) - 1)]
             colour = (*material.diffuse_color[:3], 1.0) if material else UNSTYLED
+            if self.presentation == WHITE_MODEL and stem.partition("~")[0] in FURNISHING:
+                colour = CUT_PIECE
             if stem.partition("~")[0] == GROUND:
                 colour = self.earth
         self.colours.append(np.tile(np.array(colour, np.float32), (len(world), 1)))
@@ -153,6 +166,23 @@ class Surfaces:
     def of_ghosts(self) -> np.ndarray:
         """Which triangles are trees and people: all of a piece that has any leaves or people's material."""
         return np.concatenate([np.full(len(k), bool(((k == 2.0) | (k == 6.0)).any())) for k in self.kinds])
+
+    def add_whole(self, entity, matrix: np.ndarray, point, normal) -> bool:
+        """A piece of furniture, a plant or a person as it is in the round, not as its silhouette."""
+        found = _body(entity)
+        if found is None:
+            return False
+        local, colours, kinds = found
+        world = (local @ matrix[:3, :3].T + matrix[:3, 3]).astype(np.float32)
+        d = (world - point) @ normal
+        through = d.min() < 0 < d.max()
+        if through:  # what the cut opens shows the inside in its own colour: grey, as the rest of the model is white
+            colours = np.where((kinds == 7.0)[:, None], colours, np.array(CUT_PIECE, np.float32))
+        self.triangles.append(world)
+        self.colours.append(colours)
+        self.is_cut.append(np.full(len(world), 0.75 if through else 0.0, np.float32))
+        self.kinds.append(kinds)
+        return True
 
     def add_plant(self, entity, matrix: np.ndarray) -> bool:
         """A plant with all its leaves instead of its silhouette. False when it is not one of the furniture tool's."""
@@ -188,6 +218,54 @@ class Surfaces:
         self.is_cut.append(np.zeros(len(world), np.float32))
         kind = _kind_of_piece(entity) if self.presentation == COMPETITION else 0.0
         self.kinds.append(np.full(len(world), kind, np.float32))
+
+
+def _body(entity):
+    """(triangles, colours, kinds) of the element's shape in its own frame, metres. The same for all of a type."""
+    import ifcopenshell.geom
+    import ifcopenshell.util.representation
+    import ifcopenshell.util.shape
+
+    source = ifcopenshell.util.element.get_type(entity) or entity
+    shape = ifcopenshell.util.representation.get_representation(source, "Model", "Body", "MODEL_VIEW")
+    if shape is None:
+        return None
+    shape = ifcopenshell.util.representation.resolve_representation(shape)
+    key = (id(tool.Ifc.get()), shape.id())
+    if key not in _bodies:
+        if len(_bodies) > 200:
+            _bodies.clear()
+        try:
+            made = ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(), shape)
+        except RuntimeError:
+            made = None
+        _bodies[key] = None
+        if made is not None:
+            points = ifcopenshell.util.shape.get_vertices(made)
+            faces = ifcopenshell.util.shape.get_faces(made)
+            of = np.array(ifcopenshell.util.shape.get_faces_material_style_ids(made), np.int32)
+            table, kinds = [UNSTYLED], [0.0]
+            for m in made.materials:
+                c, t = m.diffuse, m.transparency if m.has_transparency() else 0.0
+                table.append((c.r(), c.g(), c.b(), 1.0 - t))
+                kinds.append(presentation.kind_of(_style_name(m.instance_id())))
+            of = np.where((of >= 0) & (of < len(table) - 1), of + 1, 0)
+            _bodies[key] = points[faces], np.array(table, np.float32)[of], np.array(kinds, np.float32)[of]
+    return _bodies[key]
+
+
+_bodies: dict = {}
+
+
+def _style_name(number: int) -> str:
+    """Of the surface style that one of its parts, or the style itself, belongs to."""
+    try:
+        part = tool.Ifc.get().by_id(number)
+    except RuntimeError:
+        return ""
+    if part.is_a("IfcSurfaceStyle"):
+        return part.Name or ""
+    return next((i.Name or "" for i in tool.Ifc.get().get_inverse(part) if i.is_a("IfcSurfaceStyle")), "")
 
 
 def _kind_of_piece(entity) -> float:
@@ -451,6 +529,9 @@ def _render(camera, surfaces: Surfaces, depth: float, svg_scale: float, shadows:
     out_h = max(1, round(2 * half_y * svg_scale * PIXELS_PER_MM))
     shrink = min(1.0, MAX_PIXELS / max(out_w, out_h))
     out_w, out_h = max(1, round(out_w * shrink)), max(1, round(out_h * shrink))
+    if surfaces.presentation == WHITE_MODEL:
+        return _white(tris, colours, is_cut, n, (ax, ay, normal), point, origin, (half_x, half_y), depth,
+                      _white_size(half_x, half_y, svg_scale), shadows)  # fmt: skip
     # drawn larger and averaged down: smooth edges
     larger = 2
     w, h = out_w * larger, out_h * larger
@@ -548,6 +629,42 @@ def _render(camera, surfaces: Surfaces, depth: float, svg_scale: float, shadows:
         painted = presentation.finish(painted, behind, 2 * half_x / result.width, above, look=surfaces.presentation)
         result = Image.fromarray((painted * 255 + 0.5).astype(np.uint8))
     return result
+
+
+def _white_size(half_x: float, half_y: float, svg_scale: float) -> tuple[int, int]:
+    w, h = 2 * half_x * svg_scale * PIXELS_PER_MM, 2 * half_y * svg_scale * PIXELS_PER_MM
+    shrink = min(1.0, WHITE_PIXELS / max(w, h))
+    return max(1, round(w * shrink)), max(1, round(h * shrink))
+
+
+def _soft(t):
+    t = np.clip(t, 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _white(tris, colours, is_cut, n, axes, point, origin, half, depth: float, size, shadows: bool):
+    from PIL import Image
+
+    ax, ay, normal = axes
+    above = abs(normal[2]) > 0.99
+    to_clip = _frame(ax, ay, normal, origin, (*half, 1.0))
+    to_clip[2, :3], to_clip[2, 3] = 2 * normal / depth, -2 * (normal @ point) / depth - 1
+    colours = colours.copy()
+    picture, there, away = white_model.paint(
+        tris, colours, is_cut, n, to_clip, *size, (normal, False), sun_direction(ax, normal) if shadows else None,
+        (point, normal), warmth=0.55,
+    )  # fmt: skip
+    fade = None if above else (30.0, 110.0)
+    wide, high = size  # the town does not stop at the frame: it melts into the paper there
+    x, y = (np.arange(wide) + 0.5) / wide, (np.arange(high) + 0.5) / high
+    sides, top, foot = np.minimum(x, 1 - x) / 0.07, y / (0.07 if above else 0.4), (1 - y) / 0.07
+    down = np.minimum(top, foot) if above else top
+    edges = _soft(down)[:, None] * _soft(sides)[None, :]
+    if not above:  # only what stands behind: what is cut and what belongs to the building stays
+        behind = np.clip((np.where(np.isfinite(away), away, 1e6) - point @ normal - 8.0) / 10.0, 0, 1)
+        edges = _soft(sides)[None, :] * (1 - behind * (1 - _soft(down)[:, None]))
+    picture = white_model.on_paper(picture, there, away - point @ normal, fade, edges[:, :, None])
+    return Image.fromarray((picture * 255 + 0.5).astype(np.uint8))
 
 
 def _depth_tile(behind, triangles, to_clip, tile: int, larger: int, x0: int, y0: int, depth: float) -> None:
