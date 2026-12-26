@@ -37,6 +37,7 @@ QUERIED = "fork_queried_here"  # GlobalId of the element of this model that Quer
 MOST = 8  # lines for this model, before the rest share one line
 
 rows: dict[int, list[tuple]] = {}  # region: [(x0, y0, x1, y1, action)], filled where the list is drawn
+tops: dict[int, float] = {}  # region: the upper edge of the list, 0 without one; the card at the right lies above it
 hover: tuple | None = None
 
 
@@ -292,5 +293,6 @@ def unregister() -> None:
     global hover
     hover = None
     rows.clear()
+    tops.clear()
     for name in (PROP, QUERIED):
         delattr(bpy.types.Scene, name)

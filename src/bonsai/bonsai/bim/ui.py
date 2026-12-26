@@ -673,6 +673,14 @@ class BIM_ADDON_preferences(bpy.types.AddonPreferences):
         description="Default parameters for BIM elements",
     )
 
+    # diana-bonsai-fork: Simple workspace
+    fork_simple_card_at_the_right: BoolProperty(
+        name="Keep the Card at the Right",
+        description="In the Simple workspace: the card of what is selected stays at the right edge, "
+        "instead of opening beside the object",
+        default=False,
+    )
+
     container_hide_show_isolate: BoolProperty(
         name="Container hide/show/isolate",
         description="Enable container hide/show/isolate feature in the UI",

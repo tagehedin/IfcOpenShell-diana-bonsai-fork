@@ -30,6 +30,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 
 import bonsai.tool as tool
+from bonsai.bim.module.project import hidden_list
 
 from . import (
     build,
@@ -665,6 +666,48 @@ def _draw_tiles(s: _Sheet, y0: float, now: str, tiles: list) -> None:
                 _write(text, x, y0 + 6 * u, small, TEXT)
 
 
+WITH_CARDS = ("MODEL", "SPACES", "DRAWINGS", "SHEETS")
+DOCK = [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(14, 5), (14, 19)], [(16, 9), (19, 9)], [(16, 12), (19, 12)]]
+
+
+def at_the_right() -> bool:
+    """Does the card stay at the right edge, instead of opening beside what is selected?"""
+    return getattr(tool.Blender.get_addon_preferences(), "fork_simple_card_at_the_right", False)
+
+
+def _swap_place(context) -> None:
+    tool.Blender.get_addon_preferences().fork_simple_card_at_the_right = not at_the_right()
+    context.preferences.is_dirty = True  # Blender saves it when it closes
+
+
+def _clear_of_the_bar(s: _Sheet, x0: float, y: float) -> float:
+    """The lowest place, from y, for something between x0 and the right edge: above the bar and its rows, if they
+    reach that far."""
+    low = s.bottom + 260 * s.u
+    tops = [b[3] for b in s.buttons if b[2] > x0 - 8 * s.u and b[3] < low and b[4][0] not in ("room", "dock")]
+    return max([y, *(top + 12 * s.u for top in tops)])
+
+
+def _draw_dock(s: _Sheet) -> None:
+    """The switch in the lower right corner."""
+    u, on, action = s.u, at_the_right(), ("dock",)
+    x0 = s.right - 40 * u
+    y0 = _clear_of_the_bar(s, x0, s.bottom + 12 * u)
+    _card(x0 - 2 * u, y0 - 2 * u, x0 + 30 * u, y0 + 30 * u, CARD, 7 * u)
+    s.button(x0, y0, x0 + 28 * u, y0 + 28 * u, action, LIGHT if on else None)
+    _icon(DOCK, x0 + 5 * u, y0 + 23 * u, 18 * u, DARK if on else TEXT)
+
+
+def _docked_place(s: _Sheet, broad: float, tall: float) -> tuple[float, float]:
+    """(left, top) of the card at the right edge: above what is hidden, and the switch in the corner."""
+    x0 = s.right - broad - 18 * s.u
+    low = max(s.bottom + 52 * s.u, hidden_list.tops.get(s.region.as_pointer(), 0.0) + 8 * s.u)
+    y = min(_clear_of_the_bar(s, x0, low) + tall, s.top - 50 * s.u)
+    if y > s.top - 215 * s.u:  # as high as Blender's own icons
+        x0 -= 42 * s.u
+    return x0, y
+
+
 _mouse: dict[int, tuple[float, float]] = {}  # region: where the mouse was seen last
 _at: tuple = ((), None)  # what the card is for, and the point in the model it was opened at
 choosing_more = False  # Shift is down: the card would lie on what is to be clicked next
@@ -728,16 +771,17 @@ def _draw_folded(s: _Sheet, now: card.Card, place: tuple) -> bool:
 def _draw_object(s: _Sheet, context) -> None:
     """The card for what is selected: numbers and texts one to a line, buttons two."""
     global _drew, _folded
-    if choosing_more:
+    docked = at_the_right()
+    if choosing_more and not docked:  # there it is not in the way
         return
     now = card.shown(context)
     if _drew and now and now.one is not None and now.ids != _at[0]:  # not after measuring, nor for a line on a sheet
         _folded = now.ids
         _at_the_object(now)
     _drew = False
-    if not now or not (place := _card_place(context, now)):
+    if not now or not (place := (0.0, 0.0, False) if docked else _card_place(context, now)):
         return
-    if card.typing or more.depth or now.ids != _folded:
+    if docked or card.typing or more.depth or now.ids != _folded:
         _folded = ()
     if _folded and _draw_folded(s, now, place):
         return
@@ -765,6 +809,8 @@ def _draw_object(s: _Sheet, context) -> None:
         first = len(lines) if buttons and (thing == "EXPLORE" or buttons[0][0] == thing) else 0
         top = place[1] + 26 * u + (first + 0.5) * high
     y = max(s.bottom + 165 * u + tall, min(top, s.top - 50 * u))
+    if docked:
+        x0, y = _docked_place(s, broad, tall)
     _card(x0 - 6 * u, y - tall - 2 * u, x0 + broad + 6 * u, y + 4 * u, CARD, 9 * u)
     s.buttons.append((x0 - 6 * u, y - tall - 2 * u, x0 + broad + 6 * u, y + 4 * u, ("nothing",)))
     _write(_short(now.title, size, wide - 16 * u), x0 + 8 * u, y - 17 * u, size, TEXT)
@@ -908,7 +954,8 @@ class SimpleOverlay(bpy.types.Gizmo):
                 _draw_ladder(s, context.scene)
                 if now == "MODEL" and context.mode == "OBJECT":
                     _draw_bar(s, context)
-            if tool.Ifc.get() is not None and now in ("MODEL", "SPACES", "DRAWINGS", "SHEETS"):
+            if tool.Ifc.get() is not None and now in WITH_CARDS:
+                _draw_dock(s)
                 _draw_object(s, context)
             if find.is_open(context.region):
                 _draw_found(s)
@@ -1013,6 +1060,7 @@ class Press(bpy.types.Operator):
             "add_storey": "Add a storey",
             "scroll": "Show more storeys",
             "scroll_files": "Show more files",
+            "dock": "Keep the card at the right edge, or let it open beside what is selected",
             "build": "Draw with this type",
             "settings": "More choices",
             "new_type": "Make a new type in one window",
@@ -1098,6 +1146,8 @@ class Press(bpy.types.Operator):
         elif what == "scroll":
             key = id(tool.Ifc.get())
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
+        elif what == "dock":
+            _swap_place(context)
         elif what == "scroll_files":
             _first_row["files"] = _first_row.get("files", 0) + 3 * rest[0]
         elif what == "clash_file":

@@ -365,6 +365,7 @@ class QueryInfoOverlay:
         space = context.space_data
         if context.region is not None:
             hidden_list.rows[context.region.as_pointer()] = []
+            hidden_list.tops[context.region.as_pointer()] = 0.0
         if space is None or not space.overlay.show_overlays:
             return
         settings = getattr(scene, "BIMQueryInfoFields", None)
@@ -495,13 +496,17 @@ class QueryInfoOverlay:
             if clickable and action and first:
                 _draw_cross(x, y - size * 0.05, size * 0.8, color)
             y += step
+        hidden_list.tops[context.region.as_pointer()] = y
 
     @staticmethod
     def _above_simple_bar(context, scale: float, x: float, y: float, height: float) -> float:
-        """fork: where the list starts, clear of the bar and the types that the Simple workspace shows in the middle."""
-        from bonsai.bim.module.simple import modes
+        """fork: where the list starts, clear of what the Simple workspace shows in the middle and in the corner."""
+        from bonsai.bim.module.simple import modes, overlay
 
-        if modes.mode_of(context.workspace) != "MODEL":
+        now = modes.mode_of(context.workspace)
+        if now in overlay.WITH_CARDS:  # the switch for the card is in the corner
+            y = max(y, 50 * scale)
+        if now != "MODEL":
             return y
         middle = context.region.width / 2
         if x < middle + 330 * scale or (y + height > 95 * scale and x < middle + 460 * scale):
