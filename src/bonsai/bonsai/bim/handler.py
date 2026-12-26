@@ -707,9 +707,14 @@ def _apply_user_preferences() -> None:
 
     if preferences.should_setup_workspace:
         if "BIM" in bpy.data.workspaces:
-            # fork: a file that was saved in the Simple workspace opens there
-            if preferences.activate_workspace and not bpy.context.window.workspace.name.startswith("Simple"):
-                bpy.context.window.workspace = bpy.data.workspaces["BIM"]
+            # fork: a file that was saved in one of Simple's five tabs opens in its first one, the model
+            if preferences.activate_workspace:
+                now, simple = bpy.context.window.workspace, bpy.data.workspaces.get("Simple")
+                saved_in_simple = now.get("fork_simple_mode") or now.name.startswith("Simple")
+                if not saved_in_simple:
+                    bpy.context.window.workspace = bpy.data.workspaces["BIM"]
+                elif simple is not None and now.get("fork_simple_mode", "MODEL") != "MODEL":
+                    bpy.context.window.workspace = simple
         else:
             bpy.ops.workspace.append_activate(idname="BIM", filepath=os.path.join(cwd, "data", "workspace.blend"))
 

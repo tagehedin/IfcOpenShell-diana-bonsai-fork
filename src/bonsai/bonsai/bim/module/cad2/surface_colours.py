@@ -32,7 +32,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 
 from bonsai.bim.module.cad2 import presentation
-from bonsai.bim.module.cad2.presentation import BOARD_EARTH, COMPETITION
+from bonsai.bim.module.cad2.presentation import BOARD_EARTH, COMPETITION, ENGRAVED
 
 PSET = "EPset_Drawing"
 SHOWN, SHADOWS = "SurfaceColours", "SurfaceShadows"  # also in the view templates' "content" group
@@ -512,9 +512,13 @@ def _render(camera, surfaces: Surfaces, depth: float, svg_scale: float, shadows:
                     shader.uniform_float("worldToClip", Matrix((part @ to_clip).tolist()))
                     shader.uniform_float("worldToSun", Matrix(to_sun.tolist()))
                     shader.uniform_float("sun", (*sun, float(shadows)))
-                    shader.uniform_float("view", (*normal, float(surfaces.presentation)))
+                    shader.uniform_float("view", (*normal, float(surfaces.presentation % ENGRAVED)))
                     shader.uniform_float(
-                        "cutColour", (*(CUT, presentation.CUT, presentation.BOARD_CUT)[surfaces.presentation], 1.0)
+                        "cutColour",
+                        (
+                            *(CUT, presentation.CUT, presentation.BOARD_CUT, presentation.CUT)[surfaces.presentation],
+                            1.0,
+                        ),
                     )
                     shader.uniform_float("bias", float(max(0.01, 2 * max(half[:2]) / shadow_map.width) / half[2]))
                     shader.uniform_sampler("shadowMap", shadow_map.texture_color)

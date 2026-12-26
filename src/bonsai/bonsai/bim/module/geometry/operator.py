@@ -2785,6 +2785,8 @@ class OverridePasteBuffer(bpy.types.Operator, tool.Ifc.Operator):
             except RuntimeError:
                 del clipboard_to_target[el.id()]
                 continue
+            if el in clipboard_openings:
+                continue  # fork: as in an opened file, holes only get objects when they are shown
             target_elements.add(target_el)
 
         # If a freshly-pasted type was retroactively merged into a pre-existing type entity

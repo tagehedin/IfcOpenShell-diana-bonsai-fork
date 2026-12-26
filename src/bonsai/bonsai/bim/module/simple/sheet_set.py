@@ -47,10 +47,10 @@ def waiting() -> list:
 
 
 def paper() -> str:
-    """The one chosen here, or that of the sheets there are."""
+    """The one chosen here, or that of the newest sheet."""
     if _paper:
         return _paper
-    for sheet in tool.Ifc.get().by_type("IfcDocumentInformation"):
+    for sheet in reversed(tool.Ifc.get().by_type("IfcDocumentInformation")):
         if sheet.Scope == "SHEET" and (uri := tool.Drawing.get_document_uri(sheet, "TITLEBLOCK")):
             return os.path.splitext(os.path.basename(uri))[0]
     return PAPERS[0]

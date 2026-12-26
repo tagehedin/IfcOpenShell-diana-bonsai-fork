@@ -281,7 +281,10 @@ class UpdateDrawings(bpy.types.Operator):
 
 LABELS = {key: label for key, label, _choices in title_block.SHEET}
 CHOICES = {key: choices for key, _label, choices in title_block.SHEET if choices}
-SCALES = [("KEEP", "Other", "A scale that is not in this list; it is left as it is"), *new_drawing_scales]
+SCALES = [
+    ("KEEP", "Other", "A scale that is not in this list; it is left as it is"),
+    *(s[:3] for s in new_drawing_scales),
+]
 
 
 def _pick(key: str):
@@ -359,14 +362,14 @@ class DrawingDetails(bpy.types.Operator, tool.Ifc.Operator):
         col = layout.column(align=True)
         self._line(col, None, "Drawing", "Scale", [LABELS[k] for k in FIELDS])
         for row in p.rows:
-            self._line(col, row)
+            self._line(col, row, typing=bool(self.only))
         if len(p.rows) > 1:
             col.separator()
             self._line(col, p, "Fill in for all", "")
         layout.label(text="Drawings on the same sheet share its title block: change one of them", icon="INFO")
 
     @staticmethod
-    def _line(col, data, name="", scale="", heads=()):
+    def _line(col, data, name="", scale="", heads=(), typing=False):
         split = col.split(factor=0.3, align=True)
         left = split.split(factor=0.72, align=True)
         fields = split.row(align=True)
@@ -374,7 +377,9 @@ class DrawingDetails(bpy.types.Operator, tool.Ifc.Operator):
             left.label(text=name)
             left.label(text=scale)
         else:
-            left.prop(data, "name", text="")
+            named = left.row(align=True)
+            named.activate_init = typing  # its name was clicked: type at once
+            named.prop(data, "name", text="")
             left.prop(data, "scale", text="")
         for i, key in enumerate(FIELDS):
             if data is None:

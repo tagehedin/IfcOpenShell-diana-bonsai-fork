@@ -98,7 +98,8 @@ class TogglePresentation(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     style: bpy.props.EnumProperty(
-        items=[("PAINTED", "Painted", ""), ("COMPETITION", "Competition", "")], options={"SKIP_SAVE"}
+        items=[("PAINTED", "Painted", ""), ("COMPETITION", "Competition", ""), ("ENGRAVED", "Engraved", "")],
+        options={"SKIP_SAVE"},
     )
 
     @classmethod
@@ -107,6 +108,8 @@ class TogglePresentation(bpy.types.Operator, tool.Ifc.Operator):
             what = (
                 "a pale model with black cuts. Only strong colours are kept, and the building shows through the trees"
             )
+        elif properties.style == "ENGRAVED":
+            what = "an engraved map of the 19th century: hatching, water lines and thin washes on old paper"
         else:
             what = "sky, soft corners, paler with distance, trees with their leaves, light lines"
         return (

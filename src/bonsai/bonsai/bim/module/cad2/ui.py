@@ -82,7 +82,11 @@ class BIM_PT_cad2_drawing_view(Panel):
                         "bim.cad2_toggle_surface_colours", text="Shadows", icon="LIGHT_SUN", depress=shadows
                     ).shadows = True
                     look, row = presentation.look_of(drawing), layout.row(align=True)
-                    for style, icon in (("PAINTED", "BRUSH_DATA"), ("COMPETITION", "MESH_CUBE")):
+                    for style, icon in (
+                        ("PAINTED", "BRUSH_DATA"),
+                        ("COMPETITION", "MESH_CUBE"),
+                        ("ENGRAVED", "GREASEPENCIL"),
+                    ):
                         row.operator(
                             "bim.cad2_toggle_presentation",
                             text=style.title(),

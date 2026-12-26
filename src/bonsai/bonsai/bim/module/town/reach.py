@@ -13,6 +13,8 @@ import bpy
 
 def see(metres: float) -> None:
     """All 3D views see things of this size as a whole. Never less far than before."""
+    if metres < 300:
+        return
     end = max(1000.0, metres * 10)
     for screen in bpy.data.screens:
         for area in screen.areas:

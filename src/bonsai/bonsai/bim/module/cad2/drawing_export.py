@@ -551,6 +551,26 @@ def _simplify_outlines(paper: np.ndarray) -> tuple[np.ndarray, list[tuple], list
     return (np.concatenate(lines) if lines else paper[:0]), arcs, circles
 
 
+SMALL_SCALE = 1000  # 1:1000 and smaller: towns and sites
+SMALL_THING = 0.75  # mm on paper; what is smaller as a whole is left to the colours of a coloured drawing
+SMALL_PEN = 0.1  # mm
+
+
+def _without_small(points: np.ndarray, least: float) -> np.ndarray:
+    """Lines (two points each) without the things that are smaller than this. A thing is what hangs together."""
+    if not len(points):
+        return points
+    _corners, index = np.unique(np.round(points, 3), axis=0, return_inverse=True)
+    thing = drawing_view._components(index.reshape(-1, 2), len(_corners))[index.reshape(-1)]
+    order = np.argsort(thing, kind="stable")
+    starts = np.flatnonzero(np.r_[True, np.diff(thing[order]) != 0])
+    sorted_points = points[order]
+    size = np.maximum.reduceat(sorted_points, starts) - np.minimum.reduceat(sorted_points, starts)
+    is_large = np.empty(len(points), bool)
+    is_large[order] = np.repeat(size.max(axis=1) >= least, np.diff(np.r_[starts, len(points)]))
+    return points[is_large]
+
+
 def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> str:
     """Called by CreateDrawing for Linework Mode "CAD2": write the linework SVG and return its path."""
     t0 = time.perf_counter()
@@ -607,6 +627,11 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         group_classes.append(f"scale-{round(1 / operator.scale):g}")
     group.set("class", " ".join(group_classes))
 
+    if small := 1 / operator.scale >= SMALL_SCALE if operator.scale else False:
+        if surfaces is not None:  # fork: trees and chimneys of a town would be black dots; their colour is enough
+            for key, pts in layers.items():
+                if drawing_view.split_layer_key(key)[0].endswith("-projection"):
+                    layers[key] = _without_small(pts, SMALL_THING / svg_scale)
     n_kept = n_in = n_out = n_round_in = n_round_out = n_arcs = n_circles = n_polylines = 0
     crowded = None
     if surfaces is not None:
@@ -669,6 +694,8 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         if not (len(paper) or arcs or circles or polylines):
             continue
         g = _layer_group(group, key, stem, kind, link_color)
+        if small and kind == "projection":
+            g.set("style", f"stroke-width: {SMALL_PEN}")
         _write_geometry(g, paper, arcs, circles=[])
         # Silhouette profiles: one path each, read back as one LWPOLYLINE (arcs as bulges) by the DXF.
         for d in polylines:

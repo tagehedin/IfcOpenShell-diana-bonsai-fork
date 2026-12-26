@@ -23,6 +23,7 @@ Bonsai makes every new view 50 x 50 m around the 3D cursor, so each one had to b
 could go on a sheet. A new plan now frames its storey, a section or an elevation the whole building.
 """
 
+import json
 import math
 
 import bpy
@@ -31,7 +32,7 @@ import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.unit
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 import bonsai.core.drawing
 import bonsai.tool as tool
@@ -127,6 +128,33 @@ def frame(camera: bpy.types.Object, target_view: str, location_hint) -> bool:
     return depth is not None
 
 
+PART = "AS_View"  # property set of a view of a part, or of a whole site: Frame = [x0, y0, x1, y1, lowest, highest]
+
+
+def remember_part(drawing, part) -> None:
+    ifc_file = tool.Ifc.get()
+    pset = ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=PART)
+    text = json.dumps([round(float(v), 3) for v in part])
+    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={"Frame": text})
+
+
+def part_of(drawing) -> list | None:
+    try:
+        part = json.loads(ifcopenshell.util.element.get_pset(drawing, PART, "Frame") or "null")
+    except ValueError:
+        return None
+    return part if isinstance(part, list) and len(part) == 6 else None
+
+
+def _frame_part(camera, part) -> None:
+    """From above everything down to the lowest, exactly as large as the part."""
+    x0, y0, x1, y1, low, high = part
+    camera.matrix_world = Matrix.Translation(((x0 + x1) / 2, (y0 + y1) / 2, high))
+    props = tool.Drawing.get_camera_props(camera.data)
+    props.width, props.height = x1 - x0, y1 - y0
+    camera.data.clip_end = high - low
+
+
 def set_scale(drawing, scale: str) -> None:
     """scale as in Bonsai's own list: "1:50|1/50"."""
     camera = tool.Ifc.get_object(drawing)
@@ -159,7 +187,11 @@ def fit(drawing) -> None:
         up = target_view == "REFLECTED_PLAN_VIEW"
         below = [s for s in storeys if s[0] <= cut + (0 if up else 1e-4)]
         storey = max(below)[1] if below else None
-    deep = frame(camera, target_view, storey)
+    if part := part_of(drawing):
+        _frame_part(camera, part)
+        deep = True
+    else:
+        deep = frame(camera, target_view, storey)
     # The view's own property set wins when the camera is read again, and only the active camera writes to it by itself
     props = tool.Drawing.get_camera_props(camera.data)
     size = {"Width": props.width, "Height": props.height, **({"Depth": camera.data.clip_end} if deep else {})}

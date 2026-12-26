@@ -27,8 +27,9 @@ import numpy as np
 
 SHOWN = "SurfacePresentation"  # in EPset_Drawing, and in the view templates' "content" group
 STYLE = "SurfacePresentationStyle"  # there too: one of LOOKS, painted when it is missing
-PAINTED, COMPETITION = 1, 2
-LOOKS = {"PAINTED": PAINTED, "COMPETITION": COMPETITION}
+PAINTED, COMPETITION, ENGRAVED = 1, 2, 3
+LOOKS = {"PAINTED": PAINTED, "COMPETITION": COMPETITION, "ENGRAVED": ENGRAVED}
+NAMES = {v: k for k, v in LOOKS.items()}
 PAPER = np.array((1.0, 1.0, 1.0), np.float32)
 HAZE = np.array((0.945, 0.948, 0.935), np.float32)
 SKY = np.array((0.74, 0.835, 0.89), np.float32), np.array((0.985, 0.968, 0.935), np.float32)  # above, at the horizon
@@ -178,9 +179,15 @@ def finish(
     faded=True,
     look: int = PAINTED,
     open_air: bool = False,
+    kinds=None,
 ) -> np.ndarray:
     """picture: (H,W,3) 0-1. depth: (H,W) metres behind the cut, inf where there is nothing. per_pixel: metres.
-    cut: (H,W) true where the cut goes through something. open_air: a competition picture with a sky, not on paper."""
+    cut: (H,W) true where the cut goes through something. open_air: a competition picture with a sky, not on paper.
+    kinds: for ENGRAVED, see engraving.engrave."""
+    if look == ENGRAVED:
+        from bonsai.bim.module.cad2 import engraving
+
+        return engraving.engrave(picture, depth, per_pixel, from_above, faded, kinds)
     out = picture.astype(np.float32).copy()
     h, w = depth.shape
     solid = np.isfinite(depth)
@@ -248,10 +255,17 @@ def ghosts(finished: np.ndarray, without: np.ndarray, everything: np.ndarray, fa
 
 def lighten_lines(root, look: int = PAINTED) -> None:
     """The drawing's groups of lines: what is seen gets a lighter pen than what is cut."""
+    from bonsai.bim.module.cad2 import engraving
     from bonsai.bim.module.surface_pattern import draw as surface_patterns
 
     for group in root.iter("{http://www.w3.org/2000/svg}g"):
         words = (group.get("class") or "").split()
+        if look == ENGRAVED:
+            if "projection" in words or "cut" in words:
+                pen = f"{group.get('style')};" if group.get("style") else ""
+                group.set("style", f"{pen}stroke: {engraving.SEPIA}")
+                group.set("opacity", "0.8" if "projection" in words else "1")
+            continue
         if "projection" in words:
             joints = words[0] == surface_patterns.STEM
             if look == COMPETITION:  # the stone is painted: its joints as lines too would be too much

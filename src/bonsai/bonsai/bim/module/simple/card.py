@@ -617,7 +617,7 @@ ITEMS = {
     "POOL_WATER": Item("Water", NUMBER, _of_pool("water"), _change_pool("water"), "How far below the floor the water lies", 0.0),
     "BLOCK_PATTERN": Item("Pattern", CHOICE, _of_block("pattern"), _next_pattern, "Where the buildings of the block stand. Click for the next pattern"),
     "BLOCK_HEIGHT": Item("Height", NUMBER, _of_block("height"), _change_block("height"), "Of the buildings", 2.0),
-    "BLOCK_DEPTH": Item("Building Depth", NUMBER, _of_block("depth"), _change_block("depth"), "From the street to the garden", 4.0),
+    "BLOCK_DEPTH": Item("Depth", NUMBER, _of_block("depth"), _change_block("depth"), "From the street to the garden", 4.0),
     "ROAD_WIDTH": Item("Width", NUMBER, _road_width, _set_road_width, "On both sides of its middle. Blocks in the way are cut", 2.0),
     "ROAD_LENGTH": Item("Length", FACT, _road_length, None, "Along its middle"),
     "FLAT_AREA": Item("Area", FACT, _flat_area, None, "Of the whole piece"),

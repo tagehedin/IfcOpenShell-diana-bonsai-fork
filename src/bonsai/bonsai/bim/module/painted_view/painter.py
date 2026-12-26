@@ -28,7 +28,7 @@ import numpy as np
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 
-from bonsai.bim.module.cad2 import presentation
+from bonsai.bim.module.cad2 import engraving, presentation
 
 PORTION = 150_000  # triangles at a time
 SHADOW_MAP = 4096
@@ -184,10 +184,18 @@ def paint(context, to_eye: np.ndarray, projection: np.ndarray, width: int, heigh
     else:
         without, depth, per_pixel = _paint(seen, *options)
         everything = None
+    kinds = None
+    if look == presentation.ENGRAVED:
+        # The light changes the colours, so water and plants are told apart in a picture of their own
+        wet, green = engraving.is_water(seen[1][:, :3]), engraving.is_green(seen[1][:, :3])
+        plain = np.ones_like(seen[1])
+        plain[:, :3] = np.where(wet[:, None], (0.02, 0.02, 0.9), np.where(green[:, None], (0.02, 0.9, 0.02), (0.9, 0.02, 0.02)))  # fmt: skip
+        flat = _paint((seen[0], plain, np.zeros_like(seen[2]), seen[3]), *options)[0].argmax(axis=2)
+        kinds = flat == 2, flat == 1
     air = projection[3, 3] == 0
     near, far = (22.0, 110.0) if air else (1e5, 2e5)
     image = presentation.finish(
-        without, depth, per_pixel, False, None, near=near, far=far, faded=faded, look=look, open_air=air
+        without, depth, per_pixel, False, None, near=near, far=far, faded=faded, look=look, open_air=air, kinds=kinds
     )
     if everything is not None:
         image = presentation.ghosts(image, without, everything, faded)
@@ -290,7 +298,13 @@ def _paint_part(seen, to_eye, projection, width: int, height: int, indoors: bool
         shade = (1.02, 1.0, 0.965) if indoors else (0.60, 0.655, 0.74)
         slack = 1.6 * float(max(half[:2])) * 2 / SHADOW_MAP / float(half[2])
         light = np.concatenate(
-            (to_sun.T.ravel(), (*sun, float(look)), (*eye, slack), (*shade, float(indoors)), (0.80, 0.87, 0.91, 1.0))
+            (
+                to_sun.T.ravel(),
+                (*sun, float(look % presentation.ENGRAVED)),
+                (*eye, slack),
+                (*shade, float(indoors)),
+                (0.80, 0.87, 0.91, 1.0),
+            )
         ).astype(np.float32)
         light = gpu.types.GPUUniformBuf(light)
         picture = gpu.types.GPUOffScreen(square, square, format="RGBA8")

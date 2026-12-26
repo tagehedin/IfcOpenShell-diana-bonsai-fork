@@ -31,7 +31,7 @@ from . import menus
 from .menus import Tile
 
 SIDES = {"NORTH": ("North", "norr"), "EAST": ("East", "öster"), "SOUTH": ("South", "söder"), "WEST": ("West", "väster")}
-SCALES = ("1:50", "1:100", "1:200", "1:400")
+SCALES = ("1:50", "1:100", "1:200", "1:400", "1:500", "1:1000", "1:2000")
 LOOKS = {"NORTH": (0, 1), "EAST": (1, 0), "SOUTH": (0, -1), "WEST": (-1, 0)}
 
 
@@ -56,6 +56,14 @@ def usual() -> list[tuple[str, object, str]]:
     wanted += [("ELEVATION_VIEW", side, f"Fasad mot {swedish}") for side, (_english, swedish) in SIDES.items()]
     there = _views()
     return [w for w in wanted if (w[0], w[2]) not in there]
+
+
+def is_saved(operator) -> bool:
+    """Drawings are written beside the project's file, so there has to be one."""
+    if tool.Ifc.get() is None or not tool.Ifc.get_path():
+        operator.poll_message_set("Save the project first (Ctrl S): drawings are written beside its file")
+        return False
+    return True
 
 
 def add(kind: str, where, name: str = ""):
@@ -97,6 +105,10 @@ class MakeViews(bpy.types.Operator, tool.Ifc.Operator):
     where: bpy.props.StringProperty(options={"HIDDEN"})
     name: bpy.props.StringProperty(options={"HIDDEN"})
 
+    @classmethod
+    def poll(cls, context):
+        return is_saved(cls)
+
     def _execute(self, context):
         wanted = [(self.kind, self.where, self.name)] if self.kind else usual()
         if not wanted:
@@ -115,6 +127,10 @@ class DrawSection(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO", "INTERNAL"}
 
     prompts = ("Click Where It Cuts", "Click the Way It Looks")
+
+    @classmethod
+    def poll(cls, context):
+        return is_saved(cls) and super().poll(context)
 
     def __init__(self, *args, **kwargs):
         bpy.types.Operator.__init__(self, *args, **kwargs)
@@ -161,6 +177,8 @@ def _scale(context, operator) -> None:
 
 
 def tiles() -> list[Tile]:
+    from . import site_view
+
     scale = tool.Drawing.get_document_props().new_drawing_scale.split("|")[0]
     left, there = usual(), _views()
     plans = sum(w[0] == "PLAN_VIEW" for w in left)
@@ -168,6 +186,10 @@ def tiles() -> list[Tile]:
     what += [f"{len(left) - plans} elevations"] if len(left) > plans else []
     out = [Tile("All Usual Views", _make(""), " + ".join(what))] if left else []
     out += [Tile("Section", _section, "Click where it cuts")]
+    out += [
+        Tile("Site Plan", site_view.site, "All from above"),
+        Tile("Part of the Site", site_view.part, "Click it out"),
+    ]
     for storey in _storeys():
         name = storey.Name or "Plan"
         out.append(Tile(name, _make("PLAN_VIEW", storey.id(), name), "Plan", ("PLAN_VIEW", name) in there))
@@ -175,6 +197,7 @@ def tiles() -> list[Tile]:
         name = f"Fasad mot {swedish}"
         out.append(Tile(english, _make("ELEVATION_VIEW", side, name), "Elevation", ("ELEVATION_VIEW", name) in there))
     out.append(Tile("View from Here", _make("MODEL_VIEW", "", "Perspektiv"), "As you see it now"))
+    out.append(Tile("Picture from Here", site_view.picture, "For a sheet"))
     out.append(Tile(f"Scale {scale}", _scale, "Press to change"))
     out.append(Tile("Other", lambda c, o: bpy.ops.bim.fork_simple_new_view("INVOKE_DEFAULT"), "Ceiling plan, scale"))
     return out

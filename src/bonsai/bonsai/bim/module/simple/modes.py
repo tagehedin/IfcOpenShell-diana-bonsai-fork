@@ -40,6 +40,7 @@ MARK = "fork_simple_mode"
 CLEAN = "fork_simple_clean"
 _making = None
 _drawing = ""  # GlobalId of the drawing that was open when the drawings were left
+_look: dict | None = None  # where one looked when the last mode was left
 _hidden: list[str] = []  # GlobalIds of the storeys that were hidden when the model was left
 
 
@@ -145,7 +146,59 @@ def toggle_panels(window, mode: str) -> None:
         _start(_toggle_panels(window, mode))
 
 
+def _looking(window) -> dict | None:
+    """Where the view is and what it looks at; None through a camera."""
+    area = _biggest(window.screen)
+    if area.type != "VIEW_3D" or area.spaces.active.region_3d.view_perspective == "CAMERA":
+        return None
+    space, region = area.spaces.active, area.spaces.active.region_3d
+    look = {k: getattr(region, k) for k in ("view_distance", "view_perspective")}
+    look |= {k: getattr(region, k).copy() for k in ("view_location", "view_rotation")}
+    return look | {"space": {k: getattr(space, k) for k in ("lens", "clip_start", "clip_end")}}
+
+
+def _look_at_nothing(space) -> None:
+    """Before a sheet is open there is nothing to see here. Some corner of the model would only be puzzling."""
+    from . import sheet_menu
+
+    region = space.region_3d
+    if tool.Ifc.get() is None or sheet_menu.is_open() or region.view_perspective == "CAMERA":
+        return
+    region.view_perspective, region.view_rotation = "ORTHO", (1.0, 0.0, 0.0, 0.0)
+    region.view_distance, region.view_location = 1.0, (-1e6, -1e6, -1e6)
+
+
+def _look_there(window, mode: str) -> None:
+    """It is the same model: what one looked at is still in front, to be drawn, measured or checked."""
+    area = _biggest(window.screen)
+    if area.type != "VIEW_3D":
+        return
+    if mode == "SHEETS":
+        _look_at_nothing(area.spaces.active)
+        return
+    if _look is None:
+        return
+    if mode == "DRAWINGS" and tool.Ifc.get() is not None and tool.Drawing.get_document_props().active_drawing_id:
+        return
+    for key, value in _look["space"].items():
+        setattr(area.spaces.active, key, value)
+    region = area.spaces.active.region_3d
+    for key in ("view_perspective", "view_rotation", "view_location", "view_distance"):
+        setattr(region, key, _look[key])
+
+
 def _arrive(window, mode: str):
+    yield from _prepare(window, mode)
+    _look_there(window, mode)
+    if tool.Ifc.get() is not None and mode != "SHEETS":  # a town is larger than the 1 km that Blender shows
+        from bonsai.bim.module.simple import site_view
+        from bonsai.bim.module.town import reach
+
+        if (found := site_view.extent()) is not None:
+            reach.see(float((found[1] - found[0])[:2].max()))
+
+
+def _prepare(window, mode: str):
     """A drawing hides half the model and shows flat symbols, and a hidden storey is missing in a section. So each
     mode gets the model as it needs it, and finds its own things as they were."""
     global _drawing
@@ -220,7 +273,9 @@ class SwitchMode(bpy.types.Operator):
     def execute(self, context):
         if _making is not None:
             return {"CANCELLED"}
-        window = context.window
+        window, now = context.window, mode_of(context.window.workspace)
+        global _look
+        _look = _looking(window) if now not in ("", "SHEETS", self.mode) else None
         if (found := workspace_of(self.mode)) is not None:
             found[MARK] = self.mode
             if window.workspace != found:

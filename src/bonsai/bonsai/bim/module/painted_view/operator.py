@@ -140,6 +140,7 @@ class ForkPaintedViewProperties(bpy.types.PropertyGroup):
                 "Competition",
                 "A pale model: only strong colours are kept, and the building shows through the trees",
             ),
+            ("ENGRAVED", "Engraved", "Hatching, water lines and thin washes on old paper"),
         ],
     )
     gap: bpy.props.FloatProperty(

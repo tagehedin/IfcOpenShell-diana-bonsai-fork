@@ -71,7 +71,11 @@ def get_new_drawing_scales(self: "DocProperties", context: bpy.types.Context) ->
     return new_drawing_scales
 
 
-new_drawing_scales = [(f"1:{n}|1/{n}", f"1:{n}", "") for n in (1000, 500, 400, 200, 100, 50, 20, 10, 5, 2, 1)]
+# Blender stores the number of a choice in the file: new scales get numbers after the old ones, wherever they are listed.
+_scale_numbers = (1000, 500, 400, 200, 100, 50, 20, 10, 5, 2, 1, 2000, 5000, 10000, 20000)
+new_drawing_scales = [
+    (f"1:{n}|1/{n}", f"1:{n}", "", _scale_numbers.index(n)) for n in sorted(_scale_numbers, reverse=True)
+]
 
 
 def get_location_hint(self: "DocProperties", context: bpy.types.Context) -> list[tuple[str, str, str]]:
@@ -191,6 +195,8 @@ def get_diagram_scales(self: "BIMCameraProperties", context: bpy.types.Context) 
                 ("1:5|1/5", "1:5", ""),
                 ("1:2|1/2", "1:2", ""),
                 ("1:1|1/1", "1:1", ""),
+                ("1:10000|1/10000", "1:10000", ""),  # last: files store the number of the choice
+                ("1:20000|1/20000", "1:20000", ""),
             ]
     return diagram_scales_enum
 

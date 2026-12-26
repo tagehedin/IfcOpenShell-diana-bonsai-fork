@@ -652,6 +652,17 @@ def cut_face(segments: np.ndarray, point, normal, axis_x, axis_y) -> np.ndarray:
     return (point + flat[:, :, :1] * axis_x + flat[:, :, 1:] * axis_y).astype(np.float32)
 
 
+def map_interval(step: float, camera) -> float:
+    """Metres between height curves at the camera's scale: as on maps, never closer than 1 mm down a slope of 45
+    degrees. 1:1000: 1 m, 1:10 000: 10 m."""
+    scale = tool.Drawing.get_diagram_scale(camera)
+    ratio = tool.Drawing.get_scale_ratio(scale["Scale"]) if scale else 0
+    least = 0.001 / ratio if ratio else 0.0
+    if step <= 0 or step >= least:
+        return step
+    return next((n for n in (0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0) if n >= least * 0.999), step)
+
+
 def terrain_lines(wco: np.ndarray, tris: np.ndarray, step: float) -> np.ndarray:
     from bonsai.bim.module.terrain.logic import contour_lines
 
@@ -1517,7 +1528,7 @@ def compute_drawing_lines(
                     continue
                 mine = elem == e
                 if normal[2] < -0.99 and step >= 0:
-                    seg = terrain_lines(wco, tris[mine], step)
+                    seg = terrain_lines(wco, tris[mine], map_interval(step, camera))
                 else:
                     seg = (water_outline if step < 0 else terrain_outline)(wco, tris[mine], normal)
                 seg, _ = clip_to_depth(seg, point, normal, depth)
