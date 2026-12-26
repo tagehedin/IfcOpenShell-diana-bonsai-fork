@@ -13,7 +13,7 @@ import shapely.ops
 from shapely.affinity import rotate, translate
 
 BLOCK, STREET, CORNER, HEIGHT, DEPTH = 113.3, 20.0, 20.0, 16.0, 20.0
-GARDEN = 0.3  # how high the garden lies over the streets
+GARDEN = 0.6  # how high the garden lies over the streets
 LEAST = 400.0  # m2: what is smaller than this is left over, not a block
 SIDES = {  # the sides with buildings, in the block's own frame
     "TWO": ((0, 1), (0, -1)),
@@ -111,9 +111,9 @@ def mixed(column: int, row: int) -> str:
     return "TWO" if group == (dice > 0.30) else "TWO_ACROSS"
 
 
-def grid(area: shapely.Polygon, start, along, block: float, street: float) -> list[tuple]:
+def grid(area: shapely.Polygon, start, along, block: float, street: float, least: float = 0.6) -> list[tuple]:
     """(middle, column, row) of the blocks of a grid that lie in the area. The first block has a corner at start and a
-    side in the direction along; the ones at the edge are kept when at least 60 % of them is inside."""
+    side in the direction along; the ones at the edge are kept when at least this part of them is inside."""
     pitch, turn = block + street, math.atan2(along[1], along[0])
     flat = translate(rotate(area, -turn, origin=tuple(start), use_radians=True), -start[0], -start[1])
     x0, y0, x1, y1 = flat.bounds
@@ -125,7 +125,7 @@ def grid(area: shapely.Polygon, start, along, block: float, street: float) -> li
     low = np.array(keys, float) * pitch
     boxes = shapely.box(low[:, 0], low[:, 1], low[:, 0] + block, low[:, 1] + block)
     shapely.prepare(flat)
-    inside = shapely.area(shapely.intersection(boxes, flat)) >= 0.6 * block * block
+    inside = shapely.area(shapely.intersection(boxes, flat)) >= least * block * block
     c, s, out = math.cos(turn), math.sin(turn), []
     for (i, j), (x, y), good in zip(keys, low + block / 2, inside):
         if good:

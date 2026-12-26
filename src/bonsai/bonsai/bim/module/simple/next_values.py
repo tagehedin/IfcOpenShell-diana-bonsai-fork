@@ -125,6 +125,13 @@ TOWN = {  # what is drawn: its values
             choices=tuple((k, v[0]) for k, v in town.PATTERNS.items()),
             of="fork_town",
         ),
+        Next(
+            "",
+            "edge",
+            about="Along the outline: only whole blocks, or blocks that are cut by it",
+            choices=(("WHOLE", "Whole Blocks"), ("CUT", "Cut Blocks")),
+            of="fork_town",
+        ),
     ),
     "ROAD": (_town("width", "Width", 2, "28 m or more: rows of trees"),),
     "RAILWAY": (_town("track", "Width", 2, "Of the ground the railway takes"),),

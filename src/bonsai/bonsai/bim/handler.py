@@ -707,7 +707,8 @@ def _apply_user_preferences() -> None:
 
     if preferences.should_setup_workspace:
         if "BIM" in bpy.data.workspaces:
-            if preferences.activate_workspace:
+            # fork: a file that was saved in the Simple workspace opens there
+            if preferences.activate_workspace and not bpy.context.window.workspace.name.startswith("Simple"):
                 bpy.context.window.workspace = bpy.data.workspaces["BIM"]
         else:
             bpy.ops.workspace.append_activate(idname="BIM", filepath=os.path.join(cwd, "data", "workspace.blend"))

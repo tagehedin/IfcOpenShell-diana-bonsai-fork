@@ -27,8 +27,10 @@ from __future__ import annotations
 import json
 
 import bpy
+import ifcopenshell.api.geometry
 import ifcopenshell.api.material
 import ifcopenshell.api.root
+import ifcopenshell.api.spatial
 import ifcopenshell.api.style
 import ifcopenshell.util.element
 import numpy as np
@@ -55,10 +57,10 @@ COLOURS = {
     **{f"Hav {i + 1}": (0.70 - 0.055 * i, 0.82 - 0.045 * i, 0.86 - 0.035 * i) for i in range(8)},
 }
 FLAT = {  # name, IFC class, object type, height over zero in metres
-    "LAND": ("Stadsmark", "IfcGeographicElement", "LAND", 0.0),
-    "ROAD": ("Gata", "IfcCivilElement", "ROAD", 0.15),
-    "RAILWAY": ("Järnväg", "IfcCivilElement", "RAILWAY", 0.3),
-    "PARK": ("Park", "IfcGeographicElement", "PARK", 0.3),
+    "LAND": ("Stadsmark", "IfcGeographicElement", "LAND", -0.4),
+    "ROAD": ("Gata", "IfcCivilElement", "ROAD", 0.5),
+    "RAILWAY": ("Järnväg", "IfcCivilElement", "RAILWAY", 1.0),
+    "PARK": ("Park", "IfcGeographicElement", "PARK", 0.6),
     "SEA": ("Hav", "IfcGeographicElement", "WATER", -1.0),
 }
 for _name, _colour in COLOURS.items():
@@ -110,6 +112,7 @@ class Maker(cabinets.Maker):
     def __init__(self):
         super().__init__({})
         self.types = None
+        self.waiting = []  # (element, representation, materials) of blocks that get their shapes together
         self.container = tool.Root.get_default_container() or next(iter(self.file.by_type("IfcSite")), None)
 
     # ------------------------------------------------ shapes
@@ -196,11 +199,39 @@ class Maker(cabinets.Maker):
         flat = affine_transform(translate(outline, -middle.x, -middle.y), [c, -s, s, c, 0, 0])
         data = {**data, "outline": _rings(flat)}
         matrix = Matrix.Translation((middle.x, middle.y, 0.0)) @ Matrix.Rotation(turn, 4, "Z")
-        element, _obj = self._element(name, matrix, self.container, "IfcBuildingElementProxy")
+        element, _obj = self._element(name, matrix, None, "IfcBuildingElementProxy")
         element.ObjectType = "BLOCK"
-        self.give_shape(element, *self._block_shape(data))
         self.write(element, data)
+        self.waiting.append((element, *self._block_shape(data)))
         return element
+
+    def finish(self) -> None:
+        """Storey, materials and shapes of all blocks with a shape of their own: one by one a town takes minutes."""
+        if not self.waiting:
+            return
+        elements = [e for e, _shape, _used in self.waiting]
+        if self.container is not None:
+            ifcopenshell.api.spatial.assign_container(self.file, products=elements, relating_structure=self.container)
+        alike: dict[tuple, list] = {}
+        for element, _shape, used in self.waiting:
+            alike.setdefault(tuple(used), []).append(element)
+        for used, products in alike.items():
+            self.names = {name: name for name in used}
+            self._set_materials(products[0], list(used))
+            material = ifcopenshell.util.element.get_material(products[0])
+            if len(products) > 1:
+                kind = "IfcMaterial" if len(used) == 1 else material.is_a()
+                ifcopenshell.api.material.assign_material(
+                    self.file, products=products[1:], type=kind, material=material
+                )
+        for element, shape, _used in self.waiting:
+            ifcopenshell.api.geometry.assign_representation(self.file, product=element, representation=shape)
+        with tool.Geometry.batch_host_recut():  # the empty meshes go together as well
+            tool.Geometry.reimport_elements_batch({e.id(): shape for e, shape, _used in self.waiting})
+        if self.container is not None:
+            for element in elements:
+                tool.Collector.assign(tool.Ifc.get_object(element), should_clean_users_collection=True)
+        self.waiting = []
 
     # ------------------------------------------------ ground
 
@@ -264,19 +295,24 @@ def draw_blocks(points, settings: dict) -> list:
     data = {k: settings[k] for k in ("height", "depth", "corner")}
     data = {"role": "BLOCK", "material": "Kvartershus", **data, "outline": _rings(square)}
     out = []
-    for (x, y), i, j in logic.grid(area, start, along, settings["block"], settings["street"]):
+    cut = settings["edge"] == "CUT"
+    shapely.prepare(area)
+    for (x, y), i, j in logic.grid(area, start, along, settings["block"], settings["street"], 0.01 if cut else 0.6):
         pattern = logic.mixed(i, j) if settings["pattern"] == "MIXED" else settings["pattern"]
         matrix = Matrix.Translation((x, y, 0.0)) @ Matrix.Rotation(turn, 4, "Z")
         c, s = np.cos(turn), np.sin(turn)
         outline = affine_transform(square, [c, -s, s, c, x, y])
-        if taken is not None and taken.intersects(outline):
-            for part in logic.parts(outline.difference(taken)):
+        over = cut and area.intersection(outline).area < outline.area - 1
+        if over or (taken is not None and taken.intersects(outline)):
+            left = outline.intersection(area) if over else outline
+            for part in logic.parts(left if taken is None else left.difference(taken)):
                 if part.area >= logic.LEAST:
                     out.append(maker.own_block(part, {**data, "pattern": pattern}, turn, "Kvarter, delat"))
         else:
             out.append(maker.whole_block(matrix, {**data, "pattern": pattern}))
     if not out:
         raise TownError("No whole block has room in that area")
+    maker.finish()
     return out
 
 
@@ -290,6 +326,7 @@ def draw_old_town(points, settings: dict) -> list:
             out.append(maker.own_block(outline, {**data, "height": height}, 0.0, "Äldre kvarter"))
     if not out:
         raise TownError("The area is too small for a quarter")
+    maker.finish()
     return out
 
 
@@ -327,6 +364,8 @@ def clear(shape) -> int:
                 name = "Kvarter, delat" if data["material"] == "Kvartershus" else element.Name
                 maker.own_block(part, data, turn, name)
         tool.Geometry.delete_ifc_object(obj)
+    if maker:
+        maker.finish()
     return count
 
 
@@ -355,7 +394,11 @@ def draw_flat(role: str, points, settings: dict):
             if len(triangles):
                 meshes.append((f"Hav {min(i, 7) + 1}", points_, triangles))
     else:
-        meshes.append((name, *_sheet(shape, z)))
+        ground = shape
+        if role == "LAND":  # not over the sea
+            for element, its in _flats("SEA"):
+                ground = ground.difference(translate(in_world(element, outline_of(its)), -at[0], -at[1]))
+        meshes.append((name, *_sheet(ground, z)))
     if trees:
         meshes.append(("Trädkronor", *_crowns(trees, z)))
     data["outline"] = _rings(shape)

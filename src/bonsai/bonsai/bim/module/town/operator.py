@@ -35,7 +35,7 @@ THINGS = {  # name, how it is drawn, least number of points
     "SEA": ("Sea", "Click along the shore, press S where the shore ends, go on round the water, then press Enter", 3),
     "OLD": ("Old Town", "Click round it, then press Enter. It is filled with irregular quarters and lanes", 3),
     "RAILWAY": ("Railway", "Click along its middle, then press Enter. Blocks in its way are cut", 2),
-    "LAND": ("Land", "Click round the ground that everything stands on, then press Enter", 3),
+    "LAND": ("Land", "Click round the ground that everything stands on, then press Enter. The sea is left open", 3),
 }
 MM = ("block", "street", "corner", "height", "depth", "width", "track", "quarter", "lane")
 
@@ -63,6 +63,13 @@ class ForkTownProperties(bpy.types.PropertyGroup):
         items=[(k, v[0], "") for k, v in logic.PATTERNS.items()],
         description="Where the buildings stand",
     )
+    edge: bpy.props.EnumProperty(
+        name="At the Edge",
+        items=[
+            ("WHOLE", "Whole Blocks", "Only blocks that have room"),
+            ("CUT", "Cut Blocks", "Blocks are cut along the outline and get buildings along it"),
+        ],
+    )
     width: _length("Road Width", 50, 2, "28 m or more: rows of trees")
     track: _length("Railway Width", 12, 2)
     quarter: _length("Quarter", 45, 15, "About how large a quarter of the old town is")
@@ -72,7 +79,7 @@ class ForkTownProperties(bpy.types.PropertyGroup):
 
     def to_settings(self) -> dict:
         values = {k: round(getattr(self, k) / 1000, 4) for k in MM}
-        return {**values, "pattern": self.pattern, "trees": self.trees, "seed": self.seed}
+        return {**values, "pattern": self.pattern, "edge": self.edge, "trees": self.trees, "seed": self.seed}
 
 
 class DrawTown(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):

@@ -39,7 +39,7 @@ class BIM_PT_fork_town(bpy.types.Panel):
     def draw(self, context):
         layout, props = self.layout, context.window_manager.fork_town
         for what, names in (
-            ("BLOCKS", ("block", "street", "corner", "height", "depth", "pattern")),
+            ("BLOCKS", ("block", "street", "corner", "height", "depth", "pattern", "edge")),
             ("ROAD", ("width", "trees")),
             ("RAILWAY", ("track",)),
             ("OLD", ("quarter", "lane", "seed")),
