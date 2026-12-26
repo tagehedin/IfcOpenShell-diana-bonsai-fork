@@ -830,7 +830,7 @@ BLOCK = ("BLOCK_PATTERN", "BLOCK_HEIGHT", "BLOCK_DEPTH", "BLOCK_CORNER")
 VAULTS = ("VAULT_LINE", "VAULT_START", "VAULT_MIDDLE", "VAULT_END", "VAULT_RISE", "VAULT_CURVE", "VAULT_MOSAIC",
           "VAULT_COLOUR", "VAULT_TILE", "VAULT_THICKNESS", "VAULT_BEAMS", "VAULT_REMOVE")  # fmt: skip
 ARCH = ("ARCH_RISE", "ARCH_DEPTH", "ARCH_SPAN", "ABOVE", "COPY")
-AXIS = ("AXIS_NAME", "AXIS_NEXT", "AXIS_BEFORE", "AXIS_ADD", "AXIS_COLUMNS", "AXIS_REMOVE", "GRID_REMOVE", "GRID_READ")
+AXIS = ("AXIS_NAME", "AXIS_NEXT", "AXIS_BEFORE", "AXIS_ADD", "AXIS_REMOVE", "GRID_REMOVE", "GRID_READ")
 GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_TREE", "GROUND_FIT")
 CARDS = (
     ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY")),
@@ -921,7 +921,7 @@ def choices(keys: tuple, thing: str, element) -> list[tuple[str, Item]]:
                 ("GRID_READ", ITEMS["GRID_READ"])
             ]
         first = ["AXIS_COLUMNS"] if thing == "COLUMN" else []  # that is what it was taken for
-        return [(k, ITEMS[k]) for k in (*first, *(k for k in keys if k not in first))]
+        return [(k, ITEMS[k]) for k in (*first, *keys)]
     if thing == "EXPLORE":
         read = [(k, ITEMS[k]._replace(kind=FACT)) for k in keys if ITEMS[k].kind != BUTTON]
         return read + [(k, ITEMS[k]) for k in EXPLORING]
