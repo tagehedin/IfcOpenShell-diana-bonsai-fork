@@ -34,6 +34,7 @@ import bonsai.tool as tool
 from . import (
     build,
     card,
+    clash_menu,
     explore_menu,
     find,
     keys,
@@ -228,6 +229,7 @@ class _Sheet:
                 bottom = max(bottom, r.y + r.height - self.region.y)
         self.left, self.right, self.top, self.bottom = left, right, top, bottom
         self.buttons = []
+        self.files = 0  # how high the list of clash files at the left is
 
     def button(self, x0, y0, x1, y1, action, back=None) -> None:
         self.buttons.append((x0, y0, x1, y1, action))
@@ -357,13 +359,68 @@ def _typed(s: _Sheet, x: float, y: float, right: float, size: float) -> None:
     _write(words, x, y, size, TEXT)
 
 
+EYE = [
+    [(2, 12), (7, 7), (12, 5), (17, 7), (22, 12), (17, 17), (12, 19), (7, 17), (2, 12)],
+    [(12, 9), (15, 12), (12, 15), (9, 12), (12, 9)],
+]
+BOX = [
+    [(12, 3), (20, 7), (20, 17), (12, 21), (4, 17), (4, 7), (12, 3)],
+    [(4, 7), (12, 11), (20, 7)],
+    [(12, 11), (12, 21)],
+]
+CROSSED = [[(3, 21), (21, 3)]]
+
+
+def _draw_clash_files(s: _Sheet) -> None:
+    """The files of the clash set with two switches each: its clashes, and its own coloured objects. It takes the lower
+    part of the left side; the storeys are laid out in what is left above it."""
+    groups = clash_menu.file_rows()
+    if not groups:
+        return
+    u, size, high = s.u, 11 * s.u, 24 * s.u
+    rows = [(i == 0, name, *group) for group in groups for i, name in enumerate(group[1])]
+    fit = max(3, int((s.top - s.bottom - 190 * u) * 0.45 // high))
+    first = max(0, min(_first_row.get("files", 0), len(rows) - fit))
+    _first_row["files"] = first
+    shown = rows[first : first + fit]
+    more = 18 * u if len(rows) > fit else 0
+    wide = min(260 * u, max(_width(r[1], size) for r in rows) + 82 * u)
+    tall = 26 * u + len(shown) * high + 2 * more
+    x0, y = s.left + 12 * u, s.bottom + 84 * u + tall
+    _card(x0 - 3 * u, y - tall - 3 * u, x0 + wide + 3 * u, y + 3 * u, CARD, 8 * u)
+    s.button(x0, y - tall, x0 + wide, y, ("nothing",), CARD)
+    _write("Files", x0 + 10 * u, y - 17 * u, size, DIM)
+    y -= 26 * u
+    if more:
+        if first:
+            s.button(x0, y - more, x0 + wide, y, ("scroll_files", -1))
+            _write(f"{first} more above", x0 + 10 * u, y - 13 * u, 10 * u, DIM)
+        y -= more
+    for i, (leads, name, group, _names, colour, clashes, objects) in enumerate(shown):
+        if leads or i == 0:  # the files of a group share their switches
+            _card(
+                x0 + 8 * u, y - 17 * u, x0 + 18 * u, y - 7 * u, (*colour, 1.0 if clashes and objects else 0.35), 2 * u
+            )
+            for place, (what, mark, on) in enumerate((("CLASHES", EYE, clashes), ("OBJECTS", BOX, objects))):
+                action, left = ("clash_file", group, what), x0 + wide - (48 - 23 * place) * u
+                s.button(left, y - 23 * u, left + 22 * u, y - 1 * u, action)
+                _icon(mark if on else mark + CROSSED, left + 3.5 * u, y - 4.5 * u, 15 * u, TEXT if on else DIM)
+        _write(_short(name, size, wide - 78 * u), x0 + 25 * u, y - 16 * u, size, TEXT if clashes else DIM)
+        y -= high
+    if more and first + fit < len(rows):
+        s.button(x0, y - more, x0 + wide, y, ("scroll_files", 1))
+        _write(f"{len(rows) - first - fit} more below", x0 + 10 * u, y - 13 * u, 10 * u, DIM)
+    s.files = tall + 14 * u
+
+
 def _draw_ladder(s: _Sheet, scene) -> None:
     rows = storeys.rows()
     if not rows:
         return
     u, size, small, high = s.u, 12 * s.u, 10 * s.u, 38 * s.u
     wide = min(190 * u, max([_width(r[1], size) for r in rows] + [_width("Whole Building", size) + 14 * u]) + 44 * u)
-    room = s.top - s.bottom - 190 * u
+    under = s.bottom + s.files  # above the clash files
+    room = s.top - under - 190 * u
     fit = max(3, int((room - 60 * u) // high))
     key = id(tool.Ifc.get())
     first = 0
@@ -376,6 +433,8 @@ def _draw_ladder(s: _Sheet, scene) -> None:
     more = 18 * u if len(rows) > fit else 0
     tall = 28 * u + len(shown) * high + 2 * more
     x0, y = s.left + 12 * u, (s.top + s.bottom + tall) / 2
+    if s.files:
+        y = max(y, under + 84 * u + tall)
     _card(x0 - 3 * u, y - tall - 3 * u, x0 + wide + 3 * u, y + 3 * u, CARD, 8 * u)
     everything = all(r[4] for r in rows)
     s.button(x0, y - 26 * u, x0 + wide, y, ("storey", 0, "ALL"))
@@ -844,6 +903,8 @@ class SimpleOverlay(bpy.types.Gizmo):
             if tool.Ifc.get() is not None and now == "SPACES":
                 _draw_rooms(s, context)
             if tool.Ifc.get() is not None and now in ("MODEL", "SPACES", "CLASHES"):
+                if now == "CLASHES":
+                    _draw_clash_files(s)
                 _draw_ladder(s, context.scene)
                 if now == "MODEL" and context.mode == "OBJECT":
                     _draw_bar(s, context)
@@ -936,6 +997,10 @@ class Press(bpy.types.Operator):
             return card.ITEMS[_hover[1]].about
         if _hover and _hover[0] == "next":  # next_values says what each is
             return next(v.about for v in next_values.VALUES[_hover[1]] if v.prop == _hover[2])
+        if _hover and _hover[0] == "clash_file":
+            if _hover[2] == "CLASHES":
+                return "Show or hide all clashes this file is part of"
+            return "Show or hide the coloured objects of this file. The other file's stay"
         if _hover and _hover[0] == "strip" and len(found := menus.strip_of(context, menus.mode(context))) > 1:
             return found[_hover[1]].note if _hover[1] < len(found) else ""
         return {
@@ -947,6 +1012,7 @@ class Press(bpy.types.Operator):
             "lock": "Lock the storeys, or open them for changes: add one, or double click a name or a height",
             "add_storey": "Add a storey",
             "scroll": "Show more storeys",
+            "scroll_files": "Show more files",
             "build": "Draw with this type",
             "settings": "More choices",
             "new_type": "Make a new type in one window",
@@ -1032,6 +1098,10 @@ class Press(bpy.types.Operator):
         elif what == "scroll":
             key = id(tool.Ifc.get())
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
+        elif what == "scroll_files":
+            _first_row["files"] = _first_row.get("files", 0) + 3 * rest[0]
+        elif what == "clash_file":
+            clash_menu.switch(*rest)
         elif what == "build":
             bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=rest[0], type_id=rest[1])
         elif what == "new_type":

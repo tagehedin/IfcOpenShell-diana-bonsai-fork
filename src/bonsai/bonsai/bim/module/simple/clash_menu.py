@@ -73,6 +73,27 @@ def group_of(clash_set, path: str) -> str:
     return ""
 
 
+def file_rows() -> list[tuple[str, list[str], tuple, bool, bool]]:
+    """(group, its files, colour, clashes shown, own objects shown) of the set, for the list at the left. The files of
+    a group are shown and hidden together, as in the panel: these are its own two switches."""
+    if (clash_set := active_set()) is None:
+        return []
+    looks = {item.name: item for item in tool.Clash.get_clash_props().group_highlight_colors}
+    found = []
+    for group, sources in clash_set.get_clash_sources().items():
+        names = [os.path.basename(s.name.replace("\\", "/")) for s in sources if s.name]
+        if names and (look := looks.get(group)):
+            found.append((group, names, tuple(look.color), look.show_highlight, look.show_own_objects))
+    return found
+
+
+def switch(group: str, what: str) -> None:
+    look = next((c for c in tool.Clash.get_clash_props().group_highlight_colors if c.name == group), None)
+    if look is not None:
+        prop = "show_highlight" if what == "CLASHES" else "show_own_objects"
+        setattr(look, prop, not getattr(look, prop))
+
+
 def active_set():
     return tool.Clash.get_clash_props().active_clash_set
 
