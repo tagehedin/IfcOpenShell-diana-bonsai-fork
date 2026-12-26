@@ -849,6 +849,7 @@ class Card(NamedTuple):
     items: list[tuple[str, Item, Any]]
     one: Any = None  # the element, when it is one part of the building: there is more to show about it
     beside: bool = False  # not where the mouse is, but beside the object: it is worked on
+    clear: bool = False  # never over the object: on a sheet it is read while it is changed
 
 
 def shown(context) -> Card | None:

@@ -743,6 +743,26 @@ def _card_place(context, now: card.Card) -> tuple[float, float, bool] | None:
     return x1, (max(y0, 0) + min(y1, region.height)) / 2, False
 
 
+def beside(box: tuple, size: tuple, room: tuple, near: tuple, gap: float) -> tuple[float, float] | None:
+    """(left, top) of a card of that size that lies beside the box and not over it: on the side that is nearest to a
+    point. box and room: (left, bottom, right, top). None when no side has room."""
+    (x0, y0, x1, y1), (wide, tall), (left, low, right, high), (x, y) = box, size, room, near
+    if wide > right - left or tall > high - low:
+        return None
+    level, column = min(max(y + tall / 2, low + tall), high), min(max(x - wide / 2, left), right - wide)
+    sides = [(x1 + gap, level), (x0 - gap - wide, level), (column, y0 - gap), (column, y1 + gap + tall)]
+    fits = [(a, b) for a, b in sides if left <= a <= right - wide and low + tall <= b <= high]
+    return min(fits, key=lambda p: (p[0] + wide / 2 - x) ** 2 + (p[1] - tall / 2 - y) ** 2, default=None)
+
+
+def _clear_place(s: _Sheet, context, now: card.Card, near: tuple, broad: float, tall: float) -> tuple[float, float]:
+    """Beside all that is selected; at the right edge when it takes the whole view."""
+    u, boxes = s.u, [b for obj in now.objects if (b := card.extent(context, obj))]
+    box = min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
+    room = s.left + 14 * u, s.bottom + 165 * u, s.right - 60 * u, s.top - 50 * u
+    return beside(box, (broad, tall), room, near, 16 * u) or _docked_place(s, broad, tall)
+
+
 def _at_the_object(now: card.Card) -> None:
     global _at
     _at = (now.ids, None)
@@ -813,6 +833,8 @@ def _draw_object(s: _Sheet, context) -> None:
     y = max(s.bottom + 165 * u + tall, min(top, s.top - 50 * u))
     if docked:
         x0, y = _docked_place(s, broad, tall)
+    elif now.clear:
+        x0, y = _clear_place(s, context, now, place[:2], broad, tall)
     _card(x0 - 6 * u, y - tall - 2 * u, x0 + broad + 6 * u, y + 4 * u, CARD, 9 * u)
     s.buttons.append((x0 - 6 * u, y - tall - 2 * u, x0 + broad + 6 * u, y + 4 * u, ("nothing",)))
     _write(_short(now.title, size, wide - 16 * u), x0 + 8 * u, y - 17 * u, size, TEXT)

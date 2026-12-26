@@ -228,7 +228,7 @@ def shown(context) -> card.Card | None:
         return None
     if len(chosen) > 1:
         title = f"{len(chosen)} selected"
-    return card.Card(chosen, tuple(o.name for o in chosen), title, [(k, card.ITEMS[k], True) for k in keys])
+    return card.Card(chosen, tuple(o.name for o in chosen), title, [(k, card.ITEMS[k], True) for k in keys], clear=True)
 
 
 class SheetName(bpy.types.Operator, tool.Ifc.Operator):
