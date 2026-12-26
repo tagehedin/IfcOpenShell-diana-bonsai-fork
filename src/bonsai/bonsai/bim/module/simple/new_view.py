@@ -181,7 +181,7 @@ def _scale(context, operator) -> None:
 
 
 def tiles() -> list[Tile]:
-    from . import site_view
+    from . import picture_menu, site_view
 
     scale = tool.Drawing.get_document_props().new_drawing_scale.split("|")[0]
     left, there = usual(), _views()
@@ -195,7 +195,8 @@ def tiles() -> list[Tile]:
         Tile("Part of the Site", site_view.part, "Click it out"),
         # before the storeys, so that their keys are the same in every project
         Tile("View from Here", _make("MODEL_VIEW", "", "Perspektiv"), "As you see it now"),
-        Tile("Picture from Here", site_view.picture, "For a sheet"),
+        Tile("Picture from Here", picture_menu.start, "In a frame, for a sheet"),
+        Tile("Exploded View", picture_menu.explode, "Storeys or parts lifted apart"),
     ]
     for storey in _storeys():
         name = storey.Name or "Plan"

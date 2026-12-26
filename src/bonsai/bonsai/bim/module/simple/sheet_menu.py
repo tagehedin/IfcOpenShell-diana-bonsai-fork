@@ -26,7 +26,7 @@ import bpy
 import bonsai.tool as tool
 from bonsai.bim.module.sheet_view import draw_on_sheet, marks, pictures, session, up_to_date, views
 
-from . import card, menus, sheet_set
+from . import card, menus, picture_menu, sheet_set
 from .menus import Tile
 
 MODE = "SHEETS"
@@ -137,6 +137,7 @@ def strip(context) -> list[Tile]:
     name = next((name for i, name in sheets() if i == now.id()), now.Name or "")
     out = [Tile(name, _run("fork_simple_sheet_name"), "Change its number and name")]
     out.append(Tile("Title Block", _run("fork_title_block_edit"), "Fill in status, date, client and more"))
+    out.append(Tile("Arrange", _run("fork_sheet_arrange"), "Lay out the views, pictures and texts on the sheet"))
     out.append(Tile("Fit", _run("fork_sheet_view_frame"), "Show the whole sheet"))
     out.append(Tile("Delete", _run("fork_simple_delete_sheet"), "Take the sheet away. The drawings on it stay"))
     if old := len(up_to_date.stale):
@@ -191,8 +192,11 @@ ITEMS = {
     "SHEET_CROP": card.Item("Crop", card.BUTTON, None, _do("fork_sheet_crop"), "Choose how much of it is shown"),
     "SHEET_TITLE": card.Item("Title On/Off", card.BUTTON, None, _do("fork_sheet_view_titles"), "Number, name and scale under the view"),
     "SHEET_REMOVE": card.Item("Take Off Sheet", card.BUTTON, None, _do("fork_sheet_view_remove_view"), "The drawing itself stays in the project"),
+    "SHEET_AGAIN": card.Item("Take Again", card.BUTTON, None, _do("fork_simple_pictures_again"), "The same picture of the model as it is now"),
+    "SHEET_LOOK_FROM": card.Item("Change the View", card.BUTTON, None, _do("fork_simple_picture_view"), "Go to where it was taken from"),
     "SHEET_LARGEST": card.Item("Fill the Sheet", card.BUTTON, None, _do("fork_simple_largest_picture"), "As large as the paper has room for, in the middle"),
     "SHEET_CAPTION": card.Item("Width and Caption", card.BUTTON, None, _do("fork_simple_caption"), "Its width on paper, and the text under it"),
+    "SHEET_COLUMN": card.Item("Size and Column", card.BUTTON, None, _do("fork_simple_text_size"), "Any height, and how wide its column is"),
     "SHEET_TEXT": card.Item("Edit Text", card.BUTTON, None, _write, "Or double click it"),
 }  # fmt: skip
 PENS = {f"SHEET_PEN_{p}": card.Item(f"Pen {p:g}", card.BUTTON, None, _do("fork_sheet_mark_style", pen=p), "Thickness in mm") for p in marks.PENS}  # fmt: skip
@@ -201,8 +205,15 @@ DASHES = {
     for key, name in (("SOLID", "Solid"), ("DASHED", "Dashed"), ("DASHDOT", "Dash-dot"))
 }
 HEIGHTS = {
-    f"SHEET_HIGH_{h}": card.Item(f"{h:g} mm", card.BUTTON, None, _do("fork_sheet_mark_style", height=h), "Text height")
-    for h in (1.8, 2.5, 3.5, 5.0, 7.0, 10.0, 14.0, 20.0)
+    f"SHEET_HIGH_{h:g}": card.Item(name, card.BUTTON, None, _do("fork_sheet_mark_style", height=h), f"{h:g} mm high")
+    for name, h in (
+        ("Title", 40.0),
+        ("Large", 20.0),
+        ("Heading", 10.0),
+        ("Body", 5.0),
+        ("Caption", 3.5),
+        ("Small", 2.5),
+    )
 }
 card.ITEMS.update({**ITEMS, **PENS, **DASHES, **HEIGHTS})
 
@@ -219,9 +230,11 @@ def shown(context) -> card.Card | None:
         )
         title = active.name
     elif active in pictures.objects():
-        keys, title = ("SHEET_LARGEST", "SHEET_CAPTION"), "Picture"
+        keys, title = ("SHEET_CAPTION", "SHEET_LARGEST"), "Picture"
+        if picture_menu.can_be_taken_again(context):
+            keys = ("SHEET_AGAIN", "SHEET_LOOK_FROM", *keys)
     elif active in draw_on_sheet.chosen(context, "text"):
-        keys, title = ("SHEET_TEXT", *HEIGHTS), "Text"
+        keys, title = ("SHEET_TEXT", *HEIGHTS, "SHEET_COLUMN"), "Text"
     elif active in draw_on_sheet.chosen(context, "line"):
         keys, title = (*PENS, *DASHES), "Line"
     else:
@@ -328,6 +341,38 @@ class LargestPicture(bpy.types.Operator, tool.Ifc.Operator):
         pictures.fill_sheet(_active())
         session.store()
         display.redraw()
+        return {"FINISHED"}
+
+
+class TextSize(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_text_size"
+    bl_label = "Size and Column"
+    bl_description = "The height of the text on paper, and the width of its column"
+    bl_options = {"REGISTER", "UNDO"}
+
+    height: bpy.props.FloatProperty(name="Height (mm)", min=1, max=200, precision=1)
+    width: bpy.props.FloatProperty(
+        name="Column Width (mm)", min=0, max=2000, precision=0, description="0: lines are as long as they were typed"
+    )
+
+    @classmethod
+    def poll(cls, context):
+        return bool(draw_on_sheet.chosen(context, "text"))
+
+    def invoke(self, context, event):
+        text = draw_on_sheet.chosen(context, "text")[0]
+        self.height, self.width = text[marks.HEIGHT], text.get(marks.WIDTH, 0.0)
+        return context.window_manager.invoke_props_dialog(self, width=360, confirm_text="Done")
+
+    def draw(self, context):
+        self.layout.use_property_split, self.layout.use_property_decorate = True, False
+        self.layout.prop(self, "height")
+        self.layout.prop(self, "width")
+        self.layout.label(text="0: lines are as long as they were typed")
+
+    def _execute(self, context):
+        bpy.ops.bim.fork_sheet_mark_style(height=self.height, width=self.width)
+        session.store()
         return {"FINISHED"}
 
 

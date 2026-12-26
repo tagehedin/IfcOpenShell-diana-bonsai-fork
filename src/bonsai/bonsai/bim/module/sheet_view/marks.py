@@ -25,6 +25,7 @@ never as geometry in the model, and they lie on top of everything in the exporte
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import xml.etree.ElementTree as ET
@@ -40,6 +41,7 @@ PROPERTY = "Linjer"
 KIND = "sheet_view_mark"  # on an object: "line" or "text"
 PEN, DASH, ARROW = "sheet_view_pen", "sheet_view_dash", "sheet_view_arrow"
 TEXT, HEIGHT = "sheet_view_text", "sheet_view_text_height"
+WIDTH = "sheet_view_text_width"  # of its column, mm; 0: lines are as long as they were typed
 PENS = (0.13, 0.18, 0.25, 0.35, 0.5, 0.7)
 DASHES = {"SOLID": "", "DASHED": "3 1.5", "DASHDOT": "8 1.5 0.5 1.5"}
 FONT = "Arial, Liberation Sans, sans-serif"
@@ -78,10 +80,10 @@ def add_line(points, closed: bool = False, pen: float = 0.25, dash: str = "SOLID
     return obj
 
 
-def add_text(x: float, y: float, text: str, height: float = 2.5, turn: float = 0.0) -> bpy.types.Object:
-    """x, y: the upper left corner on the paper, mm. turn: degrees, anticlockwise."""
+def add_text(x: float, y: float, text: str, height: float = 2.5, turn: float = 0.0, width: float = 0.0):
+    """x, y: the upper left corner on the paper, mm. turn: degrees, anticlockwise. width: of its column, 0: none."""
     obj = _new("Sheet Text", bpy.data.meshes.new("Sheet Text"), "text")
-    obj[TEXT], obj[HEIGHT] = text, height
+    obj[TEXT], obj[HEIGHT], obj[WIDTH] = text, height, width
     obj.location = session.to_world(x, y) + Vector((0, 0, ABOVE))
     obj.rotation_euler.z = math.radians(turn)
     obj.matrix_world = Matrix.Translation(obj.location) @ Matrix.Rotation(math.radians(turn), 4, "Z")
@@ -89,18 +91,48 @@ def add_text(x: float, y: float, text: str, height: float = 2.5, turn: float = 0
     return obj
 
 
-def text_size(text: str, height: float) -> tuple[float, float]:
+def _long(row: str, height: float) -> float:
     from . import display
 
-    rows, font = text.split("\n"), display.font_for(FONT)
-    size = height / CAPITAL
-    width = max((font.layout(row)[1] * size if font else len(row) * size * 0.55) for row in rows)
-    return max(width, height * 0.5), height * (1 + SPACING * (len(rows) - 1))
+    font, size = display.font_for(FONT), height / CAPITAL
+    return font.layout(row)[1] * size if font else len(row) * size * 0.55
+
+
+@functools.lru_cache(maxsize=500)
+def rows_of(text: str, height: float, width: float = 0.0) -> tuple[tuple[int, int], ...]:
+    """Where each line begins and ends in the text. In a column a line goes on to the next at a space."""
+    out, at = [], 0
+    for typed in text.split("\n"):
+        begins, end = at, at + len(typed)
+        while width > 0 and _long(text[begins:end], height) > width:
+            fits, look = 0, begins
+            while (space := text.find(" ", look, end)) >= 0 and (
+                not fits or _long(text[begins:space], height) <= width
+            ):
+                if space > begins and _long(text[begins:space], height) <= width:
+                    fits = space
+                elif fits or space > begins:
+                    fits = fits or space  # one word that is longer than the column stands alone
+                    break
+                look = space + 1
+            if not fits:
+                break
+            out.append((begins, fits))
+            begins = fits + 1
+        out.append((begins, end))
+        at = end + 1
+    return tuple(out)
+
+
+def text_size(text: str, height: float, width: float = 0.0) -> tuple[float, float]:
+    rows = rows_of(text, height, width)
+    wide = max(_long(text[a:b], height) for a, b in rows)
+    return max(wide, height * 0.5, width), height * (1 + SPACING * (len(rows) - 1))
 
 
 def fit(obj) -> None:
     """The area to click on follows the text."""
-    w, h = text_size(str(obj[TEXT]), obj[HEIGHT])
+    w, h = text_size(str(obj[TEXT]), obj[HEIGHT], float(obj.get(WIDTH, 0.0)))
     m, mesh = session.MM, obj.data
     corners = [(0, -h * m * 1.25, 0), (w * m, -h * m * 1.25, 0), (w * m, h * m * 0.15, 0), (0, h * m * 0.15, 0)]
     if len(mesh.vertices) == 4 and all((v.co - Vector(c)).length < 1e-6 for v, c in zip(mesh.vertices, corners)):
@@ -158,6 +190,8 @@ def as_data(obj) -> list[dict]:
         out = {"text": text, "x": round(x, 3), "y": round(y, 3), "h": round(float(obj[HEIGHT]), 3)}
         if abs(turn) > 0.01:
             out["turn"] = round(turn, 2)
+        if obj.get(WIDTH, 0.0) > 0:
+            out["w"] = round(float(obj[WIDTH]), 3)
         return [out] if text.strip() else []
     out = []
     for points, closed in lines_of(obj):
@@ -179,7 +213,7 @@ def placed() -> list[dict]:
 def build(the_sheet) -> None:
     for d in stored(the_sheet):
         if "text" in d:
-            add_text(d["x"], d["y"], d["text"], d["h"], d.get("turn", 0.0))
+            add_text(d["x"], d["y"], d["text"], d["h"], d.get("turn", 0.0), d.get("w", 0.0))
         else:
             add_line(d["points"], d.get("closed", False), d["pen"], d.get("dash", "SOLID"), d.get("arrow", False))
 
@@ -193,6 +227,8 @@ def _checked(d: dict) -> dict | None:
             out = {"text": str(d["text"]), **{k: float(d[k]) for k in ("x", "y", "h")}}
             if d.get("turn"):
                 out["turn"] = float(d["turn"])
+            if d.get("w"):
+                out["w"] = max(float(d["w"]), 0.0)
             return out if out["h"] > 0 else None
         out = {"points": [[float(x), float(y)] for x, y in d["points"]], "pen": float(d["pen"])}
         for key in ("closed", "arrow"):
@@ -237,7 +273,8 @@ def to_svg(d: dict, dx: float = 0.0, dy: float = 0.0) -> ET.Element:
     if "text" in d:
         turn = f" rotate({-d['turn']:g})" if d.get("turn") else ""
         group.set("transform", f"translate({d['x'] - dx:.3f} {d['y'] - dy:.3f}){turn}")
-        for i, row in enumerate(d["text"].split("\n")):
+        rows = rows_of(d["text"], d["h"], d.get("w", 0.0))
+        for i, row in enumerate(d["text"][a:b] for a, b in rows):
             at = {"x": "0", "y": f"{d['h'] * (1 + SPACING * i):.3f}", "font-size": f"{d['h'] / CAPITAL:.4f}"}
             text = ET.SubElement(group, f"{SVG}text", {**at, "font-family": FONT, "fill": "#000000"})
             text.text = row
@@ -263,7 +300,7 @@ def to_svg(d: dict, dx: float = 0.0, dy: float = 0.0) -> ET.Element:
 def box(d: dict) -> tuple[float, float, float, float]:
     """Left, top, right, bottom on the paper with some room around."""
     if "text" in d:
-        w, h = text_size(d["text"], d["h"])
+        w, h = text_size(d["text"], d["h"], d.get("w", 0.0))
         reach = math.hypot(w, h) + d["h"]
         if not d.get("turn"):
             return d["x"] - d["h"], d["y"] - d["h"], d["x"] + w + d["h"], d["y"] + h + d["h"]

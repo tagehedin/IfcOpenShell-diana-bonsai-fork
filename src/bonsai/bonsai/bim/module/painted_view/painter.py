@@ -28,8 +28,10 @@ import numpy as np
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Vector
 
+import bonsai.tool as tool
 from bonsai.bim.module.cad2 import engraving, presentation, white_model
 
+NEVER = ("IfcSpace", "IfcOpeningElement", "IfcVirtual", "IfcAnnotation", "IfcGrid", "IfcZone")
 PORTION = 150_000  # triangles at a time
 SHADOW_MAP = 4096
 PART = 2048  # pixels, drawn twice as large
@@ -112,23 +114,45 @@ def _shader(name: str):
 # ---------------------------------------------------------------- what is seen
 
 
-def gather(context, lifted=None, shell: list | None = None):
+def _in_the_round(obj):
+    """(triangles, colours, kinds) of something that is shown as a flat symbol now, as furniture is after a plan was
+    open. None when it is shown as it is."""
+    entity = tool.Ifc.get_entity(obj)
+    if entity is None or not entity.is_a("IfcElement"):
+        return None
+    now = tool.Geometry.get_active_representation(obj)
+    if now is None or not now.is_a("IfcShapeRepresentation"):
+        return None
+    kind, name, view = tool.Geometry.get_subcontext_parameters(now.ContextOfItems)
+    if view in (None, "MODEL_VIEW", "NOTDEFINED") and kind != "Plan" and name in (None, "Body", "Facetation"):
+        return None  # a plan's symbols can be called Body too, but for the plan
+    from bonsai.bim.module.cad2 import surface_colours
+
+    return surface_colours._body(entity)
+
+
+def gather(context, lifted=None, shell: list | None = None, objects=None):
     """(triangles, colours, kinds, whether it is a tree or a person) of every visible object with faces.
     lifted: object -> metres to raise it, None to leave it out.
-    shell: gets which triangles belong to roofs, floors, walls and the ground."""
+    shell: gets which triangles belong to roofs, floors, walls and the ground.
+    objects: instead of the visible ones. What is shown as a flat symbol now is taken in the round."""
     graph = context.evaluated_depsgraph_get()
     triangles, colours, kinds, ghosts = [], [], [], []
     shapes: dict = {}
-    for obj in context.visible_objects:
-        if obj.type != "MESH" or not len(obj.data.polygons) or obj.display_type in {"WIRE", "BOUNDS"}:
+    for obj in context.visible_objects if objects is None else objects:
+        if obj.type != "MESH" or obj.name.startswith(NEVER):
             continue
-        if obj.name.startswith(("IfcSpace", "IfcOpeningElement", "IfcVirtual", "IfcAnnotation", "IfcGrid", "IfcZone")):
+        whole = _in_the_round(obj)
+        if whole is None and (not len(obj.data.polygons) or obj.display_type in {"WIRE", "BOUNDS"}):
             continue
         lift = lifted(obj) if lifted else 0.0
         if lift is None:
             continue
         key = obj.data.name_full if not obj.modifiers else obj.name_full
-        if key not in shapes:
+        if whole is not None:
+            key = f"whole {obj.data.name_full}"
+            shapes[key] = whole
+        elif key not in shapes:
             mesh = obj.evaluated_get(graph).data
             mesh.calc_loop_triangles()
             n = len(mesh.loop_triangles)
@@ -166,24 +190,27 @@ def gather(context, lifted=None, shell: list | None = None):
         ghosts.append(np.full(len(kind), bool(((kind == 2.0) | (kind == 6.0)).any())))
     if not triangles:
         return None
-    return np.concatenate(triangles), np.concatenate(colours), np.concatenate(kinds), np.concatenate(ghosts)
+    # A single piece in 64 bits makes all of it so, and the graphics card then reads rubbish until it hangs
+    numbers = (np.concatenate(part).astype(np.float32, copy=False) for part in (triangles, colours, kinds))
+    return *numbers, np.concatenate(ghosts)
 
 
 # ---------------------------------------------------------------- painting
 
 
 def paint(context, to_eye: np.ndarray, projection: np.ndarray, width: int, height: int, indoors: bool, faded: bool,
-          sun_from: str = "LEFT", look: int = presentation.PAINTED, seen=None):  # fmt: skip
-    """The view as a PIL image. to_eye: world to camera. projection: camera to clip. seen: from gather."""
+          sun_from: str = "LEFT", look: int = presentation.PAINTED, seen=None, objects=None):  # fmt: skip
+    """The view as a PIL image. to_eye: world to camera. projection: camera to clip. seen: from gather.
+    objects: instead of the visible ones."""
     from PIL import Image
 
     shell: list = []
-    seen = seen or gather(context, None, shell)
+    seen = seen or gather(context, None, shell, objects)
     if seen is None:
         return None
     if look == presentation.WHITE_MODEL:
         envelope = np.concatenate(shell) if shell and indoors else None
-        ground = _ground(context) if shell and not indoors else (0.0, 0.0, 0.0, 0.0)
+        ground = _ground(context, objects) if shell and not indoors else (0.0, 0.0, 0.0, 0.0)
         return _white(seen, to_eye, projection, width, height, envelope, faded, sun_from, ground)
     options = (to_eye, projection, width, height, indoors, sun_from, look)
     ghosts = seen[3]
@@ -246,11 +273,11 @@ def _white(seen, to_eye, projection, width: int, height: int, envelope, faded: b
     return Image.fromarray((white_model.on_paper(picture, there, away, fade, edges) * 255 + 0.5).astype(np.uint8))
 
 
-def _ground(context) -> tuple[float, float, float, float]:
+def _ground(context, objects=None) -> tuple[float, float, float, float]:
     """Where the ground is to melt into the paper before its edge shows: middle in plan, from where, all gone."""
     found = [
         np.array([o.matrix_world @ Vector(c) for c in o.bound_box])[:, :2]
-        for o in context.visible_objects
+        for o in (context.visible_objects if objects is None else objects)
         if o.type == "MESH" and o.name.startswith(("IfcGeographicElement", "IfcSite")) and max(o.dimensions[:2]) > 30
     ]
     if not found:

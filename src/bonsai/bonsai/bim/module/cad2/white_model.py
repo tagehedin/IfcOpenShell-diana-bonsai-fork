@@ -246,6 +246,7 @@ def paint(tris, colours, facing_w, normals, to_clip, width: int, height: int, ey
         point, way = cut_plane
         plane = (*way, -float(way @ point) + 0.0002)
     looking = (*eye[0], float(eye[1]))
+    tris, colours = np.asarray(tris, np.float32), np.asarray(colours, np.float32)  # 64 bits hang the graphics card
     clear = colours[:, 3] <= 0.99
     facing = np.column_stack((normals, facing_w)).astype(np.float32)
 

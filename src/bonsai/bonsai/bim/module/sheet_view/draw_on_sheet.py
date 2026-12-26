@@ -320,14 +320,14 @@ class DrawOnSheet(SheetModal, bpy.types.Operator):
 class WriteOnSheet(SheetModal, bpy.types.Operator):
     bl_idname = "bim.fork_sheet_write"
     bl_label = "Write on Sheet"
-    bl_description = "Click on the sheet and type. Enter begins a new line, a click beside the text or Esc ends it"
+    bl_description = "Click on the sheet and type, or drag a column first. Enter begins a new line, a click beside the text or Esc ends it"
     bl_options = {"REGISTER", "UNDO"}
 
     edit: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})  # name of the text object to change
 
     def invoke(self, context, event):
         self.begin(context)
-        self.obj, self.new, self.before = None, True, ""
+        self.obj, self.new, self.before, self.pressed = None, True, "", None
         if self.edit and (obj := session.collection().objects.get(self.edit)) and obj.get(marks.KIND) == "text":
             self.new, self.before = False, str(obj[marks.TEXT])
             self._take(context, obj)
@@ -337,7 +337,7 @@ class WriteOnSheet(SheetModal, bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def _tell(self, context) -> None:
-        text = "Click where the text begins    Esc: cancel" if self.obj is None else (
+        text = "Click where the text begins, or drag as wide as its column    Esc: cancel" if self.obj is None else (
             "Type the text    Enter: new line    Ctrl+V: paste    Click beside it or Esc: done"
         )  # fmt: skip
         context.workspace.status_text_set(text)
@@ -352,9 +352,14 @@ class WriteOnSheet(SheetModal, bpy.types.Operator):
     def _show(self) -> None:
         self.obj[marks.TEXT] = self.text
         marks.fit(self.obj)
-        h, before = self.obj[marks.HEIGHT], self.text[: self.caret].split("\n")
-        x = marks.text_size(before[-1], h)[0] if before[-1] else 0.0
-        y = -h * marks.SPACING * (len(before) - 1)
+        h, rows = (
+            self.obj[marks.HEIGHT],
+            marks.rows_of(self.text, self.obj[marks.HEIGHT], self.obj.get(marks.WIDTH, 0.0)),
+        )
+        row = max(i for i, (begins, _end) in enumerate(rows) if begins <= self.caret)
+        before = self.text[rows[row][0] : self.caret]
+        x = marks.text_size(before, h)[0] if before else 0.0
+        y = -h * marks.SPACING * row
         m = session.MM
         _overlay["caret"] = [self.obj.matrix_world @ Vector((x * m, (y + dy) * m, 0)) for dy in (h * 0.25, -h * 1.3)]
         self.area.tag_redraw()
@@ -383,6 +388,12 @@ class WriteOnSheet(SheetModal, bpy.types.Operator):
             return {"CANCELLED"}
         if event.type in _PASS - {"HOME"} or event.type == "MOUSEMOVE":
             return {"PASS_THROUGH"}
+        if event.type == "LEFTMOUSE" and event.value == "RELEASE" and self.pressed and self.obj is not None:
+            width = self.mouse(event)[0] - self.pressed[0]  # let go after a drag: that is its column
+            if width > 4 * self.obj[marks.HEIGHT] and not self.text:
+                self.obj[marks.WIDTH] = float(round(width))
+                self._show()
+            self.pressed = None
         if event.value != "PRESS":
             return {"RUNNING_MODAL"}
         if self.obj is None:
@@ -392,7 +403,7 @@ class WriteOnSheet(SheetModal, bpy.types.Operator):
                 x, y = self.mouse(event)
                 reach = SNAP_PIXELS * mm_per_pixel(self.region, self.space.region_3d)
                 at = (snapped(x, y, reach) if event.ctrl else None) or (float(round(x)), float(round(y)))
-                height = round(settings().height, 2)
+                height, self.pressed = round(settings().height, 2), at
                 self._take(context, marks.add_text(at[0], at[1], "", height))
                 self._tell(context)
             elif event.type in {"ESC", "RIGHTMOUSE"}:
@@ -477,6 +488,7 @@ class SheetMarkStyle(bpy.types.Operator):
     dash: bpy.props.StringProperty(options={"SKIP_SAVE"})
     arrow: bpy.props.IntProperty(default=-1, options={"SKIP_SAVE"})
     height: bpy.props.FloatProperty(options={"SKIP_SAVE"})
+    width: bpy.props.FloatProperty(default=-1.0, options={"SKIP_SAVE"})  # 0: no column
 
     @classmethod
     def poll(cls, context):
@@ -500,6 +512,10 @@ class SheetMarkStyle(bpy.types.Operator):
             now.height = self.height
             for obj in texts:
                 obj[marks.HEIGHT] = round(self.height, 2)
+                marks.fit(obj)
+        if self.width >= 0:
+            for obj in texts:
+                obj[marks.WIDTH] = round(self.width, 1)
                 marks.fit(obj)
         display.redraw()
         return {"FINISHED"}

@@ -138,6 +138,11 @@ def caption_height(obj) -> float:
     return float(obj.get(CAPTION_HEIGHT, CAPTION_SIZE))
 
 
+def space_below(obj) -> float:
+    """Kept free for the caption, if it has one."""
+    return _space(caption_height(obj)) if str(obj.get(CAPTION, "")).strip() else 0.0
+
+
 def _space(height: float) -> float:
     return CAPTION_SPACE * height / CAPTION_SIZE
 

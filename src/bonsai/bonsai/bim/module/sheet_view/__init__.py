@@ -32,7 +32,18 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import add_views, display, draw_on_sheet, pictures, placement, session, title_block, title_block_many, views
+from . import (
+    add_views,
+    arranging,
+    display,
+    draw_on_sheet,
+    pictures,
+    placement,
+    session,
+    title_block,
+    title_block_many,
+    views,
+)
 
 
 class SheetViewProperties(bpy.types.PropertyGroup):
@@ -260,6 +271,7 @@ def _draw_open_sheet(layout, context) -> None:
     row.operator("bim.fork_sheet_picture_add", icon="IMAGE_DATA")
     row.operator("bim.fork_sheet_picture_paste", text="", icon="PASTEDOWN")
     layout.operator("bim.fork_title_block_edit", icon="TEXT")
+    layout.operator("bim.fork_sheet_arrange", icon="MOD_BUILD")
     draw_on_sheet.draw_buttons(layout, context)
     row = layout.row(align=True)
     row.prop(props, "line_weights", toggle=True)
@@ -367,6 +379,7 @@ classes = (
     pictures.AddPicture,
     pictures.PastePicture,
     pictures.DropPicture,
+    arranging.ArrangeSheet,
     *draw_on_sheet.classes,
     *views.classes,
     BIM_PT_fork_sheet_view,

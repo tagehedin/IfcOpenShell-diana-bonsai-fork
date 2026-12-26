@@ -29,7 +29,7 @@ import numpy as np
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.painted_view import painter
+from bonsai.bim.module.painted_view import painter, parts
 
 TILT = 32.0  # degrees above the horizon
 GUIDE = (0.62, 0.03, 0.02, 1.0)  # the thin lines from storey to storey
@@ -45,8 +45,33 @@ def _storeys(ifc_file) -> list:
     return sorted(found, key=lambda f: (f[0], f[1].id()))
 
 
-def gather(context, gap: float, around: float):
-    """(what painter.gather gives, all corners to frame), None without storeys. gap, around: metres."""
+def levels_of(objects) -> dict[str, int]:
+    """{building part: how many gaps it is lifted}, without gaps in the row where a part is missing."""
+    there = parts.present(objects)
+    wanted = {key: parts.PARTS[key][3] for key in there if parts.PARTS[key][3] is not None}
+    row = sorted(set(wanted.values()))
+    return {key: row.index(level) for key, level in wanted.items()}
+
+
+def usual_gap(objects) -> float:
+    """Metres between building parts: the larger the house, the further apart, or they hide each other."""
+    boxes = [
+        np.array([o.matrix_world @ Vector(c) for c in o.bound_box])[:, :2]
+        for key, found in parts.present(objects).items()
+        if key not in ("GROUND", "OTHER", "PLANTS")
+        for o in found
+    ]
+    if not boxes:
+        return 4.0
+    points = np.concatenate(boxes)
+    return float(np.hypot(*np.ptp(points, axis=0))) * 0.25
+
+
+def gather(context, gap: float, around: float, by: str = "STOREYS", objects=None):
+    """(what painter.gather gives, all corners to frame), None when there is nothing to take apart.
+    gap, around: metres. by: STOREYS or PARTS. objects: instead of the visible ones."""
+    if by == "PARTS":
+        return _gather_parts(context, gap, around, list(context.visible_objects) if objects is None else objects)
     ifc_file = tool.Ifc.get()
     storeys = _storeys(ifc_file)
     if not storeys:
@@ -74,26 +99,58 @@ def gather(context, gap: float, around: float):
         reach.setdefault(storey, []).append((corners.min(axis=0), corners.max(axis=0)))
         return (storey + 1) * gap
 
-    seen = painter.gather(context, lifted)
+    seen = painter.gather(context, lifted, None, objects)
     if seen is None or not reach:
         return None
-    seen = [part[~seen[3]] for part in seen]  # no trees
+    seen = _without(seen, bool(ground))
+    low = np.min([lo for r in reach.values() for lo, _ in r], axis=0)
+    high = np.max([hi for r in reach.values() for _, hi in r], axis=0)
+    top = max(max(hi[2] for _, hi in r) + (i + 1) * gap for i, r in reach.items())
+    inside = _within(seen, low[:2] - around, high[:2] + around)
+    if gap > 0:
+        inside = _with_guides(inside, low, high, top)
+    return inside, _frame(low, high, top, around if ground else 0.0)
+
+
+def _gather_parts(context, gap: float, around: float, objects):
+    levels, reach, ground = levels_of(objects), [], []
+
+    def lifted(obj):
+        key = parts.part_of(obj)
+        if key not in levels:
+            return None
+        if key == "GROUND":
+            ground.append(obj.name)
+        else:
+            corners = np.array([obj.matrix_world @ Vector(c) for c in obj.bound_box])
+            reach.append((corners.min(axis=0), corners.max(axis=0), levels[key] * gap))
+        return levels[key] * gap
+
+    seen = painter.gather(context, lifted, None, objects)
+    if seen is None or not reach:
+        return None
+    low, high = np.min([r[0] for r in reach], axis=0), np.max([r[1] for r in reach], axis=0)
+    inside = _within(_without(seen, bool(ground)), low[:2] - around, high[:2] + around)
+    return inside, _frame(low, high, max(r[1][2] + r[2] for r in reach), around if ground else 0.0)
+
+
+def _frame(low, high, top: float, around: float) -> np.ndarray:
+    corners = [(x, y, z) for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], top)]
+    if around:
+        corners += [
+            (x, y, low[2]) for x in (low[0] - around, high[0] + around) for y in (low[1] - around, high[1] + around)
+        ]
+    return np.array(corners)
+
+
+def _without(seen, ground: bool) -> list:
+    """No trees and people."""
+    seen = [part[~seen[3]] for part in seen]
     if ground:  # nor the underside of the ground, which would lie there like a second one
         up = np.cross(seen[0][:, 1] - seen[0][:, 0], seen[0][:, 2] - seen[0][:, 0])
         lowest = seen[0][:, :, 2].max(axis=1) < seen[0][:, :, 2].min() + 0.01
         seen = [part[~(lowest & (np.abs(up[:, 2]) > 0.99 * np.linalg.norm(up, axis=1)))] for part in seen]
-    low = np.min([lo for r in reach.values() for lo, _ in r], axis=0)
-    high = np.max([hi for r in reach.values() for _, hi in r], axis=0)
-    inside = _within(seen, low[:2] - around, high[:2] + around)
-    top = max(max(hi[2] for _, hi in r) + (i + 1) * gap for i, r in reach.items())
-    corners = [(x, y, z) for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], top)]
-    if ground:
-        corners += [
-            (x, y, low[2]) for x in (low[0] - around, high[0] + around) for y in (low[1] - around, high[1] + around)
-        ]
-    if gap > 0:
-        inside = _with_guides(inside, low, high, top)
-    return inside, np.array(corners)
+    return seen
 
 
 def _offset(ifc_file) -> float:

@@ -20,12 +20,13 @@
 again, and so on. A change that shows on paper draws it again at once (fork)."""
 
 import bpy
+import ifcopenshell.api.pset
 import ifcopenshell.util.element
 from bpy_extras import view3d_utils
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import presentation, surface_colours
+from bonsai.bim.module.cad2 import presentation, surface_colours, void_symbols
 from bonsai.bim.module.drawing import view_framing
 
 from .menus import Tile
@@ -351,6 +352,58 @@ class DeleteView(bpy.types.Operator, _OnOpenDrawing):
         return {"FINISHED"}
 
 
+class DrawingShows(bpy.types.Operator, _OnOpenDrawing):
+    bl_idname = "bim.fork_simple_drawing_shows"
+    bl_label = "Show on the Drawing"
+
+    what: bpy.props.EnumProperty(items=[("NOTES", "Notes", ""), ("VOIDS", "Voids", "")], options={"HIDDEN"})
+
+    @classmethod
+    def description(cls, context, properties):
+        if properties.what == "NOTES":
+            return "Dimensions, texts, tags and marks. They stay in the drawing when they are not shown"
+        return "The crosses over openings in the floor, and what lies above dash-dotted"
+
+    def _execute(self, context):
+        drawing = _open()
+        if self.what == "NOTES":
+            pset = tool.Pset.get_element_pset(drawing, "EPset_Drawing")
+            shown = not has_notes(drawing)
+            ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=pset, properties={"HasAnnotation": shown})
+            tool.Drawing.import_camera_props(drawing, tool.Ifc.get_object(drawing).data)
+        else:
+            void_symbols.set_shown(drawing, not void_symbols.is_shown(drawing))
+        _again(context, self, drawing)
+        return {"FINISHED"}
+
+
+class DrawingDepth(bpy.types.Operator, _OnOpenDrawing):
+    bl_idname = "bim.fork_simple_drawing_depth"
+    bl_label = "How Far It Sees"
+    bl_description = "How much is seen behind the cut, or below it in a plan"
+
+    depth: bpy.props.FloatProperty(name="Depth (mm)", min=100, max=2000000, precision=0)
+
+    def invoke(self, context, event):
+        self.depth = tool.Ifc.get_object(_open()).data.clip_end * 1000
+        return context.window_manager.invoke_props_dialog(self, width=320, confirm_text="Draw It")
+
+    def draw(self, context):
+        self.layout.prop(self, "depth")
+
+    def _execute(self, context):
+        drawing = _open()
+        camera = tool.Ifc.get_object(drawing)
+        tool.Drawing.get_camera_props(camera.data).depth = self.depth / 1000
+        bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
+        _again(context, self, drawing)
+        return {"FINISHED"}
+
+
+def has_notes(drawing) -> bool:
+    return bool(ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "HasAnnotation"))
+
+
 class LookMenu(bpy.types.Menu):
     bl_idname = "BIM_MT_fork_simple_look"
     bl_label = "Look"
@@ -359,6 +412,17 @@ class LookMenu(bpy.types.Menu):
         now = look_of(_open())
         for key, (name, _about) in LOOKS.items():
             self.layout.operator(SetLook.bl_idname, text=name, icon="CHECKMARK" if key == now else "BLANK1").look = key
+        self.layout.separator()
+        drawing = _open()
+        plan = tool.Drawing.get_drawing_target_view(drawing) == "PLAN_VIEW"
+        shows = [("NOTES", "Notes and Dimensions", has_notes(drawing))]
+        shows += [("VOIDS", "Crosses over Openings", void_symbols.is_shown(drawing))] if plan else []
+        for what, name, on in shows:
+            icon = "CHECKBOX_HLT" if on else "CHECKBOX_DEHLT"
+            self.layout.operator(DrawingShows.bl_idname, text=name, icon=icon).what = what
+        self.layout.operator_context = "INVOKE_DEFAULT"
+        self.layout.operator(DrawingDepth.bl_idname, text="How Far It Sees", icon="BLANK1")
+        self.layout.operator_context = "EXEC_DEFAULT"
         if _like(_open()):
             self.layout.separator()
             plan = tool.Drawing.get_drawing_target_view(_open()) in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW")
@@ -378,4 +442,4 @@ class ScaleMenu(bpy.types.Menu):
             self.layout.operator(SetScale.bl_idname, text=scale, icon=icon).scale = scale
 
 
-CLASSES = (SetLook, SetScale, FitView, CropView, CopyView, DeleteView, LookMenu, ScaleMenu)
+CLASSES = (DrawingShows, DrawingDepth, SetLook, SetScale, FitView, CropView, CopyView, DeleteView, LookMenu, ScaleMenu)

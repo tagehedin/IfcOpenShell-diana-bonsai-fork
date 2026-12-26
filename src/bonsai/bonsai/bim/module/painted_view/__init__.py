@@ -20,7 +20,7 @@
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.painted_view import operator
+from bonsai.bim.module.painted_view import frame, operator
 
 
 class BIM_PT_fork_painted_view(bpy.types.Panel):
@@ -41,14 +41,28 @@ class BIM_PT_fork_painted_view(bpy.types.Panel):
         self.layout.prop(props, "size")
         self.layout.prop(props, "sun")
         self.layout.prop(props, "faded")
+        self.layout.prop(props, "light")
+        self.layout.operator("bim.fork_picture_frame", icon="IMAGE_DATA", depress=frame.is_open(context))
+        self.layout.prop(props, "shape")
         self.layout.operator("bim.fork_paint_view", icon="BRUSH_DATA")
+        self.layout.operator("bim.fork_picture_steps", icon="PRESET")
         col = self.layout.column(align=True)
-        col.prop(props, "gap")
-        col.prop(props, "around")
+        operator.draw_exploded(props, col)
         col.operator("bim.fork_paint_exploded", icon="MOD_EXPLODE")
 
 
-classes = (operator.ForkPaintedViewProperties, operator.PaintView, operator.PaintExploded, BIM_PT_fork_painted_view)
+classes = (
+    operator.ForkPaintedViewProperties,
+    operator.PaintView,
+    operator.PaintExploded,
+    operator.PictureFrame,
+    operator.StandHere,
+    operator.Upright,
+    operator.SetLens,
+    operator.PictureSteps,
+    operator.PictureAgain,
+    BIM_PT_fork_painted_view,
+)
 
 
 def register():
@@ -56,4 +70,5 @@ def register():
 
 
 def unregister():
+    frame.close()
     del bpy.types.WindowManager.fork_painted_view

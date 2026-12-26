@@ -128,51 +128,6 @@ class PartOfPlan(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
-class TakePicture(bpy.types.Operator):
-    bl_idname = "bim.fork_simple_picture"
-    bl_label = "Picture from Here"
-    bl_options = {"REGISTER", "INTERNAL"}
-
-    look: bpy.props.StringProperty(options={"HIDDEN"})
-
-    @classmethod
-    def description(cls, context, properties):
-        return "Save what you see as a picture for a sheet. It is put in the folder Views beside the project"
-
-    @classmethod
-    def poll(cls, context):
-        return new_view.is_saved(cls)
-
-    def execute(self, context):
-        from . import modes
-
-        modes.look_freely(context)
-        context.window_manager.fork_painted_view.look = self.look
-        return bpy.ops.bim.fork_paint_view("EXEC_DEFAULT")
-
-
-class PictureMenu(bpy.types.Menu):
-    bl_idname = "BIM_MT_fork_simple_picture"
-    bl_label = "Picture from Here"
-
-    def draw(self, context):
-        for look in ("PAINTED", "COMPETITION", "ENGRAVED", "WHITE_MODEL"):
-            self.layout.operator(TakePicture.bl_idname, text=look.replace("_", " ").title()).look = look
-        self.layout.separator()
-        for item in type(context.window_manager.fork_painted_view).bl_rna.properties["sun"].enum_items:
-            self.layout.prop_enum(
-                context.window_manager.fork_painted_view,
-                "sun",
-                item.identifier,
-                text=f"Sun from {item.name.replace('The', 'the')}",
-            )
-
-
-def picture(context, operator) -> None:
-    menus.show("DRAWINGS", "")
-    bpy.ops.wm.call_menu(name=PictureMenu.bl_idname)
-
-
 def site(context, operator) -> None:
     menus.show("DRAWINGS", "")
     bpy.ops.bim.fork_simple_site_plan("INVOKE_DEFAULT", True)

@@ -55,6 +55,8 @@ ALSO = {
     "Hide": "göm dölj", "Unhide All": "show visa", "Add Clipping Plane": "cut section snitt klipp", "Copy": "kopiera",
     "Dimension": "måttsätt mått", "Dimension Chain": "måttkedja mått", "Text": "skriv", "New View": "drawing ritning vy",
     "Title Block": "namnruta stämpel", "Publish": "pdf print skriv ut", "Save": "spara", "Link IFC": "länka",
+    "Picture from Here": "image render perspective bild foto perspektiv", "Exploded View": "axonometry sprängskiss",
+    "Arrange": "layout lägg ut ordna plansch", "Add Picture": "image bild foto",
 }  # fmt: skip
 
 
@@ -214,8 +216,28 @@ def _bars(context) -> list[Entry]:
     return entries
 
 
+def _line(context) -> list[Entry]:
+    """What can be done with what is open now: the drawing, the sheet, the picture's frame."""
+    if (now := modes.mode_of(context.workspace)) not in WITH_ROWS:
+        return []
+    where = f"{modes.MODES[now]}, the line above the bar"
+    return [
+        Entry(tile.name, where, lambda context, operator, tile=tile: menus.run(context, tile, operator), now)
+        for tile in menus.strip_of(context, now)
+    ]
+
+
 def everything(context) -> list[Entry]:
-    entries = [*_card(context), *_tools(), *_places(), *PROJECT, *_types(), *_pieces(), *_bars(context)]
+    entries = [
+        *_card(context),
+        *_line(context),
+        *_tools(),
+        *_places(),
+        *PROJECT,
+        *_types(),
+        *_pieces(),
+        *_bars(context),
+    ]
     return [e._replace(also=f"{e.also} {ALSO.get(e.name, '')}") for e in entries]
 
 

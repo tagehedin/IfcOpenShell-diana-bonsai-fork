@@ -64,6 +64,8 @@ class PublishDrawingSet(bpy.types.Operator, tool.Ifc.Operator):
         props = context.scene.BIMPublishSetProperties
         layout = self.layout
         layout.prop(props, "scope", text="Sheets")
+        if props.scope == "SELECTED":
+            _draw_ticks(layout)
         layout.prop(props, "rebuild", text="Drawings")
         col = layout.column(align=True)
         col.prop(props, "pdf_per_sheet")
@@ -75,10 +77,14 @@ class PublishDrawingSet(bpy.types.Operator, tool.Ifc.Operator):
         if not props.folder.strip():
             layout.label(text="Empty folder: a 'publish' folder next to the IFC file.", icon="INFO")
         n_sheets, n_drawings = getattr(self, "counts", {}).get(props.scope, (0, 0))
+        if props.scope == "SELECTED":  # ticked here, after the drawings were counted
+            n_sheets = sum(1 for s in tool.Drawing.get_document_props().sheets if s.is_sheet and s.is_selected)
         if not n_sheets:
             layout.label(text="No sheets chosen: tick sheets in the Sheets list, or choose All Sheets.", icon="ERROR")
         else:
-            layout.label(text=f"{n_sheets} sheets with {n_drawings} drawings will be published.", icon="FILE")
+            what = f"{n_sheets} sheet{'' if n_sheets == 1 else 's'}"
+            what += f" with {n_drawings} drawings" if props.scope == "ALL" else ""
+            layout.label(text=f"{what} will be published.", icon="FILE")
         if props.rebuild == "ALL" and n_drawings:
             layout.label(text="Rebuilding every drawing can take several minutes.", icon="TIME")
         if not (props.pdf_per_sheet or props.merged_pdf or props.dxf or props.dxf_sheets or props.file_list):
@@ -133,6 +139,14 @@ class PublishDrawingSet(bpy.types.Operator, tool.Ifc.Operator):
         self.report({"WARNING"} if result.errors else {"INFO"}, result.message())
         print(f"Publish Drawing Set: done in {result.seconds:.1f} s -> {result.folder}")
         return {"FINISHED"}
+
+
+def _draw_ticks(layout) -> None:
+    """The sheets themselves, to tick here: the list with the ticks may be in a panel that is not open."""
+    sheets = [s for s in tool.Drawing.get_document_props().sheets if s.is_sheet]
+    grid = layout.box().grid_flow(columns=1 if len(sheets) <= 12 else 2, align=True)
+    for sheet in sheets:
+        grid.prop(sheet, "is_selected", text=f"{sheet.identification}  {sheet.name}")
 
 
 class OpenPublishFolder(bpy.types.Operator):

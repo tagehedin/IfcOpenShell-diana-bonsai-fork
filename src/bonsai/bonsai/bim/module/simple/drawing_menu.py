@@ -189,6 +189,12 @@ def at_first() -> str:
 
 
 def strip(context) -> list[Tile]:
+    from bonsai.bim.module.painted_view import frame
+
+    from . import picture_menu
+
+    if frame.is_open(context):
+        return picture_menu.tiles(context)
     return view_card.tiles()
 
 

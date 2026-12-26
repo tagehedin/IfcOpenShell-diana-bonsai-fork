@@ -226,8 +226,10 @@ def _body(entity):
     import ifcopenshell.util.representation
     import ifcopenshell.util.shape
 
-    source = ifcopenshell.util.element.get_type(entity) or entity
-    shape = ifcopenshell.util.representation.get_representation(source, "Model", "Body", "MODEL_VIEW")
+    shape = None
+    for source in (entity, ifcopenshell.util.element.get_type(entity)):  # its own shape goes before its type's
+        if shape is None and source is not None:
+            shape = ifcopenshell.util.representation.get_representation(source, "Model", "Body", "MODEL_VIEW")
     if shape is None:
         return None
     shape = ifcopenshell.util.representation.resolve_representation(shape)
