@@ -47,6 +47,7 @@ class DrawOutline(PolylineOperator):
     """Click round something, then Enter."""
 
     rounds = True  # points to whole steps, as walls
+    mends = False  # build() can do with an outline that crosses itself
 
     def __init__(self, *args, **kwargs):
         bpy.types.Operator.__init__(self, *args, **kwargs)
@@ -112,7 +113,7 @@ class DrawOutline(PolylineOperator):
         if len(points) < 3:
             self.report({"INFO"}, "Click at least 3 corners")
             return {"RUNNING_MODAL"}
-        if not shapely.Polygon(points).is_valid:
+        if not self.mends and not shapely.Polygon(points).is_valid:
             self.report({"WARNING"}, "The outline crosses itself. Backspace takes the last corner away")
             return {"RUNNING_MODAL"}
         self.tool_state.plane_method = None

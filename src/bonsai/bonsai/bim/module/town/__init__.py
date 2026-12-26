@@ -53,7 +53,7 @@ class BIM_PT_fork_town(bpy.types.Panel):
             col.operator("bim.fork_town_draw", text=operator.THINGS[what][0], icon="GREASEPENCIL").what = what
 
 
-classes = (operator.ForkTownProperties, operator.DrawTown, operator.ChangeBlocks, BIM_PT_fork_town)
+classes = (operator.ForkTownProperties, operator.DrawTown, operator.ChangeBlocks, operator.RoadWidth, BIM_PT_fork_town)
 
 
 def register():

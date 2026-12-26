@@ -244,13 +244,16 @@ class Maker(cabinets.Maker):
         if hasattr(element, "PredefinedType"):
             element.PredefinedType = "USERDEFINED"
         element.ObjectType = kind
-        items = [self._mesh(points, triangles, material) for material, points, triangles in meshes]
-        shape = self.shapes.builder.get_representation(
-            self.body, items, "SurfaceModel" if self.ifc2x3 else "Tessellation"
-        )
-        self.give_shape(element, shape, list(dict.fromkeys(m for m, _p, _t in meshes)))
+        self.give_shape(element, *self.flat_shape(meshes))
         self.write(element, {"role": role, **data})
         return element
+
+    def flat_shape(self, meshes: list) -> tuple:
+        """(representation, materials)"""
+        items = [self._mesh(points, triangles, material) for material, points, triangles in meshes]
+        kind = "SurfaceModel" if self.ifc2x3 else "Tessellation"
+        shape = self.shapes.builder.get_representation(self.body, items, kind)
+        return shape, list(dict.fromkeys(m for m, _p, _t in meshes))
 
 
 # ---------------------------------------------------------------- meshes
@@ -377,12 +380,9 @@ def draw_flat(role: str, points, settings: dict):
     matrix, data, meshes = Matrix.Translation((*at, 0.0)), {}, []
     if role in ("ROAD", "RAILWAY"):
         width = settings["width"] if role == "ROAD" else settings["track"]
-        shape, data["width"] = logic.road(local, width), width
-        if len(shapely.get_parts(shape)) != 1 or not shape.is_valid:
-            raise TownError("The line turns too sharply for a road this wide")
+        shape, title, trees = _road(role, local, width, settings["trees"])
+        data["width"], data["trees"] = width, settings["trees"]
         data["line"] = [[round(c, 3) for c in p] for p in local]
-        title = f"{name} {width:g} m"
-        trees = logic.rows_of_trees(local, width) if role == "ROAD" and settings["trees"] else []
     else:
         shape, title, trees = logic.polygon(local), name, []
         if role == "PARK" and settings["trees"]:
@@ -405,6 +405,37 @@ def draw_flat(role: str, points, settings: dict):
     if role in ("ROAD", "RAILWAY", "PARK"):
         clear(translate(shape, *at))
     return Maker().flat(role, title, matrix, data, meshes)
+
+
+def _road(role: str, line, width: float, trees: bool) -> tuple:
+    """(shape, name, places of trees)"""
+    shape = logic.road(line, width)
+    if len(shapely.get_parts(shape)) != 1 or not shape.is_valid:
+        raise TownError("The line turns too sharply for a road this wide")
+    return shape, f"{FLAT[role][0]} {width:g} m", logic.rows_of_trees(line, width) if role == "ROAD" and trees else []
+
+
+def flat_of(element) -> dict | None:
+    """What was drawn, if it is a road, a railway, a park, the sea or land."""
+    data = data_of(element)
+    return data if data and data["role"] in FLAT else None
+
+
+def change_width(element, width: float) -> None:
+    """Of a road or a railway, on both sides of its middle. Blocks in the way of a wider one are cut."""
+    data = data_of(element)
+    role, z = data["role"], FLAT[data["role"]][3]
+    shape, title, trees = _road(role, data["line"], width, data.get("trees", True))
+    meshes = [(FLAT[role][0], *_sheet(shape, z))]
+    if trees:
+        meshes.append(("Trädkronor", *_crowns(trees, z)))
+    clear(in_world(element, shape))
+    maker, obj = Maker(), tool.Ifc.get_object(element)
+    if element.Name == f"{FLAT[role][0]} {data['width']:g} m":
+        element.Name = title
+        tool.Root.set_object_name(obj, element)
+    maker.give_shape(element, *maker.flat_shape(meshes))
+    maker.write(element, {**data, "width": width, "outline": _rings(shape)})
 
 
 def _park_trees(shape, spacing: float = 16.0) -> list:

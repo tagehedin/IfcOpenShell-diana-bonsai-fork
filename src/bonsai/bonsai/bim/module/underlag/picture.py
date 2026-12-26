@@ -29,6 +29,7 @@ from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.pool.operator import DrawOutline
+from bonsai.bim.module.town import reach
 from bonsai.bim.module.underlag import operator
 
 PROP = "fork_underlay_picture"
@@ -161,6 +162,7 @@ class ScalePicture(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
             change = obj.matrix_world @ before.inverted()
             region.view_location = change @ region.view_location
             region.view_distance *= change.to_scale().x
+        reach.see(max(obj.matrix_world.to_scale()))
         return {"FINISHED"}
 
 

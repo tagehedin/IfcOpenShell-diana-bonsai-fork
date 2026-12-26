@@ -304,6 +304,45 @@ def _change_block(what: str) -> Callable:
     return lambda metres: bpy.ops.bim.fork_town_change("EXEC_DEFAULT", True, what=what, value=metres * 1000)
 
 
+FLATS = {"ROAD": "Road", "RAILWAY": "Railway", "PARK": "Park", "SEA": "Sea", "LAND": "Land"}
+
+
+def _flat(element) -> dict | None:
+    """What a road, a park, the sea or the land of a town is made of."""
+    if element is None or not element.is_a("IfcElement") or element.is_a() not in (
+        "IfcCivilElement", "IfcGeographicElement", "IfcBuildingElementProxy"
+    ):  # fmt: skip
+        return None
+    from bonsai.bim.module.town import builder
+
+    return builder.flat_of(element)
+
+
+def _road_width(obj, element) -> float | None:
+    data = _flat(element)
+    return float(data["width"]) if data and "width" in data else None
+
+
+def _set_road_width(metres: float) -> None:
+    bpy.ops.bim.fork_town_width("EXEC_DEFAULT", True, value=metres * 1000)
+
+
+def _road_length(obj, element) -> str | None:
+    if not (data := _flat(element)) or "line" not in data:
+        return None
+    line = data["line"]
+    return f"{sum(math.dist(a, b) for a, b in zip(line, line[1:])):,.0f} m".replace(",", " ")
+
+
+def _flat_area(obj, element) -> str | None:
+    if not (data := _flat(element)):
+        return None
+    from bonsai.bim.module.town import builder
+
+    area = builder.outline_of(data).area
+    return f"{area / 10000:,.1f} ha".replace(",", " ") if area > 10000 else f"{area:,.0f} m²".replace(",", " ")
+
+
 def _next_pattern() -> None:
     """The one after that of the first selected block, for them all."""
     from bonsai.bim.module.town import logic, operator
@@ -579,6 +618,9 @@ ITEMS = {
     "BLOCK_PATTERN": Item("Pattern", CHOICE, _of_block("pattern"), _next_pattern, "Where the buildings of the block stand. Click for the next pattern"),
     "BLOCK_HEIGHT": Item("Height", NUMBER, _of_block("height"), _change_block("height"), "Of the buildings", 2.0),
     "BLOCK_DEPTH": Item("Building Depth", NUMBER, _of_block("depth"), _change_block("depth"), "From the street to the garden", 4.0),
+    "ROAD_WIDTH": Item("Width", NUMBER, _road_width, _set_road_width, "On both sides of its middle. Blocks in the way are cut", 2.0),
+    "ROAD_LENGTH": Item("Length", FACT, _road_length, None, "Along its middle"),
+    "FLAT_AREA": Item("Area", FACT, _flat_area, None, "Of the whole piece"),
     "BLOCK_CORNER": Item("Cut Corner", NUMBER, _of_block("corner"), _change_block("corner"), "Width of the cut across a corner", 0.0),
     "GROUND_LINE": Item("Height Line", BUTTON, None, _on_ground("LINE"), "Draw a line where the ground has the height in the row"),
     "GROUND_AREA": Item("Level Ground", BUTTON, None, _on_ground("AREA"), "Draw round a level piece: a street, a lawn, a terrace"),
@@ -623,6 +665,7 @@ ITEMS.update(PANES)
 # the mouse. X deletes, with a question, so that is not here. The first class that fits decides.
 OWN = ("EDIT_STAIR", "TURN_STAIR", "EDIT_RAMP", "EDIT_RAIL", "PANELS", "EDIT_GLASS")  # each only for its own objects
 PIECE = ("PIECE_WIDTH", "PIECE_DEPTH", "PIECE_HEIGHT")  # furniture and plants
+FLAT = ("ROAD_WIDTH", "ROAD_LENGTH", "FLAT_AREA")
 BLOCK = ("BLOCK_PATTERN", "BLOCK_HEIGHT", "BLOCK_DEPTH", "BLOCK_CORNER")
 GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_TREE", "GROUND_FIT")
 CARDS = (
@@ -769,6 +812,8 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
             title, keys = "Ground", list(GROUND)
         elif _block(element):
             title, keys = "Block", [*BLOCK, "COPY"]
+        elif flat := _flat(element):
+            title, keys = FLATS[flat["role"]], list(FLAT)
         elif title == "Covering" and build.is_ceiling(element):
             title = "Ceiling"
         elif title == "Floor" and _pool_data(element):

@@ -22,7 +22,7 @@ import bpy
 
 import bonsai.tool as tool
 from bonsai.bim.module.pool.operator import DrawOutline
-from bonsai.bim.module.town import builder, logic
+from bonsai.bim.module.town import builder, logic, reach
 
 THINGS = {  # name, how it is drawn, least number of points
     "BLOCKS": (
@@ -85,6 +85,7 @@ class ForkTownProperties(bpy.types.PropertyGroup):
 class DrawTown(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_town_draw"
     bl_label = "Draw Town"
+    mends = True
     bl_options = {"REGISTER", "UNDO"}
 
     what: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in THINGS.items()])
@@ -133,6 +134,8 @@ class DrawTown(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
         except logic.TownError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
+        xs, ys = zip(*[p[:2] for p in points])
+        reach.see(max(max(xs) - min(xs), max(ys) - min(ys)))
         for obj in context.selected_objects:
             obj.select_set(False)
         if len(made) == 1:
@@ -166,4 +169,25 @@ class ChangeBlocks(bpy.types.Operator, tool.Ifc.Operator):
         value = self.pattern if self.what == "pattern" else round(self.value / 1000, 4)
         for element in chosen_blocks(context):
             builder.change_block(element, **{self.what: value})
+        return {"FINISHED"}
+
+
+class RoadWidth(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_town_width"
+    bl_label = "Road Width"
+    bl_description = "Another width for the selected roads or railways. Blocks in the way of a wider one are cut"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    value: bpy.props.FloatProperty(description="mm")
+
+    def _execute(self, context):
+        for element in [tool.Ifc.get_entity(o) for o in context.selected_objects]:
+            data = builder.flat_of(element) if element is not None else None
+            if not data or "line" not in data:
+                continue
+            try:
+                builder.change_width(element, round(self.value / 1000, 4))
+            except logic.TownError as error:
+                self.report({"ERROR"}, str(error))
+                return {"CANCELLED"}
         return {"FINISHED"}

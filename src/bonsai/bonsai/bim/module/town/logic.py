@@ -43,11 +43,15 @@ def parts(shape) -> list:
 
 
 def polygon(points) -> shapely.Polygon:
-    shape = shapely.Polygon(points)
-    if len(points) < 3 or shape.area < 1:
+    if len(points) < 3:
         raise TownError("The outline has no area")
-    if not shape.is_valid:
-        raise TownError("The outline crosses itself")
+    shape = shapely.Polygon(points)
+    if shape.convex_hull.area < 1:
+        raise TownError("The outline has no area")
+    if not shape.is_valid:  # it crosses itself: a loop by a corner is left out
+        shape = max(parts(shapely.make_valid(shape)), key=lambda p: p.area, default=None)
+        if shape is None:
+            raise TownError("The outline crosses itself")
     return shapely.geometry.polygon.orient(shape)
 
 
