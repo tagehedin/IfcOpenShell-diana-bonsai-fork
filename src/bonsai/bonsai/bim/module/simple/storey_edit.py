@@ -270,6 +270,9 @@ class StoreyText(bpy.types.Operator):
             text, wrong, fresh = "", False, False
         elif event.type in {"LEFT_ARROW", "RIGHT_ARROW", "HOME", "END"}:
             fresh = False
+        elif event.type == "V" and event.ctrl:
+            pasted = " ".join(context.window_manager.clipboard.split())[:60]
+            text, wrong, fresh = ("" if fresh else text) + pasted, False, False
         elif event.unicode and event.unicode.isprintable() and not event.ctrl and not event.oskey:
             text, wrong, fresh = ("" if fresh else text) + event.unicode, False, False
         self.area.tag_redraw()

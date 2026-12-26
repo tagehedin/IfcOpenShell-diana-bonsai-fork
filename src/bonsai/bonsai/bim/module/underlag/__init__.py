@@ -21,11 +21,11 @@ import os
 
 import bpy
 
-from . import operator
+from . import operator, picture
 
 
 class BIM_PT_underlag(bpy.types.Panel):
-    bl_label = "Underlays (DXF)"
+    bl_label = "Underlays"
     bl_idname = "BIM_PT_underlag"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
@@ -36,6 +36,22 @@ class BIM_PT_underlag(bpy.types.Panel):
         row = self.layout.row(align=True)
         row.operator("bim.fork_underlay_add", icon="IMPORT")
         row.operator("bim.fork_underlay_reload", icon="FILE_REFRESH", text="").name = ""
+        props, pictures = context.window_manager.fork_picture, picture.pictures()
+        row = self.layout.row(align=True)
+        row.operator("bim.fork_underlay_picture", icon="IMAGE_DATA")
+        if pictures:
+            col = self.layout.column(align=True)
+            col.prop(props, "length")
+            col.prop(props, "level", text="")
+            col.operator("bim.fork_underlay_scale", icon="DRIVER_DISTANCE")
+            col.prop(props, "strength")
+            col.prop(props, "depth", text="")
+        for obj in pictures:
+            row = self.layout.box().row(align=True)
+            row.label(text=obj.name.removeprefix("Underlay: "), icon="IMAGE_DATA")
+            row.prop(obj, "hide_viewport", text="", emboss=False)
+            if obj == pictures[0]:
+                row.operator("bim.fork_underlay_remove_picture", icon="X", text="")
         for obj in operator.underlays():
             box = self.layout.box()
             row = box.row(align=True)
@@ -49,12 +65,12 @@ class BIM_PT_underlag(bpy.types.Panel):
                 box.label(text="The file has changed: reload")
 
 
-classes = (operator.AddUnderlay, operator.ReloadUnderlay, operator.RemoveUnderlay, BIM_PT_underlag)
+classes = (*picture.classes, operator.AddUnderlay, operator.ReloadUnderlay, operator.RemoveUnderlay, BIM_PT_underlag)
 
 
 def register():
-    pass
+    bpy.types.WindowManager.fork_picture = bpy.props.PointerProperty(type=picture.ForkPictureProperties)
 
 
 def unregister():
-    pass
+    del bpy.types.WindowManager.fork_picture

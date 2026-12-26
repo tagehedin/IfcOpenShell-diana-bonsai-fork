@@ -135,8 +135,33 @@ TOWN = {  # what is drawn: its values
 }
 
 
+PICTURE = {
+    "SCALE": (
+        Next("Real Length", "length", 0.001, "Between the two points you click on the picture", of="fork_picture"),
+        Next(
+            "",
+            "level",
+            about="Whether the picture is turned, so that the line between the points becomes level",
+            choices=(("KEEP", "Do Not Turn"), ("LEVEL", "Make It Level")),
+            of="fork_picture",
+        ),
+    ),
+    "PICTURE": (
+        Next(
+            "Show",
+            "depth",
+            about="Whether the picture lies behind the model or on top of it",
+            choices=(("BACK", "Behind"), ("FRONT", "On Top")),
+            of="fork_picture",
+        ),
+    ),
+}
+
+
 def of_thing(thing: str) -> tuple:
     """The values of the next one. Those of a town depend on what is drawn of it."""
+    if thing == "UNDERLAY":
+        return PICTURE.get(pieces.chosen(thing), ()) if pieces.picture.pictures() else ()
     return TOWN.get(pieces.chosen(thing), ()) if thing == "TOWN" else VALUES.get(thing, ())
 
 
@@ -248,7 +273,7 @@ class TypeNext(bpy.types.Operator):
                 typing, text = props[(props.index(typing) + 1) % len(props)], ""
         elif event.type == "BACK_SPACE":
             text, wrong = text[:-1], False
-        elif event.ascii and event.ascii in "0123456789.,+-*/() m":
-            text, wrong = text + event.ascii, False
+        elif new := card.typed(context, event):
+            text, wrong = text + new, False
         self.area.tag_redraw()
         return {"RUNNING_MODAL"}

@@ -516,7 +516,9 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         chips = [(name, ("piece", thing, kind), kind == pieces.chosen(thing)) for kind, name in choices]
         if thing in pieces.FIRST and len(pieces.of(thing)) > pieces.SHOWN:
             chips.append(("All Pieces", ("pieces", thing), False))
-    if not build.ALL[thing][2] and not build.ALL[thing][4]:  # nothing to set beforehand
+    if thing == "UNDERLAY":
+        pass
+    elif not build.ALL[thing][2] and not build.ALL[thing][4]:  # nothing to set beforehand
         chips.append((f"Add {build.ALL[thing][0]}", ("build", thing, 0), False))
     elif not chips and thing in MAKES:
         chips.append(("Make a Type", ("new_type", thing), False))

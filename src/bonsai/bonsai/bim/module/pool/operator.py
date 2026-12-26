@@ -46,6 +46,8 @@ class ForkPoolProperties(bpy.types.PropertyGroup):
 class DrawOutline(PolylineOperator):
     """Click round something, then Enter."""
 
+    rounds = True  # points to whole steps, as walls
+
     def __init__(self, *args, **kwargs):
         bpy.types.Operator.__init__(self, *args, **kwargs)
         PolylineOperator.__init__(self)
@@ -89,7 +91,7 @@ class DrawOutline(PolylineOperator):
         if len(self._points()) >= 3:
             steps["Done"] = {"icons": True, "keys": ["EVENT_RETURN"]}
         self.handle_instructions(context, steps, [])
-        self.handle_mouse_move(context, event, should_round=True)
+        self.handle_mouse_move(context, event, should_round=self.rounds)
         self.choose_axis(event)
         self.handle_snap_selection(context, event)
         if (

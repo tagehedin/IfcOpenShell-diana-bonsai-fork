@@ -858,6 +858,15 @@ def do(context, key: str) -> None:
 # --- operators -------------------------------------------------------------------------------------------------
 
 
+def typed(context, event) -> str:
+    """What a key press adds to a length: a character, or what Ctrl V pastes."""
+    if event.type == "V" and (event.ctrl or event.oskey):
+        new = " ".join(context.window_manager.clipboard.split())[:40]
+    else:
+        new = event.ascii
+    return new if all(c in "0123456789.,+-*/() m" for c in new) else ""
+
+
 def metres(written: str, least: float = 0.001) -> float | None:
     """1200, 1,2 m or 2400/2: millimetres when nothing else is said."""
 
@@ -954,8 +963,8 @@ class Number(bpy.types.Operator):
                     self.open(numbers[(numbers.index(typing) + (-1 if event.shift else 1)) % len(numbers)])
         elif event.type == "BACK_SPACE":
             text, wrong = text[:-1], False
-        elif event.ascii and (event.ascii in "0123456789.,+-*/() m"):
-            text, wrong = text + event.ascii, False
+        elif new := typed(context, event):
+            text, wrong = text + new, False
         self.area.tag_redraw()
         return {"RUNNING_MODAL"}
 
