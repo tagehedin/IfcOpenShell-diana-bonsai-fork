@@ -37,6 +37,7 @@ from bonsai.bim.module.cad2.presentation import BOARD_EARTH, COMPETITION, ENGRAV
 PSET = "EPset_Drawing"
 SHOWN, SHADOWS = "SurfaceColours", "SurfaceShadows"  # also in the view templates' "content" group
 SUFFIX = "-colours.png"
+failed: list[str] = []  # GlobalIds of drawings that got no picture the last time they were drawn
 PIXELS_PER_MM = 10  # on paper: 254 dpi
 MAX_PIXELS = 4096  # the longer side of the picture
 SHADOW_MAP = 4096
@@ -590,11 +591,15 @@ def write(operator, root, surfaces: Surfaces, depth: float, svg_scale: float, wi
     """The picture beside the drawing's file, and in the linework under everything. Returns its size in pixels."""
     from lxml import etree
 
+    guid = operator.drawing.GlobalId
+    failed[:] = [*(g for g in failed if g != guid), guid]  # until it is written
     path = os.path.splitext(operator.get_svg_path())[0] + SUFFIX
     picture = render(operator.camera, surfaces, depth, svg_scale, has_shadows(operator.drawing))
     if picture is None:
+        failed.remove(guid)
         return None
     picture.save(path, dpi=(25.4 * picture.width / width_mm,) * 2, compress_level=4)
+    failed.remove(guid)
     image = etree.Element("{http://www.w3.org/2000/svg}image")
     image.set("{http://www.w3.org/1999/xlink}href", os.path.basename(path))
     for key, value in (("x", 0), ("y", 0), ("width", width_mm), ("height", height_mm)):

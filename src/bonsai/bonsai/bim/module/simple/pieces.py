@@ -26,6 +26,8 @@ from bonsai.bim.module.furniture import foliage, logic
 from bonsai.bim.module.terrain import builder as terrain
 from bonsai.bim.module.town.operator import THINGS as TOWN
 from bonsai.bim.module.underlag import picture
+from bonsai.bim.module.vaulted_roof import builder as vaults
+from bonsai.bim.module.vaulted_roof.operator import THINGS as VAULTS
 
 SHOWN = 5  # in the row; all of them in the menu
 LATEST = 3  # and the last ones that were taken from the menu, so that the next one is in the row
@@ -37,6 +39,7 @@ GROUPS = {
         ("Beds and Storage", ("BED", "SHELF", "SIDEBOARD")),
         ("Bathroom", ("WC", "BASIN", "BATH")),
         ("Light", ("PENDANT", "PAPER_LAMP", "FLOOR_LAMP")),
+        ("Shops", ("MARKET_STALL",)),
         ("Rugs, Curtains, More", ("RUG", "CURTAIN", "MAILBOX", "LADDER")),
     ),
     "PLANTS": (
@@ -57,6 +60,7 @@ _ground = "LINE"  # what is drawn on the ground
 UNDERLAY = {"PICTURE": "Picture", "SCALE": "Set Scale", "DXF": "DXF Drawing", "REMOVE": "Remove Picture"}
 _underlay = "PICTURE"
 _town = "BLOCKS"  # what is drawn of a town
+_vaults = "LINE"  # what is drawn of a vaulted roof
 _asked = ""  # the thing whose pieces the menu shows
 
 
@@ -66,6 +70,8 @@ def of(thing: str) -> list[tuple[str, str]]:
         return [(k, name) for k, name in GROUND.items() if k == "GROUND" or terrain.terrains()]
     if thing == "TOWN":
         return [(k, about[0]) for k, about in TOWN.items()]
+    if thing == "VAULTS":
+        return [(k, about[0]) for k, about in VAULTS.items() if k != "NEW" or vaults.roofs()]
     if thing == "UNDERLAY":
         return [(k, name) for k, name in UNDERLAY.items() if k in ("PICTURE", "DXF") or picture.pictures()]
     if thing not in FIRST:
@@ -89,6 +95,8 @@ def chosen(thing: str) -> str:
         return _ground if terrain.terrains() else "GROUND"
     if thing == "TOWN":
         return _town
+    if thing == "VAULTS":
+        return _vaults
     if thing == "UNDERLAY":
         return _underlay if picture.pictures() else "PICTURE"  # a picture goes on with its scale
     return props().kind if props().kind in [k for k, _name in of(thing)] else ""
@@ -118,10 +126,13 @@ def remember(thing: str, kind: str) -> None:
 
 def choose(thing: str, kind: str = "") -> None:
     """A piece of this tool, with its usual size. Without a kind: the one before, or the first."""
-    global _ground, _town, _underlay
+    global _ground, _town, _underlay, _vaults
     kind = kind or chosen(thing) or of(thing)[0][0]
     if thing == "TOWN":
         _town = kind
+        return
+    if thing == "VAULTS":
+        _vaults = kind
         return
     if thing == "UNDERLAY":
         _underlay = kind
@@ -143,6 +154,10 @@ def settings(thing: str) -> dict:
     """For the operator that draws. What is drawn on the ground needs the ground to be selected."""
     if thing == "TOWN":
         return {"what": _town}
+    if thing == "VAULTS":
+        global _vaults
+        what, _vaults = _vaults, "LINE" if _vaults == "NEW" else _vaults
+        return {"what": what}
     if thing == "UNDERLAY":
         global _underlay
         what, _underlay = chosen(thing), "SCALE"

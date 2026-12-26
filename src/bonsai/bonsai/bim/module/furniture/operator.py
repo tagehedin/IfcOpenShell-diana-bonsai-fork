@@ -61,7 +61,7 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
 
 AGAINST_WALL = 0.05  # metres: clicked this close to a wall, the back goes exactly on it
 SHORT_CORD = 0.1  # m
-LOOSE = (*logic.CENTRED, "RUG", "STOOL", "LOUNGE_CHAIR", "OTTOMAN")  # never pulled to a wall
+LOOSE = (*logic.CENTRED, "RUG", "STOOL", "LOUNGE_CHAIR", "OTTOMAN", "MARKET_STALL")  # never pulled to a wall
 
 
 def walls_near(context, point: Vector) -> list[tuple[float, float, float]]:

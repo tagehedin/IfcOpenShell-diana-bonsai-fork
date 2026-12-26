@@ -34,7 +34,7 @@ from urllib.parse import quote
 
 import bpy
 from bpy_extras.io_utils import ImportHelper
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
 
@@ -110,10 +110,14 @@ def size(obj) -> tuple[float, float]:
 
 
 def set_width(obj, width: float) -> None:
-    """mm on paper; it stays where its middle is."""
+    """mm on paper; its upper left corner stays where it is."""
     now = size(obj)[0]
     if width > 0 and abs(width - now) > 0.5:
+        _now, high = size(obj)
         obj.scale *= width / now
+        # its upper left corner stays: it is usually lined up with something
+        more = (width - now) / 2 * session.MM
+        obj.location += Vector((more, -more * high / now, 0.0))
         bpy.context.view_layer.update()
 
 
@@ -332,6 +336,16 @@ class AddPicture(bpy.types.Operator, ImportHelper):
     filter_glob: bpy.props.StringProperty(default=";".join(f"*{k}" for k in KINDS), options={"HIDDEN"})
     files: bpy.props.CollectionProperty(type=bpy.types.OperatorFileListElement, options={"HIDDEN", "SKIP_SAVE"})
     directory: bpy.props.StringProperty(subtype="DIR_PATH", options={"HIDDEN", "SKIP_SAVE"})
+    display_type: bpy.props.EnumProperty(  # Blender's file window reads it: thumbnails, not names
+        items=[
+            ("DEFAULT", "Default", "", 0),
+            ("LIST_VERTICAL", "Vertical List", "", 1),
+            ("LIST_HORIZONTAL", "Horizontal List", "", 2),
+            ("THUMBNAIL", "Thumbnails", "", 3),
+        ],
+        default="THUMBNAIL",
+        options={"HIDDEN", "SKIP_SAVE"},
+    )
 
     @classmethod
     def poll(cls, context):

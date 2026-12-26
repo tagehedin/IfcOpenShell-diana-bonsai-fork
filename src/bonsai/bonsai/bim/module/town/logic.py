@@ -82,7 +82,7 @@ def buildings(outline, pattern: str, depth: float, corner: float) -> list[shapel
     are measured before the corners are cut, so that their inner side is straight."""
     block = cut_corners(outline, corner)
     strips = shapely.union_all(_strips(outline, pattern, depth))
-    return [p for p in parts(strips.intersection(block)) if p.area > 60]
+    return [p for p in parts(strips.intersection(block)) if p.area > (1 if pattern == "SOLID" else 60)]
 
 
 def _strips(shape, pattern: str, depth: float) -> list:

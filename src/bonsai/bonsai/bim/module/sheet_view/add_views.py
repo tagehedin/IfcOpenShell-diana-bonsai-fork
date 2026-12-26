@@ -185,5 +185,5 @@ class AddViews(bpy.types.Operator, tool.Ifc.Operator):
         if crowded:
             self.report({"WARNING"}, f"No free paper for {', '.join(crowded)}: placed in the middle, move it with G")
         else:
-            self.report({"INFO"}, f"{len(chosen)} views added")
+            self.report({"INFO"}, f"{len(chosen)} view{'' if len(chosen) == 1 else 's'} added")
         return {"FINISHED"}

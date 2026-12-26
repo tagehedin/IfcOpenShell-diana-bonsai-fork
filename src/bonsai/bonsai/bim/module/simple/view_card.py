@@ -21,6 +21,8 @@ again, and so on. A change that shows on paper draws it again at once (fork)."""
 
 import bpy
 import ifcopenshell.util.element
+from bpy_extras import view3d_utils
+from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.cad2 import presentation, surface_colours
@@ -97,6 +99,7 @@ def tiles() -> list[Tile]:
         Tile("Update", _run("fork_simple_update_drawings", every=False), "Draw it again from the model as it is now")
     )
     if flat:
+        out.append(Tile("Crop", _run("fork_simple_crop_view"), "Draw a frame round the part that is wanted"))
         out.append(Tile("Fit", _run("fork_simple_fit_view"), "Frame it on the building again"))
     out.append(Tile("Copy", _run("fork_simple_copy_view"), "Another one like it, for another look or scale"))
     out.append(Tile("Delete", _run("fork_simple_delete_view"), "Take it away, also from its sheets"))
@@ -111,6 +114,15 @@ def _again(context, operator, drawing) -> None:
     drawing_menu.look_again()
     if error := publish.rebuild_drawing(context, drawing):
         operator.report({"ERROR"}, f"{drawing.Name} could not be drawn: {error}")
+
+
+def _see_all_of_it(context) -> None:
+    """The frame has another size now."""
+    area = context.area
+    region = area and next((r for r in area.regions if r.type == "WINDOW"), None)
+    if region and area.type == "VIEW_3D" and area.spaces.active.region_3d.view_perspective == "CAMERA":
+        with context.temp_override(area=area, region=region):
+            bpy.ops.view3d.view_center_camera()
 
 
 class _OnOpenDrawing(tool.Ifc.Operator):
@@ -167,13 +179,119 @@ class FitView(bpy.types.Operator, _OnOpenDrawing):
         import bonsai.core.drawing
 
         drawing = _open()
+        view_framing.end_crop(drawing)
         view_framing.fit(drawing)
         camera = tool.Ifc.get_object(drawing)
         tool.Drawing.sync_object_placement(camera)
         bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
         bonsai.core.drawing.sync_references(tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing)
         _again(context, self, drawing)
+        _see_all_of_it(context)
         return {"FINISHED"}
+
+
+class CropView(bpy.types.Operator, _OnOpenDrawing):
+    bl_idname = "bim.fork_simple_crop_view"
+    bl_label = "Crop the View"
+
+    box: bpy.props.FloatVectorProperty(size=4, options={"HIDDEN", "SKIP_SAVE"})  # left, bottom, right, top; m
+
+    def invoke(self, context, event):
+        global _crop
+        self.area = context.area
+        self.region = next(r for r in context.area.regions if r.type == "WINDOW")
+        self.view = context.space_data.region_3d
+        if self.view.view_perspective != "CAMERA":
+            self.view.view_perspective = "CAMERA"
+        _crop = (self.region.as_pointer(), None, None)
+        self.handle = bpy.types.SpaceView3D.draw_handler_add(_draw_crop, (), "WINDOW", "POST_PIXEL")
+        context.window.cursor_modal_set("CROSSHAIR")
+        context.window_manager.modal_handler_add(self)
+        self._tell(context)
+        self.area.tag_redraw()
+        return {"RUNNING_MODAL"}
+
+    def _tell(self, context) -> None:
+        a, b = _crop[1], _crop[2]
+        text = "Click a corner of the part that is wanted"
+        if a and b:
+            text = f"Click the opposite corner    {abs(b.x - a.x):.1f} x {abs(b.y - a.y):.1f} m"
+        context.workspace.status_text_set(f"{text}    Esc: cancel")
+
+    def _end(self, context) -> None:
+        global _crop
+        _crop = None
+        bpy.types.SpaceView3D.draw_handler_remove(self.handle, "WINDOW")
+        context.window.cursor_modal_restore()
+        context.workspace.status_text_set(None)
+        self.area.tag_redraw()
+
+    def cancel(self, context):
+        self._end(context)
+
+    def modal(self, context, event):
+        global _crop
+        if event.type in {"ESC", "RIGHTMOUSE"} or _open() is None:
+            self._end(context)
+            return {"CANCELLED"}
+        x, y = event.mouse_x - self.region.x, event.mouse_y - self.region.y
+        inside = 0 <= x < self.region.width and 0 <= y < self.region.height
+        if event.type not in {"MOUSEMOVE", "LEFTMOUSE"} or not inside:
+            return {"PASS_THROUGH"}
+        camera = tool.Ifc.get_object(_open())
+        point = view3d_utils.region_2d_to_origin_3d(self.region, self.view, (x, y))
+        at = camera.matrix_world.inverted() @ point
+        first = _crop[1]
+        if event.type == "LEFTMOUSE" and event.value == "PRESS" and first is None:
+            first = at
+            self.pressed = x, y
+        elif event.type == "LEFTMOUSE" and first is not None:  # a second click, or let go after a drag
+            dragged = max(abs(x - self.pressed[0]), abs(y - self.pressed[1])) > 8
+            if dragged and min(abs(at.x - first.x), abs(at.y - first.y)) > 0.2:
+                self.box = min(first.x, at.x), min(first.y, at.y), max(first.x, at.x), max(first.y, at.y)
+                self._end(context)
+                return self.execute(context)
+        _crop = (_crop[0], first, at)
+        self._tell(context)
+        self.area.tag_redraw()
+        return {"RUNNING_MODAL"}
+
+    def _execute(self, context):
+        import bonsai.core.drawing
+
+        drawing = _open()
+        view_framing.crop(drawing, *self.box)
+        camera = tool.Ifc.get_object(drawing)
+        tool.Drawing.sync_object_placement(camera)
+        bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
+        bonsai.core.drawing.sync_references(tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing)
+        _again(context, self, drawing)
+        _see_all_of_it(context)
+        return {"FINISHED"}
+
+
+_crop = None  # while a frame is drawn: (the region, its first corner, the pointer), in the camera's own axes
+
+
+def _draw_crop() -> None:
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+
+    region, drawing = bpy.context.region, _open()
+    if _crop is None or _crop[1] is None or _crop[2] is None or region.as_pointer() != _crop[0] or drawing is None:
+        return
+    matrix, a, b = tool.Ifc.get_object(drawing).matrix_world, _crop[1], _crop[2]
+    corners = [matrix @ Vector((x, y, a.z)) for x, y in ((a.x, a.y), (b.x, a.y), (b.x, b.y), (a.x, b.y))]
+    seen = [view3d_utils.location_3d_to_region_2d(region, bpy.context.region_data, c) for c in corners]
+    if None in seen:
+        return
+    shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+    shader.bind()
+    shader.uniform_float("viewportSize", (region.width, region.height))
+    shader.uniform_float("lineWidth", 2.0)
+    shader.uniform_float("color", (0.95, 0.31, 0.13, 1.0))
+    line = [(p.x, p.y, 0.0) for p in (*seen, seen[0])]
+    batch_for_shader(shader, "LINE_STRIP", {"pos": line}).draw(shader)
 
 
 class CopyView(bpy.types.Operator, _OnOpenDrawing):
@@ -257,4 +375,4 @@ class ScaleMenu(bpy.types.Menu):
             self.layout.operator(SetScale.bl_idname, text=scale, icon=icon).scale = scale
 
 
-CLASSES = (SetLook, SetScale, FitView, CopyView, DeleteView, LookMenu, ScaleMenu)
+CLASSES = (SetLook, SetScale, FitView, CropView, CopyView, DeleteView, LookMenu, ScaleMenu)

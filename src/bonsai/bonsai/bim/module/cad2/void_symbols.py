@@ -71,7 +71,13 @@ def footprint(shape: dict, z_lo: float | None = None, z_hi: float | None = None)
         keep &= (n[:, 2] > 0.9 * np.linalg.norm(n, axis=1)) & (z > z_lo) & (z < z_hi)
     if not keep.any():
         return shapely.Polygon()
-    return shapely.union_all(shapely.polygons(t[keep][:, :, :2]), grid_size=1e-5)
+    parts = shapely.polygons(t[keep][:, :, :2])
+    for grid in (1e-5, 1e-4, 1e-3):  # slivers at round openings can be too fine for the finest
+        try:
+            return shapely.union_all(parts, grid_size=grid)
+        except shapely.errors.GEOSException:
+            continue
+    return shapely.union_all(shapely.make_valid(shapely.set_precision(parts, 1e-3)))
 
 
 def find_voids(walls, floors, stairs) -> list:

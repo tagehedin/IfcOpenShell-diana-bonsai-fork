@@ -47,6 +47,14 @@ KINDS = {
         {"main": "Ek", "legs": "Svart stål"},
     ),
     "MAILBOX": ("Mailbox", "Brevlåda", FURNITURE, "MAILBOX", (420, 250, 1200), {"main": "Rostfritt stål"}),
+    "MARKET_STALL": (
+        "Market Stall",
+        "Saluhallsstånd",
+        FURNITURE,
+        "USERDEFINED",
+        (9000, 4200, 3000),
+        {"main": "Rostfritt stål", "legs": "Ek", "goods": "Varor", "glass": "Glas"},
+    ),
     "LADDER": ("Ladder", "Stege", FURNITURE, "LADDER", (400, 40, 2000), {"main": "Vitt stål"}),
     "ROUND_TABLE": (
         "Round Table",

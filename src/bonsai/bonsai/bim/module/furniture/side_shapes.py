@@ -67,6 +67,8 @@ def solids(kind: str, w: float, d: float, h: float) -> list[tuple]:
         out = [("main", _box(-x, -d, x, 0), h - slab, h, None)]
         starts = [-x + side + i * step for i in range(n)]
         return out + [("legs", _box(a, -d + side, a + block, -side), 0.0, h - slab, None) for a in starts]
+    if kind == "MARKET_STALL":
+        return _stall(w, d, h)
     if kind == "CURTAIN":  # folds of about 160 mm
         steps = max(8, round(w / 160) * 8)
         cloth = min(12.0, d / 4)
@@ -91,6 +93,8 @@ def solids(kind: str, w: float, d: float, h: float) -> list[tuple]:
         other = _bent((-20, thick / 2), (-d * 0.40, h * 0.42), (-d + 15, h * 0.56 - pad - thick))
         cushions = [_cushion(front, rear, pad), _cushion((-d * 0.32, h * 0.46), (-d * 0.12 - thick, h), pad)]
         carried = [(-d * 0.75, h * 0.52 - pad - thick * 1.5), (-d * 0.35, h * 0.45 - pad - thick)]
+    if kind == "LOUNGE_CHAIR":  # the seat's thickness leans out in front of the piece's size
+        cushions = [[(min(max(y, -d), 0.0), min(z, h)) for y, z in c] for c in cushions]
     out = []
     for a in (-x + 60, x - 60 - wide):
         out += [("legs", _bar(points, thick), a, a + wide, SIDE) for points in (one, other)]
@@ -103,8 +107,47 @@ def solids(kind: str, w: float, d: float, h: float) -> list[tuple]:
     return out
 
 
+def _stall(w: float, d: float, h: float) -> list[tuple]:
+    """A row of shops back to back: sloping counters along both sides, a wall between them, a roof that lifts at the
+    edges. One shop is about 3 m."""
+    x, t, post = w / 2, min(40.0, h / 20), min(80.0, d / 10)
+    counter, reach = min(1000.0, h * 0.4), min(1100.0, d * 0.3)
+    edge = post + 20.0  # the counter stands inside the posts
+    roof, lift = h - t, min(400.0, h * 0.14)
+    out = [("main", _box(-x + edge, -d / 2 - t, x - edge, -d / 2 + t), 0.0, roof - lift, None)]
+    for side in (1, -1):  # the front, then the same turned round
+
+        def seen(*points):
+            outline = [(-d + y, z) if side == 1 else (-y, z) for y, z in points]
+            area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(outline, outline[1:] + outline[:1]))
+            return outline if area > 0 else outline[::-1]
+
+        low, high = counter * 0.7, counter
+        shapes = (
+            ("main", ((edge + 80, 0), (edge + reach, 0), (edge + reach, high), (edge, low), (edge, low - 120))),
+            (
+                "goods",
+                (
+                    (edge + 40, low + 6),
+                    (edge + reach - 60, high - 38),
+                    (edge + reach - 60, high + 60),
+                    (edge + 40, low + 90),
+                ),
+            ),  # fmt: skip
+            ("glass", ((edge, low), (edge + 12, low), (edge + 12, low + counter * 0.45), (edge, low + counter * 0.45))),
+        )
+        out += [(part, seen(*points), -x + edge, x - edge, SIDE) for part, points in shapes]
+        out.append(("legs", seen((0, roof), (d / 2, roof - lift), (d / 2, h - lift), (0, h)), -x, x, SIDE))
+        n = max(2, round(w / 3000) + 1)
+        for i in range(n):
+            a = -x + (w - post) * i / (n - 1)
+            y0 = -d if side == 1 else -post
+            out.append(("legs", _box(a, y0, a + post, y0 + post), 0.0, roof - lift * post / (d / 2), None))
+    return out
+
+
 def _box(x0, y0, x1, y1) -> list:
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
 
-KINDS = ("LOUNGE_CHAIR", "OTTOMAN", "BENCH", "CURTAIN")
+KINDS = ("LOUNGE_CHAIR", "OTTOMAN", "BENCH", "CURTAIN", "MARKET_STALL")

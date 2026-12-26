@@ -209,6 +209,10 @@ def rebuild_drawing(context, drawing) -> Optional[str]:
         return "no SVG was written. See the system console for Bonsai's message."
     if before is not None and svg.stat().st_mtime_ns == before:
         return "the SVG was not updated. See the system console for Bonsai's message."
+    from bonsai.bim.module.cad2 import surface_colours
+
+    if drawing.GlobalId in surface_colours.failed:
+        return "the lines were drawn, but not the colours. See the system console."
     return None
 
 

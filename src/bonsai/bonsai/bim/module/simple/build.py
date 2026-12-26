@@ -63,6 +63,7 @@ OTHERS = {
     "PIPE": ("Pipe", "bim.pipe_tool", "IfcPipeSegmentType", "", "", [[(3, 8), (13, 8), (16, 11), (16, 21)], [(3, 14), (10, 14), (10, 21)], [(3, 6), (3, 16)], [(8, 21), (18, 21)]]),
     "DUCT": ("Duct", "bim.duct_tool", "IfcDuctSegmentType", "", "", [[(3, 8), (16, 8), (16, 19), (3, 19), (3, 8), (8, 4), (21, 4), (16, 8)], [(21, 4), (21, 15), (16, 19)]]),
     "CABLE_CARRIER": ("Cable Carrier", "bim.cable_carrier_tool", "IfcCableCarrierSegmentType", "", "", [[(2, 8), (22, 8)], [(2, 16), (22, 16)], [(5, 8), (5, 16)], [(9.5, 8), (9.5, 16)], [(14, 8), (14, 16)], [(18.5, 8), (18.5, 16)]]),
+    "VAULTS": ("Vaulted Roof", "builtin.select_box", None, "fork_vaulted_roof_draw", "BIM_PT_fork_vaulted_roof", [[(2, 16), (4, 10), (7, 8), (10, 11), (12, 16)], [(12, 16), (14, 7), (17, 4), (20, 8), (22, 16)], [(2, 20), (22, 20)]]),
 }  # fmt: skip
 ALL = {**THINGS, **OTHERS}
 CHIPS = 5

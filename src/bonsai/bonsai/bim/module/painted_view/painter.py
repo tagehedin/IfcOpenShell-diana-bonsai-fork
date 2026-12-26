@@ -184,6 +184,9 @@ def paint(context, to_eye: np.ndarray, projection: np.ndarray, width: int, heigh
     else:
         without, depth, per_pixel = _paint(seen, *options)
         everything = None
+    corners = None
+    if look == presentation.PAINTED and ghosts.any() and not ghosts.all():
+        corners = _paint([s[~ghosts] for s in seen], *options)[1]
     kinds = None
     if look == presentation.ENGRAVED:
         # The light changes the colours, so water and plants are told apart in a picture of their own
@@ -194,8 +197,12 @@ def paint(context, to_eye: np.ndarray, projection: np.ndarray, width: int, heigh
         kinds = flat == 2, flat == 1
     air = projection[3, 3] == 0
     near, far = (22.0, 110.0) if air else (1e5, 2e5)
+    if air and (seen_at := depth[np.isfinite(depth)]).size:  # from high above everything is far: what matters is clear
+        middle = float(np.median(seen_at))
+        near, far = max(near, middle), max(far, 4 * middle)
+    air_between = {"near": near, "far": far, "open_air": air}
     image = presentation.finish(
-        without, depth, per_pixel, False, None, near=near, far=far, faded=faded, look=look, open_air=air, kinds=kinds
+        without, depth, per_pixel, False, None, **air_between, faded=faded, look=look, kinds=kinds, corners=corners
     )
     if everything is not None:
         image = presentation.ghosts(image, without, everything, faded)
@@ -348,6 +355,14 @@ def _paint_part(seen, to_eye, projection, width: int, height: int, indoors: bool
 
 
 def is_indoors(context, eye) -> bool:
-    """Whether something is close above the eye."""
-    hit = context.scene.ray_cast(context.evaluated_depsgraph_get(), tuple(eye), (0.0, 0.0, 1.0), distance=4.0)
-    return hit[0] and not hit[4].name.startswith(("IfcGeographicElement", "IfcSpace"))
+    """Whether something is close above the eye, or a high roof reaches out over it to most sides, as in a hall."""
+    graph = context.evaluated_depsgraph_get()
+
+    def covered(aside: float, turned: float, far: float) -> bool:
+        way = (aside * np.cos(turned), aside * np.sin(turned), 1.0)
+        hit = context.scene.ray_cast(graph, tuple(eye), way, distance=far)
+        return hit[0] and not hit[4].name.startswith(("IfcGeographicElement", "IfcSpace"))
+
+    if covered(0.0, 0.0, 4.0):
+        return True
+    return covered(0.0, 0.0, 30.0) and sum(covered(0.7, k * np.pi / 4, 36.0) for k in range(8)) >= 6

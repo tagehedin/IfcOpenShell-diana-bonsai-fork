@@ -145,11 +145,15 @@ def _types() -> list[Entry]:
 
 def _pieces() -> list[Entry]:
     def place(thing: str, kind: str) -> Callable:
-        return lambda context, operator: bpy.ops.bim.fork_simple_piece(thing=thing, kind=kind)
+        def take(context, operator):  # into the hand: its size can be looked at first, and Space places it
+            bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=thing, again=False)
+            pieces.choose(thing, kind)
+
+        return take
 
     return [
         Entry(name, build.ALL[thing][0], place(thing, kind), "MODEL", "", pieces.swedish(kind))
-        for thing in ("FURNITURE", "PLANTS", "GROUND", "TOWN")
+        for thing in ("FURNITURE", "PLANTS", "GROUND", "TOWN", "VAULTS")
         for kind, name in pieces.of(thing)
     ]
 

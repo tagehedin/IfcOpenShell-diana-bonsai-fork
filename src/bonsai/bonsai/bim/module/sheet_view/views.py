@@ -23,14 +23,13 @@ from __future__ import annotations
 import os
 
 import bpy
-import ifcopenshell.api.pset
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.unit
 import numpy as np
-from mathutils import Vector
 
 import bonsai.tool as tool
+from bonsai.bim.module.drawing import view_framing
 
 from . import display, draw_on_sheet, placement, session, up_to_date
 
@@ -225,14 +224,9 @@ def crop(context, ref: int, box: tuple[float, float, float, float]) -> list[str]
     cx, cy = session.centres()[ref]
     middle = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     camera = tool.Ifc.get_object(drawing) or tool.Drawing.import_drawing(drawing)
-    matrix = camera.matrix_world.copy()
-    matrix.translation = matrix @ Vector(((middle[0] - cx) * metres, (cy - middle[1]) * metres, 0.0))
-    camera.matrix_world = matrix
-    props = tool.Drawing.get_camera_props(camera.data)
-    props.width, props.height = (box[2] - box[0]) * metres, (box[3] - box[1]) * metres
-    pset = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing")
-    size = {"Width": props.width, "Height": props.height}
-    ifcopenshell.api.pset.edit_pset(tool.Ifc.get(), pset=tool.Ifc.get().by_id(pset["id"]), properties=size)
+    view_framing.crop(
+        drawing, (box[0] - cx) * metres, (cy - box[3]) * metres, (box[2] - cx) * metres, (cy - box[1]) * metres
+    )
     tool.Drawing.sync_object_placement(camera)
     bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
     return create_again(context, [drawing], {ref: middle})

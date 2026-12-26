@@ -180,10 +180,12 @@ def finish(
     look: int = PAINTED,
     open_air: bool = False,
     kinds=None,
+    corners=None,
 ) -> np.ndarray:
     """picture: (H,W,3) 0-1. depth: (H,W) metres behind the cut, inf where there is nothing. per_pixel: metres.
     cut: (H,W) true where the cut goes through something. open_air: a competition picture with a sky, not on paper.
-    kinds: for ENGRAVED, see engraving.engrave."""
+    kinds: for ENGRAVED, see engraving.engrave. corners: the depth without plants and people, whose leaves would
+    cast a dark smudge on what is behind them."""
     if look == ENGRAVED:
         from bonsai.bim.module.cad2 import engraving
 
@@ -195,14 +197,20 @@ def finish(
     if not solid.any():
         return out
     # Corners: a place is darker when what is around it lies nearer the viewer
+    before = np.zeros_like(solid)  # plants and people
     level = np.where(solid, depth, float(depth[solid].max())).astype(np.float32)
+    if corners is not None:
+        there = np.isfinite(corners)
+        before = solid & (depth < np.where(there, corners, np.inf) - 0.02)
+        farthest = float(corners[there].max()) if there.any() else 0.0
+        level = np.where(there, corners, farthest).astype(np.float32)
     dark = np.zeros_like(level)
     for metres, reach, strength in ((0.22, 0.5, 0.20), (1.1, 2.2, 0.24)):
         radius = max(1, round(metres / per_pixel / 2))
         behind = np.clip(level - _blur(level, radius), 0.0, reach) / reach
         dark += behind * strength
     dark *= 1.0 if look == PAINTED else 0.6
-    out *= np.where(solid & (depth > 0.01), 1.0 - np.minimum(dark, 0.36), 1.0)[:, :, None]
+    out *= np.where(solid & ~before & (depth > 0.01), 1.0 - np.minimum(dark, 0.36), 1.0)[:, :, None]
     # The air in between
     if from_above:
         near = float(np.quantile(depth[solid], 0.02)) + 0.5  # from the highest roof or tree

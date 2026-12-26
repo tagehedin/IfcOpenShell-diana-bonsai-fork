@@ -126,6 +126,11 @@ def engrave(
         if from_above:
             built = built & (ground - depth[rows] > 2.5)
             tone = np.where(built, 0.30 + 0.85 * tone, tone)
+            # a roof in strong colours (or black among them) keeps them: mosaic, glazed tiles
+            high, low = p.max(axis=2), p.min(axis=2)
+            glazed = s & ~wet & (ground - depth[rows] > 2.5) & ((high - low > 0.62 * high) | (high < 0.2))
+            grown = grown & ~glazed
+            tone = np.where(glazed, 0.30, tone)
         else:
             tone = np.where(built, 0.04 + 1.1 * tone, tone)
         gap = 4.8 * unit
@@ -152,6 +157,7 @@ def engrave(
         if from_above:  # what stood there already is darker than what is planned
             planned, old = np.array((0.965, 0.815, 0.69), np.float32), np.array((0.80, 0.60, 0.50), np.float32)
             wash = np.where(built[:, :, None], np.where((p.max(axis=2) > 0.85)[:, :, None], planned, old), wash)
+            wash = np.where(glazed[:, :, None], 0.12 + 0.88 * p, wash)
         else:
             wash = np.where(built[:, :, None], 0.55 + 0.45 * np.clip(p * 1.08, 0.0, 1.0), wash)
         paper = PAPER * (0.982 + 0.036 * noise)[:, :, None]

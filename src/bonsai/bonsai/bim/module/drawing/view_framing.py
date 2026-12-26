@@ -45,9 +45,30 @@ GROUND_BEYOND = 3.0  # m past the walls and columns: such a slab is a lawn or a 
 STEP = 0.1  # the frame's size is a whole number of these
 
 
+def _town() -> set[int]:
+    """The blocks, buildings and streets around the building: a view is of the building. All of it when there is only
+    a town."""
+    from bonsai.bim.module.town import builder
+
+    file = tool.Ifc.get()
+    if not any(file.by_type(c) for c in ("IfcWall", "IfcColumn", "IfcCurtainWall")):
+        return set()
+    around = {element.id() for element, _data in builder.blocks()}
+    proxies = [e for c in ("IfcCivilElement", "IfcBuildingElementProxy") for e in _by_type(file, c)]
+    return around | {e.id() for e in proxies if e.id() not in around and builder.data_of(e)}
+
+
+def _by_type(file, of_class: str) -> list:
+    try:
+        return file.by_type(of_class)
+    except RuntimeError:  # not in this version of IFC
+        return []
+
+
 def _corners(storey) -> np.ndarray | None:
     """World corners of the boxes around the storey's elements, or around the building's when storey is None."""
     points, slabs, upright = [], [], []
+    town = _town()
     for obj in bpy.data.objects:
         if obj.type != "MESH":
             continue
@@ -58,6 +79,7 @@ def _corners(storey) -> np.ndarray | None:
             or not element.is_a("IfcElement")
             or element.is_a("IfcFeatureElement")
             or element.is_a("IfcGeographicElement")
+            or element.id() in town
         ):
             continue
         box = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
@@ -146,6 +168,41 @@ def part_of(drawing) -> list | None:
     return part if isinstance(part, list) and len(part) == 6 else None
 
 
+def crop(drawing, left: float, bottom: float, right: float, top: float) -> None:
+    """Show only this part of a view, in metres from its middle. It stays so when the scale changes; Fit ends it."""
+    camera = tool.Ifc.get_object(drawing) or tool.Drawing.import_drawing(drawing)
+    middle = camera.matrix_world @ Vector(((left + right) / 2, (bottom + top) / 2, 0.0))
+    box = [round(float(v), 4) for v in (*middle, right - left, top - bottom)]
+    ifc_file = tool.Ifc.get()
+    pset = ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=PART)
+    ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={"Crop": json.dumps(box)})
+    fit(drawing)
+
+
+def crop_of(drawing) -> list | None:
+    try:
+        box = json.loads(ifcopenshell.util.element.get_pset(drawing, PART, "Crop") or "null")
+    except ValueError:
+        return None
+    return box if isinstance(box, list) and len(box) == 5 else None
+
+
+def end_crop(drawing) -> None:
+    if crop_of(drawing):
+        pset = ifcopenshell.util.element.get_pset(drawing, PART)
+        ifc_file = tool.Ifc.get()
+        ifcopenshell.api.pset.edit_pset(ifc_file, pset=ifc_file.by_id(pset["id"]), properties={"Crop": None})
+
+
+def _apply_crop(camera, box) -> None:
+    matrix = camera.matrix_world.copy()
+    aside = matrix.inverted() @ Vector(box[:3])
+    matrix.translation = matrix @ Vector((aside.x, aside.y, 0.0))
+    camera.matrix_world = matrix
+    props = tool.Drawing.get_camera_props(camera.data)
+    props.width, props.height = box[3], box[4]
+
+
 def _frame_part(camera, part) -> None:
     """From above everything down to the lowest, exactly as large as the part."""
     x0, y0, x1, y1, low, high = part
@@ -192,6 +249,8 @@ def fit(drawing) -> None:
         deep = True
     else:
         deep = frame(camera, target_view, storey)
+    if box := crop_of(drawing):
+        _apply_crop(camera, box)
     # The view's own property set wins when the camera is read again, and only the active camera writes to it by itself
     props = tool.Drawing.get_camera_props(camera.data)
     size = {"Width": props.width, "Height": props.height, **({"Depth": camera.data.clip_end} if deep else {})}
@@ -232,6 +291,7 @@ class FitDrawingToModel(bpy.types.Operator, tool.Ifc.Operator):
         for drawing in map(tool.Ifc.get().by_id, ids):
             if tool.Drawing.get_drawing_target_view(drawing) == "MODEL_VIEW":
                 continue
+            end_crop(drawing)
             fit(drawing)
             camera = tool.Ifc.get_object(drawing)
             tool.Drawing.sync_object_placement(camera)

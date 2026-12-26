@@ -138,6 +138,16 @@ def _fills(obj, element) -> bool | None:
     return bool(element.FillsVoids) or None
 
 
+def _spacing(obj, element) -> float | None:
+    from bonsai.bim.module.model import fill_repeat
+
+    return fill_repeat.spacing(obj) if _slides(obj, element) else None
+
+
+def _repeat(metres: float) -> None:
+    bpy.ops.bim.fork_repeat_filling("EXEC_DEFAULT", True, distance=metres * 1000)
+
+
 def _slides(obj, element) -> bool | None:
     return bool(element.FillsVoids and not _in_curtain_wall(element)) or None
 
@@ -557,6 +567,91 @@ def _read() -> None:
     tool.Blender.set_active_object(obj)  # the card stays
 
 
+def _vaulted(element) -> dict | None:
+    """What a vaulted roof or an arch is made of."""
+    if element is None or not (element.is_a("IfcRoof") or element.is_a("IfcBeam")):
+        return None
+    from bonsai.bim.module.vaulted_roof import builder
+
+    data = builder.data_of(element)
+    return data if data and data["role"] in ("ROOF", "ARCH") else None
+
+
+def _roof_line(data: dict) -> int:
+    return min(bpy.context.window_manager.fork_vaulted_roof.line, len(data["lines"]) - 1)
+
+
+def _of_vaulted(what: str) -> Callable:
+    def read(obj, element) -> float | str | None:
+        from bonsai.bim.module.vaulted_roof import builder, operator
+
+        data = _vaulted(element)
+        if not data:
+            return None
+        if data["role"] == "ARCH":
+            return data.get(what)
+        at, count = _roof_line(data), len(data["lines"])
+        if what == "line":
+            return f"{at + 1} of {count}"
+        if what == "mosaic":
+            return operator.MOSAICS[data["mosaic"]] if count > 1 else None
+        if what == "colour":
+            return data.get("colour", builder.PLAIN).capitalize() if count > 1 and data["mosaic"] == "PLAIN" else None
+        if what == "rise" and at == count - 1:  # nothing spans from the last one
+            return None
+        if what in data["lines"][at]:
+            value = data["lines"][at][what]
+            return operator.CURVES[value] if what == "curve" else value
+        return data.get(what)
+
+    return read
+
+
+def _change_vaulted(what: str) -> Callable:
+    return lambda metres: bpy.ops.bim.fork_vaulted_roof_change("EXEC_DEFAULT", True, what=what, value=metres * 1000)
+
+
+def _next_roof_line() -> None:
+    props = bpy.context.window_manager.fork_vaulted_roof
+    data = _vaulted(tool.Ifc.get_entity(bpy.context.active_object))
+    props.line = (_roof_line(data) + 1) % len(data["lines"])
+    forget_seen()
+
+
+def _next_vaulted(what: str) -> Callable:
+    def do() -> None:
+        from bonsai.bim.module.vaulted_roof import builder, operator
+
+        data = _vaulted(tool.Ifc.get_entity(bpy.context.active_object))
+        names = list(operator.MOSAICS if what == "mosaic" else operator.CURVES)
+        now = data[what] if what == "mosaic" else data["lines"][_roof_line(data)][what]
+        choice = names[(names.index(now) + 1) % len(names)]
+        if choice == "PICTURE" and not builder.has_picture(data):
+            choice = names[(names.index(choice) + 1) % len(names)]
+        bpy.ops.bim.fork_vaulted_roof_change("EXEC_DEFAULT", True, what=what, choice=choice)
+
+    return do
+
+
+def _choose_colour() -> None:
+    from bonsai.bim.module.vaulted_roof import logic
+
+    def draw(menu, context):
+        row = menu.layout.row()
+        columns = row.column(), row.column()
+        for i, name in enumerate(logic.PALETTE):
+            column = columns[i * 2 // len(logic.PALETTE)]
+            change = column.operator("bim.fork_vaulted_roof_change", text=name.capitalize())
+            change.what, change.choice = "colour", name
+
+    bpy.context.window_manager.popup_menu(draw, title="Colour of the Tiles")
+
+
+def forget_seen() -> None:
+    global _seen
+    _seen = (None, 0.0, None)
+
+
 def _open_measuring() -> None:
     global measuring
     found = subject(bpy.context)
@@ -598,6 +693,7 @@ ITEMS = {
     "FLIP": Item("Flip Side", BUTTON, _fills, _flip, "Let it face the other side of the wall"),
     "HINGES": Item("Hinge Side", BUTTON, None, _hinges, "Hang the door on the other side"),
     "SLIDE": Item("Slide", BUTTON, _slides, _run("slide_filling"), "Move it along the wall with the mouse, or type mm"),
+    "REPEAT": Item("Repeat Every", NUMBER, _spacing, _repeat, "Type a distance from middle to middle: the wall is filled with more of it", 0.05),
     "OUTLINE": Item("Edit Outline", BUTTON, _has_outline, _run("enable_editing_extrusion_profile"), "Move, add and take away corners. Tab when done"),
     "ROOF": Item("Slope Into Roof", BUTTON, _can("fork_slope_into_roof"), _run("fork_slope_into_roof")),
     "EDIT_STAIR": Item("Edit Stair", BUTTON, _can("fork_turning_stair_edit"), _run("fork_turning_stair_edit")),
@@ -622,6 +718,21 @@ ITEMS = {
     "ROAD_LENGTH": Item("Length", FACT, _road_length, None, "Along its middle"),
     "FLAT_AREA": Item("Area", FACT, _flat_area, None, "Of the whole piece"),
     "BLOCK_CORNER": Item("Cut Corner", NUMBER, _of_block("corner"), _change_block("corner"), "Width of the cut across a corner", 0.0),
+    "VAULT_LINE": Item("Line", CHOICE, _of_vaulted("line"), _next_roof_line, "The orange one: the values below are its own. Click for the next line"),
+    "VAULT_START": Item("Start", NUMBER, _of_vaulted("start"), _change_vaulted("start"), "Height of the line where it starts", -100),
+    "VAULT_MIDDLE": Item("Middle", NUMBER, _of_vaulted("middle"), _change_vaulted("middle"), "Height of the line half way", -100),
+    "VAULT_END": Item("End", NUMBER, _of_vaulted("end"), _change_vaulted("end"), "Height of the line where it ends", -100),
+    "VAULT_RISE": Item("Vault Rise", NUMBER, _of_vaulted("rise"), _change_vaulted("rise"), "Of the vault from this line to the next. Below 0: it hangs down", -50),
+    "VAULT_CURVE": Item("Curve", CHOICE, _of_vaulted("curve"), _next_vaulted("curve"), "Soft or straight through its points"),
+    "VAULT_MOSAIC": Item("Mosaic", CHOICE, _of_vaulted("mosaic"), _next_vaulted("mosaic"), "Colours of the tiles. With a picture under the model they can be taken from it"),
+    "VAULT_COLOUR": Item("Colour", CHOICE, _of_vaulted("colour"), _choose_colour, "Of all the tiles"),
+    "VAULT_TILE": Item("Tile", NUMBER, _of_vaulted("tile"), _change_vaulted("tile"), "Width of the tiles", 0.3),
+    "VAULT_THICKNESS": Item("Thickness", NUMBER, _of_vaulted("thickness"), _change_vaulted("thickness"), least=0.02),
+    "VAULT_BEAMS": Item("Seam Beams", BUTTON, None, lambda: bpy.ops.bim.fork_vaulted_roof_change("EXEC_DEFAULT", True, what="beams"), "Steel under every seam. It follows the roof. Again: away"),
+    "VAULT_REMOVE": Item("Take Line Away", BUTTON, None, lambda: bpy.ops.bim.fork_vaulted_roof_change("EXEC_DEFAULT", True, what="remove"), "The orange line. The vaults beside it become one"),
+    "ARCH_SPAN": Item("Span", FACT, lambda obj, element: f"{(_vaulted(element) or {}).get('span', 0) * 1000:.0f}"),
+    "ARCH_RISE": Item("Rise", NUMBER, _of_vaulted("rise"), _change_vaulted("rise"), "From the feet to the top", 0.2),
+    "ARCH_DEPTH": Item("Depth", NUMBER, _of_vaulted("deep"), _change_vaulted("deep"), "Between its two pipes", 0.2),
     "GROUND_LINE": Item("Height Line", BUTTON, None, _on_ground("LINE"), "Draw a line where the ground has the height in the row"),
     "GROUND_AREA": Item("Level Ground", BUTTON, None, _on_ground("AREA"), "Draw round a level piece: a street, a lawn, a terrace"),
     "GROUND_STREAM": Item("Stream", BUTTON, None, _on_ground("STREAM"), "Draw water that runs over the ground"),
@@ -667,11 +778,14 @@ OWN = ("EDIT_STAIR", "TURN_STAIR", "EDIT_RAMP", "EDIT_RAIL", "PANELS", "EDIT_GLA
 PIECE = ("PIECE_WIDTH", "PIECE_DEPTH", "PIECE_HEIGHT")  # furniture and plants
 FLAT = ("ROAD_WIDTH", "ROAD_LENGTH", "FLAT_AREA")
 BLOCK = ("BLOCK_PATTERN", "BLOCK_HEIGHT", "BLOCK_DEPTH", "BLOCK_CORNER")
+VAULTS = ("VAULT_LINE", "VAULT_START", "VAULT_MIDDLE", "VAULT_END", "VAULT_RISE", "VAULT_CURVE", "VAULT_MOSAIC",
+          "VAULT_COLOUR", "VAULT_TILE", "VAULT_THICKNESS", "VAULT_BEAMS", "VAULT_REMOVE")  # fmt: skip
+ARCH = ("ARCH_RISE", "ARCH_DEPTH", "ARCH_SPAN", "ABOVE", "COPY")
 GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_TREE", "GROUND_FIT")
 CARDS = (
     ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY")),
-    ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "FLIP", "HINGES", "SLIDE", "COPY")),
-    ("IfcWindow", "Window", ("TYPE", "SILL", "INSET", "SIZE", "FLIP", "SLIDE", "COPY")),
+    ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "REPEAT", "FLIP", "HINGES", "SLIDE", "COPY")),
+    ("IfcWindow", "Window", ("TYPE", "SILL", "INSET", "SIZE", "REPEAT", "FLIP", "SLIDE", "COPY")),
     (
         "IfcSlab",
         "Floor",
@@ -811,9 +925,13 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
         if _is_ground(element):
             title, keys = "Ground", list(GROUND)
         elif _block(element):
-            title, keys = "Block", [*BLOCK, "COPY"]
+            alone = element.ObjectType == "BUILDING"
+            title = "Building" if alone else "Block"
+            keys = [k for k in (*BLOCK, "COPY") if not (alone and k == "BLOCK_PATTERN")]
         elif flat := _flat(element):
             title, keys = FLATS[flat["role"]], list(FLAT)
+        elif vaulted := _vaulted(element):
+            title, keys = ("Arch", list(ARCH)) if vaulted["role"] == "ARCH" else ("Vaulted Roof", list(VAULTS))
         elif title == "Covering" and build.is_ceiling(element):
             title = "Ceiling"
         elif title == "Floor" and _pool_data(element):

@@ -319,6 +319,19 @@ def draw_blocks(points, settings: dict) -> list:
     return out
 
 
+def draw_building(points, settings: dict):
+    """One building, as a neighbour on a site plan."""
+    outline, maker = logic.polygon(points), Maker()
+    side = max(zip(points, [*points[1:], points[0]]), key=lambda s: np.hypot(*np.subtract(s[1][:2], s[0][:2])))
+    along = np.subtract(side[1][:2], side[0][:2])
+    data = {"role": "BLOCK", "pattern": "SOLID", "material": "Kvartershus", "depth": 0.0, "corner": 0.0}
+    data["height"] = settings["height"]
+    element = maker.own_block(outline, data, float(np.arctan2(along[1], along[0])), "Byggnad")
+    element.ObjectType = "BUILDING"
+    maker.finish()
+    return element
+
+
 def draw_old_town(points, settings: dict) -> list:
     area, maker, out = logic.polygon(points), Maker(), []
     if (taken := _taken(area)) is not None:

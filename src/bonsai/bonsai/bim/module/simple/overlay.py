@@ -31,6 +31,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.project import hidden_list
+from bonsai.bim.module.town import reach
 
 from . import (
     build,
@@ -62,7 +63,7 @@ LIGHT = (0.93, 0.94, 0.93, 1.0)
 DARK = (0.0, 0.0, 0.0, 1.0)
 HOT = (0.95, 0.31, 0.12, 1.0)
 DRAWING = ("draw", "place", "polyline", "occurrence", "measure", "dimension", "add_opening", "move_pattern",
-           "laser", "create_clipping", "slide_filling", "cut_hole", "simple_pick", "dim_tool", "xyz_tool", "z_tool")  # fmt: skip
+           "laser", "create_clipping", "slide_filling", "cut_hole", "crop_view", "simple_pick", "dim_tool", "xyz_tool", "z_tool")  # fmt: skip
 
 _buttons: dict[int, list[tuple]] = {}  # region: (x0, y0, x1, y1, action)
 _hover: tuple | None = None
@@ -1017,6 +1018,9 @@ class SimpleOverlayGroup(bpy.types.GizmoGroup):
         gizmo = self.gizmos.new(SimpleOverlay.bl_idname)
         gizmo.target_set_operator("bim.fork_simple_press")
         gizmo.use_draw_modal = True
+
+    def draw_prepare(self, context):
+        reach.start_with_the_distance(context.space_data)
 
 
 class ChooseMore(bpy.types.Operator):

@@ -30,6 +30,7 @@ THINGS = {  # name, how it is drawn, least number of points
         "Click round the area, then press Enter. The first side is a street front, and the grid starts in its first corner",
         3,
     ),
+    "BUILDING": ("Building", "Click round one building, then press Enter. It gets the height in the row", 3),
     "ROAD": ("Road", "Click along its middle, then press Enter. Blocks in its way are cut and get new corners", 2),
     "PARK": ("Park", "Click round it, then press Enter. Blocks in its way are cut", 3),
     "SEA": ("Sea", "Click along the shore, press S where the shore ends, go on round the water, then press Enter", 3),
@@ -126,6 +127,8 @@ class DrawTown(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
         try:
             if self.what == "BLOCKS":
                 made = builder.draw_blocks(points, settings)
+            elif self.what == "BUILDING":
+                made = [builder.draw_building(points, settings)]
             elif self.what == "OLD":
                 made = builder.draw_old_town(points, settings)
             else:

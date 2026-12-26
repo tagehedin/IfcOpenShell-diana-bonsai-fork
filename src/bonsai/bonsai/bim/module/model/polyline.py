@@ -273,7 +273,8 @@ class PolylineOperator(ForkPolylineSnap):
             PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
             tool.Blender.update_viewport()
 
-        if not self.tool_state.is_input_on and event.ascii in self.number_options:
+        # fork: not for a space, which no length begins with: the one that started the drawing arrives here as well
+        if not self.tool_state.is_input_on and event.ascii.strip() and event.ascii in self.number_options:
             self.recalculate_inputs(context)
             self.tool_state.mode = "Edit"
             self.tool_state.is_input_on = True

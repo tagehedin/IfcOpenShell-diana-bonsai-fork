@@ -11,6 +11,17 @@
 import bpy
 
 
+def start_with_the_distance(space) -> None:
+    """Blender starts to see 10 mm in front of the eye. From 200 m that leaves too few depths to tell tiles from the
+    boards under them, and they flicker. Looking from far away, nothing is that near."""
+    region = space.region_3d
+    if region is None or region.view_perspective != "PERSP":
+        return
+    start = min(1.0, max(0.01, region.view_distance / 1000))
+    if not 0.6 < space.clip_start / start < 1.6:  # not for every little step
+        space.clip_start = start
+
+
 def see(metres: float) -> None:
     """All 3D views see things of this size as a whole. Never less far than before."""
     if metres < 300:

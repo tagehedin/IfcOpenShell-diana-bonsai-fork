@@ -67,6 +67,15 @@ class ForkNewOpeningProps(bpy.types.PropertyGroup):
     depth: bpy.props.FloatProperty(
         name="Frame Depth (mm)", default=100, min=10, max=1000, precision=0, step=1000, description="Into the wall"
     )
+    arch: bpy.props.FloatProperty(
+        name="Arched Top (mm)",
+        default=0,
+        min=0,
+        max=10000,
+        precision=0,
+        step=1000,
+        description="Height of the curved top, a part of the height. 0: straight. Half the width: a half circle",
+    )
     frame: bpy.props.StringProperty(
         name="Frame",
         description="Material of the frame and the leaf. Empty: what the type's name says, else white paint",
@@ -82,7 +91,9 @@ def props() -> ForkNewOpeningProps:
 
 def _state() -> str:
     p = props()
-    return repr((p.door, p.window, round(p.width, 2), round(p.height, 2), round(p.depth, 2), p.frame.strip()))
+    return repr(
+        (p.door, p.window, round(p.width, 2), round(p.height, 2), round(p.depth, 2), round(p.arch, 2), p.frame.strip())
+    )
 
 
 def _settings(thing: str, obj):
@@ -106,7 +117,7 @@ def _read(thing: str, element_type, obj):
 def start(thing: str, element_type, is_new: bool) -> None:
     """Show what the type has, or for a new one what the chosen type has."""
     p = props()
-    p.width, p.height, p.depth, p.frame = *SIZES[thing], 100.0, ""
+    p.width, p.height, p.depth, p.arch, p.frame = *SIZES[thing], 100.0, 0.0, ""
     p.has_size = is_new
     obj = tool.Ifc.get_object(element_type) if element_type is not None else None
     if obj is not None and ifcopenshell.util.element.get_pset(element_type, PSETS[thing], "Data"):
@@ -117,7 +128,7 @@ def start(thing: str, element_type, is_new: bool) -> None:
         if thing == "DOOR":
             p.door = next(d[0] for d in DOORS if now.door_type in d[3:])
         else:
-            p.window = now.window_type
+            p.window, p.arch = now.window_type, now.arch_rise * 1000
         if now.framing_material not in ("", "0"):
             p.frame = tool.Ifc.get().by_id(int(now.framing_material)).Name or ""
     p.was = _state()
@@ -141,6 +152,8 @@ def draw(layout, thing: str) -> None:
     row = box.row(align=True)
     for key in ("width", "height", "depth"):
         row.prop(p, key)
+    if thing == "WINDOW":
+        box.prop(p, "arch")
     if tool.Ifc.get_schema() != "IFC2X3":  # has no material for each part
         box.prop(p, "frame", icon="MATERIAL", placeholder="White paint, or what the name says")
 
@@ -176,6 +189,8 @@ def write(thing: str, element_type, context) -> bool:
             if now.window_type != p.window:
                 now.window_type = p.window
             _divide(now, width, height)
+        if thing == "WINDOW":
+            now.arch_rise = min(p.arch, p.width / 2, p.height) / 1000
         now.overall_width, now.overall_height, now.lining_depth = width, height, p.depth / 1000
         if (name := p.frame.strip()) and ifc_file.schema != "IFC2X3":
             material = logic.get_material(ifc_file, name)

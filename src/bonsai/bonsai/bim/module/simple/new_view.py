@@ -114,6 +114,10 @@ class MakeViews(bpy.types.Operator, tool.Ifc.Operator):
         if not wanted:
             self.report({"INFO"}, "Every storey has its plan, and there are four elevations")
             return {"CANCELLED"}
+        if self.kind == "MODEL_VIEW":
+            from . import modes
+
+            modes.look_freely(context)
         made = [add(*w) for w in wanted]
         finish(made[0])
         self.report({"INFO"}, f"{len(made)} view{'' if len(made) == 1 else 's'} made")
@@ -189,6 +193,9 @@ def tiles() -> list[Tile]:
     out += [
         Tile("Site Plan", site_view.site, "All from above"),
         Tile("Part of the Site", site_view.part, "Click it out"),
+        # before the storeys, so that their keys are the same in every project
+        Tile("View from Here", _make("MODEL_VIEW", "", "Perspektiv"), "As you see it now"),
+        Tile("Picture from Here", site_view.picture, "For a sheet"),
     ]
     for storey in _storeys():
         name = storey.Name or "Plan"
@@ -196,8 +203,6 @@ def tiles() -> list[Tile]:
     for side, (english, swedish) in SIDES.items():
         name = f"Fasad mot {swedish}"
         out.append(Tile(english, _make("ELEVATION_VIEW", side, name), "Elevation", ("ELEVATION_VIEW", name) in there))
-    out.append(Tile("View from Here", _make("MODEL_VIEW", "", "Perspektiv"), "As you see it now"))
-    out.append(Tile("Picture from Here", site_view.picture, "For a sheet"))
     out.append(Tile(f"Scale {scale}", _scale, "Press to change"))
     out.append(Tile("Other", lambda c, o: bpy.ops.bim.fork_simple_new_view("INVOKE_DEFAULT"), "Ceiling plan, scale"))
     return out

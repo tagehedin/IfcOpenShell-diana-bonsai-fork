@@ -1090,6 +1090,20 @@ def on_joint_lines(
     return hit
 
 
+def _mosaic(mesh, poly: np.ndarray) -> np.ndarray | None:
+    """fork: which triangles (of the polygons in poly) are a roof's coloured tiles (vaulted_roof). In a drawing with
+    colours these show every tile, and a line round each would turn the roof black."""
+    from bonsai.bim.module.vaulted_roof.builder import TILE
+
+    tiles = np.array([m is not None and m.name.startswith(TILE) for m in mesh.materials], bool)
+    if tiles.sum() < 2:
+        return None
+    of_polygon = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("material_index", of_polygon)
+    found = tiles[np.minimum(of_polygon, len(tiles) - 1)][poly]
+    return None if found.all() else found
+
+
 def feature_edges(
     wco: np.ndarray,
     tris: np.ndarray,
@@ -1523,6 +1537,8 @@ def compute_drawing_lines(
                 triangles_out.append(world_tris)
             smooth = np.array([is_smooth_class(st) for st in stems] + [False])
             edge_tris, edge_elem = tris, elem
+            if surfaces_out is not None and (joints := _mosaic(mesh, poly)) is not None:
+                edge_tris, edge_elem = tris[~joints], elem[~joints]
             for e, step in enumerate(curves):
                 if step is None or not stems[e]:
                     continue

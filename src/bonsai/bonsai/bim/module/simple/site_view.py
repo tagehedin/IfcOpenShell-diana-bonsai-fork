@@ -144,6 +144,9 @@ class TakePicture(bpy.types.Operator):
         return new_view.is_saved(cls)
 
     def execute(self, context):
+        from . import modes
+
+        modes.look_freely(context)
         context.window_manager.fork_painted_view.look = self.look
         return bpy.ops.bim.fork_paint_view("EXEC_DEFAULT")
 
@@ -155,9 +158,18 @@ class PictureMenu(bpy.types.Menu):
     def draw(self, context):
         for look in ("PAINTED", "COMPETITION", "ENGRAVED"):
             self.layout.operator(TakePicture.bl_idname, text=look.title()).look = look
+        self.layout.separator()
+        for item in type(context.window_manager.fork_painted_view).bl_rna.properties["sun"].enum_items:
+            self.layout.prop_enum(
+                context.window_manager.fork_painted_view,
+                "sun",
+                item.identifier,
+                text=f"Sun from {item.name.replace('The', 'the')}",
+            )
 
 
 def picture(context, operator) -> None:
+    menus.show("DRAWINGS", "")
     bpy.ops.wm.call_menu(name=PictureMenu.bl_idname)
 
 

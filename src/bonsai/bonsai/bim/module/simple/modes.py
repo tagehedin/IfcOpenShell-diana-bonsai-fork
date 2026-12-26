@@ -41,6 +41,7 @@ CLEAN = "fork_simple_clean"
 _making = None
 _drawing = ""  # GlobalId of the drawing that was open when the drawings were left
 _look: dict | None = None  # where one looked when the last mode was left
+_free: dict | None = None  # the last view that was turned freely: what a picture from here shows
 _hidden: list[str] = []  # GlobalIds of the storeys that were hidden when the model was left
 
 
@@ -180,11 +181,26 @@ def _look_there(window, mode: str) -> None:
         return
     if mode == "DRAWINGS" and tool.Ifc.get() is not None and tool.Drawing.get_document_props().active_drawing_id:
         return
-    for key, value in _look["space"].items():
-        setattr(area.spaces.active, key, value)
-    region = area.spaces.active.region_3d
+    _look_as(area.spaces.active, _look)
+
+
+def _look_as(space, look: dict) -> None:
+    for key, value in look["space"].items():
+        setattr(space, key, value)
     for key in ("view_perspective", "view_rotation", "view_location", "view_distance"):
-        setattr(region, key, _look[key])
+        setattr(space.region_3d, key, look[key])
+    space.region_3d.update()
+
+
+def look_freely(context) -> None:
+    """A flat drawing is open, but the view that was set up in the model is the one that is meant."""
+    space, camera = context.space_data, context.scene.camera
+    if _free is None or space is None or space.type != "VIEW_3D" or space.region_3d.view_perspective != "CAMERA":
+        return
+    if camera is None or camera.data.type == "ORTHO":
+        if tool.Ifc.get() is not None and tool.Drawing.get_document_props().active_drawing_id:
+            bpy.ops.bim.activate_model()  # it shows flat symbols, and not what is above the cut
+        _look_as(space, _free)
 
 
 def _arrive(window, mode: str):
@@ -274,8 +290,9 @@ class SwitchMode(bpy.types.Operator):
         if _making is not None:
             return {"CANCELLED"}
         window, now = context.window, mode_of(context.window.workspace)
-        global _look
+        global _look, _free
         _look = _looking(window) if now not in ("", "SHEETS", self.mode) else None
+        _free = _look or _free
         if (found := workspace_of(self.mode)) is not None:
             found[MARK] = self.mode
             if window.workspace != found:

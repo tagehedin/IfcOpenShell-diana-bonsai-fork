@@ -25,6 +25,7 @@ import bpy
 import bonsai.tool as tool
 from bonsai.bim.module.model import value_live
 from bonsai.bim.module.town import logic as town
+from bonsai.bim.module.vaulted_roof import operator as vaults
 
 from . import card, pieces
 
@@ -59,6 +60,8 @@ LINE = Next(
     about="Which line of the wall the points are on (O while drawing)",
     choices=(("EXTERIOR", "Outside"), ("CENTER", "Centre"), ("INTERIOR", "Inside")),
 )
+IN_A_ROW = Next("In a Row", "count", 0.001, "How many are placed beside each other", of="fork_furniture")
+SPACING = Next("Every", "spacing", 0.05, "From the middle of one to the middle of the next", of="fork_furniture")
 VALUES = {
     "WALL": (HEIGHT, Next("Base", "rl1", about="How high above the storey the next one starts"), LINE),
     "FLOOR": (Next("Level", "rl_slab", about="Height of the next floor's top above the storey"),),
@@ -68,10 +71,12 @@ VALUES = {
     "FURNITURE": tuple(
         Next(name, prop, least, f"{name} of the next piece", of="fork_furniture")
         for name, prop, least in (("Width", "width", 0.1), ("Depth", "depth", 0.02), ("Height", "height", 0.005))
-    ),
+    )
+    + (IN_A_ROW,),
     "PLANTS": (
         Next("Width", "width", 0.1, "Width of the next one", of="fork_furniture"),
         Next("Height", "height", 0.1, "Height of the next one", of="fork_furniture"),
+        IN_A_ROW,
     ),
     "GROUND": (Next("Height", "height", about="Above the project's zero level", of="fork_terrain"),),
     "STAIR": (
@@ -133,6 +138,7 @@ TOWN = {  # what is drawn: its values
             of="fork_town",
         ),
     ),
+    "BUILDING": (_town("height", "Height", 2, "Of the next building"),),
     "ROAD": (_town("width", "Width", 2, "28 m or more: rows of trees"),),
     "RAILWAY": (_town("track", "Width", 2, "Of the ground the railway takes"),),
     "OLD": (
@@ -165,10 +171,41 @@ PICTURE = {
 }
 
 
+def _vault(prop: str, label: str, least: float, about: str, choices: tuple = ()) -> Next:
+    return Next(label, prop, least, about, choices, "fork_vaulted_roof")
+
+
+_LINE = (
+    _vault("start", "Start", -100, "Height of the line where it starts, above the storey"),
+    _vault("middle", "Middle", -100, "Height of the line half way"),
+    _vault("end", "End", -100, "Height of the line where it ends"),
+    _vault("rise", "Vault Rise", -50, "How far the vault to the next line goes up over it. Below 0: it hangs down"),
+    _vault("curve", "", 0, "Through the points that are clicked", tuple(vaults.CURVES.items())),
+)
+VAULTS = {
+    "LINE": _LINE,
+    "NEW": _LINE,
+    "ARCH": (
+        _vault("arch_base", "Base", -100, "Height of its feet above the storey"),
+        _vault("arch_rise", "Rise", 0.2, "From the feet to the top"),
+        _vault("arch_depth", "Depth", 0.2, "Between its two pipes"),
+    ),
+    "TREE": (
+        _vault("fork", "Branches From", 0.3, "Height where the branches start"),
+        _vault("spread", "Spread", 0.3, "Between the ends of the branches, across"),
+        _vault("trunk", "Trunk", 0.1, "Its width"),
+    ),
+}
+
+
 def of_thing(thing: str) -> tuple:
     """The values of the next one. Those of a town depend on what is drawn of it."""
     if thing == "UNDERLAY":
         return PICTURE.get(pieces.chosen(thing), ()) if pieces.picture.pictures() else ()
+    if thing == "VAULTS":
+        return VAULTS.get(pieces.chosen(thing), ())
+    if thing in ("FURNITURE", "PLANTS") and bpy.context.window_manager.fork_furniture.count > 1:
+        return (*VALUES[thing], SPACING)
     return TOWN.get(pieces.chosen(thing), ()) if thing == "TOWN" else VALUES.get(thing, ())
 
 
