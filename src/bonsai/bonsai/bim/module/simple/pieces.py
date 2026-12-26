@@ -24,6 +24,7 @@ import bpy
 import bonsai.tool as tool
 from bonsai.bim.module.furniture import foliage, logic
 from bonsai.bim.module.terrain import builder as terrain
+from bonsai.bim.module.town.operator import THINGS as TOWN
 
 SHOWN = 5  # in the row; all of them in the menu
 LATEST = 3  # and the last ones that were taken from the menu, so that the next one is in the row
@@ -52,6 +53,7 @@ FIRST = {
 }
 GROUND = {"LINE": "Height Line", "AREA": "Level Ground", "STREAM": "Stream", "GROUND": "New Ground"}
 _ground = "LINE"  # what is drawn on the ground
+_town = "BLOCKS"  # what is drawn of a town
 _asked = ""  # the thing whose pieces the menu shows
 
 
@@ -59,6 +61,8 @@ def of(thing: str) -> list[tuple[str, str]]:
     """[(kind, name)] of what this tool can place."""
     if thing == "GROUND":
         return [(k, name) for k, name in GROUND.items() if k == "GROUND" or terrain.terrains()]
+    if thing == "TOWN":
+        return [(k, about[0]) for k, about in TOWN.items()]
     if thing not in FIRST:
         return []
     kinds = [k for k in logic.KINDS if (k in foliage.KINDS) == (thing == "PLANTS")]
@@ -78,12 +82,16 @@ def props():
 def chosen(thing: str) -> str:
     if thing == "GROUND":
         return _ground if terrain.terrains() else "GROUND"
+    if thing == "TOWN":
+        return _town
     return props().kind if props().kind in [k for k, _name in of(thing)] else ""
 
 
 def row(thing: str) -> list[tuple[str, str]]:
     """The first ones never move; the last ones that were taken from the menu stand after them."""
     found, names = of(thing), dict(of(thing))
+    if thing not in FIRST:  # few enough to show them all
+        return found
     return found[:SHOWN] + [(k, names[k]) for k in _latest.get(thing, ()) if k in names]
 
 
@@ -103,8 +111,11 @@ def remember(thing: str, kind: str) -> None:
 
 def choose(thing: str, kind: str = "") -> None:
     """A piece of this tool, with its usual size. Without a kind: the one before, or the first."""
-    global _ground
+    global _ground, _town
     kind = kind or chosen(thing) or of(thing)[0][0]
+    if thing == "TOWN":
+        _town = kind
+        return
     if thing == "GROUND":
         _ground = kind
         return
@@ -120,6 +131,8 @@ def step(thing: str, by: int) -> None:
 
 def settings(thing: str) -> dict:
     """For the operator that draws. What is drawn on the ground needs the ground to be selected."""
+    if thing == "TOWN":
+        return {"what": _town}
     if thing != "GROUND":
         return {}
     kind = chosen(thing)

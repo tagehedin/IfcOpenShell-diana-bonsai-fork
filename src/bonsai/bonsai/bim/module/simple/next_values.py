@@ -24,8 +24,9 @@ import bpy
 
 import bonsai.tool as tool
 from bonsai.bim.module.model import value_live
+from bonsai.bim.module.town import logic as town
 
-from . import card
+from . import card, pieces
 
 
 class Next(NamedTuple):
@@ -107,6 +108,38 @@ VALUES = {
     "MEMBER": (Next("Length", "extrusion_depth", 0.001, "Length of the next one"),),
 }
 
+
+def _town(prop: str, label: str, least: float, about: str) -> Next:
+    return Next(label, prop, least, about, of="fork_town")
+
+
+TOWN = {  # what is drawn: its values
+    "BLOCKS": (
+        _town("block", "Block", 20, "Side of a block, from street to street"),
+        _town("street", "Street", 0, "Between two blocks"),
+        _town("height", "Height", 2, "Of the buildings"),
+        Next(
+            "",
+            "pattern",
+            about="Where the buildings of a block stand",
+            choices=tuple((k, v[0]) for k, v in town.PATTERNS.items()),
+            of="fork_town",
+        ),
+    ),
+    "ROAD": (_town("width", "Width", 2, "28 m or more: rows of trees"),),
+    "RAILWAY": (_town("track", "Width", 2, "Of the ground the railway takes"),),
+    "OLD": (
+        _town("quarter", "Quarter", 15, "About how large a quarter is"),
+        _town("lane", "Lane", 1, "Between the quarters"),
+    ),
+}
+
+
+def of_thing(thing: str) -> tuple:
+    """The values of the next one. Those of a town depend on what is drawn of it."""
+    return TOWN.get(pieces.chosen(thing), ()) if thing == "TOWN" else VALUES.get(thing, ())
+
+
 _kept: dict = {}  # (thing, prop): its value when the tool was put down
 _kept_for = None  # the file they are for
 typing: str = ""  # the prop that is open for typing
@@ -129,10 +162,10 @@ def change_tool(before: str, now: str) -> None:
     if before == now:
         return
     props = tool.Model.get_model_props()
-    for value in VALUES.get(before, ()):
+    for value in of_thing(before):
         if not value.of:
             _kept[before, value.prop] = getattr(props, value.prop)
-    for value in VALUES.get(now, ()):
+    for value in of_thing(now):
         if value.of:
             continue
         kept = _kept.get((now, value.prop))
@@ -165,7 +198,7 @@ class TypeNext(bpy.types.Operator):
 
     def invoke(self, context, event):
         global typing, text, wrong
-        value = next((v for v in VALUES.get(self.thing, ()) if v.prop == self.prop), None)
+        value = next((v for v in of_thing(self.thing) if v.prop == self.prop), None)
         if value is None:
             return {"CANCELLED"}
         if value.choices:
@@ -191,7 +224,7 @@ class TypeNext(bpy.types.Operator):
     def apply(self) -> bool:
         global wrong
         if text:
-            value = next(v for v in VALUES[self.thing] if v.prop == typing)
+            value = next(v for v in of_thing(self.thing) if v.prop == typing)
             typed = card.metres(text, value.least)
             if typed is None:
                 wrong = True
@@ -211,7 +244,7 @@ class TypeNext(bpy.types.Operator):
             return self.end() if self.apply() else {"RUNNING_MODAL"}
         if event.type == "TAB":
             if self.apply():
-                props = [v.prop for v in VALUES[self.thing] if not v.choices]
+                props = [v.prop for v in of_thing(self.thing) if not v.choices]
                 typing, text = props[(props.index(typing) + 1) % len(props)], ""
         elif event.type == "BACK_SPACE":
             text, wrong = text[:-1], False

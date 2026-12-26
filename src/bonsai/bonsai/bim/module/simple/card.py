@@ -277,6 +277,43 @@ def _change_pool(what: str) -> Callable:
     return lambda metres: bpy.ops.bim.fork_change_pool("EXEC_DEFAULT", True, what=what, value=metres * 1000)
 
 
+def _block(element) -> dict | None:
+    """What a block of a town is made of."""
+    if element is None or not element.is_a("IfcBuildingElementProxy"):
+        return None
+    from bonsai.bim.module.town import builder
+
+    data = builder.data_of(element)
+    return data if data and data["role"] == "BLOCK" else None
+
+
+def _of_block(what: str) -> Callable:
+    def read(obj, element) -> float | str | None:
+        from bonsai.bim.module.town import logic
+
+        if (data := _block(element)) is None or (
+            what in ("depth", "corner") and data["pattern"] in ("SOLID", "GARDEN")
+        ):
+            return None
+        return logic.PATTERNS[data["pattern"]][0] if what == "pattern" else data[what]
+
+    return read
+
+
+def _change_block(what: str) -> Callable:
+    return lambda metres: bpy.ops.bim.fork_town_change("EXEC_DEFAULT", True, what=what, value=metres * 1000)
+
+
+def _next_pattern() -> None:
+    """The one after that of the first selected block, for them all."""
+    from bonsai.bim.module.town import logic, operator
+
+    kinds = [k for k in logic.PATTERNS if k != "MIXED"]
+    now = _block(operator.chosen_blocks(bpy.context)[0])["pattern"]
+    pattern = kinds[(kinds.index(now) + 1) % len(kinds)]
+    bpy.ops.bim.fork_town_change("EXEC_DEFAULT", True, what="pattern", pattern=pattern)
+
+
 def _has_own_hole(obj, element) -> bool | None:
     from bonsai.bim.module.pool import operator
 
@@ -539,6 +576,10 @@ ITEMS = {
     "FILL_HOLE": Item("Fill a Hole", BUTTON, _has_own_hole, _run("fork_fill_hole"), "Take away the hole that was cut last"),
     "POOL_DEPTH": Item("Depth", NUMBER, _of_pool("depth"), _change_pool("depth"), least=0.05),
     "POOL_WATER": Item("Water", NUMBER, _of_pool("water"), _change_pool("water"), "How far below the floor the water lies", 0.0),
+    "BLOCK_PATTERN": Item("Pattern", CHOICE, _of_block("pattern"), _next_pattern, "Where the buildings of the block stand. Click for the next pattern"),
+    "BLOCK_HEIGHT": Item("Height", NUMBER, _of_block("height"), _change_block("height"), "Of the buildings", 2.0),
+    "BLOCK_DEPTH": Item("Building Depth", NUMBER, _of_block("depth"), _change_block("depth"), "From the street to the garden", 4.0),
+    "BLOCK_CORNER": Item("Cut Corner", NUMBER, _of_block("corner"), _change_block("corner"), "Width of the cut across a corner", 0.0),
     "GROUND_LINE": Item("Height Line", BUTTON, None, _on_ground("LINE"), "Draw a line where the ground has the height in the row"),
     "GROUND_AREA": Item("Level Ground", BUTTON, None, _on_ground("AREA"), "Draw round a level piece: a street, a lawn, a terrace"),
     "GROUND_STREAM": Item("Stream", BUTTON, None, _on_ground("STREAM"), "Draw water that runs over the ground"),
@@ -582,6 +623,7 @@ ITEMS.update(PANES)
 # the mouse. X deletes, with a question, so that is not here. The first class that fits decides.
 OWN = ("EDIT_STAIR", "TURN_STAIR", "EDIT_RAMP", "EDIT_RAIL", "PANELS", "EDIT_GLASS")  # each only for its own objects
 PIECE = ("PIECE_WIDTH", "PIECE_DEPTH", "PIECE_HEIGHT")  # furniture and plants
+BLOCK = ("BLOCK_PATTERN", "BLOCK_HEIGHT", "BLOCK_DEPTH", "BLOCK_CORNER")
 GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_TREE", "GROUND_FIT")
 CARDS = (
     ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY")),
@@ -702,6 +744,8 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
     if None not in kinds:
         keys += PIECE
         title = f"{len(found)} {_plain_name(elements[0])}s" if len(kinds) == 1 else title
+    if all(_block(e) for e in elements):
+        return f"{len(found)} Blocks", [(k, ITEMS[k]) for k in (*BLOCK, "COPY", *(() if thing else ("HIDE",)))]
     if len({e.is_a() for e in elements}) == 1:
         keys.insert(0 if not keys or keys[0] != "FLOOR_WITHIN" else 1, "TYPE")
     keys.insert(keys.index("TYPE") + 1 if "TYPE" in keys else len(keys), "STOREY")
@@ -723,6 +767,8 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
         title, keys = next((title, keys) for of_class, title, keys in CARDS if element.is_a(of_class))
         if _is_ground(element):
             title, keys = "Ground", list(GROUND)
+        elif _block(element):
+            title, keys = "Block", [*BLOCK, "COPY"]
         elif title == "Covering" and build.is_ceiling(element):
             title = "Ceiling"
         elif title == "Floor" and _pool_data(element):

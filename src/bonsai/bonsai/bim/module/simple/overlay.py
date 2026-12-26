@@ -514,7 +514,7 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
     chips = [(name, ("build", thing, i), i == chosen) for i, name in build.types(thing)]
     if choices := pieces.row(thing):
         chips = [(name, ("piece", thing, kind), kind == pieces.chosen(thing)) for kind, name in choices]
-        if len(pieces.of(thing)) > pieces.SHOWN:
+        if thing in pieces.FIRST and len(pieces.of(thing)) > pieces.SHOWN:
             chips.append(("All Pieces", ("pieces", thing), False))
     if not build.ALL[thing][2] and not build.ALL[thing][4]:  # nothing to set beforehand
         chips.append((f"Add {build.ALL[thing][0]}", ("build", thing, 0), False))
@@ -532,7 +532,7 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
             chips.insert(0, ("Edit", ("edit_type", thing, chosen), False))
         if thing in MAKES:
             chips.append(("+", ("new_type", thing), False))
-    values = next_values.VALUES.get(thing, ()) if chosen or not build.ALL[thing][2] else ()
+    values = next_values.of_thing(thing) if chosen or not build.ALL[thing][2] else ()
     parts = [(v, f"{v.label} " if v.label else "", next_values.shown(v)) for v in values]
     room = sum(_width(label + value, size) + 20 * u for _v, label, value in parts)
     most = min(170 * u, (s.right - s.left - 24 * u - room) / len(chips))
@@ -1043,7 +1043,7 @@ class Press(bpy.types.Operator):
         if _hover and _hover[0] == "card":
             return card.ITEMS[_hover[1]].about
         if _hover and _hover[0] == "next":  # next_values says what each is
-            return next(v.about for v in next_values.VALUES[_hover[1]] if v.prop == _hover[2])
+            return next(v.about for v in next_values.of_thing(_hover[1]) if v.prop == _hover[2])
         if _hover and _hover[0] == "clash_file":
             if _hover[2] == "CLASHES":
                 return "Show or hide all clashes this file is part of"

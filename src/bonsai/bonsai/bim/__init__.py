@@ -129,6 +129,7 @@ modules = {
     "furniture": None,  # fork: simple furniture, sanitary ware and lamps in any size (bim/module/furniture)
     "terrain": None,  # fork: ground from height lines, streams, waterfalls and strewn nature (bim/module/terrain)
     "pool": None,  # fork: pools (basin, water and the hole for them), holes in floors (bim/module/pool)
+    "town": None,  # fork: town plans, blocks, roads, parks, sea and old town (bim/module/town)
     "painted_view": None,  # fork: pictures of the model for presentation (bim/module/painted_view)
     "underlag": None,  # fork: Underlägg, DXF references under the model, outside the IFC (bim/module/underlag)
     "colour_scheme": None,  # fork: Färgschema - rooms coloured by a property on drawings (bim/module/colour_scheme)

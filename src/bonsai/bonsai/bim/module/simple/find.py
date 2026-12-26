@@ -149,7 +149,7 @@ def _pieces() -> list[Entry]:
 
     return [
         Entry(name, build.ALL[thing][0], place(thing, kind), "MODEL", "", pieces.swedish(kind))
-        for thing in ("FURNITURE", "PLANTS", "GROUND")
+        for thing in ("FURNITURE", "PLANTS", "GROUND", "TOWN")
         for kind, name in pieces.of(thing)
     ]
 
