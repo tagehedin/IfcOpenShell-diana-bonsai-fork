@@ -38,6 +38,7 @@ class GridDecorator(tool.Blender.ViewportDecorator):
         unselected_elements_color = self.addon_prefs.decorator_color_unselected
         special_elements_color = self.addon_prefs.decorator_color_special
 
+        from bonsai.bim.module.axis_grid.builder import shown_tag
         from bonsai.bim.module.simple import overlay
 
         font_id = 0
@@ -51,7 +52,7 @@ class GridDecorator(tool.Blender.ViewportDecorator):
             if obj.select_get() and context.mode != "OBJECT":
                 continue
 
-            tag = obj.name.split("/")[-1].split(".")[0]
+            tag = shown_tag(obj.name)
             matrix_world = obj.matrix_world
             v1 = matrix_world @ obj.data.vertices[0].co
             v2 = matrix_world @ obj.data.vertices[1].co

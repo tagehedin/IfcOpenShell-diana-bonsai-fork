@@ -85,7 +85,8 @@ def forget() -> None:
 
 def over(region, x: float, y: float) -> bool:
     """Is there something of Simple here?"""
-    return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1, _a in _buttons.get(region.as_pointer(), ()))
+    found = _buttons.get(region.as_pointer(), ())  # the names of grid axes can be clicked, but hide nothing
+    return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1, a in found if a[0] != "axis")
 
 
 def action_at(context, event) -> tuple | None:
@@ -504,6 +505,29 @@ def _draw_bar(s: _Sheet, context) -> None:
         _draw_chips(s, y1 + 14 * u)
 
 
+def _draw_axes(s: _Sheet, context) -> None:
+    """The names at the ends of grid axes can be clicked; the thin line itself is hard to hit and often hidden."""
+    half = 13 * s.u
+    for row in tool.Spatial.get_grid_props().grid_axes:
+        obj = row.obj
+        if obj is None or obj.type != "MESH" or len(obj.data.vertices) < 2 or not obj.visible_get():
+            continue
+        axis = tool.Ifc.get_entity(obj)
+        if axis is None:
+            continue
+        for vertex in obj.data.vertices[:2]:
+            at = view3d_utils.location_3d_to_region_2d(
+                context.region, context.region_data, obj.matrix_world @ vertex.co
+            )
+            if at is None or not (0 <= at.x <= context.region.width and 0 <= at.y <= context.region.height):
+                continue
+            action, size = ("axis", axis.id()), 12 * s.u
+            s.buttons.append((at.x - half, at.y - half, at.x + half, at.y + half, action))
+            if _hover == action:
+                _card(at.x - half, at.y - half, at.x + half, at.y + half, HOT, half)
+                _write(axis.AxisTag or "-", at.x - _width(axis.AxisTag or "-", size) / 2, at.y - 4 * s.u, size, TEXT)
+
+
 def _draw_chips(s: _Sheet, y0: float) -> None:
     """What the chosen thing can be made of. A click starts drawing with it."""
     u, size, thing = s.u, 11 * s.u, build.current
@@ -535,6 +559,8 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
             chips.insert(0, ("Edit", ("edit_type", thing, chosen), False))
         if thing in MAKES:
             chips.append(("+", ("new_type", thing), False))
+        if thing == "COLUMN" and chosen and len(tool.Spatial.get_grid_props().grid_axes):
+            chips.append(("On Every Crossing", ("crossings",), False))
     values = next_values.of_thing(thing) if chosen or not build.ALL[thing][2] else ()
     parts = [(v, f"{v.label} " if v.label else "", next_values.shown(v)) for v in values]
     room = sum(_width(label + value, size) + 20 * u for _v, label, value in parts)
@@ -731,7 +757,10 @@ def _card_place(context, now: card.Card) -> tuple[float, float, bool] | None:
     if _at[0] != now.ids:
         x, y = _mouse.get(region.as_pointer(), (-1.0, -1.0))
         point = None
-        if not now.beside and any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in boxes):
+        near = 14 * bpy.context.preferences.system.ui_scale  # a grid axis is clicked on the name at its end
+        if not now.beside and any(
+            x0 - near <= x <= x1 + near and y0 - near <= y <= y1 + near for x0, y0, x1, y1 in boxes
+        ):
             obj = now.objects[0]
             middle = obj.matrix_world @ (sum((Vector(c) for c in obj.bound_box), Vector()) / 8)
             point = view3d_utils.region_2d_to_location_3d(region, view, (x, y), middle)
@@ -966,6 +995,8 @@ class SimpleOverlay(bpy.types.Gizmo):
         gpu.state.depth_test_set("NONE")
         s = _Sheet(context)
         try:
+            if now == "MODEL" and context.mode == "OBJECT" and tool.Ifc.get() is not None:
+                _draw_axes(s, context)  # the first ones: everything else lies on top of them
             _draw_modes(s, now, context)
             if bar := menus.mode(context):
                 _draw_menu(s, context, bar)
@@ -1096,6 +1127,8 @@ class Press(bpy.types.Operator):
             "edit_type": "Change the type, and everything that has it",
             "piece": "Place this one. Ctrl and the wheel go through all of them",
             "pieces": "Choose among all of them",
+            "axis": "Change this axis of the grid",
+            "crossings": "Place the chosen column wherever the axes of the grids cross",
             "unfold": "Show all that can be changed",
             "strip": "Change its name and settings",
             "others": "Choose another of the tools that are not on the bar",
@@ -1211,6 +1244,13 @@ class Press(bpy.types.Operator):
             bpy.ops.bim.fork_simple_piece(thing=rest[0], kind=rest[1])
         elif what == "pieces":
             pieces.show_all(rest[0])
+        elif what == "axis":
+            if obj := tool.Ifc.get_object(tool.Ifc.get().by_id(rest[0])):
+                tool.Blender.select_and_activate_single_object(context, obj)
+        elif what == "crossings":
+            for obj in context.selected_objects:
+                obj.select_set(False)
+            bpy.ops.bim.fork_grid_columns("EXEC_DEFAULT", True)
         elif what == "unfold":
             _folded = ()
         elif what == "card" and card.shown(context):

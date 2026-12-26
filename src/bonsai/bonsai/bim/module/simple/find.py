@@ -65,6 +65,14 @@ def _call(name: str, **settings) -> Callable:
 PROJECT = (
     Entry("Save", "Project", _call("save_project"), "", "Ctrl S"),
     Entry("Link IFC", "Project", _call("link_ifc")),
+    Entry(
+        "Column on Every Crossing",
+        "Column, with a grid",
+        _call("fork_grid_columns"),
+        "MODEL",
+        "",
+        "pelare stomlinjer grid",
+    ),
     Entry("New Storey", "Project", _call("fork_simple_add_storey"), "MODEL", "", "level floor våning plan"),
 )
 # the keys of the bars that open a row; what is in the row is offered instead

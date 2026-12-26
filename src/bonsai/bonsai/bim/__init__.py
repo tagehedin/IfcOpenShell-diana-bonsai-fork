@@ -130,6 +130,7 @@ modules = {
     "terrain": None,  # fork: ground from height lines, streams, waterfalls and strewn nature (bim/module/terrain)
     "pool": None,  # fork: pools (basin, water and the hole for them), holes in floors (bim/module/pool)
     "town": None,  # fork: town plans, blocks, roads, parks, sea and old town (bim/module/town)
+    "axis_grid": None,  # fork: grids that are clicked out and changed axis by axis (bim/module/axis_grid)
     "vaulted_roof": None,  # fork: vaults between roof lines, arches, branched columns (bim/module/vaulted_roof)
     "painted_view": None,  # fork: pictures of the model for presentation (bim/module/painted_view)
     "underlag": None,  # fork: Underlägg, DXF references under the model, outside the IFC (bim/module/underlag)

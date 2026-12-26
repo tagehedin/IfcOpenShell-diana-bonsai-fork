@@ -647,6 +647,47 @@ def _choose_colour() -> None:
     bpy.context.window_manager.popup_menu(draw, title="Colour of the Tiles")
 
 
+def _axis_name(obj, element) -> str:
+    return element.AxisTag or "-"
+
+
+def _axis_distance(way: int) -> Callable:
+    """To the next axis; the last one has only the one before it."""
+
+    def read(obj, element) -> float | None:
+        from bonsai.bim.module.axis_grid import builder
+
+        found = builder.distance(element)
+        return found[0] if found and found[1] == way else None
+
+    return read
+
+
+def _change_axis(what: str) -> Callable:
+    return lambda: bpy.ops.bim.fork_grid_change("EXEC_DEFAULT", True, what=what)
+
+
+def _set_axis_distance(metres: float) -> None:
+    bpy.ops.bim.fork_grid_change("EXEC_DEFAULT", True, what="DISTANCE", value=metres * 1000)
+
+
+def _read_grid() -> None:
+    """An axis is no object of its own in IFC: what is known is known about its grid."""
+    from bonsai.bim.module.axis_grid import builder
+    from bonsai.bim.module.project import hidden_list
+
+    obj, element = subject(bpy.context)
+    grid = builder.grid_of(element)
+    again = hidden_list.queried(bpy.context.scene) == grid.GlobalId
+    hidden_list.query(bpy.context, None if again else tool.Ifc.get_object(grid))
+    tool.Blender.select_and_activate_single_object(bpy.context, obj)
+
+
+def _identity(element):
+    """An axis has no GlobalId."""
+    return element.id() if element.is_a("IfcGridAxis") else element.GlobalId
+
+
 def forget_seen() -> None:
     global _seen
     _seen = (None, 0.0, None)
@@ -733,6 +774,14 @@ ITEMS = {
     "ARCH_SPAN": Item("Span", FACT, lambda obj, element: f"{(_vaulted(element) or {}).get('span', 0) * 1000:.0f}"),
     "ARCH_RISE": Item("Rise", NUMBER, _of_vaulted("rise"), _change_vaulted("rise"), "From the feet to the top", 0.2),
     "ARCH_DEPTH": Item("Depth", NUMBER, _of_vaulted("deep"), _change_vaulted("deep"), "Between its two pipes", 0.2),
+    "AXIS_NAME": Item("Name", CHOICE, _axis_name, _run("fork_grid_rename"), "Change its name, here and in the drawings"),
+    "AXIS_NEXT": Item("To Next", NUMBER, _axis_distance(1), _set_axis_distance, "Between this axis and the next. Those after it move along. Walls and columns stay"),
+    "AXIS_BEFORE": Item("To Previous", NUMBER, _axis_distance(-1), _set_axis_distance, "Between this axis and the one before it. Walls and columns stay"),
+    "AXIS_ADD": Item("Add Axis", BUTTON, None, _change_axis("ADD"), "One more after this one: half way to the next, or as far on as the one before"),
+    "AXIS_COLUMNS": Item("Add Columns", BUTTON, None, lambda: bpy.ops.bim.fork_grid_columns("EXEC_DEFAULT", True), "Place the column type that was chosen last wherever this grid's axes cross"),
+    "AXIS_REMOVE": Item("Take Axis Away", BUTTON, None, _change_axis("REMOVE"), "Only this one"),
+    "GRID_REMOVE": Item("Take Grid Away", BUTTON, None, _run("fork_grid_remove"), "All its axes. Asks first"),
+    "GRID_READ": Item("Info", BUTTON, None, _read_grid, "Show what the project says about the grid, bottom left. Again: away"),
     "GROUND_LINE": Item("Height Line", BUTTON, None, _on_ground("LINE"), "Draw a line where the ground has the height in the row"),
     "GROUND_AREA": Item("Level Ground", BUTTON, None, _on_ground("AREA"), "Draw round a level piece: a street, a lawn, a terrace"),
     "GROUND_STREAM": Item("Stream", BUTTON, None, _on_ground("STREAM"), "Draw water that runs over the ground"),
@@ -781,6 +830,7 @@ BLOCK = ("BLOCK_PATTERN", "BLOCK_HEIGHT", "BLOCK_DEPTH", "BLOCK_CORNER")
 VAULTS = ("VAULT_LINE", "VAULT_START", "VAULT_MIDDLE", "VAULT_END", "VAULT_RISE", "VAULT_CURVE", "VAULT_MOSAIC",
           "VAULT_COLOUR", "VAULT_TILE", "VAULT_THICKNESS", "VAULT_BEAMS", "VAULT_REMOVE")  # fmt: skip
 ARCH = ("ARCH_RISE", "ARCH_DEPTH", "ARCH_SPAN", "ABOVE", "COPY")
+AXIS = ("AXIS_NAME", "AXIS_NEXT", "AXIS_BEFORE", "AXIS_ADD", "AXIS_COLUMNS", "AXIS_REMOVE", "GRID_REMOVE", "GRID_READ")
 GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_TREE", "GROUND_FIT")
 CARDS = (
     ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY")),
@@ -809,6 +859,7 @@ CARDS = (
     ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
     ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
     ("IfcElement", "", (*PIECE, "TYPE", "STOREY", *OWN, "TURN", "COPY")),
+    ("IfcGridAxis", "Grid Axis", AXIS),
     ("IfcAnnotation", "Note", ("OPEN_VIEW", "TEXT", "COPY")),
 )
 # With Explore in hand: the numbers and texts of CARDS, only to read, and these
@@ -836,7 +887,7 @@ def subjects(context) -> list[tuple[bpy.types.Object, Any]]:
         if modes.mode_of(context.workspace) == "DRAWINGS":
             if not element.is_a("IfcAnnotation") or _is_drawing(element) or len(selected) > 1:
                 return []
-        elif not element.is_a("IfcElement"):
+        elif not element.is_a("IfcElement") and not (element.is_a("IfcGridAxis") and len(selected) == 1):
             return []
         found.append((obj, element))
     return found
@@ -864,6 +915,13 @@ def choices(keys: tuple, thing: str, element) -> list[tuple[str, Item]]:
     """What the card has room for with this tool in hand."""
     if element.is_a("IfcAnnotation"):
         return [(k, ITEMS[k]) for k in keys]
+    if element.is_a("IfcGridAxis"):
+        if thing == "EXPLORE":
+            return [(k, ITEMS[k]._replace(kind=FACT)) for k in keys if ITEMS[k].kind != BUTTON] + [
+                ("GRID_READ", ITEMS["GRID_READ"])
+            ]
+        first = ["AXIS_COLUMNS"] if thing == "COLUMN" else []  # that is what it was taken for
+        return [(k, ITEMS[k]) for k in (*first, *(k for k in keys if k not in first))]
     if thing == "EXPLORE":
         read = [(k, ITEMS[k]._replace(kind=FACT)) for k in keys if ITEMS[k].kind != BUTTON]
         return read + [(k, ITEMS[k]) for k in EXPLORING]
@@ -1070,7 +1128,7 @@ class Number(bpy.types.Operator):
 
     def invoke(self, context, event):
         self.area = context.area
-        self.guids = {e.GlobalId for _o, e in subjects(context)}
+        self.guids = {_identity(e) for _o, e in subjects(context)}
         self.open(self.key)
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
@@ -1102,7 +1160,7 @@ class Number(bpy.types.Operator):
 
     def modal(self, context, event):
         global text, wrong
-        if {e.GlobalId for _o, e in subjects(context)} != self.guids:
+        if {_identity(e) for _o, e in subjects(context)} != self.guids:
             return self.end(context)
         if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "TIMER", "MOUSEMOVE"}:
             return {"PASS_THROUGH"}

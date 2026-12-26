@@ -24,6 +24,7 @@ import bpy
 
 import bonsai.tool as tool
 from bonsai.bim.module.model import value_live
+from bonsai.bim.module.model.grid import parse_spacings
 from bonsai.bim.module.town import logic as town
 from bonsai.bim.module.vaulted_roof import operator as vaults
 
@@ -38,6 +39,7 @@ class Next(NamedTuple):
     choices: tuple = ()  # (value, how it is shown): a click takes the next one instead of typing
     of: str = ""  # a group of the window manager instead, which counts in mm
     turns_off: str = ""  # what would give another value than the typed one
+    distances: bool = False  # several of them, as 6000, 2x5400: kept as they are written
 
     def holder(self):
         return getattr(bpy.context.window_manager, self.of) if self.of else tool.Model.get_model_props()
@@ -63,6 +65,22 @@ LINE = Next(
 IN_A_ROW = Next("In a Row", "count", 0.001, "How many are placed beside each other", of="fork_furniture")
 SPACING = Next("Every", "spacing", 0.05, "From the middle of one to the middle of the next", of="fork_furniture")
 VALUES = {
+    "GRID": (
+        Next(
+            "Between 01, 02 …",
+            "along",
+            about="Distances between the numbered axes, such as 6000, 2x5400, 6000",
+            of="fork_grid",
+            distances=True,
+        ),
+        Next(
+            "Between A, B …",
+            "across",
+            about="Distances between the lettered axes, such as 6000, 2x5400, 6000",
+            of="fork_grid",
+            distances=True,
+        ),
+    ),
     "WALL": (HEIGHT, Next("Base", "rl1", about="How high above the storey the next one starts"), LINE),
     "FLOOR": (Next("Level", "rl_slab", about="Height of the next floor's top above the storey"),),
     "ROOF": (Next("Level", "rl_slab", about="Height of the next one's top above the storey"),),
@@ -250,6 +268,8 @@ def shown(value: Next) -> str:
         return dict(value.choices).get(getattr(value.holder(), value.prop), "")
     if typing == value.prop:
         return f"{text}|"
+    if value.distances:
+        return getattr(value.holder(), value.prop)
     return f"{value.read():.0f}"
 
 
@@ -294,12 +314,24 @@ class TypeNext(bpy.types.Operator):
         global wrong
         if text:
             value = next(v for v in of_thing(self.thing) if v.prop == typing)
+            if value.distances:
+                wrong = not parse_spacings(text)
+                if not wrong:
+                    setattr(value.holder(), value.prop, " ".join(text.split()))
+                return not wrong
             typed = card.metres(text, value.least)
             if typed is None:
                 wrong = True
                 return False
             value.write(typed)
         return True
+
+    def typed(self, context, event) -> str:
+        if not next(v.distances for v in of_thing(self.thing) if v.prop == typing):
+            return card.typed(context, event)
+        pasted = event.type == "V" and (event.ctrl or event.oskey)
+        new = " ".join(context.window_manager.clipboard.split())[:200] if pasted else event.ascii.lower()
+        return new if all(c in "0123456789.,;x m" for c in new) else ""
 
     def modal(self, context, event):
         global typing, text, wrong
@@ -317,7 +349,7 @@ class TypeNext(bpy.types.Operator):
                 typing, text = props[(props.index(typing) + 1) % len(props)], ""
         elif event.type == "BACK_SPACE":
             text, wrong = text[:-1], False
-        elif new := card.typed(context, event):
+        elif new := self.typed(context, event):
             text, wrong = text + new, False
         self.area.tag_redraw()
         return {"RUNNING_MODAL"}

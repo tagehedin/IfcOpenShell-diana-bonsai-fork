@@ -40,7 +40,7 @@ THINGS = {
 # what the last one turns to, eight at a time, in the order they are used. To add a tool, add a line
 OTHERS = {
     "GLASS": ("Curtain Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
-    "GRID": ("Grid", "builtin.select_box", None, "add_grid", "", [[(7, 3), (7, 21)], [(16, 3), (16, 21)], [(3, 8), (21, 8)], [(3, 17), (21, 17)]]),
+    "GRID": ("Grid", "builtin.select_box", None, "fork_grid_draw", "", [[(7, 3), (7, 21)], [(16, 3), (16, 21)], [(3, 8), (21, 8)], [(3, 17), (21, 17)]]),
     "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
     "PLANTS": ("Plants", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(12, 21), (12, 10)], [(12, 13), (6, 11), (4, 6), (9, 6), (12, 10), (14, 4), (20, 4), (19, 10), (12, 13)], [(8, 21), (16, 21)]]),
     "POOL": ("Pool", "builtin.select_box", None, "fork_draw_pool", "BIM_PT_fork_pool", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(6, 10), (9, 9), (12, 10), (15, 11), (18, 10)], [(6, 15), (9, 14), (12, 15), (15, 16), (18, 15)]]),

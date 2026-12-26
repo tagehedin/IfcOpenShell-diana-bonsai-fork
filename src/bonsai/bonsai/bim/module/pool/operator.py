@@ -47,6 +47,7 @@ class DrawOutline(PolylineOperator):
     """Click round something, then Enter."""
 
     rounds = True  # points to whole steps, as walls
+    asks = "Click a Corner"
     mends = False  # build() can do with an outline that crosses itself
 
     def __init__(self, *args, **kwargs):
@@ -88,7 +89,7 @@ class DrawOutline(PolylineOperator):
         if event.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
             self.handle_mouse_move(context, event)
             return {"PASS_THROUGH"}
-        steps = {"Click a Corner": {"icons": True, "keys": ["MOUSE_LMB"]}}
+        steps = {self.asks: {"icons": True, "keys": ["MOUSE_LMB"]}}
         if len(self._points()) >= 3:
             steps["Done"] = {"icons": True, "keys": ["EVENT_RETURN"]}
         self.handle_instructions(context, steps, [])
