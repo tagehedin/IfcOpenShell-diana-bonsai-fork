@@ -26,6 +26,7 @@ import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.unit
 import numpy as np
+from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.painted_view import painter
@@ -57,7 +58,7 @@ def gather(context, gap: float, around: float):
 
     def lifted(obj):
         entity = tool.Ifc.get_entity(obj)
-        corners = np.array([obj.matrix_world @ painter.Vector(c) for c in obj.bound_box])
+        corners = np.array([obj.matrix_world @ Vector(c) for c in obj.bound_box])
         if entity is None:
             if "guids" not in obj:
                 return None  # not part of any model

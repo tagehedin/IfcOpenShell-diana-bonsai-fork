@@ -109,6 +109,27 @@ def size(obj) -> tuple[float, float]:
     return w * scale, h * scale
 
 
+def set_width(obj, width: float) -> None:
+    """mm on paper; it stays where its middle is."""
+    now = size(obj)[0]
+    if width > 0 and abs(width - now) > 0.5:
+        obj.scale *= width / now
+        bpy.context.view_layer.update()
+
+
+EDGE, STAMP = 20.0, 35.0  # mm round a picture that fills the sheet, and for the title below
+
+
+def fill_sheet(obj) -> None:
+    width, height = session.paper_size()
+    w, h = size(obj)
+    room = height - 2 * EDGE - STAMP
+    set_width(obj, min(width - 2 * EDGE, room * w / h))
+    at = session.to_world(width / 2, EDGE + room / 2)
+    obj.location.x, obj.location.y = at.x, at.y
+    bpy.context.view_layer.update()
+
+
 def caption_height(obj) -> float:
     return float(obj.get(CAPTION_HEIGHT, CAPTION_SIZE))
 
@@ -319,6 +340,10 @@ class AddPicture(bpy.types.Operator, ImportHelper):
     def invoke(self, context, event):
         if self.directory and self.files:  # dropped
             return self.execute(context)
+        if not self.filepath and (path := tool.Ifc.get_path()):
+            views = os.path.join(os.path.dirname(path), "Views")  # where Picture from Here puts them
+            if os.path.isdir(views):
+                self.filepath = os.path.join(views, "")
         return super().invoke(context, event)
 
     def execute(self, context):

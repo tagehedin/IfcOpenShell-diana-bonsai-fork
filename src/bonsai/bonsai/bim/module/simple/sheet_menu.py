@@ -92,7 +92,7 @@ def _new_sheet(context, operator) -> None:
     _known = (None, 0.0, [])
     if made := [i for i, _name in sheets() if i not in before]:
         open_sheet(made[0])(context, operator)
-        operator.report({"INFO"}, "Fill in its number and name under Title Block")
+        operator.report({"INFO"}, "Click its name to give it a number and a name")
 
 
 def _run(name: str, **settings):
@@ -135,8 +135,10 @@ def strip(context) -> list[Tile]:
         return []
     now = session.sheet()
     name = next((name for i, name in sheets() if i == now.id()), now.Name or "")
-    out = [Tile(name, _run("fork_sheet_view_frame"), "Show the whole sheet")]
-    out.append(Tile("Title Block", _run("fork_title_block_edit"), "Fill in its number, name, status and date"))
+    out = [Tile(name, _run("fork_simple_sheet_name"), "Change its number and name")]
+    out.append(Tile("Title Block", _run("fork_title_block_edit"), "Fill in status, date, client and more"))
+    out.append(Tile("Fit", _run("fork_sheet_view_frame"), "Show the whole sheet"))
+    out.append(Tile("Delete", _run("fork_simple_delete_sheet"), "Take the sheet away. The drawings on it stay"))
     if old := len(up_to_date.stale):
         what = "1 Old View" if old == 1 else f"{old} Old Views"
         about = "The model has changed since the views with an orange frame were drawn. Draw them again"
@@ -189,7 +191,8 @@ ITEMS = {
     "SHEET_CROP": card.Item("Crop", card.BUTTON, None, _do("fork_sheet_crop"), "Choose how much of it is shown"),
     "SHEET_TITLE": card.Item("Title On/Off", card.BUTTON, None, _do("fork_sheet_view_titles"), "Number, name and scale under the view"),
     "SHEET_REMOVE": card.Item("Take Off Sheet", card.BUTTON, None, _do("fork_sheet_view_remove_view"), "The drawing itself stays in the project"),
-    "SHEET_CAPTION": card.Item("Edit Caption", card.BUTTON, None, _do("fork_simple_caption"), "The text under the picture"),
+    "SHEET_LARGEST": card.Item("Fill the Sheet", card.BUTTON, None, _do("fork_simple_largest_picture"), "As large as the paper has room for, in the middle"),
+    "SHEET_CAPTION": card.Item("Width and Caption", card.BUTTON, None, _do("fork_simple_caption"), "Its width on paper, and the text under it"),
     "SHEET_TEXT": card.Item("Edit Text", card.BUTTON, None, _write, "Or double click it"),
 }  # fmt: skip
 PENS = {f"SHEET_PEN_{p}": card.Item(f"Pen {p:g}", card.BUTTON, None, _do("fork_sheet_mark_style", pen=p), "Thickness in mm") for p in marks.PENS}  # fmt: skip
@@ -199,7 +202,7 @@ DASHES = {
 }
 HEIGHTS = {
     f"SHEET_HIGH_{h}": card.Item(f"{h:g} mm", card.BUTTON, None, _do("fork_sheet_mark_style", height=h), "Text height")
-    for h in (1.8, 2.5, 3.5, 5.0, 7.0)
+    for h in (1.8, 2.5, 3.5, 5.0, 7.0, 10.0, 14.0, 20.0)
 }
 card.ITEMS.update({**ITEMS, **PENS, **DASHES, **HEIGHTS})
 
@@ -216,7 +219,7 @@ def shown(context) -> card.Card | None:
         )
         title = active.name
     elif active in pictures.objects():
-        keys, title = ("SHEET_CAPTION",), "Picture"
+        keys, title = ("SHEET_LARGEST", "SHEET_CAPTION"), "Picture"
     elif active in draw_on_sheet.chosen(context, "text"):
         keys, title = ("SHEET_TEXT", *HEIGHTS), "Text"
     elif active in draw_on_sheet.chosen(context, "line"):
@@ -228,14 +231,115 @@ def shown(context) -> card.Card | None:
     return card.Card(chosen, tuple(o.name for o in chosen), title, [(k, card.ITEMS[k], True) for k in keys])
 
 
-class Caption(bpy.types.Operator, tool.Ifc.Operator):
-    bl_idname = "bim.fork_simple_caption"
-    bl_label = "Caption"
-    bl_description = "The text under the picture, and its height on paper"
+class SheetName(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_sheet_name"
+    bl_label = "Number and Name"
+    bl_description = "Change the number and the name of the open sheet"
     bl_options = {"REGISTER", "UNDO"}
 
+    number: bpy.props.StringProperty(name="Number")
+    name: bpy.props.StringProperty(name="Name")
+    sheet_id: bpy.props.IntProperty(options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return is_open()
+
+    def invoke(self, context, event):
+        now = session.sheet()
+        self.sheet_id = now.id()
+        self.number, self.name = tool.Drawing.get_sheet_identification(now) or "", now.Name or ""
+        return context.window_manager.invoke_props_dialog(self, width=420, confirm_text="Save")
+
+    def draw(self, context):
+        self.layout.prop(self, "number")
+        row = self.layout.row()
+        row.activate_init = True  # the name can be typed at once
+        row.prop(self, "name")
+
+    def _execute(self, context):
+        import bonsai.core.drawing
+        from bonsai.bim.module.sheet_view import display
+
+        ifc_file, number, name = tool.Ifc.get(), self.number.strip(), self.name.strip()
+        others = {
+            (tool.Drawing.get_sheet_identification(d) or "").lower()
+            for d in ifc_file.by_type("IfcDocumentInformation")
+            if d.Scope == "SHEET" and d.id() != self.sheet_id
+        }
+        if not number or not name or number.lower() in others:
+            why = "Another sheet has that number" if number and name else "A sheet needs both a number and a name"
+            self.report({"ERROR"}, f"{why}. Nothing was changed")
+            return {"CANCELLED"}
+        session.store()
+        sheet = ifc_file.by_id(self.sheet_id)
+        bonsai.core.drawing.rename_sheet(tool.Ifc, tool.Drawing, sheet=sheet, identification=number, name=name)
+        tool.Drawing.import_sheets()
+        look_again()
+        display.load()
+        display.redraw()
+        return {"FINISHED"}
+
+
+class DeleteSheet(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_delete_sheet"
+    bl_label = "Delete the Sheet"
+    bl_description = "Take the open sheet away. The drawings on it stay in the project"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return is_open()
+
+    def invoke(self, context, event):
+        now = session.sheet()
+        return context.window_manager.invoke_confirm(
+            self,
+            event,
+            title=f"Delete sheet {tool.Drawing.get_sheet_identification(now) or ''} {now.Name or ''}?",
+            message="Its texts and lines go away, and its file. The drawings on it stay in the project.",
+            confirm_text="Delete",
+        )
+
+    def _execute(self, context):
+        import bonsai.core.drawing
+
+        sheet = session.sheet()
+        session.close()
+        bonsai.core.drawing.remove_sheet(tool.Ifc, tool.Drawing, sheet=sheet)
+        look_again()
+        menus.show(MODE, at_first())
+        return {"FINISHED"}
+
+
+class LargestPicture(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_largest_picture"
+    bl_label = "Fill the Sheet"
+    bl_description = "As large as the paper has room for, in the middle"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return _active() in pictures.objects()
+
+    def _execute(self, context):
+        from bonsai.bim.module.sheet_view import display
+
+        pictures.fill_sheet(_active())
+        session.store()
+        display.redraw()
+        return {"FINISHED"}
+
+
+class Caption(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_caption"
+    bl_label = "Width and Caption"
+    bl_description = "The width of the picture on paper, and the text under it"
+    bl_options = {"REGISTER", "UNDO"}
+
+    width: bpy.props.FloatProperty(name="Width (mm)", min=5, max=2000, precision=0)
     text: bpy.props.StringProperty(name="Caption")
-    height: bpy.props.EnumProperty(name="Height", items=[(str(h), f"{h:g}", "") for h in pictures.CAPTION_SIZES])
+    height: bpy.props.EnumProperty(name="Text Height", items=[(str(h), f"{h:g}", "") for h in pictures.CAPTION_SIZES])
 
     @classmethod
     def poll(cls, context):
@@ -243,12 +347,14 @@ class Caption(bpy.types.Operator, tool.Ifc.Operator):
 
     def invoke(self, context, event):
         picture = _active()
+        self.width = pictures.size(picture)[0]
         self.text = picture.get(pictures.CAPTION, "")
         now = pictures.caption_height(picture)
         self.height = str(min(pictures.CAPTION_SIZES, key=lambda h: abs(h - now)))
         return context.window_manager.invoke_props_dialog(self, width=420, confirm_text="Done")
 
     def draw(self, context):
+        self.layout.prop(self, "width")
         self.layout.prop(self, "text")
         self.layout.row(align=True).prop(self, "height", expand=True)
 
@@ -257,6 +363,7 @@ class Caption(bpy.types.Operator, tool.Ifc.Operator):
 
         picture = _active()
         picture[pictures.CAPTION], picture[pictures.CAPTION_HEIGHT] = self.text, float(self.height)
+        pictures.set_width(picture, self.width)
         session.store()
         display.redraw()
         return {"FINISHED"}
