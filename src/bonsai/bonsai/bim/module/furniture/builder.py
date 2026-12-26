@@ -73,6 +73,9 @@ class Maker(cabinets.Maker):
     def _solids(self, solids, loose=()):
         """loose: meshes that lie on them, as goods.meshes gives them."""
         b, mm, items = self.shapes.builder, self.shapes.mm, []
+        if loose and self.ifc2x3:  # which has no name for a shape that is both solids and surfaces
+            items = [self._prism(*solid) for solid in solids] + self._triangles(loose)
+            return b.get_representation(self.body, items, "SurfaceModel")
         for part, outline, z0, z1, hole in solids:
             side = hole == side_shapes.SIDE  # seen from the side: goes along the piece's back
             inner = [self.shapes._curve(hole)] if hole and not side else []
@@ -87,7 +90,26 @@ class Maker(cabinets.Maker):
         if not loose:
             return b.get_representation(self.body, items)
         items += self._triangles(loose)
-        return b.get_representation(self.body, items, "SurfaceModel" if self.ifc2x3 else "SurfaceOrSolidModel")
+        return b.get_representation(self.body, items, "SurfaceOrSolidModel")
+
+    def _prism(self, part: str, outline, z0: float, z1: float, hole):
+        """A solid with straight sides and no hole, as its faces."""
+        mm, n = self.shapes.mm, len(outline)
+        if sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(outline, (*outline[1:], outline[0]))) < 0:
+            outline = outline[::-1]  # or the faces would look inwards
+        side = hole == side_shapes.SIDE
+        points = [((z, *p) if side else (*p, z)) for z in (z0, z1) for p in outline]
+        corners = [self.file.createIfcCartesianPoint([float(c * mm) for c in p]) for p in points]
+        rings = [range(n)[::-1], range(n, 2 * n)]
+        rings += [(i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)]
+        return self._faces(part, [[corners[i] for i in ring] for ring in rings])
+
+    def _faces(self, part: str, rings):
+        loops = [self.file.createIfcPolyLoop(ring) for ring in rings]
+        faces = [self.file.createIfcFace([self.file.createIfcFaceOuterBound(loop, True)]) for loop in loops]
+        item = self.file.createIfcFaceBasedSurfaceModel([self.file.createIfcConnectedFaceSet(faces)])
+        ifcopenshell.api.style.assign_item_style(self.file, item=item, style=self.materials.get(self.names[part])[1])
+        return item
 
     def _meshes(self, meshes):
         """Leaves and trunks: triangles, one item per material."""
@@ -100,12 +122,10 @@ class Maker(cabinets.Maker):
             points = [tuple(c * mm for c in p) for p in points]
             if self.ifc2x3:
                 corners = [self.file.createIfcCartesianPoint(p) for p in points]
-                loops = [self.file.createIfcPolyLoop([corners[i] for i in t]) for t in triangles]
-                faces = [self.file.createIfcFace([self.file.createIfcFaceOuterBound(loop, True)]) for loop in loops]
-                item = self.file.createIfcFaceBasedSurfaceModel([self.file.createIfcConnectedFaceSet(faces)])
-            else:
-                item = self.shapes.builder.triangulated_face_set(points, triangles)
-                item.Closed = False
+                items.append(self._faces(part, [[corners[i] for i in t] for t in triangles]))
+                continue
+            item = self.shapes.builder.triangulated_face_set(points, triangles)
+            item.Closed = False
             style = self.materials.get(self.names[part])[1]
             ifcopenshell.api.style.assign_item_style(self.file, item=item, style=style)
             items.append(item)
