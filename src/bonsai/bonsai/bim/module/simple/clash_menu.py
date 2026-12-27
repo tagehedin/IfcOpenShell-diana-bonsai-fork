@@ -28,7 +28,7 @@ from bonsai.bim.module.bcf2 import bcfstore
 from bonsai.bim.module.bcf2 import prop as bcf_prop
 from bonsai.bim.module.clash.operator import _link_abs_ifc_path
 
-from . import issues, menus
+from . import issues, links, menus
 from .menus import Tile
 
 MODE = "CLASHES"
@@ -105,35 +105,18 @@ def _links_of(path: str) -> list:
     return [links[i] for _name, of, i in _links() if _path(of) == _path(path)]
 
 
-def _is_link_shown(link) -> bool:
-    from bonsai.bim.module.project import nav_proxy
-
-    if link.is_hidden or not (handle := tool.Project.get_link_empty_handle(link)):
-        return False
-    if nav_proxy._State.shell_on and handle.name in nav_proxy._State.hidden_by_us:
-        return True  # simplified while the view turns: it comes back by itself
-    return not handle.hide_get()
-
-
 def is_file_shown(path: str) -> bool | None:
     """None: the file is not linked or not loaded, so there is nothing to show."""
-    links = _links_of(path)
-    return any(_is_link_shown(link) for link in links) if links else None
+    found = _links_of(path)
+    return any(links.is_shown(link) for link in found) if found else None
 
 
 def switch_file(path: str) -> None:
     """Hide or show the whole linked model, as the eye in the Outliner does."""
-    from bonsai.bim.module.project import nav_proxy
-
-    links, show = _links_of(path), not is_file_shown(path)
-    every = list(tool.Project.get_project_props().links)
-    for link in links:
-        if show and link.is_hidden:  # hidden in the Links panel, which takes it out of the view layer
-            bpy.ops.bim.toggle_link_visibility(link_index=every.index(link), mode="VISIBLE")
-        if handle := tool.Project.get_link_empty_handle(link):
-            if not show and handle.name in nav_proxy._State.hidden_by_us:
-                nav_proxy._State.hidden_by_us.remove(handle.name)  # or it is shown again when the view stops
-            handle.hide_set(not show)
+    on = not is_file_shown(path)
+    for _name, of, i in _links():
+        if _path(of) == _path(path):
+            links.show(i, on)
 
 
 def file_rows() -> list[tuple[str, list[tuple[str, str]], tuple, bool, bool]]:

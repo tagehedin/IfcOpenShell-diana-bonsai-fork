@@ -862,9 +862,16 @@ class WheelOverIssues(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return is_open and bool(_window) and context.region is not None
+        from . import links
+
+        return (is_open and bool(_window) or bool(links._window)) and context.region is not None
 
     def invoke(self, context, event):
+        from . import links
+
+        if links.wheel(context.region, event.mouse_region_x, event.mouse_region_y, self.step):
+            context.region.tag_redraw()
+            return {"FINISHED"}
         part = over(context.region, event.mouse_region_x, event.mouse_region_y)
         if not part:
             return {"PASS_THROUGH"}

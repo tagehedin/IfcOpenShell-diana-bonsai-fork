@@ -449,6 +449,9 @@ def _redraw_if_changed() -> None:
         areas.add("STATUSBAR")
     if jobs != _Shown.jobs:
         areas.update(("STATUSBAR", "PROPERTIES"))
+        from bonsai.bim.module.simple import links
+
+        links.redraw()  # its list tells how far each one is; no other 3D view does
     _Shown.status, _Shown.jobs = status, jobs
     if areas:
         _redraw(frozenset(areas))

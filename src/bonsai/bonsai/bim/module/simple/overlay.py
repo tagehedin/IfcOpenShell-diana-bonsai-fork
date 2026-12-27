@@ -43,6 +43,7 @@ from . import (
     find,
     issues,
     keys,
+    links,
     log,
     menus,
     modes,
@@ -88,6 +89,7 @@ def forget() -> None:
     card.forget()
     menus.forget()
     issues.forget()
+    links.forget()
 
 
 def over(region, x: float, y: float) -> bool:
@@ -1071,6 +1073,8 @@ def _says_enough(action: tuple | None) -> bool:
     """The name on the button is all there is to say, and a tooltip would lie over the tools beside it."""
     if action and action[0] == "issue" and (issues.typing or action[1] in ("edit", "choose", "look", "pick")):
         return True
+    if action and action[:2] == ("links", "choose"):
+        return True
     return bool(action) and (action[0] in ("mode", "bar") or action[0] == "build" and not action[2])
 
 
@@ -1110,6 +1114,8 @@ class SimpleOverlay(bpy.types.Gizmo):
             if tool.Ifc.get() is not None and now in WITH_CARDS:
                 log.part("dock", _draw_dock, s)
                 log.part("card", _draw_object, s, context)
+            if tool.Ifc.get() is not None and now == "LINKS":
+                log.part("links", links.draw, s, context, _beside_the_axes(s, context) + 3 * s.u)
             if tool.Ifc.get() is not None and now == "CLASHES":
                 log.part("issues", issues.draw, s, context, _beside_the_axes(s, context) + 3 * s.u)
             if find.is_open(context.region):
@@ -1203,6 +1209,8 @@ class Press(bpy.types.Operator):
             return card.ITEMS[_hover[1]].about
         if _hover and _hover[0] == "issue":
             return issues.about(_hover)
+        if _hover and _hover[0] == "links":
+            return links.about(_hover)
         if _hover and _hover[0] == "next":  # next_values says what each is
             return next(v.about for v in next_values.of_thing(_hover[1]) if v.prop == _hover[2])
         if _hover and _hover[0] == "link_eye":
@@ -1327,6 +1335,8 @@ class Press(bpy.types.Operator):
         elif what == "scroll":
             key = id(tool.Ifc.get())
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
+        elif what == "links":
+            links.press(context, rest[0], rest[1:], self.more, self)
         elif what == "issue":
             issues.press(context, rest[0], rest[1:], self)
         elif what == "dock":

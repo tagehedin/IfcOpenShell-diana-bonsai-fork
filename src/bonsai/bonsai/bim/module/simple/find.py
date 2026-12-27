@@ -181,6 +181,7 @@ def _places() -> list[Entry]:
         "SPACES": "rum utrymmen",
         "DRAWINGS": "ritningar",
         "SHEETS": "blad ritningsblad",
+        "LINKS": "länkar länkade modeller",
         "CLASHES": "kollisioner bcf",
         "MODEL": "modell 3d",
     }

@@ -29,12 +29,13 @@ new_opening.py  the part of that window for doors and windows: kind, size and fr
 new_type.py  Edit and the plus on the row of types: a type in one window
 more.py     More and All IFC Data on that card
 welcome.py  New Project and Open IFC, while there is none
+links.py    Links: the list of linked models, and what can be done with them
 issues.py   the window with the BCF issues in Clashes: the list, and everything in the chosen one
 find.py     Do Anything (Ctrl F): a search over all of the above
 storeys.py  one click: draw on this storey, and hide what is above it
 to_storey.py  Storey on the card: move what is selected to another storey
 storey_edit.py  the plus, the padlock and typing in the ladder
-modes.py    Model, Spaces, Drawings, Sheets, Clashes: each a workspace, made when it is missing
+modes.py    Model, Spaces, Drawings, Sheets, Links, Clashes: each a workspace, made when it is missing
 log.py      what is done and how long it takes, in the console
 keys.py     1 to 9 in Simple only; left alone where another add-on or the user has them
 """
@@ -52,6 +53,7 @@ from . import (
     find,
     issues,
     keys,
+    links,
     log,
     menus,
     modes,
@@ -98,6 +100,7 @@ classes = (
     find.DoAnything,
     clash_menu.ClashSetSettings,
     clash_menu.Issue,
+    links.RemoveLinks,
     issues.WriteIssue,
     issues.TypeInIssue,
     issues.ScrollIssues,
