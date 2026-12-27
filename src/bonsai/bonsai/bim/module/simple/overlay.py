@@ -709,7 +709,7 @@ def _draw_explore(s: _Sheet, y0: float) -> None:
 def _draw_menu(s: _Sheet, context, now: str) -> None:
     """The bar of Drawings or Clashes and the tiles that are open over it."""
     u, size, small = s.u, 11 * s.u, 9.5 * s.u
-    module, live = menus.module(now), menus.opened(now)
+    module, live, numbers = menus.module(now), menus.opened(now), menus.has_numbers(now)
     w = max(_width(name, size) for _k, name, _i in module.BAR) + 14 * u
     w = min(w, (s.right - s.left - 24 * u) / len(module.BAR))
     x = (s.left + s.right - w * len(module.BAR)) / 2
@@ -723,8 +723,8 @@ def _draw_menu(s: _Sheet, context, now: str) -> None:
         colour, middle = DARK if on else TEXT if usable else OFF, x + w / 2
         _icon(icon, middle - 12 * u, y1 - 3 * u, 24 * u, colour, True)
         name = _short(name, size, w - 4 * u)
-        _write(name, middle - _width(name, size) / 2, y0 + 18 * u, size, colour)
-        if not live:  # the numbers stand where the keys go
+        _write(name, middle - _width(name, size) / 2, y0 + (18 if numbers else 13) * u, size, colour)
+        if numbers and not live:  # the numbers stand where the keys go
             _write(str(number), middle - _width(str(number), small) / 2, y0 + 5 * u, small, DIM)
         x += w
     y0 = y1 + 14 * u
@@ -773,7 +773,7 @@ def _draw_tiles(s: _Sheet, y0: float, now: str, tiles: list) -> None:
         s.button(x + u, y + u, x + wide - u, y + high - u, ("tile", first + i), LIGHT if tile.on else None)
         colour = OFF if tile.do is menus.not_built else DARK if tile.on else TEXT
         middle = y + high / 2 - 4 * u
-        if i < 9:
+        if i < 9 and menus.has_numbers(now):
             _write(str(i + 1), x + 10 * u, middle, small, colour if tile.on else HOT)
         up = 7 * u if tile.note else 0
         _write(_short(tile.name, size, wide - 34 * u), x + 24 * u, middle + up, size, colour)

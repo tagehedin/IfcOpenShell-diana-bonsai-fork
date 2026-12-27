@@ -124,8 +124,15 @@ def run(context, tile: Tile, operator) -> None:
         operator.report({"WARNING"}, f"{tile.name}: {message.split('poll() ')[-1].removeprefix('Error:').strip()}")
 
 
+def has_numbers(now: str) -> bool:
+    """Not in Clashes: one writes a lot there, and a digit beside a field must not start anything."""
+    return now != "CLASHES"
+
+
 def press_number(context, number: int, operator) -> None:
     now = mode(context)
+    if not has_numbers(now):
+        return  # the key is ours all the same, so nothing else hears it either
     if opened(now):
         press_tile(context, first.get(now, 0) + number - 1, operator)
     elif number <= len(module(now).BAR):
