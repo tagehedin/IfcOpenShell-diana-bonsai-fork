@@ -441,6 +441,7 @@ def press(context, what: str, rest: list, more: bool, operator) -> None:
     elif what == "find":
         run.select_linked_model_element("INVOKE_DEFAULT")
     elif what == "remove":
+        bpy.ops.ed.undo_push(message="Choose Link")  # so that Ctrl Z comes back to this choice
         run.fork_simple_remove_links("INVOKE_DEFAULT")
     elif what in ("reload", "unload", "load"):
         for i in picked:

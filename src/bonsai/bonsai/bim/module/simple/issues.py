@@ -56,6 +56,7 @@ _fits = {"LIST": 1, "BODY": 1}
 _count = {"LIST": 0, "BODY": 0}
 _tracks: dict[str, tuple] = {}  # (bottom, top) of the scrollbars
 _window: dict[int, tuple] = {}  # region: (x0, y0, x1, y1), and where the list ends
+_remembered = ""  # the issue that was chosen in the last step Ctrl Z goes back to
 _followed = None  # the issue the list was last scrolled to
 _places: dict[tuple, tuple] = {}  # field: where its text stands, to put the caret where it is clicked
 typing: "Typing | None" = None
@@ -81,11 +82,21 @@ def chosen():
 
 
 def forget() -> None:
-    global typing, _followed
-    typing, _followed = None, None
+    global typing, _followed, _remembered
+    typing, _followed, _remembered = None, None, ""
     first.update(LIST=0, BODY=0)
     _window.clear()
     _places.clear()
+
+
+def remember() -> None:
+    """Choosing an issue is no step for Ctrl Z. Before the chosen one is changed it becomes one, or undoing the change
+    would also go back to the issue that was chosen earlier, and the next change would land in that one."""
+    global _remembered
+    now = chosen().name if chosen() else ""
+    if now != _remembered:
+        _remembered = now
+        bpy.ops.ed.undo_push(message="Choose Issue")
 
 
 def show(on: bool) -> None:
@@ -328,6 +339,7 @@ class TypeInIssue(bpy.types.Operator):
             typing.wrong = refusal
             self.area.tag_redraw()
             return False
+        remember()
         bpy.ops.bim.fork_simple_issue_write("EXEC_DEFAULT", True, key=typing.key, guid=typing.guid, text=text)
         return True
 
@@ -783,6 +795,9 @@ _clicked: tuple = (-1, 0.0)
 def press(context, what: str, rest: list, operator) -> None:
     global _clicked
     from . import clash_menu
+
+    if what in ("view", "add_view", "again", "remove_view", "remove"):
+        remember()
 
     if what in ("choose", "look"):
         twice = _clicked[0] == rest[0] and time.monotonic() - _clicked[1] < 0.5
