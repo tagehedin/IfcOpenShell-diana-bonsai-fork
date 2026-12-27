@@ -86,6 +86,10 @@ def register() -> None:
         item = keymap.keymap_items.new("bim.fork_simple_step_type", wheel, "PRESS", ctrl=True)
         item.properties.step = step
         _items.append((keymap, item))
+    for wheel, step in (("WHEELUPMOUSE", -1), ("WHEELDOWNMOUSE", 1)):  # only over the window with the issues
+        item = keymap.keymap_items.new("bim.fork_simple_issue_wheel", wheel, "PRESS")
+        item.properties.step = step
+        _items.append((keymap, item))
     bpy.app.timers.register(_look_later, first_interval=1.0, persistent=True)
 
 

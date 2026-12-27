@@ -161,13 +161,21 @@ class Back(bpy.types.Operator):
     def poll(cls, context):
         from bonsai.bim.module.painted_view import frame
 
+        from . import issues
+
         if frame.is_open(context) and mode(context) == "DRAWINGS":
+            return True
+        if mode(context) == "CLASHES" and issues.is_open:
             return True
         return bool(opened(mode(context))) or _something_in_hand(context) or _info(context)
 
     def execute(self, context):
         if opened(mode(context)):
             show(mode(context), "")
+        elif mode(context) == "CLASHES":
+            from . import issues
+
+            issues.show(False)
         elif mode(context) == "DRAWINGS":
             from . import picture_menu
 

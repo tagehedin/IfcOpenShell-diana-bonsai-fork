@@ -29,6 +29,7 @@ new_opening.py  the part of that window for doors and windows: kind, size and fr
 new_type.py  Edit and the plus on the row of types: a type in one window
 more.py     More and All IFC Data on that card
 welcome.py  New Project and Open IFC, while there is none
+issues.py   the window with the BCF issues in Clashes: the list, and everything in the chosen one
 find.py     Do Anything (Ctrl F): a search over all of the above
 storeys.py  one click: draw on this storey, and hide what is above it
 to_storey.py  Storey on the card: move what is selected to another storey
@@ -49,6 +50,7 @@ from . import (
     drawing_menu,
     explore_menu,
     find,
+    issues,
     keys,
     log,
     menus,
@@ -96,6 +98,10 @@ classes = (
     find.DoAnything,
     clash_menu.ClashSetSettings,
     clash_menu.Issue,
+    issues.WriteIssue,
+    issues.TypeInIssue,
+    issues.ScrollIssues,
+    issues.WheelOverIssues,
     sheet_menu.Caption,
     sheet_menu.TextSize,
     sheet_menu.DeleteSheet,

@@ -41,6 +41,7 @@ from . import (
     clash_menu,
     explore_menu,
     find,
+    issues,
     keys,
     log,
     menus,
@@ -86,6 +87,7 @@ def forget() -> None:
     _hover = None
     card.forget()
     menus.forget()
+    issues.forget()
 
 
 def over(region, x: float, y: float) -> bool:
@@ -335,16 +337,22 @@ def _draw_modes(s: _Sheet, now: str, context) -> None:
 SEARCH = [((10, 10), 6.5), [(14.8, 14.8), (20.5, 20.5)]]
 
 
+def _beside_the_axes(s: _Sheet, context) -> float:
+    """How far to the right there is room, left of Blender's axes."""
+    x1 = s.right - 11 * s.u
+    view, space = context.preferences.view, context.space_data
+    if space.show_gizmo and space.show_gizmo_navigate and view.mini_axis_type != "NONE":
+        x1 -= ((view.gizmo_size_navigate_v3d if view.mini_axis_type == "GIZMO" else 60) + 14) * s.u
+    return x1
+
+
 def _draw_find(s: _Sheet, context, least: float, y0: float, y1: float) -> None:
     """Do Anything in the upper right corner; only the glass where the view is narrow."""
     if tool.Ifc.get() is None:
         return
     u, size = s.u, 12 * s.u
     name, key = "Do Anything", "Ctrl F"
-    x1 = s.right - 11 * u
-    view, space = context.preferences.view, context.space_data
-    if space.show_gizmo and space.show_gizmo_navigate and view.mini_axis_type != "NONE":  # it is left of Blender's axes
-        x1 -= (view.gizmo_size_navigate_v3d if view.mini_axis_type == "GIZMO" else 60) * u + 14 * u
+    x1 = _beside_the_axes(s, context)
     wide = _width(name, size) + _width(key, size) + 50 * u
     if x1 - wide < least:
         name, key, wide = "", "", 30 * u
@@ -707,7 +715,7 @@ def _draw_menu(s: _Sheet, context, now: str) -> None:
     y1 = y0 + 58 * u
     _card(x - 4 * u, y0 - 4 * u, x + w * len(module.BAR) + 4 * u, y1 + 4 * u, CARD, 9 * u)
     for number, (key, name, icon) in enumerate(module.BAR, 1):
-        on = key == live
+        on = key == live or (key == "ISSUES" and issues.is_open)
         s.button(x, y0, x + w, y1, ("bar", key), HOT if on else None)
         usable = not key.startswith(menus.SOON) and module.ready(context, key)
         colour, middle = DARK if on else TEXT if usable else OFF, x + w / 2
@@ -1061,6 +1069,8 @@ def _draw_rooms(s: _Sheet, context) -> None:
 
 def _says_enough(action: tuple | None) -> bool:
     """The name on the button is all there is to say, and a tooltip would lie over the tools beside it."""
+    if action and action[0] == "issue" and (issues.typing or action[1] in ("edit", "choose", "look", "pick")):
+        return True
     return bool(action) and (action[0] in ("mode", "bar") or action[0] == "build" and not action[2])
 
 
@@ -1100,6 +1110,8 @@ class SimpleOverlay(bpy.types.Gizmo):
             if tool.Ifc.get() is not None and now in WITH_CARDS:
                 log.part("dock", _draw_dock, s)
                 log.part("card", _draw_object, s, context)
+            if tool.Ifc.get() is not None and now == "CLASHES":
+                log.part("issues", issues.draw, s, context, _beside_the_axes(s, context) + 3 * s.u)
             if find.is_open(context.region):
                 _draw_found(s)
         finally:
@@ -1189,6 +1201,8 @@ class Press(bpy.types.Operator):
     def description(cls, context, properties):
         if _hover and _hover[0] == "card":
             return card.ITEMS[_hover[1]].about
+        if _hover and _hover[0] == "issue":
+            return issues.about(_hover)
         if _hover and _hover[0] == "next":  # next_values says what each is
             return next(v.about for v in next_values.of_thing(_hover[1]) if v.prop == _hover[2])
         if _hover and _hover[0] == "link_eye":
@@ -1240,6 +1254,10 @@ class Press(bpy.types.Operator):
         if not _hover:
             return {"PASS_THROUGH"}
         if _hover == ("nothing",):  # between the lines of the card: the wall behind it must not be clicked
+            return {"FINISHED"}
+        if _hover[:2] == ("issue", "bar"):  # is pulled as long as the button is down
+            if event.value == "PRESS":
+                bpy.ops.bim.fork_simple_issue_scroll("INVOKE_DEFAULT", part=_hover[2])
             return {"FINISHED"}
         self.action, self.more = _hover, event.shift
         before, _pressed = _pressed, (_hover, time.monotonic())
@@ -1309,6 +1327,8 @@ class Press(bpy.types.Operator):
         elif what == "scroll":
             key = id(tool.Ifc.get())
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
+        elif what == "issue":
+            issues.press(context, rest[0], rest[1:], self)
         elif what == "dock":
             _swap_place(context)
         elif what == "scroll_files":

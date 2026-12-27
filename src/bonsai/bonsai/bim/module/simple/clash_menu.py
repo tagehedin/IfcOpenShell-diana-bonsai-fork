@@ -28,7 +28,7 @@ from bonsai.bim.module.bcf2 import bcfstore
 from bonsai.bim.module.bcf2 import prop as bcf_prop
 from bonsai.bim.module.clash.operator import _link_abs_ifc_path
 
-from . import menus
+from . import issues, menus
 from .menus import Tile
 
 MODE = "CLASHES"
@@ -257,7 +257,7 @@ def is_saved() -> bool:
 def _save(operator) -> None:
     """To our own file. A file that was received is never written to."""
     if not is_saved():
-        operator.report({"WARNING"}, "The issue has no file yet: press Issues, then Save BCF")
+        operator.report({"WARNING"}, "The issue has no file yet: press Issues, then Save")
         return
     try:
         level, message = bcfstore.save_own_copy()
@@ -336,13 +336,16 @@ def press(context, key: str, operator) -> None:
         _look_up_again()
     if key == "PANELS":
         modes.toggle_panels(context.window, MODE)
-    elif key in ("SETS", "ISSUES"):
+    elif key == "ISSUES":
+        issues.show(not issues.is_open)
+    elif key == "SETS":
         menus.show(MODE, key)
     elif key == "NEW":
         bpy.ops.bim.fork_simple_issue("INVOKE_DEFAULT", new=True)
     elif key == "EDIT":
         if has_project() and bcf().active_topic is not None:
-            bpy.ops.bim.fork_simple_issue("INVOKE_DEFAULT", new=False)
+            issues.show(True)
+            bpy.ops.bim.fork_simple_issue_type("INVOKE_DEFAULT", key="NEW_COMMENT")
         else:
             operator.report({"INFO"}, "Choose an issue under Issues first")
     elif key == "CLEAR":
@@ -526,5 +529,6 @@ class Issue(bpy.types.Operator):
             bcf().has_related_viewpoint = False
             bcf().comment = self.comment.strip()
             bpy.ops.bcf2.add_bcf_comment()
+        issues.show(True)
         _save(self)
         return {"FINISHED"}
