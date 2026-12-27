@@ -992,7 +992,7 @@ class SetContainerVisibility(bpy.types.Operator):
             for container in containers:
                 if obj := tool.Ifc.get_object(container):
                     if collection := tool.Blender.get_object_bim_props(obj).collection:
-                        collection.hide_viewport = True
+                        tool.Spatial.hide_collection(collection, True)  # fork
             should_hide = False
         else:
             should_hide = self.mode == "HIDE"
@@ -1003,7 +1003,7 @@ class SetContainerVisibility(bpy.types.Operator):
             container = queue.pop()
             if obj := tool.Ifc.get_object(container):
                 if collection := tool.Blender.get_object_bim_props(obj).collection:
-                    collection.hide_viewport = should_hide
+                    tool.Spatial.hide_collection(collection, should_hide)  # fork
             if self.should_include_children:
                 queue.extend(ifcopenshell.util.element.get_parts(container))
         tool.Spatial.hide_rooms_of_hidden_storeys()  # fork
@@ -1045,7 +1045,7 @@ class SetElementVisibility(bpy.types.Operator):
             if obj := tool.Ifc.get_object(element):
                 obj.hide_set(should_hide)
                 for collection in obj.users_collection:
-                    collection.hide_viewport = False
+                    tool.Spatial.hide_collection(collection, False)  # fork
         return {"FINISHED"}
 
 
@@ -1095,7 +1095,7 @@ def seed_storey_hidden_state() -> None:
         collection = tool.Blender.get_object_bim_props(storey_obj).collection
         if not collection:
             continue
-        _last_known_storey_hidden[storey.id()] = collection.hide_viewport
+        _last_known_storey_hidden[storey.id()] = tool.Spatial.is_collection_hidden(collection)
 
 
 def warm_link_storey_elevation_cache() -> None:
@@ -1175,7 +1175,7 @@ def sync_linked_storeys(scene, depsgraph):
         if not collection:
             continue
 
-        hidden = collection.hide_viewport
+        hidden = tool.Spatial.is_collection_hidden(collection)
         if storey.id() not in _last_known_storey_hidden:
             # First time seeing this storey - record the baseline only. There is nothing to
             # sync yet: "we don't know its state" is not the same as "it just changed", and
@@ -1192,7 +1192,23 @@ def sync_linked_storeys(scene, depsgraph):
     if not changed:
         return
 
+    if depsgraph is not None:  # fork: a link may have to be divided (link_storeys), not while Blender is at work
+        _changed_later.update(changed)
+        if not bpy.app.timers.is_registered(_sync_later):
+            bpy.app.timers.register(_sync_later, first_interval=0.0)
+        return
     _sync_storey_bands(ifc, storeys, changed, loaded_links)
+
+
+_changed_later: dict[int, bool] = {}
+
+
+def _sync_later() -> None:
+    changed = dict(_changed_later)
+    _changed_later.clear()
+    if (ifc := tool.Ifc.get()) and changed:
+        links = [link for link in tool.Project.get_project_props().links if link.is_loaded]
+        _sync_storey_bands(ifc, ifc.by_type("IfcBuildingStorey"), changed, links)
 
 
 def sync_hidden_storeys_to_links(links: Optional[list] = None) -> None:
@@ -1213,7 +1229,7 @@ def sync_hidden_storeys_to_links(links: Optional[list] = None) -> None:
     for storey in storeys:
         storey_obj = tool.Ifc.get_object(storey)
         collection = tool.Blender.get_object_bim_props(storey_obj).collection if storey_obj else None
-        if collection and collection.hide_viewport:
+        if collection and tool.Spatial.is_collection_hidden(collection):
             hidden[storey.id()] = True
     if hidden:
         _sync_storey_bands(ifc, storeys, hidden, links, allow_parse=False)
@@ -1225,6 +1241,7 @@ def _sync_storey_bands(ifc, storeys, changed: dict[int, bool], loaded_links: lis
     sorted_storeys = sorted(storeys, key=lambda s: elevations[s.id()])
     sorted_zs = [elevations[s.id()] * main_unit_scale for s in sorted_storeys]
     last_index = len(sorted_storeys) - 1
+    change: dict[str, tuple] = {}  # fork: all storeys of a link in one go
 
     for index, storey in enumerate(sorted_storeys):
         if storey.id() not in changed:
@@ -1273,6 +1290,14 @@ def _sync_storey_bands(ifc, storeys, changed: dict[int, bool], loaded_links: lis
                 if not (lower_bound <= link_z < upper_bound):
                     continue
 
-                # Set the collection flag, not per-object flags: object property writes
-                # on library-linked data are reverted by the post-operator undo push.
-                storey_col.hide_viewport = hidden
+                if link_empty:  # fork
+                    change.setdefault(link_empty.name, (link_empty, {}))[1][storey_col.name] = hidden
+                else:
+                    storey_col.hide_viewport = hidden
+
+    from bonsai.bim.module.project import link_storeys
+
+    if any(any(storeys_hidden.values()) for _, storeys_hidden in change.values()):
+        link_storeys.divide(tool.Project.get_link_empty_handle(link) for link in loaded_links)
+    for link_empty, storeys_hidden in change.values():
+        link_storeys.set_hidden(link_empty, storeys_hidden)

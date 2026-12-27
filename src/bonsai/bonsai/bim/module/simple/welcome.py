@@ -88,3 +88,38 @@ class NewProject(bpy.types.Operator, tool.Ifc.Operator):
                     tool.Collector.assign(obj)
         tool.Spatial.import_spatial_decomposition()  # its list still has the names from before
         return {"FINISHED"}
+
+
+class ProjectName(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_project_name"
+    bl_label = "Project Name"
+    bl_description = "Change the name of the project, and of the building when it has the same"
+    bl_options = {"REGISTER", "UNDO"}
+
+    name: bpy.props.StringProperty(name="Name")
+
+    @classmethod
+    def poll(cls, context):
+        return tool.Ifc.get() is not None
+
+    def invoke(self, context, event):
+        self.name = tool.Ifc.get().by_type("IfcProject")[0].Name or ""
+        return context.window_manager.invoke_props_dialog(self, width=320, confirm_text="Change")
+
+    def draw(self, context):
+        self.layout.use_property_split = True
+        self.layout.prop(self, "name")
+
+    def _execute(self, context):
+        if not (name := self.name.strip()):
+            self.report({"ERROR"}, "A project needs a name")
+            return {"CANCELLED"}
+        ifc_file = tool.Ifc.get()
+        project = ifc_file.by_type("IfcProject")[0]
+        for element in (project, *(b for b in ifc_file.by_type("IfcBuilding") if b.Name == project.Name)):
+            tool.Ifc.run("attribute.edit_attributes", product=element, attributes={"Name": name})
+            if obj := tool.Ifc.get_object(element):
+                tool.Root.set_object_name(obj, element)
+                tool.Collector.assign(obj)
+        tool.Spatial.import_spatial_decomposition()
+        return {"FINISHED"}

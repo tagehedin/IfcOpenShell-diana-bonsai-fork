@@ -76,7 +76,7 @@ from bpy.app.handlers import persistent
 from mathutils import Matrix
 
 import bonsai.tool as tool
-from bonsai.bim.module.project import nav_sidecar
+from bonsai.bim.module.project import link_storeys, nav_sidecar
 
 TAG = "bbim_nav_proxy"
 TEMPLATE_TAG = "bbim_nav_template"
@@ -249,6 +249,8 @@ def _hidden_by_others(inst: bpy.types.Object) -> bool:
     link meanwhile: in the Links panel, or by isolating another link (link_visibility). Both set the same
     hide flag as we do, and while we hold it they cannot tell, so switch_off would show the link again."""
     try:
+        if link_storeys.is_part(inst):
+            return link_storeys.wants_hidden(inst)
         col = inst.instance_collection
         if not col or not col.library:
             return False  # a link isolation instancer: link_visibility removes it when it is no longer wanted

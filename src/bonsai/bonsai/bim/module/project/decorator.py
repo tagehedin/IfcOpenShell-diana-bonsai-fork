@@ -31,9 +31,13 @@ from bonsai.bim.module.model.decorator import PolylineDecorator
 
 @persistent
 def check_outdated_links_on_load(*args):
-    from bonsai.bim.module.project.operator import scan_outdated_links
+    from bonsai.bim.module.project.operator import scan_outdated_links_in_background
 
-    stale = scan_outdated_links()
+    if not bpy.app.background:
+        scan_outdated_links_in_background(_tell_outdated)  # fork
+
+
+def _tell_outdated(stale: list[str]) -> None:
     if not stale:
         return
 

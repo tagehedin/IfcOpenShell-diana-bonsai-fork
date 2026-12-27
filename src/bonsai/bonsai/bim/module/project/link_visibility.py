@@ -65,6 +65,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 import bonsai.tool as tool
+from bonsai.bim.module.project import link_storeys
 
 if TYPE_CHECKING:
     from bonsai.bim.module.project.prop import Link
@@ -623,7 +624,7 @@ def area_hides(chunk: bpy.types.Object, link: Link, handle: bpy.types.Object) ->
             continue
         ok = True
         while c is not None:
-            if c.hide_viewport:
+            if link_storeys.is_hidden(handle, c):  # fork
                 ok = False
                 break
             c = parents.get(c)

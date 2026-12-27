@@ -25,6 +25,7 @@ import multiprocessing
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import traceback
 from collections import defaultdict
@@ -69,7 +70,14 @@ from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.model import preview_base
 from bonsai.bim.module.model.decorator import FaceAreaDecorator, PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
-from bonsai.bim.module.project import clipping_plane_fill, default_units, hidden_list, link_visibility, mep_sizes
+from bonsai.bim.module.project import (
+    clipping_plane_fill,
+    default_units,
+    hidden_list,
+    link_storeys,
+    link_visibility,
+    mep_sizes,
+)
 from bonsai.bim.module.project.data import LinksData, ProjectLibraryData
 from bonsai.bim.module.project.decorator import (
     ClippingPlaneDecorator,
@@ -1759,6 +1767,7 @@ class UnloadLink(bpy.types.Operator, tool.Ifc.Operator):
         if obj := tool.Project.get_link_empty_handle(link):
             collection = obj.instance_collection
             library = collection.library if collection else None
+            link_storeys.forget(obj)  # fork
             tool.Ifc.unlink(obj=obj)
             bpy.data.objects.remove(obj)
             # diana-bonsai-fork: the same IFC linked twice shares one library - keep it while
@@ -1766,7 +1775,7 @@ class UnloadLink(bpy.types.Operator, tool.Ifc.Operator):
             if library and any(
                 o.instance_collection and o.instance_collection.library == library
                 for o in bpy.data.objects
-                if o.library is None and o.instance_type == "COLLECTION"
+                if o.library is None
             ):
                 library = None
             if library:
@@ -2274,11 +2283,23 @@ _stale_link_paths: set[str] = set()
 def _is_link_outdated(link) -> bool:
     """Return True if the IFC source file is newer than the cached .blend."""
     try:
-        ifc_path = Path(tool.Ifc.resolve_uri(link.filepath))
-        # resolve_uri returns the raw relative path when no IFC is open;
-        # fall back to the blend file directory in that case.
-        if not ifc_path.is_absolute() and bpy.data.filepath:
-            ifc_path = Path(bpy.data.filepath).parent / link.filepath
+        return _is_outdated(_link_source(link))
+    except Exception:
+        return False
+
+
+def _link_source(link) -> Path:
+    ifc_path = Path(tool.Ifc.resolve_uri(link.filepath))
+    # resolve_uri returns the raw relative path when no IFC is open;
+    # fall back to the blend file directory in that case.
+    if not ifc_path.is_absolute() and bpy.data.filepath:
+        ifc_path = Path(bpy.data.filepath).parent / link.filepath
+    return ifc_path
+
+
+def _is_outdated(ifc_path: Path) -> bool:
+    """fork: only files, nothing of Blender's, so that a thread can ask."""
+    try:
         cache_path = ifc_path.with_suffix(".ifc.cache.blend")
         if not ifc_path.exists() or not cache_path.exists():
             return False
@@ -2305,6 +2326,35 @@ def scan_outdated_links() -> list[str]:
     props = tool.Project.get_project_props()
     _stale_link_paths = {link.filepath for link in props.links if _is_link_outdated(link)}
     return list(_stale_link_paths)
+
+
+def scan_outdated_links_in_background(then: Callable[[list[str]], None]) -> None:
+    """fork: after a file was opened. On an office network every question about a file takes time."""
+    sources, stale = {}, set()
+    for link in tool.Project.get_project_props().links:
+        try:
+            sources[link.filepath] = _link_source(link)
+        except Exception:
+            pass
+    if not sources:
+        _stale_link_paths.clear()
+        return
+
+    def look() -> None:
+        stale.update(name for name, path in sources.items() if _is_outdated(path))
+
+    def wait():
+        global _stale_link_paths
+        if thread.is_alive():
+            return 0.5
+        if {link.filepath for link in tool.Project.get_project_props().links} >= set(sources):  # still this project
+            _stale_link_paths = stale
+            then(list(stale))
+        return None
+
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    bpy.app.timers.register(wait, first_interval=0.5)
 
 
 class RelinkIfc(bpy.types.Operator, ImportHelper):
@@ -2611,7 +2661,10 @@ class ToggleLinkStoreyVisibility(bpy.types.Operator):
             return {"CANCELLED"}
         # Set the collection flag, not per-object flags: object property writes
         # on library-linked data are reverted by the post-operator undo push.
-        storey_col.hide_viewport = not storey_col.hide_viewport
+        if handle := tool.Project.get_link_empty_handle(link):  # fork
+            link_storeys.set_hidden(handle, {storey_col.name: not link_storeys.is_hidden(handle, storey_col)})
+        else:
+            storey_col.hide_viewport = not storey_col.hide_viewport
         return {"FINISHED"}
 
 

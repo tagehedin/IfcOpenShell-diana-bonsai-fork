@@ -479,8 +479,10 @@ def get_material_style(
             if styled_rep.ContextOfItems == context:
                 for item in styled_rep.Items:
                     for style in item.Styles:
-                        if style.is_a(ifc_class):
-                            return style
+                        # IFC2X3 always has an assignment in between, and some software writes it in IFC4 too.
+                        for style in style.Styles if style.is_a("IfcPresentationStyleAssignment") else (style,):
+                            if hasattr(style, "is_a") and style.is_a(ifc_class):
+                                return style
 
 
 def get_reference_line(wall: ifcopenshell.entity_instance, fallback_length: float = 1.0) -> list[npt.NDArray]:

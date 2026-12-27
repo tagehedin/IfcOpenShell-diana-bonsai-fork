@@ -43,7 +43,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.project import hidden_list, link_visibility
+from bonsai.bim.module.project import hidden_list, link_storeys, link_visibility
 
 
 @dataclass
@@ -373,7 +373,7 @@ def _check_link_storey(target: Target, context) -> Optional[Reason]:
             stack.append(child)
     for c in target.chunk.users_collection:
         while c is not None and c is not root:
-            if c.hide_viewport and not c.name.endswith(" (2D)"):
+            if link_storeys.is_hidden(target.handle, c) and not c.name.endswith(" (2D)"):
                 return Reason(f"The storey {c.name} of the linked model is hidden (Storey Visibility).")
             c = parents.get(c)
     return None

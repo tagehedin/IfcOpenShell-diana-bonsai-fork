@@ -87,9 +87,7 @@ class Collector(bonsai.core.tool.Collector):
             if tool.Geometry.is_locked(element):
                 tool.Geometry.lock_object(obj)
             collection = cls._create_project_child_collection("IfcSpace")
-            cls.link_collection_object_safe(collection, obj)
-            if not tool.Spatial.get_spatial_props().is_visible:
-                obj.hide_viewport = True
+            cls.link_collection_object_safe(collection, obj)  # fork: hidden by the collection's eye
         elif element.is_a("IfcStructuralItem"):
             collection = cls._create_project_child_collection("IfcStructuralItem")
             cls.link_collection_object_safe(collection, obj)
@@ -210,6 +208,8 @@ class Collector(bonsai.core.tool.Collector):
             layer_collection.hide_viewport = True
         elif name.startswith("IfcAnnotation"):
             layer_collection.hide_viewport = True
+        elif name == "IfcSpace":  # fork
+            layer_collection.hide_viewport = not tool.Spatial.get_spatial_props().is_visible
         else:
             layer_collection.hide_viewport = False
 

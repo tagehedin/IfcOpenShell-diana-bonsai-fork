@@ -85,7 +85,7 @@ class GenereraSelect(bpy.types.Operator):
         if obj is None or obj.name not in context.view_layer.objects:
             self.report({"ERROR"}, "It is not loaded in the 3D view.")
             return {"CANCELLED"}
-        if element.is_a("IfcSpace") and obj.hide_viewport:
+        if element.is_a("IfcSpace") and not obj.visible_get():
             tool.Spatial.set_space_visibility(True)
         for o in context.selected_objects:
             o.select_set(False)

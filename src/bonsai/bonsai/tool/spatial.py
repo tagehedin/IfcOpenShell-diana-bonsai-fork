@@ -1654,12 +1654,31 @@ class Spatial(bonsai.core.tool.Spatial):
     is_setting_rooms = False  # fork
 
     @classmethod
+    def is_collection_hidden(cls, collection: bpy.types.Collection) -> bool:
+        """fork: a storey or another container, hidden by its eye, or by the monitor in the Outliner."""
+        layer = tool.Blender.get_layer_collection(collection)
+        return collection.hide_viewport or bool(layer and layer.hide_viewport)
+
+    @classmethod
+    def hide_collection(cls, collection: bpy.types.Collection, hide: bool) -> None:
+        """fork: by its eye. The monitor (hide_viewport) makes Blender work out the whole scene, over a second in a
+        large project, and drops the storey from the graphics card."""
+        layer = tool.Blender.get_layer_collection(collection)
+        if collection.hide_viewport != (off := hide and layer is None):
+            collection.hide_viewport = off
+        if layer and layer.hide_viewport != hide:
+            layer.hide_viewport = hide
+
+    @classmethod
     def set_space_visibility(cls, is_visible: bool) -> None:
         if tool.Ifc.get().schema == "IFC2X3":
             elements = tool.Ifc.get().by_type("IfcSpatialStructureElement")
         else:
             elements = tool.Ifc.get().by_type("IfcSpatialElement")
+        cls.show_rooms(is_visible)  # fork
         for element in elements:
+            if element.is_a("IfcSpace"):
+                continue
             if obj := tool.Ifc.get_object(element):
                 if obj.hide_viewport is True and is_visible:
                     obj.hide_viewport = False
@@ -1677,10 +1696,25 @@ class Spatial(bonsai.core.tool.Spatial):
             cls.hide_rooms_of_hidden_storeys()
 
     @classmethod
+    def show_rooms(cls, show: bool) -> None:
+        """fork: by the eye of the collection that all rooms lie in. With a switch on every room Blender works out the
+        whole scene, over a second in a large project, each time."""
+        collection = bpy.data.collections.get("IfcSpace")
+        layer = tool.Blender.get_layer_collection(collection) if collection else None
+        for space in tool.Ifc.get().by_type("IfcSpace"):
+            obj = tool.Ifc.get_object(space)
+            if isinstance(obj, bpy.types.Object) and obj.hide_viewport != (off := not show and layer is None):
+                if show or off:  # older files have them switched off one by one
+                    obj.hide_viewport = off
+        if layer and layer.hide_viewport == show:
+            layer.hide_viewport = not show
+
+    @classmethod
     def hide_rooms_of_hidden_storeys(cls) -> None:
         """fork: rooms lie in a collection of their own, so a hidden storey left its rooms behind, covering the storey
         below. They are shown when rooms are switched on and their storey is."""
-        is_visible, storeys = cls.get_spatial_props().is_visible, {}
+        storeys, objects = {}, bpy.context.view_layer.objects
+        cls.show_rooms(cls.get_spatial_props().is_visible)
         for space in tool.Ifc.get().by_type("IfcSpace"):
             obj = tool.Ifc.get_object(space)
             if not isinstance(obj, bpy.types.Object):
@@ -1691,10 +1725,15 @@ class Spatial(bonsai.core.tool.Spatial):
             if above is not None and above.id() not in storeys:
                 storey = tool.Ifc.get_object(above)
                 collection = tool.Blender.get_object_bim_props(storey).collection if storey else None
-                storeys[above.id()] = bool(collection and collection.hide_viewport)
-            hidden = not is_visible or (above is not None and storeys[above.id()])
-            if obj.hide_viewport != hidden:
-                obj.hide_viewport = hidden
+                storeys[above.id()] = bool(collection and cls.is_collection_hidden(collection))
+            hidden = above is not None and storeys[above.id()]
+            if obj.name not in objects:
+                continue
+            if hidden and not obj.hide_get():
+                obj.hide_set(True)
+                obj["fork_hidden_with_storey"] = True  # not one that the user has hidden
+            elif not hidden and obj.pop("fork_hidden_with_storey", None):
+                obj.hide_set(False)
 
     @classmethod
     def set_grid_visibility(cls, is_visible: bool) -> None:

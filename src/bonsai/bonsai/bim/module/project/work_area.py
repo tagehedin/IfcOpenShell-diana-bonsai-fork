@@ -134,7 +134,7 @@ def _selection_area(context, margin: float) -> Optional[tuple[float, float, floa
         if obj.library is not None:
             continue
         if obj.type in {"MESH", "CURVE", "EMPTY", "FONT", "SURFACE", "META", "LATTICE", "POINTCLOUD", "CURVES"}:
-            if obj.type == "EMPTY" and obj.instance_type == "COLLECTION":
+            if obj.type == "EMPTY" and obj.instance_collection:
                 continue  # a link handle: its box would be the whole linked model
             for corner in obj.bound_box:
                 p = obj.matrix_world @ Vector(corner)

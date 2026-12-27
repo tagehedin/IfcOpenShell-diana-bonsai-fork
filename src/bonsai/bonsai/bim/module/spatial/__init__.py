@@ -68,11 +68,11 @@ classes = (
 
 
 def _get_storey_is_visible(self):
-    return not self.hide_viewport
+    return not tool.Spatial.is_collection_hidden(self)
 
 
 def _set_storey_is_visible(self, value):
-    self.hide_viewport = not value
+    tool.Spatial.hide_collection(self, not value)
     if tool.Ifc.get():
         tool.Spatial.hide_rooms_of_hidden_storeys()  # fork
     from bonsai.bim.module.project import visibility_why  # fork: the Show Hidden outlines follow

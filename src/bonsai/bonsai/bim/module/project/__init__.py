@@ -28,6 +28,7 @@ from . import (
     hidden_list,  # fork: the list of hidden things with a cross to show them again
     link_check,  # fork: Link Check panel and change report
     link_jobs,
+    link_storeys,
     link_visibility,
     measure_decorator,
     nav_proxy,
@@ -183,6 +184,7 @@ def register():
     link_check.register()  # fork
     work_area.register()  # fork
     nav_proxy.register()
+    link_storeys.register()  # fork
     snap_warmup.register()  # fork
     bpy.app.handlers.load_post.append(decorator.check_outdated_links_on_load)
     bpy.app.handlers.load_post.append(decorator.toggle_decorations_on_load)
@@ -247,6 +249,7 @@ def unregister():
     work_area.unregister()  # fork
     visibility_why.unregister()  # fork
     nav_proxy.unregister()
+    link_storeys.unregister()  # fork
     snap_warmup.unregister()  # fork
     del bpy.types.Scene.BIMProjectProperties
     del bpy.types.Scene.MeasureToolSettings

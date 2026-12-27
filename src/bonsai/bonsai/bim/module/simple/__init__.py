@@ -74,6 +74,7 @@ from . import (
 
 classes = (
     welcome.NewProject,
+    welcome.ProjectName,
     build.Build,
     pieces.Piece,
     pieces.PieceMenu,
@@ -147,11 +148,14 @@ def register():
     drawing_menu.register()
     keys.register()
     log.register()
+    bpy.app.handlers.load_post.append(modes.opened)
     visibility_why.register_checker("spaces", spaces_menu.why_not_seen)
 
 
 def unregister():
     log.unregister()
+    if modes.opened in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(modes.opened)
     keys.unregister()
     find.stop()
     modes.stop()

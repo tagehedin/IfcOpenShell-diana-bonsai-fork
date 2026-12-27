@@ -1397,8 +1397,8 @@ class Project(bonsai.core.tool.Project):
                 o
                 for o in bpy.data.objects
                 if o.type == "EMPTY"
-                and o.instance_type == "COLLECTION"
                 and o.instance_collection
+                and "fork_link_storey" not in o  # link_storeys.PART: its parent is the handle
                 and (
                     o.instance_collection in collections
                     or (obj.library is not None and o.instance_collection.library == obj.library)

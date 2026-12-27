@@ -96,6 +96,10 @@ class FlipAcross(bpy.types.Operator, tool.Ifc.Operator):
         found = [(e, o) for o in context.selected_objects if _usage(e := tool.Ifc.get_entity(o))]
         done = []
         for element, obj in found:
+            if tool.Parametric.is_fillet_corner_wall(element):  # it is laid in line with its walls again and again
+                if len(found) == 1:
+                    self.report({"ERROR"}, "A rounded corner follows the walls it joins. Flip those walls instead")
+                continue
             tool.Geometry.commit_placement_if_moved(obj)
             for rel in element.HasOpenings or ():
                 for filling in (r.RelatedBuildingElement for r in rel.RelatedOpeningElement.HasFillings or ()):

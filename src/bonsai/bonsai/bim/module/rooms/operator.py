@@ -898,7 +898,7 @@ class SelectRoom(bpy.types.Operator):
         if obj is None or obj.name not in context.view_layer.objects:
             self.report({"ERROR"}, "This room is not loaded in the 3D view.")
             return {"CANCELLED"}
-        if obj.hide_viewport:
+        if not obj.visible_get():
             # Bonsai hides all rooms unless spatial elements are switched on.
             tool.Spatial.set_space_visibility(True)
         for o in context.selected_objects:

@@ -31,6 +31,7 @@ import bonsai.tool as tool
 from bonsai.bim import ifc_location
 from bonsai.bim.helper import draw_attributes, prop_with_search
 from bonsai.bim.ifc import IfcStore
+from bonsai.bim.module.project import link_storeys
 from bonsai.bim.module.project.data import LinksData, ProjectData
 from bonsai.bim.ui import draw_multiline_text
 
@@ -617,8 +618,10 @@ class BIM_PT_links(Panel):
             if root_col and root_col.children:
                 box = self.layout.box()
                 box.label(text="Storey Visibility", icon="OUTLINER_COLLECTION")
+                handle = tool.Project.get_link_empty_handle(link)
+                hidden = link_storeys.hidden(handle) if handle else set()  # fork
                 for storey_col in root_col.children:
-                    icon = "HIDE_ON" if storey_col.hide_viewport else "HIDE_OFF"
+                    icon = "HIDE_ON" if storey_col.name in hidden else "HIDE_OFF"
                     op = box.operator("bim.toggle_link_storey_visibility", text=storey_col.name, icon=icon)
                     op.link_index = index
                     op.storey_collection_name = storey_col.name

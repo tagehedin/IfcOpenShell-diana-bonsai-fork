@@ -1201,8 +1201,12 @@ class Press(bpy.types.Operator):
             return found[_hover[1]].note if _hover[1] < len(found) else ""
         return {
             "room": "Choose this room. Shift: one more",
-            "storey": "Draw on this storey and hide those above. The small square: show only this storey.\n"
-            "Double click its name or height to change it",
+            "storey": (
+                "Show every storey. Double click to change the name of the project"
+                if _hover and _hover[2:] == ("ALL",)
+                else "Draw on this storey and hide those above. The small square: show only this storey.\n"
+                "Double click its name or height to change it"
+            ),
             "welcome": "Start a project, or open one",
             "find": "Type what you want to do: a tool, a type, a storey, a drawing, or something with what is selected",
             "lock": "Lock the storeys, or open them for changes: add one, or double click a name or a height",
@@ -1245,6 +1249,9 @@ class Press(bpy.types.Operator):
             low = top - event.mouse_region_y > 19 * context.preferences.system.ui_scale
             what = "HEIGHT" if low else "NAME"
             bpy.ops.bim.fork_simple_storey_text("INVOKE_DEFAULT", storey=_hover[1], what=what)
+            return {"FINISHED"}
+        if before[0] == _hover == ("storey", 0, "ALL") and _pressed[1] - before[1] <= within:
+            bpy.ops.bim.fork_simple_project_name("INVOKE_DEFAULT")
             return {"FINISHED"}
         if event.value != "PRESS":
             return self.act(context)

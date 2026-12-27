@@ -53,6 +53,7 @@ import math
 import os
 import re
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -918,10 +919,14 @@ _LINK_DATA_CACHE: dict[str, tuple[tuple, _LinkData]] = {}
 
 
 def _link_data(link) -> _LinkData:
+    ifc_path = _ifc_path(link.filepath)
+    return _read_ahead.get(str(ifc_path)) or _read_link_data(link.filepath, ifc_path)
+
+
+def _read_link_data(name: str, ifc_path: Path) -> _LinkData:
     """_LinkData of a link, read again only when one of the files it reads changed (fork perf 2026-12-16). Every
     run_checks reads every link's data for the duplicate-ID check; after a background reload that re-read the
     fingerprints of all links (~120-170 ms on Samordning2) although only the reloaded link had changed."""
-    ifc_path = _ifc_path(link.filepath)
     key = (
         str(ifc_path),
         _stat_key(sidecar(ifc_path, META_SUFFIX)),
@@ -930,17 +935,17 @@ def _link_data(link) -> _LinkData:
         _stat_key(Path(str(ifc_path) + ".cache.sqlite")),
         _stat_key(ifc_path.with_suffix(".ifc.cache.sqlite")),
     )
-    cached = _LINK_DATA_CACHE.get(link.filepath)
+    cached = _LINK_DATA_CACHE.get(name)
     if cached is not None and cached[0] == key:
         return cached[1]
-    data = _LinkData(link)
-    _LINK_DATA_CACHE[link.filepath] = (key, data)
+    data = _LinkData(ifc_path)
+    _LINK_DATA_CACHE[name] = (key, data)
     return data
 
 
 class _LinkData:
-    def __init__(self, link):
-        self.ifc_path = _ifc_path(link.filepath)
+    def __init__(self, ifc_path: Path):
+        self.ifc_path = ifc_path
         self.meta = _read_json(sidecar(self.ifc_path, META_SUFFIX))
         if self.meta and self.meta.get("version") != VERSION:
             self.meta = None
@@ -1075,22 +1080,29 @@ def _check_link(result: LinkResult, link, data: Optional[_LinkData], host: Optio
         _check_guids(result, link, data, host if host_ok else None, all_data)
 
 
+def _newer_files(ifc_path: Path, linked: list[Path]) -> list[tuple[float, str]]:
+    stem = _version_stem(ifc_path.stem)
+    mine, others, newer = ifc_path.stat().st_mtime, None, []
+    for entry in os.scandir(ifc_path.parent):
+        if not entry.name.lower().endswith(".ifc") or not entry.is_file():
+            continue
+        p = Path(entry.path)
+        if _version_stem(p.stem) != stem or entry.stat().st_mtime <= mine:
+            continue
+        if others is None:  # resolved only when there is something to compare: slow on a network drive
+            others = {str(other.resolve()) for other in (*linked, ifc_path)}
+        if str(p.resolve()) not in others:
+            newer.append((entry.stat().st_mtime, p.name))
+    return newer
+
+
 def _check_newer_version(result: LinkResult, ifc_path: Path, all_data) -> None:
     try:
-        stem = _version_stem(ifc_path.stem)
-        if len(stem) < 2:
+        if len(_version_stem(ifc_path.stem)) < 2:
             return
-        mine = ifc_path.stat().st_mtime
-        linked = {str(d.ifc_path.resolve()) for d in all_data.values() if d is not None}
-        newer = []
-        for entry in os.scandir(ifc_path.parent):
-            if not entry.is_file() or not entry.name.lower().endswith(".ifc"):
-                continue
-            p = Path(entry.path)
-            if p.resolve() == ifc_path.resolve() or str(p.resolve()) in linked:
-                continue
-            if _version_stem(p.stem) == stem and entry.stat().st_mtime > mine:
-                newer.append((entry.stat().st_mtime, p.name))
+        newer = _newer_ahead.get(str(ifc_path))
+        if newer is None:
+            newer = _newer_files(ifc_path, [d.ifc_path for d in all_data.values() if d is not None])
         if newer:
             newer.sort(reverse=True)
             result.add(
@@ -1321,14 +1333,49 @@ def check_links_on_load(*args) -> None:
             return
     except Exception:
         return
+    global _reader, _read_ahead, _newer_ahead
+    _reader, _read_ahead, _newer_ahead = None, {}, {}  # one that still reads for the file before keeps its own
     # After the file has settled (links loaded, IFC open), not inside the load handler.
     if not bpy.app.timers.is_registered(_run_checks_timer):
         bpy.app.timers.register(_run_checks_timer, first_interval=2.0)
 
 
-def _run_checks_timer() -> None:
+_read_ahead: dict[str, _LinkData] = {}  # only while the check after opening a file runs
+_newer_ahead: dict[str, list] = {}
+_reader: Optional[threading.Thread] = None
+
+
+def _read_all(links: list[tuple[str, Path]], data: dict, newer: dict) -> None:
+    """In a thread: only files, nothing of Blender's. On an office network this can take many seconds."""
+    for name, path in links:
+        try:
+            data[str(path)] = _read_link_data(name, path)
+        except Exception:  # the check itself reads it again, and says what is wrong
+            pass
+        try:
+            newer[str(path)] = _newer_files(path, [p for _, p in links])
+        except Exception:
+            pass
+
+
+def _run_checks_timer() -> Optional[float]:
+    global _reader
     try:
-        run_checks()
+        if _reader is None:
+            import bonsai.tool as tool
+
+            links = [(link.filepath, _ifc_path(link.filepath)) for link in tool.Project.get_project_props().links]
+            _reader = threading.Thread(target=_read_all, args=(links, _read_ahead, _newer_ahead), daemon=True)
+            _reader.start()
+            return 0.5
+        if _reader.is_alive():
+            return 0.5
+        _reader = None
+        try:
+            run_checks()
+        finally:
+            _read_ahead.clear()
+            _newer_ahead.clear()
         bad = [r for r in Results.by_link.values() if r.status == ERROR]
         if bad:
             _log(

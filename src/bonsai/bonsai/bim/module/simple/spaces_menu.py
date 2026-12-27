@@ -223,16 +223,7 @@ def _show_it() -> None:
             kept["storeys"] = hidden  # to be hidden again on the way out
             _keep(kept)
         storeys.hide([guid for guid in hidden if guid not in need])
-    _show_rooms(True)
-
-
-def _show_rooms(on: bool) -> None:
-    """Only the rooms: the switch in the panels takes the site, the building and the storeys too, and then Blender works
-    out the whole scene also where there is no room."""
-    for space in tool.Ifc.get().by_type("IfcSpace"):
-        obj = tool.Ifc.get_object(space)
-        if isinstance(obj, bpy.types.Object) and obj.hide_viewport == on:
-            obj.hide_viewport = not on
+    tool.Spatial.show_rooms(True)
 
 
 def enter(context) -> None:
@@ -297,7 +288,7 @@ def leave() -> None:
     elif shown:
         tool.Spatial.hide_rooms_of_hidden_storeys()
     else:
-        _show_rooms(False)
+        tool.Spatial.show_rooms(False)
 
 
 def _watch():

@@ -297,6 +297,21 @@ def _step():
     return None
 
 
+@bpy.app.handlers.persistent
+def opened(*args) -> None:
+    """After opening a file."""
+    if not bpy.app.background and not bpy.app.timers.is_registered(_leave_drawing):
+        bpy.app.timers.register(_leave_drawing, first_interval=1.0)
+
+
+def _leave_drawing() -> None:
+    """Saved with a drawing open, the file came back in Model with flat symbols and without what is above the cut."""
+    window = bpy.context.window_manager.windows[0]
+    if _making is None and tool.Ifc.get() is not None and mode_of(window.workspace) in ("MODEL", "CLASHES"):
+        if tool.Drawing.get_document_props().active_drawing_id:
+            _start(_prepare(window, mode_of(window.workspace)))
+
+
 def stop() -> None:
     global _making
     _making = None
