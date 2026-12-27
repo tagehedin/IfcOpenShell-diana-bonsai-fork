@@ -37,12 +37,20 @@ class Bcf2Store:
     # >0 while loading a project/topics: loading sets panel fields whose update callbacks run
     # Edit operators, which must not count as user changes.
     loading: int = 0
+    # A file that could not be read, and when. This is asked for in every picture that is drawn: without a pause a missing
+    # file, or no file at all, meant a question to the disk each time (seen on a network drive 2026-12-27).
+    unreadable: tuple = ("", 0.0)
+    PAUSE = 10.0  # s
 
     @classmethod
     def get_bcfxml(cls) -> Union[bcf.bcfxml.BcfXml, None]:
         if not cls.bcfxml:
             props = tool.Bcf2.get_bcf_props()
             bcf_filepath = props.bcf_file
+            if not bcf_filepath:  # none: joined with the folder it would be the folder itself
+                return None
+            if cls.unreadable[0] == bcf_filepath and time.monotonic() - cls.unreadable[1] < cls.PAUSE:
+                return None
             if not os.path.isabs(bcf_filepath):
                 bcf_filepath = os.path.abspath(os.path.join(bpy.path.abspath("//"), bcf_filepath))
             if bcf_filepath:
@@ -51,11 +59,12 @@ class Bcf2Store:
 
                     cls.bcfxml = bcf.bcfxml.load(bcf_filepath, bcf3_xml_handler())
                     cls.filepath = props.bcf_file
+                    cls.unreadable = ("", 0.0)
                 except:
                     # there will be a plenty of "Permission denied" errors
                     # as many poll() methods will try to access the bcfxml simultaneously
                     # the first time it's loaded
-                    pass
+                    cls.unreadable = (props.bcf_file, time.monotonic())
         return cls.bcfxml
 
     @classmethod

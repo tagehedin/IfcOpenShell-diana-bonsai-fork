@@ -1651,6 +1651,8 @@ class Spatial(bonsai.core.tool.Spatial):
     ) -> None:
         bonsai.core.type.assign_type(ifc, tool.Model, type, element=element, type=relating_type)
 
+    is_setting_rooms = False  # fork
+
     @classmethod
     def set_space_visibility(cls, is_visible: bool) -> None:
         if tool.Ifc.get().schema == "IFC2X3":
@@ -1666,7 +1668,11 @@ class Spatial(bonsai.core.tool.Spatial):
         # fork: the switches in the panels show what is so, whoever changed it
         props = cls.get_spatial_props()
         if props.is_visible != is_visible:
-            props.is_visible = is_visible
+            cls.is_setting_rooms = True  # or it is all done again, by an operator that works out the whole scene
+            try:
+                props.is_visible = is_visible
+            finally:
+                cls.is_setting_rooms = False
         if is_visible:
             cls.hide_rooms_of_hidden_storeys()
 

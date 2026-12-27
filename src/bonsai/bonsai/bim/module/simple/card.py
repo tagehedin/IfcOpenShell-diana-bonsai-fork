@@ -730,7 +730,9 @@ ITEMS = {
     "STOREY": Item("Storey", CHOICE, _storey, _choose_storey, "Move it to another storey. The base stays the same"),
     "DOOR": Item("Add Door", BUTTON, None, _add_door, "Take the Door tool and put one in this wall"),
     "WINDOW": Item("Add Window", BUTTON, None, _add_window, "Take the Window tool and put one in this wall"),
-    "FLIP_WALL": Item("Flip Side", BUTTON, _is_layered_wall, _run("flip_wall"), "Turn the wall's layers around"),
+    "FLIP_WALL": Item(
+        "Flip Side", BUTTON, _is_layered_wall, _run("fork_flip_wall"), "Turn the wall over to the other side of its line"
+    ),
     "FLIP": Item("Flip Side", BUTTON, _fills, _flip, "Let it face the other side of the wall"),
     "HINGES": Item("Hinge Side", BUTTON, None, _hinges, "Hang the door on the other side"),
     "SLIDE": Item("Slide", BUTTON, _slides, _run("slide_filling"), "Move it along the wall with the mouse, or type mm"),

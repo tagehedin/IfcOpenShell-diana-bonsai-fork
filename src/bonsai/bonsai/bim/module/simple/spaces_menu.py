@@ -164,15 +164,16 @@ def enter(context) -> None:
         rows = storeys.rows()
         if not rows:
             return
-        bpy.ops.bim.fork_simple_storey(storey=rows[-1][0], show="ALL")
+        tool.Spatial.set_default_container(tool.Ifc.get().by_id(rows[-1][0]))
     _keep({"rooms": tool.Spatial.get_spatial_props().is_visible, "storeys": storeys.hidden(), "lifted": []})
-    bpy.ops.bim.fork_simple_storey(storey=storeys.active_id(), show="ONLY")
+    storeys.go(storeys.active_id(), "ONLY")
     tool.Spatial.set_space_visibility(True)
     lift()
     if not bpy.app.timers.is_registered(_watch):
         bpy.app.timers.register(_watch, first_interval=1.0)
     if not context.workspace.get(SEEN):
         context.workspace[SEEN] = True
+        context.view_layer.update()  # which walls are seen is known after this
         _from_above(context)
 
 

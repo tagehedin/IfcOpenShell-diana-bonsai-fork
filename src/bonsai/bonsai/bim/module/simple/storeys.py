@@ -75,6 +75,34 @@ def hide(guids: list[str]) -> None:
         shown = storey.GlobalId not in guids
         if col is not None and col.bim_storey_is_visible != shown:
             col.bim_storey_is_visible = shown
+    links_too()
+
+
+def links_too() -> None:
+    """The same storeys in the linked models, now. Otherwise they follow when Blender has worked out the whole scene, and
+    then it has to be worked out once more: seconds in a large project."""
+    from bonsai.bim.module.spatial import operator
+
+    operator.sync_linked_storeys(bpy.context.scene, None)
+
+
+def go(storey_id: int, show: str) -> bool:
+    """See GoToStorey. A function, because Blender works out the whole scene before and after every operator."""
+    found = [s for s in storey_order.sorted_storeys(tool.Ifc.get()) if _collection(s) is not None]
+    ids, at = [s.id() for s in found], -1
+    if show != "ALL":
+        if storey_id not in ids:
+            return False
+        at = ids.index(storey_id)
+        if active_id() != storey_id:
+            tool.Spatial.set_default_container(found[at])
+    for i, storey in enumerate(found):
+        shown = show == "ALL" or i == at or (show == "BELOW" and i < at)
+        col = _collection(storey)
+        if col.bim_storey_is_visible != shown:
+            col.bim_storey_is_visible = shown
+    links_too()
+    return True
 
 
 class GoToStorey(bpy.types.Operator):
@@ -98,18 +126,7 @@ class GoToStorey(bpy.types.Operator):
         return tool.Ifc.get() is not None
 
     def execute(self, context):
-        storeys = [s for s in storey_order.sorted_storeys(tool.Ifc.get()) if _collection(s) is not None]
-        ids = [s.id() for s in storeys]
-        if self.show != "ALL":
-            if self.storey not in ids:
-                self.report({"ERROR"}, "This storey is no longer in the project")
-                return {"CANCELLED"}
-            at = ids.index(self.storey)
-            if active_id() != self.storey:
-                tool.Spatial.set_default_container(storeys[at])
-        for i, storey in enumerate(storeys):
-            shown = self.show == "ALL" or i == at or (self.show == "BELOW" and i < at)
-            col = _collection(storey)
-            if col.bim_storey_is_visible != shown:  # each change makes Blender work through the whole model
-                col.bim_storey_is_visible = shown
+        if not go(self.storey, self.show):
+            self.report({"ERROR"}, "This storey is no longer in the project")
+            return {"CANCELLED"}
         return {"FINISHED"}

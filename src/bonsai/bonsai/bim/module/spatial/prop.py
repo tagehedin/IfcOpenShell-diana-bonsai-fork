@@ -191,6 +191,8 @@ def update_spatial_is_locked(self: "BIMSpatialDecompositionProperties", context:
 
 
 def update_spatial_is_visible(self: "BIMSpatialDecompositionProperties", context: bpy.types.Context) -> None:
+    if tool.Spatial.is_setting_rooms:  # fork: it has been done, only the switch follows
+        return
     bpy.ops.bim.toggle_spatial_elements(is_visible=self.is_visible)
 
 

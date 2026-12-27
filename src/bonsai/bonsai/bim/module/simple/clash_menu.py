@@ -52,16 +52,42 @@ def _plural(n: int, word: str) -> str:
 # --- clash sets ------------------------------------------------------------------------------------------------
 
 
+_real: dict[tuple[str, str], str] = {}  # what _path found out
+_linked: tuple = (None, [])  # what the links were when they were looked up, (name, path, place in the list) of each
+
+
 def _path(name: str) -> str:
-    return os.path.normcase(os.path.realpath(bpy.path.abspath(name))) if name else ""
+    """The same text for the same file, however it was written. Asked for in every picture, and the disk may be a slow one
+    on the network, so it is only asked once."""
+    if not name:
+        return ""
+    if (key := (name, bpy.data.filepath)) not in _real:
+        _real[key] = os.path.normcase(os.path.realpath(bpy.path.abspath(name)))
+    return _real[key]
+
+
+def _look_up_again() -> None:
+    global _linked
+    _linked = (None, [])
+    _real.clear()
+
+
+def _links() -> list[tuple[str, str, int]]:
+    """(file name, path, its place in the list) of every link that is loaded. Looked up when the links change."""
+    global _linked
+    links = tool.Project.get_project_props().links
+    now = (bpy.data.filepath, tuple((link.filepath, link.is_loaded) for link in links))
+    if _linked[0] != now:
+        found = [(_link_abs_ifc_path(link), i) for i, link in enumerate(links)]
+        _linked = (now, [(os.path.basename(path), path, i) for path, i in found if path])
+    return _linked[1]
 
 
 def files() -> list[tuple[str, str]]:
     """(name, path) of the IFC files that are linked and loaded; one that is linked several times stands once."""
     found = {}
-    for link in tool.Project.get_project_props().links:
-        if path := _link_abs_ifc_path(link):
-            found.setdefault(_path(path), (os.path.basename(path), path))
+    for name, path, _i in _links():
+        found.setdefault(_path(path), (name, path))
     return sorted(found.values(), key=lambda f: f[0].lower())
 
 
@@ -73,15 +99,52 @@ def group_of(clash_set, path: str) -> str:
     return ""
 
 
-def file_rows() -> list[tuple[str, list[str], tuple, bool, bool]]:
-    """(group, its files, colour, clashes shown, own objects shown) of the set, for the list at the left. The files of
+def _links_of(path: str) -> list:
+    """The links that show this file, one for each time it is linked."""
+    links = tool.Project.get_project_props().links
+    return [links[i] for _name, of, i in _links() if _path(of) == _path(path)]
+
+
+def _is_link_shown(link) -> bool:
+    from bonsai.bim.module.project import nav_proxy
+
+    if link.is_hidden or not (handle := tool.Project.get_link_empty_handle(link)):
+        return False
+    if nav_proxy._State.shell_on and handle.name in nav_proxy._State.hidden_by_us:
+        return True  # simplified while the view turns: it comes back by itself
+    return not handle.hide_get()
+
+
+def is_file_shown(path: str) -> bool | None:
+    """None: the file is not linked or not loaded, so there is nothing to show."""
+    links = _links_of(path)
+    return any(_is_link_shown(link) for link in links) if links else None
+
+
+def switch_file(path: str) -> None:
+    """Hide or show the whole linked model, as the eye in the Outliner does."""
+    from bonsai.bim.module.project import nav_proxy
+
+    links, show = _links_of(path), not is_file_shown(path)
+    every = list(tool.Project.get_project_props().links)
+    for link in links:
+        if show and link.is_hidden:  # hidden in the Links panel, which takes it out of the view layer
+            bpy.ops.bim.toggle_link_visibility(link_index=every.index(link), mode="VISIBLE")
+        if handle := tool.Project.get_link_empty_handle(link):
+            if not show and handle.name in nav_proxy._State.hidden_by_us:
+                nav_proxy._State.hidden_by_us.remove(handle.name)  # or it is shown again when the view stops
+            handle.hide_set(not show)
+
+
+def file_rows() -> list[tuple[str, list[tuple[str, str]], tuple, bool, bool]]:
+    """(group, (name, path) of its files, colour, clashes shown, own objects shown) of the set, for the list at the left. The files of
     a group are shown and hidden together, as in the panel: these are its own two switches."""
     if (clash_set := active_set()) is None:
         return []
     looks = {item.name: item for item in tool.Clash.get_clash_props().group_highlight_colors}
     found = []
     for group, sources in clash_set.get_clash_sources().items():
-        names = [os.path.basename(s.name.replace("\\", "/")) for s in sources if s.name]
+        names = [(os.path.basename(s.name.replace("\\", "/")), s.name) for s in sources if s.name]
         if names and (look := looks.get(group)):
             found.append((group, names, tuple(look.color), look.show_highlight, look.show_own_objects))
     return found
@@ -269,6 +332,8 @@ def strip(context) -> Tile | None:
 def press(context, key: str, operator) -> None:
     from . import modes
 
+    if key == "FILES":
+        _look_up_again()
     if key == "PANELS":
         modes.toggle_panels(context.window, MODE)
     elif key in ("SETS", "ISSUES"):

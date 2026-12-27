@@ -36,6 +36,7 @@ from . import (
     fill_inset,
     fill_rehost,
     fill_repeat,
+    flip_across,
     grid,
     handler,
     host_add_opening_gizmo,
@@ -123,6 +124,7 @@ classes = (
     fill_rehost.RehostFilling,  # fork: re-host / Superglue (2026-12-16)
     fill_rehost.SlideFilling,
     fill_rehost.SlideFillingApply,
+    flip_across.FlipAcross,  # fork: to the other side of its line, as in Revit (2026-12-27)
     fill_repeat.RepeatFilling,  # fork: more of it along the wall (2026-12-26)
     wall.ChangeWallStorey,
     wall.GetElementStorey,

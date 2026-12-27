@@ -27,15 +27,15 @@ from bonsai.bim.module.model import type_memory
 
 # name, tool, type class (None: a tool of its own), operator, its panel, drawing on a 24 x 24 square (y down)
 THINGS = {
-    "EXPLORE": ("Explore", "bim.explore_tool", None, "", "", [[(10, 4), (14, 6), (16, 10), (14, 14), (10, 16), (6, 14), (4, 10), (6, 6), (10, 4)], [(14.5, 14.5), (21, 21)]]),
-    "WALL": ("Wall", "bim.wall_tool", "IfcWallType", "", "", [[(3, 9), (16, 4), (21, 7), (21, 16), (8, 21), (3, 18), (3, 9), (8, 12), (21, 7)], [(8, 12), (8, 21)]]),
-    "FLOOR": ("Floor", "bim.slab_tool", "IfcSlabType", "", "", [[(2, 13), (13, 7), (22, 11), (11, 18), (2, 13), (2, 16), (11, 21), (22, 14), (22, 11)], [(11, 18), (11, 21)]]),
-    "CEILING": ("Ceiling", "bim.covering_tool", "IfcCoveringType", "", "", [[(3, 6), (21, 6), (21, 9), (3, 9), (3, 6)], [(9, 6), (9, 9)], [(15, 6), (15, 9)], [(12, 21), (12, 13)], [(9, 16), (12, 13), (15, 16)]]),
-    "DOOR": ("Door", "bim.door_tool", "IfcDoorType", "", "", [[(6, 21), (6, 3), (18, 3), (18, 21)], [(3, 21), (21, 21)], [(15, 12), (15, 14)]]),
+    "EXPLORE": ("Explore", "bim.explore_tool", None, "", "", [((10, 10), 6.5), [(14.8, 14.8), (20.5, 20.5)]]),
+    "WALL": ("Wall", "bim.wall_tool", "IfcWallType", "", "", [[(3, 8), (15, 12), (15, 21), (3, 17), (3, 8)], [(3, 8), (9, 4), (21, 8), (15, 12)], [(21, 8), (21, 17), (15, 21)]]),
+    "FLOOR": ("Floor", "bim.slab_tool", "IfcSlabType", "", "", [[(2, 11), (12, 6), (22, 11), (12, 16), (2, 11)], [(2, 11), (2, 14), (12, 19), (22, 14), (22, 11)], [(12, 16), (12, 19)]]),
+    "CEILING": ("Ceiling", "bim.covering_tool", "IfcCoveringType", "", "", [[(2, 8), (12, 3), (22, 8), (12, 13), (2, 8)], [(7, 5.5), (17, 10.5)], [(17, 5.5), (7, 10.5)], [(12, 21), (12, 16)], [(9.5, 18.5), (12, 16), (14.5, 18.5)]]),
+    "DOOR": ("Door", "bim.door_tool", "IfcDoorType", "", "", [[(6, 21), (6, 3), (18, 3), (18, 21), (6, 21)], [(3, 21), (21, 21)], [(15, 11), (15, 14)]]),
     "WINDOW": ("Window", "bim.window_tool", "IfcWindowType", "", "", [[(4, 4), (20, 4), (20, 20), (4, 20), (4, 4)], [(12, 4), (12, 20)], [(4, 12), (20, 12)]]),
-    "FURNITURE": ("Furniture", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(4, 11), (4, 7), (20, 7), (20, 11)], [(2, 11), (5, 11), (5, 15), (19, 15), (19, 11), (22, 11), (22, 19), (2, 19), (2, 11)]]),
-    "STAIR": ("Stair", "builtin.select_box", None, "fork_turning_stair_draw", "BIM_PT_fork_turning_stair", [[(3, 20), (8, 20), (8, 16), (12, 16), (12, 12), (16, 12), (16, 8), (21, 8)]]),
-    "OTHER": ("More", "", None, "", "", [[(3, 12), (21, 12)], [(14, 5), (21, 12), (14, 19)]]),
+    "FURNITURE": ("Furniture", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(5, 11), (5, 5), (19, 5), (19, 11)], [(2, 10), (5, 10), (5, 14), (19, 14), (19, 10), (22, 10), (22, 19), (2, 19), (2, 10)], [(4, 19), (4, 21)], [(20, 19), (20, 21)]]),
+    "STAIR": ("Stair", "builtin.select_box", None, "fork_turning_stair_draw", "BIM_PT_fork_turning_stair", [[(3, 20), (3, 16), (8, 16), (8, 12), (13, 12), (13, 8), (18, 8), (18, 4), (22, 4), (22, 20), (3, 20)]]),
+    "OTHER": ("More", "", None, "", "", [[(4, 12), (20, 12)], [(14, 6), (20, 12), (14, 18)]]),
 }  # fmt: skip
 # what the last one turns to, eight at a time, in the order they are used. To add a tool, add a line
 OTHERS = {

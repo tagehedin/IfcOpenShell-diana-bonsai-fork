@@ -57,7 +57,7 @@ class ViewportData:
         item_mode = ("ITEM", "IFC Item Mode", "View individual representation items", "MESH_DATA", 1)
         edit_mode = ("EDIT", "IFC Edit Mode", "Edit representation items", "EDITMODE_HLT", 2)
 
-        obj = bpy.context.active_object
+        obj = getattr(bpy.context, "active_object", None)  # fork: there is none in a timer, or while a file is opened
 
         modes: list[tuple[str, str, str, str, int]] = [obj_mode]
         gprops = tool.Geometry.get_geometry_props()

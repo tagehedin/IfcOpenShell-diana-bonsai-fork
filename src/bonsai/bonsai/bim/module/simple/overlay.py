@@ -20,6 +20,7 @@
 and everything else in the view works as usual. While something is being drawn it steps aside, so that a click meant
 for the building can never land on a button."""
 
+import math
 import time
 
 import blf
@@ -28,6 +29,7 @@ import gpu
 from bpy_extras import view3d_utils
 from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
+from mathutils.geometry import tessellate_polygon
 
 import bonsai.tool as tool
 from bonsai.bim.module.project import hidden_list
@@ -40,6 +42,7 @@ from . import (
     explore_menu,
     find,
     keys,
+    log,
     menus,
     modes,
     more,
@@ -124,7 +127,9 @@ _VERTEX = "void main(){ at = pos; a = ends.xy; b = ends.zw; r = shape; gl_Positi
 _FRAGMENT = """
 void main(){
   float d;
-  if (r.y > 0.5) {  /* a line from a to b, r.x wide on each side */
+  if (r.y > 1.5) {  /* a ring around a, as large as b is far away, r.x wide on each side */
+    d = abs(length(at - a) - length(b - a)) - r.x;
+  } else if (r.y > 0.5) {  /* a line from a to b, r.x wide on each side */
     vec2 l = b - a, p = at - a;
     d = length(p - l * clamp(dot(p, l) / max(dot(l, l), 1e-6), 0.0, 1.0)) - r.x;
   } else {  /* a card with the corners a and b, rounded by r.x */
@@ -157,15 +162,17 @@ def _shapes():
 
 
 def _paint(shapes, colour) -> None:
-    """shapes: (x0, y0, x1, y1, radius, is a line)"""
+    """shapes: (x0, y0, x1, y1, radius, 0 a card, 1 a line, 2 a ring around the first point through the second)"""
     pos, ends, kinds = [], [], []
-    for x0, y0, x1, y1, radius, line in shapes:
-        out = radius + 1 if line else 1
+    for x0, y0, x1, y1, radius, kind in shapes:
+        out = radius + 1 if kind else 1
+        if kind == 2:
+            out += math.hypot(x1 - x0, y1 - y0)
         left, low = min(x0, x1) - out, min(y0, y1) - out
         w, h = abs(x1 - x0) + 2 * out, abs(y1 - y0) + 2 * out
         pos += [(left, low), (left + 2 * w, low), (left, low + 2 * h)]  # covers the whole rectangle
         ends += [(x0, y0, x1, y1)] * 3
-        kinds += [(radius, 1.0 if line else 0.0)] * 3
+        kinds += [(radius, float(kind))] * 3
     shader = _shapes()
     shader.bind()
     shader.uniform_float(
@@ -177,16 +184,53 @@ def _paint(shapes, colour) -> None:
 
 
 def _card(x0, y0, x1, y1, colour, radius) -> None:
-    _paint([(round(x0), round(y0), round(x1), round(y1), radius, False)], colour)
+    _paint([(round(x0), round(y0), round(x1), round(y1), radius, 0)], colour)
 
 
-def _icon(lines, x, y, size, colour) -> None:
-    """x, y: the upper left corner."""
-    k, half = size / 24, max(0.6, size / 34)
-    shapes = []
+def _on_pixels(lines, x: float, y: float, k: float) -> list[list[tuple[float, float]]]:
+    """Upright and level lines lie in the middle of a row of pixels, so they are sharp. Slanting ones stay as they are:
+    moved to whole pixels, point by point, they get kinks."""
+    out = []
     for line in lines:
-        points = [(round(x + px * k) + 0.5, round(y - py * k) + 0.5) for px, py in line]
-        shapes += [(*a, *b, half, True) for a, b in zip(points, points[1:])]
+        upright, level = set(), set()
+        for i, ((ax, ay), (bx, by)) in enumerate(zip(line, line[1:])):
+            if ax == bx:
+                upright |= {i, i + 1}
+            if ay == by:
+                level |= {i, i + 1}
+        if line[0] == line[-1]:  # closed: the first point is the last one
+            for found in (upright, level):
+                if found & {0, len(line) - 1}:
+                    found |= {0, len(line) - 1}
+        points = []
+        for i, (px, py) in enumerate(line):
+            at_x, at_y = x + px * k, y - py * k
+            points.append(
+                (math.floor(at_x) + 0.5 if i in upright else at_x, math.floor(at_y) + 0.5 if i in level else at_y)
+            )
+        out.append(points)
+    return out
+
+
+def _icon(lines, x, y, size, colour, filled: bool = False) -> None:
+    """x, y: the upper left corner. A line of two points of which the second is a number is a ring: ((x, y), radius).
+    filled: closed lines get a faint surface, which gives a small picture its shape."""
+    k, half = size / 24, max(0.6, size / 36)
+    x, y = round(x), round(y)
+    rings = [r for r in lines if not isinstance(r[1], tuple)]
+    drawn = _on_pixels([line for line in lines if isinstance(line[1], tuple)], x, y, k)
+    if filled:
+        corners = []
+        for line in drawn:
+            if len(line) > 3 and line[0] == line[-1]:
+                flat = [(px, py, 0.0) for px, py in line[:-1]]
+                corners += [line[i] for triangle in tessellate_polygon([flat]) for i in triangle]
+        if corners:
+            shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+            shader.uniform_float("color", (*colour[:3], colour[3] * 0.12))
+            batch_for_shader(shader, "TRIS", {"pos": corners}).draw(shader)
+    shapes = [(*a, *b, half, 1) for line in drawn for a, b in zip(line, line[1:])]
+    shapes += [(x + cx * k, y - cy * k, x + (cx + radius) * k, y - cy * k, half, 2) for (cx, cy), radius in rings]
     _paint(shapes, colour)
 
 
@@ -258,7 +302,7 @@ def _draw_modes(s: _Sheet, now: str, context) -> None:
     _draw_find(s, context, x + 11 * u, y0, y1)
 
 
-SEARCH = [[(10, 4), (14, 6), (16, 10), (14, 14), (10, 16), (6, 14), (4, 10), (6, 6), (10, 4)], [(14.5, 14.5), (21, 21)]]
+SEARCH = [((10, 10), 6.5), [(14.8, 14.8), (20.5, 20.5)]]
 
 
 def _draw_find(s: _Sheet, context, least: float, y0: float, y1: float) -> None:
@@ -375,8 +419,8 @@ CROSSED = [[(3, 21), (21, 3)]]
 
 
 def _draw_clash_files(s: _Sheet) -> None:
-    """The files of the clash set with two switches each: its clashes, and its own coloured objects. It takes the lower
-    part of the left side; the storeys are laid out in what is left above it."""
+    """The files of the clash set: an eye for the whole linked model, as in the Outliner, and at the right two switches,
+    for its clashes and for its own coloured objects. It takes the lower part of the left side; the storeys are laid out in what is left above it."""
     groups = clash_menu.file_rows()
     if not groups:
         return
@@ -387,7 +431,7 @@ def _draw_clash_files(s: _Sheet) -> None:
     _first_row["files"] = first
     shown = rows[first : first + fit]
     more = 18 * u if len(rows) > fit else 0
-    wide = min(260 * u, max(_width(r[1], size) for r in rows) + 82 * u)
+    wide = min(284 * u, max(_width(r[1][0], size) for r in rows) + 106 * u)
     tall = 26 * u + len(shown) * high + 2 * more
     x0, y = s.left + 12 * u, s.bottom + 84 * u + tall
     _card(x0 - 3 * u, y - tall - 3 * u, x0 + wide + 3 * u, y + 3 * u, CARD, 8 * u)
@@ -399,16 +443,20 @@ def _draw_clash_files(s: _Sheet) -> None:
             s.button(x0, y - more, x0 + wide, y, ("scroll_files", -1))
             _write(f"{first} more above", x0 + 10 * u, y - 13 * u, 10 * u, DIM)
         y -= more
-    for i, (leads, name, group, _names, colour, clashes, objects) in enumerate(shown):
+    for i, (leads, (name, path), group, _names, colour, clashes, objects) in enumerate(shown):
+        there = clash_menu.is_file_shown(path)
+        if there is not None:
+            s.button(x0 + 4 * u, y - 23 * u, x0 + 26 * u, y - 1 * u, ("link_eye", path))
+            _icon(EYE if there else EYE + CROSSED, x0 + 7.5 * u, y - 4.5 * u, 15 * u, TEXT if there else DIM)
         if leads or i == 0:  # the files of a group share their switches
             _card(
-                x0 + 8 * u, y - 17 * u, x0 + 18 * u, y - 7 * u, (*colour, 1.0 if clashes and objects else 0.35), 2 * u
+                x0 + 32 * u, y - 17 * u, x0 + 42 * u, y - 7 * u, (*colour, 1.0 if clashes and objects else 0.35), 2 * u
             )
             for place, (what, mark, on) in enumerate((("CLASHES", EYE, clashes), ("OBJECTS", BOX, objects))):
                 action, left = ("clash_file", group, what), x0 + wide - (48 - 23 * place) * u
                 s.button(left, y - 23 * u, left + 22 * u, y - 1 * u, action)
                 _icon(mark if on else mark + CROSSED, left + 3.5 * u, y - 4.5 * u, 15 * u, TEXT if on else DIM)
-        _write(_short(name, size, wide - 78 * u), x0 + 25 * u, y - 16 * u, size, TEXT if clashes else DIM)
+        _write(_short(name, size, wide - 102 * u), x0 + 49 * u, y - 16 * u, size, DIM if there is False else TEXT)
         y -= high
     if more and first + fit < len(rows):
         s.button(x0, y - more, x0 + wide, y, ("scroll_files", 1))
@@ -467,7 +515,7 @@ def _draw_ladder(s: _Sheet, scene) -> None:
         ex = x0 + wide - 26 * u  # a small square: only this storey
         s.button(ex, y - 28 * u, ex + 22 * u, y - 6 * u, only)
         if active and _hover != only or _hover in (only, ("storey", storey, "BELOW")):
-            mark = [[(6, 9), (18, 9), (18, 15), (6, 15), (6, 9)], [(6, 4), (18, 4)], [(6, 20), (18, 20)]]
+            mark = [[(4, 8), (20, 8), (20, 16), (4, 16), (4, 8)], [(7, 3), (17, 3)], [(7, 21), (17, 21)]]
             _icon(mark, ex + 3 * u, y - 9 * u, 16 * u, TEXT if _hover == only or not active else DARK)
         y -= high
     if more and first + fit < len(rows):
@@ -495,7 +543,7 @@ def _draw_bar(s: _Sheet, context) -> None:
         colour, middle = DARK if on else TEXT, x + w / 2
         key = keys.label(place)
         up = 0 if key else -6 * u
-        _icon(build.ALL[thing][5], middle - 11 * u, y1 - 5 * u + up, 22 * u, colour)
+        _icon(build.ALL[thing][5], middle - 12 * u, y1 - 3 * u + up, 24 * u, colour, True)
         name = _short(name, size, w - 4 * u)
         _write(name, middle - _width(name, size) / 2, y0 + 18 * u + up, size, colour)
         if key:
@@ -628,7 +676,7 @@ def _draw_menu(s: _Sheet, context, now: str) -> None:
         s.button(x, y0, x + w, y1, ("bar", key), HOT if on else None)
         usable = not key.startswith(menus.SOON) and module.ready(context, key)
         colour, middle = DARK if on else TEXT if usable else OFF, x + w / 2
-        _icon(icon, middle - 11 * u, y1 - 5 * u, 22 * u, colour)
+        _icon(icon, middle - 12 * u, y1 - 3 * u, 24 * u, colour, True)
         name = _short(name, size, w - 4 * u)
         _write(name, middle - _width(name, size) / 2, y0 + 18 * u, size, colour)
         if not live:  # the numbers stand where the keys go
@@ -996,23 +1044,23 @@ class SimpleOverlay(bpy.types.Gizmo):
         s = _Sheet(context)
         try:
             if now == "MODEL" and context.mode == "OBJECT" and tool.Ifc.get() is not None:
-                _draw_axes(s, context)  # the first ones: everything else lies on top of them
-            _draw_modes(s, now, context)
+                log.part("axes", _draw_axes, s, context)  # the first ones: everything else lies on top of them
+            log.part("modes", _draw_modes, s, now, context)
             if bar := menus.mode(context):
-                _draw_menu(s, context, bar)
+                log.part("menu", _draw_menu, s, context, bar)
             if tool.Ifc.get() is None:
                 _draw_welcome(s)
             if tool.Ifc.get() is not None and now == "SPACES":
-                _draw_rooms(s, context)
+                log.part("rooms", _draw_rooms, s, context)
             if tool.Ifc.get() is not None and now in ("MODEL", "SPACES", "CLASHES"):
                 if now == "CLASHES":
-                    _draw_clash_files(s)
-                _draw_ladder(s, context.scene)
+                    log.part("clash files", _draw_clash_files, s)
+                log.part("storeys", _draw_ladder, s, context.scene)
                 if now == "MODEL" and context.mode == "OBJECT":
-                    _draw_bar(s, context)
+                    log.part("bar", _draw_bar, s, context)
             if tool.Ifc.get() is not None and now in WITH_CARDS:
-                _draw_dock(s)
-                _draw_object(s, context)
+                log.part("dock", _draw_dock, s)
+                log.part("card", _draw_object, s, context)
             if find.is_open(context.region):
                 _draw_found(s)
         finally:
@@ -1027,6 +1075,7 @@ class SimpleOverlay(bpy.types.Gizmo):
             if x0 <= x <= x1 and y0 <= y <= y1:
                 _hover = action  # the last one lies on top
         if _hover != before:
+            log.hovered()
             context.region.tag_redraw()
         tells = not _says_enough(_hover)
         if self.use_tooltip != tells:
@@ -1103,6 +1152,8 @@ class Press(bpy.types.Operator):
             return card.ITEMS[_hover[1]].about
         if _hover and _hover[0] == "next":  # next_values says what each is
             return next(v.about for v in next_values.of_thing(_hover[1]) if v.prop == _hover[2])
+        if _hover and _hover[0] == "link_eye":
+            return "Show or hide this linked model, as the eye in the Outliner does"
         if _hover and _hover[0] == "clash_file":
             if _hover[2] == "CLASHES":
                 return "Show or hide all clashes this file is part of"
@@ -1174,6 +1225,10 @@ class Press(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def act(self, context):
+        with log.timed("button " + " ".join(str(a) for a in self.action)):
+            return self._act(context)
+
+    def _act(self, context):
         global _folded
         what, *rest = self.action
         if what == "mode":
@@ -1211,6 +1266,8 @@ class Press(bpy.types.Operator):
             _swap_place(context)
         elif what == "scroll_files":
             _first_row["files"] = _first_row.get("files", 0) + 3 * rest[0]
+        elif what == "link_eye":
+            clash_menu.switch_file(rest[0])
         elif what == "clash_file":
             clash_menu.switch(*rest)
         elif what == "build":

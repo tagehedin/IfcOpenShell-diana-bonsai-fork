@@ -45,6 +45,8 @@ def extent() -> tuple[np.ndarray, np.ndarray] | None:
     """Lowest and highest corner of all that is built or grows, with the ground."""
     boxes = []
     for obj in bpy.data.objects:
+        if obj.library is not None:  # what is linked is not in this project, and may be tens of thousands
+            continue
         element = tool.Ifc.get_entity(obj) if obj.type == "MESH" and obj.data.polygons else None
         if element is not None and element.is_a("IfcElement") and not element.is_a("IfcFeatureElement"):
             boxes.append(np.array(obj.bound_box) @ np.array(obj.matrix_world.to_3x3()).T + obj.matrix_world.translation)

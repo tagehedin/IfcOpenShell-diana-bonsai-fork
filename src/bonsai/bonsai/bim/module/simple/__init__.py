@@ -34,6 +34,7 @@ storeys.py  one click: draw on this storey, and hide what is above it
 to_storey.py  Storey on the card: move what is selected to another storey
 storey_edit.py  the plus, the padlock and typing in the ladder
 modes.py    Model, Spaces, Drawings, Sheets, Clashes: each a workspace, made when it is missing
+log.py      what is done and how long it takes, in the console
 keys.py     1 to 9 in Simple only; left alone where another add-on or the user has them
 """
 
@@ -47,6 +48,7 @@ from . import (
     explore_menu,
     find,
     keys,
+    log,
     menus,
     modes,
     new_opening,
@@ -130,6 +132,9 @@ classes = (
     overlay.SimpleOverlayGroup,
 )
 
+for cls in classes:
+    log.watch(cls)
+
 
 def register():
     bpy.types.VIEW3D_MT_editor_menus.append(modes.draw_header)
@@ -139,9 +144,11 @@ def register():
     new_profile.register()
     drawing_menu.register()
     keys.register()
+    log.register()
 
 
 def unregister():
+    log.unregister()
     keys.unregister()
     find.stop()
     modes.stop()

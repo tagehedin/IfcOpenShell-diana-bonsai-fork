@@ -21,12 +21,13 @@ set up in one stays as it was. A missing one is made. One that was there already
 first time it is reached through the switch: only the view and the floating parts are left. Panels brings them back."""
 
 import itertools
+import time
 
 import bpy
 
 import bonsai.tool as tool
 
-from . import storeys
+from . import log, storeys
 
 MODES = {"MODEL": "Model", "SPACES": "Spaces", "DRAWINGS": "Drawings", "SHEETS": "Sheets", "CLASHES": "Clashes"}
 NAMES = {**MODES, "MODEL": "Simple"}  # of the workspaces
@@ -74,14 +75,17 @@ def _add_panels(window, mode: str):
     yield  # its tabs are there when it has been drawn once
     side.spaces.active.context = "SCENE"
     tool.Blender.setup_tabs()
-    screen.BIMAreaProperties[list(screen.areas).index(side)].tab = TABS[mode]
+    screen.BIMAreaProperties[list(screen.areas).index(side)].tab = TABS.get(mode, "PROJECT")
 
 
 def _make(window, mode: str):
     """Steps with a pause after each: Blender changes workspaces and areas between two events."""
+    old, before = window.workspace, {w.as_pointer() for w in bpy.data.workspaces}
     with bpy.context.temp_override(window=window):
         bpy.ops.workspace.duplicate()
-    old = window.workspace
+    made = next((w for w in bpy.data.workspaces if w.as_pointer() not in before), None)
+    if made is not None and window.workspace == old:  # before it is on the screen: nothing in it can be moving yet
+        _clean(window, made, mode)
     for _ in range(20):
         yield
         if window.workspace != old:
@@ -94,7 +98,16 @@ def _make(window, mode: str):
     workspace = window.workspace
     workspace.name = NAMES[mode]
     workspace[MARK] = mode
-    _clean(window, workspace, mode)
+    if not workspace.get(CLEAN):
+        yield from _settle()
+        _clean(window, workspace, mode)
+
+
+def _settle():
+    """Blender crashes when an area is closed while a panel inside another panel slides open or shut in it: at the next
+    movement of the mouse it asks a panel that is gone (seen in 5.2.1 and 5.2.5, without any add-on). That takes 0.3 s."""
+    for _ in range(10):
+        yield
 
 
 def _clean(window, workspace, mode: str) -> None:
@@ -130,6 +143,9 @@ def _toggle_panels(window, mode: str):
     _show_bars(_biggest(screen).spaces.active, not found, mode)  # before an area comes or goes, see _clean
     if not found:
         yield from _add_panels(window, mode)
+    if found:
+        yield from _settle()
+        found = [a for a in screen.areas if a.type == "PROPERTIES"]
     while found:  # looked up again: Blender may have moved the others
         with bpy.context.temp_override(window=window, screen=screen, area=found[0]):
             if bpy.ops.screen.area_close() != {"FINISHED"}:
@@ -204,8 +220,13 @@ def look_freely(context) -> None:
 
 
 def _arrive(window, mode: str):
-    yield from _prepare(window, mode)
-    _look_there(window, mode)
+    from . import spaces_menu
+
+    first = mode == "SPACES" and not window.workspace.get(spaces_menu.SEEN)
+    with log.timed(f"to {MODES[mode]}: the model as it is needed there"):
+        yield from _prepare(window, mode)
+    if not (first and window.workspace.get(spaces_menu.SEEN)):  # it has just been turned to the plan
+        _look_there(window, mode)
     if tool.Ifc.get() is not None and mode != "SHEETS":  # a town is larger than the 1 km that Blender shows
         from bonsai.bim.module.simple import site_view
         from bonsai.bim.module.town import reach
@@ -232,12 +253,15 @@ def _prepare(window, mode: str):
         if mode in ("MODEL", "SPACES", "CLASHES"):
             if props.active_drawing_id:
                 _drawing = tool.Ifc.get().by_id(props.active_drawing_id).GlobalId
-                bpy.ops.bim.activate_model()
+                with log.timed("the drawing is left"):
+                    bpy.ops.bim.activate_model()
             if _hidden:
-                storeys.hide(_hidden)
+                with log.timed("the hidden storeys are hidden again"):
+                    storeys.hide(_hidden)
                 _hidden.clear()
             if mode == "SPACES":
-                spaces_menu.enter(bpy.context)
+                with log.timed("one storey, its rooms, and no roof"):
+                    spaces_menu.enter(bpy.context)
             return
         if hidden := storeys.hidden():
             _hidden[:] = hidden
@@ -245,7 +269,8 @@ def _prepare(window, mode: str):
         if mode == "DRAWINGS" and _drawing and not props.active_drawing_id:
             drawing, _drawing = storeys.by_guid(_drawing), ""
             if drawing is not None:
-                bpy.ops.bim.activate_drawing(drawing=drawing.id())
+                with log.timed(f"the drawing {drawing.Name} is opened again"):
+                    bpy.ops.bim.activate_drawing(drawing=drawing.id())
 
 
 def _start(steps) -> None:
@@ -258,8 +283,11 @@ def _step():
     global _making
     if _making is None:
         return None
+    start = time.perf_counter()
     try:
         next(_making)
+        if (took := time.perf_counter() - start) > 0.05:
+            log.say(f"a step towards the mode took {took * 1000:.0f} ms")
         return 0.05
     except StopIteration:
         pass
@@ -298,7 +326,8 @@ class SwitchMode(bpy.types.Operator):
             if window.workspace != found:
                 if self.mode != "MODEL" and not found.get(CLEAN):
                     _clean(window, found, self.mode)
-                window.workspace = found
+                with log.timed(f"to {MODES[self.mode]}: Blender changes the tab"):
+                    window.workspace = found
                 _start(_arrive(window, self.mode))
             return {"FINISHED"}
         _start(itertools.chain(_make(window, self.mode), _arrive(window, self.mode)))
