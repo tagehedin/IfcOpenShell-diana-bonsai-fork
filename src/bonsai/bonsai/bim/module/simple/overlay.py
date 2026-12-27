@@ -174,6 +174,7 @@ def _paint(shapes, colour) -> None:
         batch = _batches[key] = _batch_of(shapes)
         while len(_batches) > MOST:
             del _batches[next(iter(_batches))]  # the oldest
+    gpu.state.blend_set("ALPHA")  # writing a text turns it off, and then all that is drawn after it has rough edges
     shader = _shapes()
     shader.bind()
     shader.uniform_float(
@@ -238,6 +239,8 @@ def _icon(lines, x, y, size, colour, filled: bool = False) -> None:
     shapes, surface = kept
     if surface is not None:
         shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        gpu.state.blend_set("ALPHA")
+        shader.bind()
         shader.uniform_float("color", (*colour[:3], colour[3] * 0.12))
         surface.draw(shader)
     _paint(shapes, colour)
