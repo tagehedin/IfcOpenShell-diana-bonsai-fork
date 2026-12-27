@@ -40,6 +40,8 @@ keys.py     1 to 9 in Simple only; left alone where another add-on or the user h
 
 import bpy
 
+from bonsai.bim.module.project import visibility_why
+
 from . import (
     build,
     card,
@@ -145,6 +147,7 @@ def register():
     drawing_menu.register()
     keys.register()
     log.register()
+    visibility_why.register_checker("spaces", spaces_menu.why_not_seen)
 
 
 def unregister():

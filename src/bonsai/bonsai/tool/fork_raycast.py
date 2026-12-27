@@ -56,6 +56,8 @@ _CLIP_RAY_EPS = 1e-4
 
 
 class ForkRaycast:
+    view_planes: list[tuple[float, float, float, float]] = []  # what a view cuts away by itself: Spaces in Simple
+
     @classmethod
     def _get_combined_clip_planes(cls) -> list[tuple[float, float, float, float]]:
         """All currently active clip constraints as ``(a, b, c, d)`` half-space equations.
@@ -72,6 +74,7 @@ class ForkRaycast:
         box_planes = tool.ClipBox.get_active_planes()
         if box_planes:
             planes.extend(box_planes)
+        planes.extend(ForkRaycast.view_planes)
         return planes
 
     @classmethod

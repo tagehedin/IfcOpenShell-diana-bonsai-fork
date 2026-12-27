@@ -15,7 +15,7 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""Spaces in Simple: the storey seen from above with the roof lifted off, and the rooms on it. Every room says its number,
+"""Spaces in Simple: the storey seen from above, cut as in a plan, and the rooms on it. Every room says its number,
 name and size where it lies; a click on it gives its card. The bar has what makes rooms and checks them. All of it is the
 Rooms module's own data, so its panel shows the same (fork)."""
 
@@ -33,14 +33,16 @@ import bonsai.tool as tool
 from bonsai.bim.module.pool.operator import DrawOutline
 from bonsai.bim.module.rooms import operator as rooms
 from bonsai.bim.module.rooms import rooms_core as rc
+from bonsai.tool.fork_raycast import ForkRaycast
 
 from . import card, menus, storeys
 from .menus import Tile
 
 MODE = "SPACES"
-KEPT = "fork_simple_spaces"  # on the scene, so that a file that was saved here still gets its roof back
+KEPT = "fork_simple_spaces"  # on the scene, so that a file that was saved here is put back as it was
 SEEN = "fork_simple_spaces_seen"  # on the workspace: it has been turned to the plan once
-HEAD = 1.8  # m above the floor: what lies higher is lifted off
+CUT = 1.2  # m above the floor, as in a plan
+UNDER = 0.5  # m below it: the floor itself is seen
 BAR = (
     ("PLACE", "Place Rooms", [[(4, 4), (20, 4), (20, 20), (4, 20), (4, 4)], [(12, 8), (12, 16)], [(8, 12), (16, 12)]]),
     ("DRAW", "Draw a Room", [[(4, 20), (4, 6), (14, 6), (14, 11), (20, 11), (20, 20), (4, 20)], [(12, 3), (16, 3)], [(14, 1), (14, 5)]]),
@@ -96,10 +98,13 @@ def middle_of(obj) -> Vector:
     corners = [Vector(c) for c in obj.bound_box]
     middle = sum(corners, Vector()) / 8
     middle.z = max(c.z for c in corners)
-    return obj.matrix_world @ middle
+    middle = obj.matrix_world @ middle
+    if planes := ForkRaycast.view_planes:
+        middle.z = min(middle.z, planes[0][3])  # not above where the room is cut
+    return middle
 
 
-# --- the roof is lifted off ------------------------------------------------------------------------------------
+# --- the storey is cut ------------------------------------------------------------------------------------
 
 
 _here: tuple = (None, "")  # the same as on the scene, for this project: Ctrl+Z may take it from there
@@ -124,11 +129,8 @@ def _forget_kept() -> None:
         del bpy.context.scene[KEPT]
 
 
-def is_lifted(element) -> bool:
-    return element.GlobalId in _kept().get("lifted", ())
-
-
 def _put_back(guids) -> None:
+    """What lay over the heads was hidden here until 2612271509, and a file that was saved then still has it so."""
     for guid in guids:
         element = storeys.by_guid(guid)
         obj = tool.Ifc.get_object(element) if element is not None else None
@@ -136,26 +138,101 @@ def _put_back(guids) -> None:
             obj.hide_set(False)
 
 
-def lift(on: bool = True) -> None:
-    """Hide what lies over the heads of those on this storey. What was hidden already is left alone. Off: all of it is
-    put back, for a look at the whole building."""
-    kept, at = _kept(), storey()
-    _put_back(kept.get("lifted", ()))
-    kept["lifted"] = []
-    floor = tool.Ifc.get_object(at) if at and on else None
-    if floor is not None:
-        over = floor.matrix_world.translation.z + HEAD
-        for obj in bpy.context.view_layer.objects:
-            if obj.type != "MESH" or not obj.visible_get():
-                continue
-            element = tool.Ifc.get_entity(obj)
-            if element is None or not element.is_a("IfcElement"):
-                continue
-            if min((obj.matrix_world @ Vector(c)).z for c in obj.bound_box) > over:
-                obj.hide_set(True)
-                kept["lifted"].append(element.GlobalId)
+def cut() -> list[tuple[float, float, float, float]]:
+    """The planes that the storey lies between: a, b, c, d of ax + by + cz + d >= 0. None for the whole building.
+
+    The view cuts the model, own and linked, and nothing is hidden: hiding a storey makes Blender work out the whole
+    scene, and send all of it to the graphics card again when it is shown. That took 5 to 15 s in a large project."""
+    kept = _kept()
+    at = storey() if kept and not kept.get("all") else None
+    floor = tool.Ifc.get_object(at) if at else None
+    if floor is None:
+        return []
+    z = floor.matrix_world.translation.z
+    return [(0.0, 0.0, -1.0, z + CUT), (0.0, 0.0, 1.0, UNDER - z)]
+
+
+def keep_cut(view) -> None:
+    """Called with the RegionView3D for every picture: the cut follows the storey, and comes back after a file was
+    opened. The clipping planes that somebody made cut here too."""
+    if not _kept() or tool.ClipBox.get_active_planes():
+        ForkRaycast.view_planes = []
+        return
+    planes = ForkRaycast.view_planes = cut()
+    if not bpy.app.timers.is_registered(_watch):
+        bpy.app.timers.register(_watch, first_interval=1.0)
+    _clip(view, planes)
+
+
+def _clip(view, planes) -> None:
+    planes = planes + [(*normal, -normal.dot(point)) for point, normal in tool.Project.get_clipping_planes_normals()]
+    if not planes:
+        if view.use_clip_planes:
+            view.use_clip_planes = False
+        return
+    wanted = [planes[i % len(planes)] for i in range(6)]
+    if view.use_clip_planes and all(
+        abs(a - b) < 1e-3 for ours, its in zip(wanted, view.clip_planes) for a, b in zip(ours, its)
+    ):
+        return
+    view.clip_planes = wanted
+    view.use_clip_planes = True
+
+
+def why_not_seen(target, context):
+    """For Why Can't I See It?"""
+    from bonsai.bim.module.project import visibility_why as why
+
+    points = why.world_points(target) if ForkRaycast.view_planes else None
+    if points is not None and len(points) and why._all_outside(points, ForkRaycast.view_planes):
+        return why.Reason("Spaces shows one storey, cut above the floor. It is above or below that.")
+    return None
+
+
+def rows() -> list[tuple]:
+    """The storeys as the list shows them: here only the one that is looked into is seen."""
+    kept = _kept()
+    if not kept or kept.get("all"):
+        return storeys.rows()
+    return [(*row[:4], row[3]) for row in storeys.rows()]
+
+
+def go(context, storey_id: int, show: str) -> None:
+    """Another storey, or the whole building. Not an operator: Blender works out the whole scene around those."""
+    kept = _kept()
+    kept["all"] = show == "ALL"
+    if show != "ALL" and storey_id != storeys.active_id():
+        tool.Spatial.set_default_container(tool.Ifc.get().by_id(storey_id))
     _keep(kept)
+    _show_it()
     look_again()
+    keep_cut(context.region_data)
+    context.region.tag_redraw()
+
+
+def _show_it() -> None:
+    """The storey itself may have been hidden in Model."""
+    at, kept = storey(), _kept()
+    hidden = storeys.hidden()
+    if kept.get("all"):
+        need = hidden
+    else:
+        need = [at.GlobalId] if at is not None and at.GlobalId in hidden else []
+    if need:
+        if kept.get("storeys") is None:
+            kept["storeys"] = hidden  # to be hidden again on the way out
+            _keep(kept)
+        storeys.hide([guid for guid in hidden if guid not in need])
+    _show_rooms(True)
+
+
+def _show_rooms(on: bool) -> None:
+    """Only the rooms: the switch in the panels takes the site, the building and the storeys too, and then Blender works
+    out the whole scene also where there is no room."""
+    for space in tool.Ifc.get().by_type("IfcSpace"):
+        obj = tool.Ifc.get_object(space)
+        if isinstance(obj, bpy.types.Object) and obj.hide_viewport == on:
+            obj.hide_viewport = not on
 
 
 def enter(context) -> None:
@@ -165,12 +242,10 @@ def enter(context) -> None:
         if not rows:
             return
         tool.Spatial.set_default_container(tool.Ifc.get().by_id(rows[-1][0]))
-    _keep({"rooms": tool.Spatial.get_spatial_props().is_visible, "storeys": storeys.hidden(), "lifted": []})
-    storeys.go(storeys.active_id(), "ONLY")
-    tool.Spatial.set_space_visibility(True)
-    lift()
-    if not bpy.app.timers.is_registered(_watch):
-        bpy.app.timers.register(_watch, first_interval=1.0)
+    _keep({"rooms": tool.Spatial.get_spatial_props().is_visible, "storeys": None})
+    _show_it()
+    look_again()
+    keep_cut(context.region_data)
     if not context.workspace.get(SEEN):
         context.workspace[SEEN] = True
         context.view_layer.update()  # which walls are seen is known after this
@@ -179,10 +254,12 @@ def enter(context) -> None:
 
 def _from_above(context) -> None:
     """The storey's walls fill the part of the view that the list of storeys, the bar and the tabs leave free."""
+    at, everything = storey(), _kept().get("all")
     corners = [
         obj.matrix_world @ Vector(c)
-        for obj in context.view_layer.objects
-        if obj.visible_get() and (e := tool.Ifc.get_entity(obj)) is not None and e.is_a("IfcWall")
+        for wall in tool.Ifc.get().by_type("IfcWall")
+        if everything or ifcopenshell.util.element.get_container(wall, ifc_class="IfcBuildingStorey") == at
+        if isinstance(obj := tool.Ifc.get_object(wall), bpy.types.Object) and obj.visible_get()
         for c in obj.bound_box
     ]
     region, view, u = context.region, context.region_data, context.preferences.system.ui_scale
@@ -200,13 +277,27 @@ def _from_above(context) -> None:
 
 def leave() -> None:
     """The model as it was before, also after the file was closed in between."""
+    from . import modes
+
     kept = _kept()
     if not kept:
         return
     _forget_kept()
+    ForkRaycast.view_planes = []
+    for screen in {s for w in bpy.data.workspaces if modes.mode_of(w) == MODE for s in w.screens}:
+        for area in screen.areas:
+            if area.type == "VIEW_3D":
+                _clip(area.spaces.active.region_3d, [])
     _put_back(kept.get("lifted", ()))
-    storeys.hide(kept.get("storeys", []))
-    tool.Spatial.set_space_visibility(bool(kept.get("rooms")))
+    if kept.get("storeys") is not None:
+        storeys.hide(kept["storeys"])
+    shown = bool(kept.get("rooms"))
+    if tool.Spatial.get_spatial_props().is_visible != shown:  # a tool has switched them on meanwhile
+        tool.Spatial.set_space_visibility(shown)
+    elif shown:
+        tool.Spatial.hide_rooms_of_hidden_storeys()
+    else:
+        _show_rooms(False)
 
 
 def _watch():
@@ -224,6 +315,7 @@ def _watch():
 
 
 def stop() -> None:
+    ForkRaycast.view_planes = []
     if bpy.app.timers.is_registered(_watch):
         bpy.app.timers.unregister(_watch)
 

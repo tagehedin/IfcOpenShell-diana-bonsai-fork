@@ -77,6 +77,8 @@ _first_row: dict[int, int] = {}  # ifc file: the uppermost storey shown in a lad
 def forget() -> None:
     global _hover, _at, choosing_more
     _buttons.clear()
+    _batches.clear()
+    _icons.clear()
     _mouse.clear()
     choosing_more = False
     _at = ((), None)
@@ -161,8 +163,28 @@ def _shapes():
     return _shader
 
 
+_batches: dict = {}  # what was drawn last: most of it is the same in the next picture
+_icons: dict = {}  # (lines, place, size, filled): (its shapes, its surface)
+MOST = 600
+
+
 def _paint(shapes, colour) -> None:
     """shapes: (x0, y0, x1, y1, radius, 0 a card, 1 a line, 2 a ring around the first point through the second)"""
+    if (batch := _batches.get(key := tuple(shapes))) is None:
+        batch = _batches[key] = _batch_of(shapes)
+        while len(_batches) > MOST:
+            del _batches[next(iter(_batches))]  # the oldest
+    shader = _shapes()
+    shader.bind()
+    shader.uniform_float(
+        "ModelViewProjectionMatrix", gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix()
+    )
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in colour[:3]]
+    shader.uniform_float("paint", (*linear, colour[3]))  # as Blender's own shaders do
+    batch.draw(shader)
+
+
+def _batch_of(shapes):
     pos, ends, kinds = [], [], []
     for x0, y0, x1, y1, radius, kind in shapes:
         out = radius + 1 if kind else 1
@@ -173,14 +195,7 @@ def _paint(shapes, colour) -> None:
         pos += [(left, low), (left + 2 * w, low), (left, low + 2 * h)]  # covers the whole rectangle
         ends += [(x0, y0, x1, y1)] * 3
         kinds += [(radius, float(kind))] * 3
-    shader = _shapes()
-    shader.bind()
-    shader.uniform_float(
-        "ModelViewProjectionMatrix", gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix()
-    )
-    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in colour[:3]]
-    shader.uniform_float("paint", (*linear, colour[3]))  # as Blender's own shaders do
-    batch_for_shader(shader, "TRIS", {"pos": pos, "ends": ends, "shape": kinds}).draw(shader)
+    return batch_for_shader(_shapes(), "TRIS", {"pos": pos, "ends": ends, "shape": kinds})
 
 
 def _card(x0, y0, x1, y1, colour, radius) -> None:
@@ -215,8 +230,21 @@ def _on_pixels(lines, x: float, y: float, k: float) -> list[list[tuple[float, fl
 def _icon(lines, x, y, size, colour, filled: bool = False) -> None:
     """x, y: the upper left corner. A line of two points of which the second is a number is a ring: ((x, y), radius).
     filled: closed lines get a faint surface, which gives a small picture its shape."""
-    k, half = size / 24, max(0.6, size / 36)
-    x, y = round(x), round(y)
+    key = (tuple(tuple(line) for line in lines), round(x), round(y), size, filled)
+    if (kept := _icons.get(key)) is None:
+        kept = _icons[key] = _icon_shapes(lines, round(x), round(y), size, filled)
+        while len(_icons) > MOST:
+            del _icons[next(iter(_icons))]
+    shapes, surface = kept
+    if surface is not None:
+        shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        shader.uniform_float("color", (*colour[:3], colour[3] * 0.12))
+        surface.draw(shader)
+    _paint(shapes, colour)
+
+
+def _icon_shapes(lines, x: int, y: int, size: float, filled: bool) -> tuple:
+    k, half, surface = size / 24, max(0.6, size / 36), None
     rings = [r for r in lines if not isinstance(r[1], tuple)]
     drawn = _on_pixels([line for line in lines if isinstance(line[1], tuple)], x, y, k)
     if filled:
@@ -227,11 +255,10 @@ def _icon(lines, x, y, size, colour, filled: bool = False) -> None:
                 corners += [line[i] for triangle in tessellate_polygon([flat]) for i in triangle]
         if corners:
             shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-            shader.uniform_float("color", (*colour[:3], colour[3] * 0.12))
-            batch_for_shader(shader, "TRIS", {"pos": corners}).draw(shader)
+            surface = batch_for_shader(shader, "TRIS", {"pos": corners})
     shapes = [(*a, *b, half, 1) for line in drawn for a, b in zip(line, line[1:])]
     shapes += [(x + cx * k, y - cy * k, x + (cx + radius) * k, y - cy * k, half, 2) for (cx, cy), radius in rings]
-    _paint(shapes, colour)
+    return shapes, surface
 
 
 def _width(text: str, size: float) -> float:
@@ -464,8 +491,7 @@ def _draw_clash_files(s: _Sheet) -> None:
     s.files = tall + 14 * u
 
 
-def _draw_ladder(s: _Sheet, scene) -> None:
-    rows = storeys.rows()
+def _draw_ladder(s: _Sheet, scene, rows) -> None:
     if not rows:
         return
     u, size, small, high = s.u, 12 * s.u, 10 * s.u, 38 * s.u
@@ -521,6 +547,12 @@ def _draw_ladder(s: _Sheet, scene) -> None:
     if more and first + fit < len(rows):
         s.button(x0, y - more, x0 + wide, y, ("scroll", 1))
         _write(f"{len(rows) - first - fit} more below", x0 + 10 * u, y - 13 * u, small, DIM)
+
+
+def _rows(mode: str) -> list[tuple]:
+    from . import spaces_menu
+
+    return spaces_menu.rows() if mode == "SPACES" else storeys.rows()
 
 
 def _draw_bar(s: _Sheet, context) -> None:
@@ -1039,6 +1071,10 @@ class SimpleOverlay(bpy.types.Gizmo):
             _drew = bool(now)
             _buttons[key] = []
             return
+        if now == "SPACES" and tool.Ifc.get() is not None:
+            from . import spaces_menu
+
+            spaces_menu.keep_cut(context.region_data)
         gpu.state.blend_set("ALPHA")
         gpu.state.depth_test_set("NONE")
         s = _Sheet(context)
@@ -1055,7 +1091,7 @@ class SimpleOverlay(bpy.types.Gizmo):
             if tool.Ifc.get() is not None and now in ("MODEL", "SPACES", "CLASHES"):
                 if now == "CLASHES":
                     log.part("clash files", _draw_clash_files, s)
-                log.part("storeys", _draw_ladder, s, context.scene)
+                log.part("storeys", _draw_ladder, s, context.scene, _rows(now))
                 if now == "MODEL" and context.mode == "OBJECT":
                     log.part("bar", _draw_bar, s, context)
             if tool.Ifc.get() is not None and now in WITH_CARDS:
@@ -1236,11 +1272,12 @@ class Press(bpy.types.Operator):
         elif what == "storey":
             in_spaces = modes.mode_of(context.workspace) == "SPACES"
             show = "ONLY" if in_spaces and rest[1] == "BELOW" else rest[1]  # one plan at a time
-            bpy.ops.bim.fork_simple_storey("EXEC_DEFAULT", True, storey=rest[0], show=show)
             if in_spaces:
                 from . import spaces_menu
 
-                spaces_menu.lift(show != "ALL")
+                spaces_menu.go(context, rest[0], show)
+            else:
+                bpy.ops.bim.fork_simple_storey("EXEC_DEFAULT", True, storey=rest[0], show=show)
         elif what == "room":
             from . import spaces_menu
 
