@@ -173,7 +173,7 @@ def _pieces() -> list[Entry]:
 def _places() -> list[Entry]:
     def go(storey: int) -> Callable:
         return lambda context, operator: bpy.ops.bim.fork_simple_storey(
-            "EXEC_DEFAULT", True, storey=storey, show="BELOW"
+            "EXEC_DEFAULT", True, storey=storey, show="HERE"
         )
 
     entries = [Entry(row[1], "Go to storey", go(row[0]), "MODEL", "", "våning level") for row in storeys.rows()]

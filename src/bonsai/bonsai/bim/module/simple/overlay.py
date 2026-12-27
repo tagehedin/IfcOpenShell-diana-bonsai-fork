@@ -533,7 +533,7 @@ def _draw_ladder(s: _Sheet, scene, rows) -> None:
         y -= more
     for storey, name, height, active, visible in shown:
         only = ("storey", storey, "ONLY")
-        s.button(x0, y - high + 2 * u, x0 + wide, y, ("storey", storey, "BELOW"), LIGHT if active else None)
+        s.button(x0, y - high + 2 * u, x0 + wide, y, ("storey", storey, "HERE"), LIGHT if active else None)
         colour = DARK if active else TEXT if visible else DIM
         _write(_short(name, size, wide - 38 * u), x0 + 10 * u, y - 15 * u, size, colour)
         _write(height, x0 + 10 * u, y - 29 * u, small, colour if active else DIM)
@@ -543,7 +543,7 @@ def _draw_ladder(s: _Sheet, scene, rows) -> None:
             _typed(s, x0 + 10 * u, y - 29 * u, x0 + wide - 4 * u, small)
         ex = x0 + wide - 26 * u  # a small square: only this storey
         s.button(ex, y - 28 * u, ex + 22 * u, y - 6 * u, only)
-        if active and _hover != only or _hover in (only, ("storey", storey, "BELOW")):
+        if active and _hover != only or _hover in (only, ("storey", storey, "HERE")):
             mark = [[(4, 8), (20, 8), (20, 16), (4, 16), (4, 8)], [(7, 3), (17, 3)], [(7, 21), (17, 21)]]
             _icon(mark, ex + 3 * u, y - 9 * u, 16 * u, TEXT if _hover == only or not active else DARK)
         y -= high
@@ -1204,7 +1204,7 @@ class Press(bpy.types.Operator):
             "storey": (
                 "Show every storey. Double click to change the name of the project"
                 if _hover and _hover[2:] == ("ALL",)
-                else "Draw on this storey and hide those above. The small square: show only this storey.\n"
+                else "Draw on this storey. The small square: show only this storey, and again: show all.\n"
                 "Double click its name or height to change it"
             ),
             "welcome": "Start a project, or open one",
@@ -1233,7 +1233,7 @@ class Press(bpy.types.Operator):
 
     @staticmethod
     def is_storey_text(context) -> bool:
-        return _hover[0] == "storey" and _hover[2] == "BELOW" and not storey_edit.is_locked(context.scene)
+        return _hover[0] == "storey" and _hover[2] == "HERE" and not storey_edit.is_locked(context.scene)
 
     def invoke(self, context, event):
         global _pressed
@@ -1281,7 +1281,7 @@ class Press(bpy.types.Operator):
             bpy.ops.bim.fork_simple_mode(mode=rest[0])
         elif what == "storey":
             in_spaces = modes.mode_of(context.workspace) == "SPACES"
-            show = "ONLY" if in_spaces and rest[1] == "BELOW" else rest[1]  # one plan at a time
+            show = "ONLY" if in_spaces and rest[1] == "HERE" else rest[1]  # one plan at a time
             if in_spaces:
                 from . import spaces_menu
 

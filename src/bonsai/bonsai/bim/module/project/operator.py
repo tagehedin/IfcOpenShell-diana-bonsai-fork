@@ -4272,7 +4272,7 @@ class RefreshClippingPlanes(bpy.types.Operator):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.total_planes = 0
+        self.total_planes = None  # not known yet: started after the last plane was deleted, it still takes the cut away
         self.camera = None
         self._last_plane_matrices: dict[bpy.types.Object, tuple[float, ...]] = {}
 
@@ -4483,6 +4483,9 @@ class RefreshClippingPlanes(bpy.types.Operator):
                     data.use_clip_planes = False
         data.update()
         region.tag_redraw()
+        if not tool.ClipBox.get_active_planes():
+            planes = [tuple(p) for p in data.clip_planes] if data.use_clip_planes else None
+            tool.ClipBox.cut_every_tab(planes, but=data)
         # diana-bonsai-fork 2026-12-09: only 3D views show the cut. Upstream redrew EVERY area here, and this
         # runs on every mouse step of a clip plane drag, so open panels (e.g. Links, slow on Windows) were
         # rebuilt on every step too.

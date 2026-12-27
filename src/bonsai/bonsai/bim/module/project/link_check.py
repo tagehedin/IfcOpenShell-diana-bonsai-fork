@@ -946,6 +946,7 @@ def _read_link_data(name: str, ifc_path: Path) -> _LinkData:
 class _LinkData:
     def __init__(self, ifc_path: Path):
         self.ifc_path = ifc_path
+        self.real_path = ifc_path.resolve()  # once, with the reading: 35 ms each on an office network
         self.meta = _read_json(sidecar(self.ifc_path, META_SUFFIX))
         if self.meta and self.meta.get("version") != VERSION:
             self.meta = None
@@ -1277,9 +1278,8 @@ def _check_guids(result: LinkResult, link, data: _LinkData, host: Optional[_Host
                 OK,
                 f"{len(spatial)} site, building, storey or space ID(s) are the same as in your model. That is usual when a model is made from yours and does no harm.",
             )
-    mine = data.ifc_path.resolve()
     for key, other in all_data.items():
-        if other is None or key == link.filepath or other.ifc_path.resolve() == mine:
+        if other is None or key == link.filepath or other.real_path == data.real_path:
             continue
         n = sum(
             1

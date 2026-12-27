@@ -242,6 +242,7 @@ class ClipBox:
             cls._region_by_key[key] = (area, region)
             cls._arm_region(area, region, region_3d, planes)
             cls._view_matrix_at_arm[key] = tuple(tuple(row) for row in region_3d.view_matrix)
+        cls.cut_every_tab(planes)
 
     @classmethod
     def _region_is_renderable(cls, region: Any, region_3d: Any) -> bool:
@@ -292,6 +293,22 @@ class ClipBox:
                 region_3d.update()
 
     @classmethod
+    def cut_every_tab(cls, planes, but=None) -> None:
+        """The 3D views of all workspaces, also those that are not on the screen: each keeps a cut of its own, and
+        one that was taken away in one tab stayed in the others (diana-bonsai-fork 2026-12-27).
+
+        ``planes``: the six planes, or None for no cut. ``but``: a RegionView3D that has been done already."""
+        for screen in bpy.data.screens:
+            for area in screen.areas:
+                region_3d = area.spaces.active.region_3d if area.type == "VIEW_3D" else None
+                if region_3d is None or region_3d == but:
+                    continue
+                if planes:
+                    region_3d.clip_planes = planes
+                if region_3d.use_clip_planes != bool(planes):
+                    region_3d.use_clip_planes = bool(planes)
+
+    @classmethod
     def clear_clip_planes(cls) -> None:
         """Disable clip planes on every 3D viewport region.
 
@@ -307,6 +324,7 @@ class ClipBox:
             with contextlib.suppress(ReferenceError, AttributeError, TypeError):
                 region_3d.use_clip_planes = False
                 region.tag_redraw()
+        cls.cut_every_tab(None)
 
     @classmethod
     def _active_scene_props(cls, scene: Optional[bpy.types.Scene] = None) -> Optional[BIMSceneClipBoxProperties]:

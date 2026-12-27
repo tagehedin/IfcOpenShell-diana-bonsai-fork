@@ -96,9 +96,15 @@ def go(storey_id: int, show: str) -> bool:
         at = ids.index(storey_id)
         if active_id() != storey_id:
             tool.Spatial.set_default_container(found[at])
+    if show == "ONLY" and _collection(found[at]).bim_storey_is_visible:
+        if not any(_collection(s).bim_storey_is_visible for s in found if s != found[at]):
+            show = "ALL"  # the same button again: the others come back
     for i, storey in enumerate(found):
-        shown = show == "ALL" or i == at or (show == "BELOW" and i < at)
         col = _collection(storey)
+        if show == "HERE":  # to draw on; clipping planes are for looking into the building
+            shown = i == at or col.bim_storey_is_visible
+        else:
+            shown = show == "ALL" or i == at
         if col.bim_storey_is_visible != shown:
             col.bim_storey_is_visible = shown
     links_too()
@@ -108,15 +114,15 @@ def go(storey_id: int, show: str) -> bool:
 class GoToStorey(bpy.types.Operator):
     bl_idname = "bim.fork_simple_storey"
     bl_label = "Go to Storey"
-    bl_description = "Draw on this storey and look into it: the storeys above are hidden"
+    bl_description = "Draw on this storey. Nothing is hidden"
     bl_options = {"REGISTER", "UNDO"}
 
     storey: bpy.props.IntProperty(options={"HIDDEN"})
     show: bpy.props.EnumProperty(
         name="Show",
         items=(
-            ("BELOW", "This and Below", "Hide the storeys above"),
-            ("ONLY", "Only This", "Hide all other storeys"),
+            ("HERE", "Draw Here", "Everything that is shown stays so"),
+            ("ONLY", "Only This", "Hide all other storeys, or show them again"),
             ("ALL", "Whole Building", "Show every storey"),
         ),
     )
