@@ -352,6 +352,10 @@ class ClashDecorator(tool.Blender.ViewportDecorator):
         if coords_2d:
             w, h = blf.dimensions(font_id, text)
             coords_2d -= Vector((w * 0.5, 0))
+            from bonsai.bim.module.simple import overlay
+
+            if overlay.covers(context, coords_2d[0], coords_2d[1], coords_2d[0] + w, coords_2d[1] + h):
+                return  # behind a window of Simple
             blf.position(font_id, coords_2d[0], coords_2d[1], 0)
             blf.draw(font_id, text)  # Set your text here
 

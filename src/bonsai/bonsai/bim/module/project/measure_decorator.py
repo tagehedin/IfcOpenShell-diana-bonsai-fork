@@ -976,6 +976,15 @@ def _deconflict_and_draw(font_id, region, rv3d, labels) -> None:
 
     _deconflict(placed)
 
+    from bonsai.bim.module.simple import overlay
+
+    context = bpy.context  # labels behind a window of Simple are not written on top of it
+    placed = [
+        i
+        for i in placed
+        if not overlay.covers(context, i["x"] - 4, i["y"] - 4, i["x"] + i["w"] + 4, i["y"] + i["h"] + 4)
+    ]
+
     _draw_label_backgrounds(placed)
 
     for item in placed:

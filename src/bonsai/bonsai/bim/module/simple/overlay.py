@@ -1127,6 +1127,17 @@ def _draw_explanation(s: _Sheet, context) -> None:
         _write(line, x0 + 12 * u, y + tall - (18 + 16 * i) * u, size, TEXT)
 
 
+def covers(context, x0: float, y0: float, x1: float, y1: float) -> bool:
+    """Does a window or button of Simple lie here? Blender writes the labels in the model after them, so a label that
+    is behind one would be read in the middle of its text. Whoever writes labels asks this first."""
+    if not modes.mode_of(context.workspace):
+        return False
+    return any(
+        b[0] < x1 and b[2] > x0 and b[1] < y1 and b[3] > y0 and b[4][0] not in NO_WALLS
+        for b in _buttons.get(context.region.as_pointer(), ())
+    )
+
+
 class SimpleOverlay(bpy.types.Gizmo):
     bl_idname = "BIM_GT_fork_simple"
 
