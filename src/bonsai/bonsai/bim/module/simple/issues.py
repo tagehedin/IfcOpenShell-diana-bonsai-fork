@@ -19,6 +19,7 @@
 chosen. A click on a text opens it for typing, Enter keeps it. The issues are those of BCF Project 2, and are changed with
 its own operators, so the panel shows the same."""
 
+import os
 import time
 from functools import lru_cache
 
@@ -568,7 +569,9 @@ def _header(s, o, x0: float, x1: float, y: float, found: list) -> None:
     unsaved = bcfstore.Bcf2Store.dirty
     buttons = [("new", "New", None)]
     if found or clash_menu.has_project():
-        buttons.append(("save", "Save", o.HOT if unsaved else None))
+        # A new issue goes to our own file at once, changes in the fields wait for Save: the word tells which it is.
+        is_safe = not unsaved and bcf().bcf_file
+        buttons.append(("save", "Saved" if is_safe else "Save", o.HOT if unsaved else None))
     buttons.append(("open", "Open", None))
     for what, name, back in buttons:
         w = o._width(name, size) + 18 * u
@@ -785,6 +788,8 @@ ABOUT = {
 def about(action: tuple) -> str:
     if action[1] == "save" and bcfstore.Bcf2Store.dirty:
         return "There are changes that are not in the BCF file yet. Click to save it, or press Ctrl S"
+    if action[1] == "save" and (path := bcf().bcf_file):
+        return f"Everything is saved in {os.path.basename(path.replace(chr(92), '/'))}. A new issue is saved at once"
     return ABOUT.get(action[1], "")
 
 
