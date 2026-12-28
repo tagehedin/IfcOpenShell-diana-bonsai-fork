@@ -120,9 +120,9 @@ def switch_file(path: str) -> None:
 
 
 def _name(path: str) -> str:
-    """What a file is called in the list: never nothing, or its row could not be told from the others."""
-    clean = path.strip().replace("\\", "/")
-    return os.path.basename(clean.rstrip("/")) or path.strip() or "No name"
+    """What a file is called in the list, never nothing. Not os.path.basename: on Windows "//file.ifc", a file beside the
+    .blend, is a network address to it, and the name comes out empty."""
+    return path.strip().replace("\\", "/").rstrip("/").split("/")[-1] or path.strip() or "No name"
 
 
 def file_rows() -> list[tuple[str, list[tuple[str, str]], tuple, bool, bool]]:

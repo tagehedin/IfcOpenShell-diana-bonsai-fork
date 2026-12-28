@@ -54,7 +54,7 @@ def _get_saved_view_pcoll():
 
 def get_saved_view_icon_id(image_path: str) -> int:
     """Return an icon_id for the image at image_path, loading/caching as needed."""
-    if not image_path or not Path(image_path).exists():
+    if not image_path or not clash_history.is_there(image_path):
         return 0
     pcoll = _get_saved_view_pcoll()
     if image_path not in pcoll:
@@ -63,6 +63,7 @@ def get_saved_view_icon_id(image_path: str) -> int:
 
 
 def _invalidate_preview(image_path: str) -> None:
+    clash_history.look_again()
     pcoll = _get_saved_view_pcoll()
     if image_path in pcoll:
         del pcoll[image_path]
@@ -955,7 +956,7 @@ class LoadExecutedClash(bpy.types.Operator):
             cls.poll_message_set(f"Two clash sets are named '{clash_set.name}': rename one.")
             return False
         path = tool.Clash.get_clash_json_path(clash_set.name)
-        if not path.exists():
+        if not clash_history.is_there(path):
             cls.poll_message_set(f"No clash results file found at '{path}'.")
             return False
         return True
@@ -1418,7 +1419,7 @@ class SmartClashGroup(bpy.types.Operator):
         props = tool.Clash.get_clash_props()
         if not props.active_clash_set:
             return False
-        return tool.Clash.get_clash_json_path(props.active_clash_set.name).exists()
+        return clash_history.is_there(tool.Clash.get_clash_json_path(props.active_clash_set.name))
 
     def execute(self, context):
         from ifcclash import ifcclash
@@ -1444,6 +1445,7 @@ class SmartClashGroup(bpy.types.Operator):
 
         with open(smart_json, "w") as f:
             f.write(json.dumps(smart_grouped_clashes))
+        clash_history.look_again()  # the button that loads them asks for this file
 
         active_clash_set = props.active_clash_set
         assert active_clash_set
@@ -1474,7 +1476,7 @@ class LoadSmartGroupsForActiveClashSet(bpy.types.Operator):
         props = tool.Clash.get_clash_props()
         if not props.active_clash_set:
             return False
-        return tool.Clash.get_smart_groups_json_path(props.active_clash_set.name).exists()
+        return clash_history.is_there(tool.Clash.get_smart_groups_json_path(props.active_clash_set.name))
 
     def execute(self, context):
         props = tool.Clash.get_clash_props()

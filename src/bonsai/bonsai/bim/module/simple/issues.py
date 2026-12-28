@@ -19,7 +19,6 @@
 chosen. A click on a text opens it for typing, Enter keeps it. The issues are those of BCF Project 2, and are changed with
 its own operators, so the panel shows the same."""
 
-import os
 import time
 from functools import lru_cache
 
@@ -789,7 +788,7 @@ def about(action: tuple) -> str:
     if action[1] == "save" and bcfstore.Bcf2Store.dirty:
         return "There are changes that are not in the BCF file yet. Click to save it, or press Ctrl S"
     if action[1] == "save" and (path := bcf().bcf_file):
-        return f"Everything is saved in {os.path.basename(path.replace(chr(92), '/'))}. A new issue is saved at once"
+        return f"Everything is saved in {path.replace(chr(92), '/').split('/')[-1]}. A new issue is saved at once"
     return ABOUT.get(action[1], "")
 
 

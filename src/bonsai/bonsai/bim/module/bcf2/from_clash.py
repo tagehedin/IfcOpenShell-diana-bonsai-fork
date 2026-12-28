@@ -196,7 +196,7 @@ def _set_history_links(links: dict, remove: bool) -> None:
 
     for set_name, entries in links.items():
         try:
-            data = history.load(set_name)
+            data = history.load_to_change(set_name)
         except Exception:
             continue
         changed = False

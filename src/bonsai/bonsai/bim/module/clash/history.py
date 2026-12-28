@@ -54,6 +54,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from math import dist
 from pathlib import Path
@@ -125,6 +126,54 @@ def _stamp(path: Union[str, Path]) -> Union[list, None]:
     except (OSError, ValueError):
         return None
     return [st.st_size, round(st.st_mtime, 3)]
+
+
+class _Seen:
+    """What the panel knows about files on disk. It is drawn again for every step it is scrolled, and the project may be
+    on a network drive where each question takes long, so it is told the last answer at once and a thread asks again."""
+
+    stamps: dict[str, tuple[float, Union[list, None]]] = {}
+    wanted: set[str] = set()
+    thread: Union[threading.Thread, None] = None
+
+
+def _ask_the_disk() -> None:
+    while _Seen.wanted:
+        path = _Seen.wanted.pop()
+        stamp = _stamp(path)
+        if path in _Seen.stamps:  # else everything was asked to be looked up anew meanwhile
+            _Seen.stamps[path] = (time.monotonic(), stamp)
+
+
+def _seen_stamp(path: Union[str, Path]) -> Union[list, None]:
+    """_stamp for drawing: at most a few seconds old while the panel is drawn. Only the first time it waits for the disk."""
+    key = str(path)
+    if (known := _Seen.stamps.get(key)) is None:
+        known = _Seen.stamps[key] = (time.monotonic(), _stamp(path))
+    elif time.monotonic() - known[0] > 1.0:
+        _Seen.wanted.add(key)
+        if _Seen.thread is None or not _Seen.thread.is_alive():
+            _Seen.thread = threading.Thread(target=_ask_the_disk, name="Clash files", daemon=True)
+            _Seen.thread.start()
+    return known[1]
+
+
+def is_there(path: Union[str, Path]) -> bool:
+    """Is there a file? For the conditions of buttons: they too are asked for every time the panel is drawn."""
+    return _seen_stamp(path) is not None
+
+
+def look_again() -> None:
+    """A file was written: what was known about files no longer holds."""
+    _Seen.stamps.clear()
+
+
+def _trust_the_history(clash_set_name: str) -> None:
+    """Lets load() skip the disk while the panel is drawn, when the thread has just looked."""
+    path = history_path(clash_set_name)
+    stamp, cached = _seen_stamp(path), _Cache.entries.get(str(path))
+    if cached and cached[0] == stamp and time.monotonic() - _Seen.stamps[str(path)][0] < 3.0:
+        _Cache.fresh[clash_set_name] = (time.monotonic(), str(path))
 
 
 def _sources(clash_set_data: dict) -> dict[str, str]:
@@ -253,6 +302,7 @@ def invalidate() -> None:
     _Cache.generation += 1
     _Cache.stale.clear()
     _Cache.fresh.clear()
+    _Seen.stamps.clear()
 
 
 def load(clash_set_name: str) -> dict:
@@ -290,6 +340,12 @@ def load(clash_set_name: str) -> dict:
             stamp = None
     _Cache.entries[str(path)] = (stamp, data, _counts(data))
     return data
+
+
+def load_to_change(clash_set_name: str) -> dict:
+    """The history as it is on disk now: what is written back must hold what a teammate approved a moment ago."""
+    _Cache.fresh.pop(clash_set_name, None)
+    return load(clash_set_name)
 
 
 def save(clash_set_name: str, data: dict) -> None:
@@ -556,7 +612,7 @@ def record_run(
     result = tool.Clash.get_clash_set(clash_set_name)
     if result is None:
         return None
-    data = load(clash_set_name)
+    data = load_to_change(clash_set_name)
     guid_sets = {path: element_guids(path) for path in _sources(result)}
     summary = update(data, result, guid_sets, _stamp(results_path), ruled_out=ruled_out)
     data["runs"][-1]["results_hash"] = _digest(results_path)
@@ -647,7 +703,7 @@ def stale_message(clash_set: ClashSet) -> str:
 def _stale_message(clash_set_name: str) -> str:
     data = load(clash_set_name)
     results_path = tool.Clash.get_clash_json_path(clash_set_name)
-    results_stamp = _stamp(results_path)
+    results_stamp = _seen_stamp(results_path)
     run = data["runs"][-1] if data["runs"] else None
     if run and not same_results(run, results_path, results_stamp):
         run = None  # the history is about another results file
@@ -655,16 +711,16 @@ def _stale_message(clash_set_name: str) -> str:
     if run:
         sources = run.get("sources", {})
         remap = {}
-        if gone := [p for p in sources if not os.path.exists(p)]:
+        if gone := [p for p in sources if _seen_stamp(p) is None]:
             # The project folder moved since the run: the same files under their new paths.
             if (result := tool.Clash.get_clash_set(clash_set_name)) is not None:
                 remap = path_remap(gone, _sources(result))
         for path, recorded in sources.items():
             path = remap.get(path, path)
-            now_ifc = _stamp(path)
+            now_ifc = _seen_stamp(path)
             if now_ifc is None or now_ifc == recorded.get("ifc"):
                 continue
-            cache = _stamp(path + ".cache.blend")
+            cache = _seen_stamp(path + ".cache.blend")
             reloaded = cache is not None and cache != recorded.get("cache") and cache[1] >= now_ifc[1]
             changed.append((Path(path).name, ("reloaded " if reloaded else "saved ") + _fmt_time(now_ifc[1])))
         when = run.get("time", "")
@@ -674,9 +730,9 @@ def _stale_message(clash_set_name: str) -> str:
         if results_stamp is None or result is None:
             return ""
         for path in _sources(result):
-            now_ifc = _stamp(path)
+            now_ifc = _seen_stamp(path)
             if now_ifc and now_ifc[1] > results_stamp[1] + 1:
-                cache = _stamp(path + ".cache.blend")
+                cache = _seen_stamp(path + ".cache.blend")
                 reloaded = cache is not None and cache[1] >= now_ifc[1]
                 changed.append((Path(path).name, ("reloaded " if reloaded else "saved ") + _fmt_time(now_ifc[1])))
         when = _fmt_time(results_stamp[1])
@@ -787,7 +843,7 @@ def _history_poll(cls, context) -> bool:
     if not clash_set or not clash_set.clashes_loaded:
         cls.poll_message_set("Load or run the clash set's results first.")
         return False
-    if not history_path(clash_set.name).exists():
+    if _seen_stamp(history_path(clash_set.name)) is None:  # asked for every time the buttons are drawn
         cls.poll_message_set(
             "These results have no history yet: run Execute Blender Clash (a quick ALT run isn't saved)."
         )
@@ -855,7 +911,7 @@ class ReviewClashes(bpy.types.Operator):
         if self.action == "APPROVE" and not comment:
             self.report({"ERROR"}, "Write why the clash is accepted: approvals need a reason.")
             return {"CANCELLED"}
-        data = load(clash_set.name)
+        data = load_to_change(clash_set.name)
         user = _user()
         changed = 0
         for clash in clashes:
@@ -935,7 +991,7 @@ class LinkClashesToBcfTopic(bpy.types.Operator):
                 return {"CANCELLED"}
             topic = bcf_props.topics[bcf_props.active_topic_index]
             bcf_file = os.path.basename(bcf_props.bcf_file) if bcf_props.bcf_file else ""
-        data = load(clash_set.name)
+        data = load_to_change(clash_set.name)
         n = 0
         for clash in clashes:
             entry = data["clashes"].get(clash_key(clash.a_global_id, clash.b_global_id, clash.clash_type))
@@ -1001,7 +1057,7 @@ class ResolveUnmatchedClashes(bpy.types.Operator):
 
     def execute(self, context):
         clash_set = tool.Clash.get_clash_props().active_clash_set
-        data = load(clash_set.name)
+        data = load_to_change(clash_set.name)
         run_no = data["runs"][-1]["run"] if data["runs"] else 1
         n = 0
         for entry in data["clashes"].values():
@@ -1025,6 +1081,7 @@ class ResolveUnmatchedClashes(bpy.types.Operator):
 
 def draw_summary(layout: bpy.types.UILayout, clash_set: ClashSet) -> None:
     """Above the clash list: stale warning, last run, counts per status and the status filter."""
+    _trust_the_history(clash_set.name)
     if warning := stale_message(clash_set):
         box = layout.box()
         box.alert = True
@@ -1093,7 +1150,7 @@ def draw_resolved(layout: bpy.types.UILayout, clash_set: ClashSet, limit: int = 
 
 def draw_active_details(layout: bpy.types.UILayout, clash_set: ClashSet, clash: Union[Clash, None]) -> None:
     """Below the clash list: the active clash's status, comment, BCF topic, and the review buttons."""
-    if not history_path(clash_set.name).exists():
+    if _seen_stamp(history_path(clash_set.name)) is None:
         return
     box = layout.box()
     entry = get_entry(clash_set.name, clash) if clash else None
