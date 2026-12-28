@@ -843,6 +843,7 @@ def _docked_place(s: _Sheet, broad: float, tall: float) -> tuple[float, float]:
     return x0, y
 
 
+_hover_in = 0  # the region the pointer is in
 _mouse: dict[int, tuple[float, float]] = {}  # region: where the mouse was seen last
 _at: tuple = ((), None)  # what the card is for, and the point in the model it was opened at
 choosing_more = False  # Shift is down: the card would lie on what is to be clicked next
@@ -1083,12 +1084,47 @@ def _draw_rooms(s: _Sheet, context) -> None:
 
 
 def _says_enough(action: tuple | None) -> bool:
-    """The name on the button is all there is to say, and a tooltip would lie over the tools beside it."""
+    """The name on the button is all there is to say."""
     if action and action[0] == "issue" and (issues.typing or action[1] in ("edit", "choose", "look", "pick")):
         return True
     if action and action[:2] == ("links", "choose"):
         return True
     return bool(action) and (action[0] in ("mode", "bar") or action[0] == "build" and not action[2])
+
+
+NO_WALLS = ("room", "axis", "crossings")  # lie in the model: the explanation doesn't make way for them
+
+
+def _draw_explanation(s: _Sheet, context) -> None:
+    """What the button under the pointer does. It stands in the middle, above the bar and its rows: Blender's own
+    tooltip opens at the pointer and covers what is pointed at."""
+    if _hover_in != s.region.as_pointer() or _says_enough(_hover) or not context.preferences.view.show_tooltips:
+        return
+    u, size = s.u, 11 * s.u
+    most, lines = min(520 * u, s.right - s.left - 60 * u), []
+    for paragraph in Press.description(context, None).split("\n"):
+        line = ""
+        for word in paragraph.split():
+            if line and _width(f"{line} {word}", size) > most:
+                lines.append(line)
+                line = word
+            else:
+                line = f"{line} {word}".strip()
+        if line:
+            lines.append(line)
+    if not lines:
+        return
+    wide, tall = max(_width(line, size) for line in lines) + 24 * u, (len(lines) * 16 + 12) * u
+    x0, y = (s.left + s.right - wide) / 2, s.bottom + 14 * u
+    walls = [b for b in s.buttons if b[2] > x0 - 6 * u and b[0] < x0 + wide + 6 * u and b[4][0] not in NO_WALLS]
+    for _left, low, _right, top, _action in sorted(walls, key=lambda b: b[1]):
+        if low < y + tall + 6 * u and top + 12 * u > y:
+            y = top + 12 * u
+    if y + tall > s.top - 50 * u:
+        return
+    _card(x0, y, x0 + wide, y + tall, (*CARD[:3], 0.97), 7 * u)
+    for i, line in enumerate(lines):
+        _write(line, x0 + 12 * u, y + tall - (18 + 16 * i) * u, size, TEXT)
 
 
 class SimpleOverlay(bpy.types.Gizmo):
@@ -1133,23 +1169,22 @@ class SimpleOverlay(bpy.types.Gizmo):
                 log.part("issues", issues.draw, s, context, *_under_the_axes(s, context))
             if find.is_open(context.region):
                 _draw_found(s)
+            log.part("explanation", _draw_explanation, s, context)
         finally:
             _buttons[key] = s.buttons
             gpu.state.blend_set("NONE")
 
     def test_select(self, context, location):
-        global _hover
+        global _hover, _hover_in
         x, y = _mouse[context.region.as_pointer()] = tuple(location)
         before, _hover = _hover, None
+        _hover_in = context.region.as_pointer()
         for x0, y0, x1, y1, action in _buttons.get(context.region.as_pointer(), ()):
             if x0 <= x <= x1 and y0 <= y <= y1:
                 _hover = action  # the last one lies on top
         if _hover != before:
             log.hovered()
             context.region.tag_redraw()
-        tells = not _says_enough(_hover)
-        if self.use_tooltip != tells:
-            self.use_tooltip = tells
         return 0 if _hover else -1  # one part: Blender ties the operator to the part's number
 
 
@@ -1168,6 +1203,7 @@ class SimpleOverlayGroup(bpy.types.GizmoGroup):
         gizmo = self.gizmos.new(SimpleOverlay.bl_idname)
         gizmo.target_set_operator("bim.fork_simple_press")
         gizmo.use_draw_modal = True
+        gizmo.use_tooltip = False  # _draw_explanation tells instead
 
     def draw_prepare(self, context):
         reach.start_with_the_distance(context.space_data)
@@ -1262,9 +1298,8 @@ class Press(bpy.types.Operator):
             "strip": "Change its name and settings",
             "others": "Choose another of the tools that are not on the bar",
             "explore": "Look at the building. Esc puts Explore down",
-            "tile": "Choose this",
             "tiles": "Show the others",
-        }.get(_hover[0] if _hover else "", "Simple workspace")
+        }.get(_hover[0] if _hover else "", "")
 
     @staticmethod
     def is_storey_text(context) -> bool:
