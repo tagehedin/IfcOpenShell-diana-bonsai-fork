@@ -190,10 +190,10 @@ def _scroll(part: str, to: int) -> None:
     first[part] = max(0, min(to, _most[part]))
 
 
-def draw(s, context, right: float) -> None:
+def draw(s, context, right: float, top: float) -> None:
     _window[s.region.as_pointer()] = []
     _draw_list(s)
-    _draw_actions(s, right)
+    _draw_actions(s, right, top)
 
 
 def _fit(part: str, count: int, fit: int) -> int:
@@ -255,8 +255,8 @@ def _draw_list(s) -> None:
         _more(s, o, "LINKS", x0, x1, y, 3, f"{len(links) - top - fit} more below")
 
 
-def _draw_actions(s, right: float) -> None:
-    """At the right, under Do Anything, as the issues in Clashes."""
+def _draw_actions(s, right: float, top: float) -> None:
+    """At the right, under Blender's axes, as the issues in Clashes."""
     from bonsai.bim.module.project import operator
 
     from . import overlay as o
@@ -264,7 +264,7 @@ def _draw_actions(s, right: float) -> None:
     u, size, small = s.u, 11 * s.u, 10 * s.u
     links, called, picked = props().links, names(), chosen()
     wide = 300 * u
-    x1, x0, top = right, right - wide, s.top - 52 * u
+    x1, x0 = right, right - wide
     low = max(s.bottom + 14 * u, hidden_list.tops.get(s.region.as_pointer(), 0.0) + 10 * u)
     lines = []  # (height, paint(y))
 

@@ -460,8 +460,8 @@ def scroll(part: str, to: int) -> None:
     first[part] = max(0, min(to, _count[part] - 1))
 
 
-def draw(s, context, right: float) -> None:
-    """At the right, under Do Anything."""
+def draw(s, context, right: float, top: float) -> None:
+    """At the right, under Blender's axes."""
     global _followed
     from . import overlay as o
 
@@ -472,7 +472,6 @@ def draw(s, context, right: float) -> None:
     u, size, small = s.u, 11 * s.u, 10 * s.u
     wide = max(260 * u, min(360 * u, (s.right - s.left) * 0.42))
     x1, x0 = right, right - wide
-    top = s.top - 52 * u
     low = max(s.bottom + 14 * u, hidden_list.tops.get(s.region.as_pointer(), 0.0) + 10 * u)
     low = o._clear_of_the_bar(s, x0, low)
     if top - low < 170 * u:

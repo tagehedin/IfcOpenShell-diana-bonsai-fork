@@ -348,6 +348,19 @@ def _beside_the_axes(s: _Sheet, context) -> float:
     return x1
 
 
+def _under_the_axes(s: _Sheet, context) -> tuple[float, float]:
+    """The right and upper edge of a window in the corner: beside Blender's zoom, pan and camera buttons, below its
+    axes and Do Anything. So it covers as little of the model as it can."""
+    view, space = context.preferences.view, context.space_data
+    right, down = 14, 52
+    if space.show_gizmo and space.show_gizmo_navigate:
+        if view.show_navigate_ui:
+            right = 47
+        if view.mini_axis_type != "NONE":
+            down = max(down, (view.gizmo_size_navigate_v3d if view.mini_axis_type == "GIZMO" else 60) + 18)
+    return s.right - right * s.u, s.top - down * s.u
+
+
 def _draw_find(s: _Sheet, context, least: float, y0: float, y1: float) -> None:
     """Do Anything in the upper right corner; only the glass where the view is narrow."""
     if tool.Ifc.get() is None:
@@ -1115,9 +1128,9 @@ class SimpleOverlay(bpy.types.Gizmo):
                 log.part("dock", _draw_dock, s)
                 log.part("card", _draw_object, s, context)
             if tool.Ifc.get() is not None and now == "LINKS":
-                log.part("links", links.draw, s, context, _beside_the_axes(s, context) + 3 * s.u)
+                log.part("links", links.draw, s, context, *_under_the_axes(s, context))
             if tool.Ifc.get() is not None and now == "CLASHES":
-                log.part("issues", issues.draw, s, context, _beside_the_axes(s, context) + 3 * s.u)
+                log.part("issues", issues.draw, s, context, *_under_the_axes(s, context))
             if find.is_open(context.region):
                 _draw_found(s)
         finally:
