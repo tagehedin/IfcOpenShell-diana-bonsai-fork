@@ -218,7 +218,7 @@ def _draw_list(s) -> None:
     states = [_state(link) for link in links]
     texts = [o._width(n, size) + (o._width(t, small) + 14 * u if t else 0) for n, (t, _) in zip(called, states)]
     wide = max(190 * u, min(380 * u, (s.right - s.left) * 0.34, max(texts) + 60 * u))
-    fit = max(3, min(len(links), int((s.top - s.bottom - 210 * u) // high)))
+    fit = min(len(links), max(3, int((s.top - s.bottom - 210 * u) // high)))
     top = _fit("LINKS", len(links), fit)
     more = 18 * u if len(links) > fit else 0
     tall = 32 * u + fit * high + 2 * more

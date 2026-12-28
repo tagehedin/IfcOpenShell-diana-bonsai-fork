@@ -28,7 +28,7 @@ from bonsai.bim.module.bcf2 import bcfstore
 from bonsai.bim.module.bcf2 import prop as bcf_prop
 from bonsai.bim.module.clash.operator import _link_abs_ifc_path
 
-from . import issues, links, menus
+from . import issues, links, log, menus
 from .menus import Tile
 
 MODE = "CLASHES"
@@ -119,6 +119,12 @@ def switch_file(path: str) -> None:
             links.show(i, on)
 
 
+def _name(path: str) -> str:
+    """What a file is called in the list: never nothing, or its row could not be told from the others."""
+    clean = path.strip().replace("\\", "/")
+    return os.path.basename(clean.rstrip("/")) or path.strip() or "No name"
+
+
 def file_rows() -> list[tuple[str, list[tuple[str, str]], tuple, bool, bool]]:
     """(group, (name, path) of its files, colour, clashes shown, own objects shown) of the set, for the list at the left. The files of
     a group are shown and hidden together, as in the panel: these are its own two switches."""
@@ -127,7 +133,7 @@ def file_rows() -> list[tuple[str, list[tuple[str, str]], tuple, bool, bool]]:
     looks = {item.name: item for item in tool.Clash.get_clash_props().group_highlight_colors}
     found = []
     for group, sources in clash_set.get_clash_sources().items():
-        names = [(os.path.basename(s.name.replace("\\", "/")), s.name) for s in sources if s.name]
+        names = [(_name(s.name), s.name) for s in sources if s.name]
         if names and (look := looks.get(group)):
             found.append((group, names, tuple(look.color), look.show_highlight, look.show_own_objects))
     return found
@@ -177,7 +183,9 @@ def _tick(path: str):
                 if _path(taken[i].name) == _path(path):
                     taken.remove(i)
         elif free := next((g for g, s in sources.items() if not len(s)), None):
-            sources[free].add().name = bpy.path.relpath(path) if _can_be_relative(path) else path
+            source = sources[free].add()
+            source.name = bpy.path.relpath(path) if _can_be_relative(path) else path
+            log.say(f"clash set: file {path!r} added to group {free.upper()} as {source.name!r}")
         else:
             operator.report(
                 {"WARNING"}, f"A set can have {len(sources)} groups. Put this file in one of them under Panels"
