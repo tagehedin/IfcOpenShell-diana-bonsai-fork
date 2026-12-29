@@ -132,6 +132,7 @@ modules = {
     "town": None,  # fork: town plans, blocks, roads, parks, sea and old town (bim/module/town)
     "axis_grid": None,  # fork: grids that are clicked out and changed axis by axis (bim/module/axis_grid)
     "vaulted_roof": None,  # fork: vaults between roof lines, arches, branched columns (bim/module/vaulted_roof)
+    "parallax": None,  # fork: the view follows the head, seen by the web camera (bim/module/parallax)
     "painted_view": None,  # fork: pictures of the model for presentation (bim/module/painted_view)
     "underlag": None,  # fork: Underlägg, DXF references under the model, outside the IFC (bim/module/underlag)
     "colour_scheme": None,  # fork: Färgschema - rooms coloured by a property on drawings (bim/module/colour_scheme)

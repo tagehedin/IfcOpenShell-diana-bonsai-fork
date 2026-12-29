@@ -1,0 +1,378 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Turns the view as the head moves, so that the screen is like a window with the model behind it.
+
+The view turns around Blender's own focus, the point it orbits around (with Auto Depth: at the depth under the mouse
+when the view was last turned). That point stands still on the screen; what is nearer and farther moves apart. It
+turns as a turntable, so the horizon stays level, and leaning towards the screen zooms in on that point.
+
+The user's own view is never lost: only a turn and a zoom are laid on top of it, and taken off again when the mode ends and before
+a file is saved. While an operator is running (orbiting, moving, drawing a wall) the view keeps the turn it has."""
+
+import math
+import queue
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import bpy
+from bpy.app.handlers import persistent
+from mathutils import Quaternion, Vector
+
+from . import parts
+
+STEP = 1 / 60
+CLOSER = 0.003  # and a smaller part of the distance
+STILL = math.radians(0.04)  # a smaller turn is not drawn, so a head that is still costs nothing
+MOST = math.radians(50)
+ZOOM = (0.15, 5.0)  # times the user's own distance
+GONE = 1.5  # seconds without a face before the view goes back to the middle
+QUIET = 0.25  # seconds after the user turned the view
+# operators that only listen; all others make the view wait
+LISTEN = ("bim_ot_nav_simplify_listener",)
+
+state = ""  # for the panel
+running = False
+trouble = (0.0, "")  # (when, why) it ended by itself
+_program: subprocess.Popen | None = None
+_lines: queue.SimpleQueue = queue.SimpleQueue()
+_source = ""
+camera = ""  # the name of the one that is used
+
+
+class _Head:
+    middle = None  # (x, y, z) that means straight ahead
+    first: list = []  # places while the middle is being found
+    now = None
+    seen = 0.0  # when there last was a face
+    smooth = [0.0, 0.0]  # radians to the right and up
+    zoom = 1.0  # times the distance
+
+
+class _View:
+    screen = ""
+    space = 0
+    # what is laid on the user's view
+    round = Quaternion()  # around the vertical
+    tilt = Quaternion()  # around the view's own horizontal
+    zoom = 1.0
+    angles = (0.0, 0.0)
+    written = None  # (rotation, distance) as Blender gave them back
+    touched = 0.0  # when the user last turned it
+
+
+def _say(text: str) -> None:
+    global state
+    if text != state:
+        state = text
+        print(f"[Parallax {time.strftime('%H:%M:%S')}] {text}")
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
+
+
+def _read(pipe) -> None:
+    for line in pipe:
+        _lines.put(line.strip())
+    _lines.put("end")
+
+
+def _open_camera() -> None:
+    global _program, _lines
+    _lines = queue.SimpleQueue()
+    extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+    _program = subprocess.Popen(
+        [sys.executable, "-I", str(Path(__file__).with_name("camera.py"))]
+        + [str(parts.folder() / "lib"), str(parts.folder() / "face.onnx"), _source],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        **extra,
+    )
+    threading.Thread(target=_read, args=(_program.stdout,), daemon=True).start()
+
+
+def start(source: str = "") -> None:
+    """`source`: part of a camera's name, or the pictures of a film for a test."""
+    global running, _source, camera
+    if running:
+        return
+    running, _source, camera = True, source, ""
+    _Head.smooth, _Head.zoom = [0.0, 0.0], 1.0
+    _Head.now, _Head.seen = None, 0.0
+    centre()
+    _forget_view()
+    if not parts.there():
+        parts.fetch()
+    if not bpy.app.timers.is_registered(_tick):
+        bpy.app.timers.register(_tick, first_interval=STEP)
+
+
+def stop(why: str = "Off") -> None:
+    global running, _program, trouble
+    running = False
+    trouble = (time.time(), "" if why == "Off" else why)
+    put_back()
+    if _program is not None:
+        try:
+            _program.stdin.close()  # it ends by itself, and lets go of the camera
+        except OSError:
+            pass
+        try:
+            _program.wait(0.5)
+        except subprocess.TimeoutExpired:
+            _program.kill()
+        _program = None
+    _say(why)
+
+
+def centre() -> None:
+    """Where the head is now is straight ahead."""
+    _Head.middle, _Head.first = None, []
+
+
+# --- the view --------------------------------------------------------------------------------------------------
+
+
+def _forget_view() -> None:
+    _View.screen, _View.space, _View.written = "", 0, None
+    _View.round, _View.tilt, _View.zoom, _View.angles = Quaternion(), Quaternion(), 1.0, (0.0, 0.0)
+
+
+def _find():
+    """(area, view) of the view that was turned last, if it is still there."""
+    screen = bpy.data.screens.get(_View.screen)
+    for area in screen.areas if screen else ():
+        if area.type == "VIEW_3D" and area.spaces.active.as_pointer() == _View.space:
+            return area, area.spaces.active.region_3d
+    return None, None
+
+
+def _differs(a, b) -> bool:
+    """Both signs of a quaternion are the same rotation."""
+    return min(max(abs(x - y) for x, y in zip(a, b)), max(abs(x + y) for x, y in zip(a, b))) > 1e-5
+
+
+def users_own(view):
+    """(rotation, distance) as the user set them, without what is laid on them."""
+    rotation = _View.round.inverted() @ view.view_rotation @ _View.tilt.inverted()
+    return rotation, view.view_distance / _View.zoom
+
+
+def _touched(view) -> bool:
+    rotation, distance = _View.written
+    return _differs(view.view_rotation, rotation) or abs(view.view_distance / distance - 1) > 1e-5
+
+
+def _turntable(user, right: float, up: float):
+    """Around the vertical, and up or down but never over the top, so that the horizon stays level."""
+    from_top = math.acos(max(-1.0, min(1.0, (user @ Vector((0, 0, 1))).z)))  # 0: straight down
+    if (user @ Vector((0, 1, 0))).z < -1e-4:  # the view is upside down
+        return Quaternion((0, 0, 1), -right), Quaternion((1, 0, 0), -up)
+    edge = math.radians(0.5)
+    if edge < from_top < math.pi - edge:
+        up = max(from_top - math.pi + edge, min(from_top - edge, up))
+    return Quaternion((0, 0, 1), right), Quaternion((1, 0, 0), -up)
+
+
+def put_back() -> None:
+    """The view as the user left it."""
+    _area, view = _find()
+    if view is not None and _View.written is not None:
+        view.view_rotation, view.view_distance = users_own(view)
+    _forget_view()
+
+
+def _choose():
+    """The largest 3D view of the window. Going to another workspace takes the turn off the view that is left."""
+    windows = bpy.context.window_manager.windows
+    screen = (bpy.context.window or windows[0]).screen if windows else None
+    views = [a for a in screen.areas if a.type == "VIEW_3D"] if screen else []
+    if not views:
+        return None, None
+    area = max(views, key=lambda a: a.width * a.height)
+    space = area.spaces.active
+    if (screen.name, space.as_pointer()) != (_View.screen, _View.space):
+        put_back()
+        _View.screen, _View.space = screen.name, space.as_pointer()
+    return area, space.region_3d
+
+
+def _busy() -> str:
+    for window in bpy.context.window_manager.windows:
+        for operator in window.modal_operators:
+            if operator is not None and operator.bl_idname.lower().replace(".", "_ot_") not in LISTEN:
+                return operator.name or operator.bl_idname
+    return ""
+
+
+def _turn(now: float) -> str:
+    """Lays the turn on the view. Returns why it doesn't, if so."""
+    area, view = _choose()
+    if view is None:
+        return "Waiting: no 3D view here"
+    if view.view_perspective != "PERSP" or view.lock_rotation:
+        put_back()
+        return "Waiting: only in perspective (Numpad 5), not in flat views or through a camera"
+    if _View.written is not None and _touched(view):
+        # by the user, with our turn and zoom still on it
+        _View.written, _View.touched = (view.view_rotation.copy(), view.view_distance), now
+    if name := _busy():
+        return f"Waiting for {name}"
+    if now - _View.touched < QUIET:
+        return ""
+    right, up = _Head.smooth
+    turned = max(abs(right - _View.angles[0]), abs(up - _View.angles[1])) >= STILL
+    if not turned and abs(_Head.zoom / _View.zoom - 1) < CLOSER:
+        return ""
+    user, distance = users_own(view)
+    _View.round, _View.tilt = _turntable(user, right, up)
+    _View.zoom, _View.angles = _Head.zoom, (right, up)
+    view.view_rotation, view.view_distance = _View.round @ user @ _View.tilt, distance * _View.zoom
+    _View.written = view.view_rotation.copy(), view.view_distance
+    area.tag_redraw()
+    return ""
+
+
+# --- the head --------------------------------------------------------------------------------------------------
+
+
+def _listen(now: float) -> str:
+    """Takes what the camera program said. Returns its complaint, if any."""
+    global camera
+    while not _lines.empty():
+        line = _lines.get()
+        if line.startswith("="):
+            camera = line[2:]
+            print(f"[Parallax {time.strftime('%H:%M:%S')}] camera: {camera}")
+            continue
+        if line == "end":
+            return "The camera program ended"
+        if line.startswith("!"):
+            return line[2:]
+        if line == "-":
+            if not _Head.seen:
+                _Head.seen = -1.0  # the camera is on
+            continue
+        try:
+            x, y, z = map(float, line.split())
+        except ValueError:
+            continue
+        _Head.now, _Head.seen = (x, y, z), now
+        if _Head.middle is None:
+            _Head.first.append(_Head.now)
+            if len(_Head.first) >= 10:  # a third of a second; the middle one of each, so one bad picture does nothing
+                _Head.middle = tuple(sorted(v)[5] for v in zip(*_Head.first))
+    return ""
+
+
+def _wanted(now: float) -> tuple[float, float, float]:
+    """(to the right, up, times the distance)"""
+    if _Head.now is None or _Head.middle is None or now - _Head.seen > GONE:
+        return 0.0, 0.0, 1.0
+    props = bpy.context.window_manager.fork_parallax
+    x, y, z = _Head.now
+    angles = (math.atan2(v - m, max(z, 150.0)) * props.strength for v, m in zip((x, y), _Head.middle))
+    zoom = (max(z, 150.0) / _Head.middle[2]) ** props.zoom
+    return *(max(-MOST, min(MOST, a)) for a in angles), max(ZOOM[0], min(ZOOM[1], zoom))
+
+
+def _follow(now: float, passed: float) -> None:
+    """Small movements are mostly noise from the camera and are evened out; large ones are followed at once."""
+    *wanted, zoom = _wanted(now)
+    far = max(abs(w - s) for w, s in zip(wanted, _Head.smooth))
+    share = min(far / math.radians(3), 1.0)
+    slowness = 0.18 + (0.045 - 0.18) * share
+    if now - _Head.seen > GONE:
+        slowness = 0.4
+    part = 1 - math.exp(-passed / slowness)
+    _Head.smooth = [s + (w - s) * part for w, s in zip(wanted, _Head.smooth)]
+    # how far away a face is, is measured less exactly than where it is
+    share = min(abs(zoom / _Head.zoom - 1) / 0.12, 1.0)
+    slowness = 0.4 if now - _Head.seen > GONE else 0.35 + (0.08 - 0.35) * share
+    _Head.zoom += (zoom - _Head.zoom) * (1 - math.exp(-passed / slowness))
+
+
+_last = 0.0
+
+
+def _tick():
+    global _last
+    if not running:
+        return None
+    try:
+        now = time.perf_counter()
+        passed, _last = min(now - _last, 0.1), now
+        if _program is None:
+            if parts.busy():
+                _say(parts.doing or "Fetching")
+                return 0.2
+            if not parts.there():
+                stop("Could not be fetched: " + (parts.failed or "unknown reason"))
+                return None
+            _open_camera()
+            _say("Opening the camera")
+        if complaint := _listen(now):
+            stop(complaint)
+            return None
+        if not _Head.seen:
+            return STEP
+        _follow(now, passed)
+        why = _turn(now)
+        if why:
+            _say(why)
+        elif _Head.now is None or now - _Head.seen > GONE:
+            _say("No face in the picture")
+        else:
+            _say("Follows your head")
+    except Exception as error:
+        import traceback
+
+        traceback.print_exc()
+        stop(f"Stopped by a fault: {error}")
+        return None
+    return STEP
+
+
+@persistent
+def before_save(*_) -> None:
+    if running:
+        put_back()  # the next step lays it on again
+
+
+@persistent
+def before_load(*_) -> None:
+    if running:
+        stop("Off: another file was opened")
+
+
+def register() -> None:
+    bpy.app.handlers.save_pre.append(before_save)
+    bpy.app.handlers.load_pre.append(before_load)
+
+
+def unregister() -> None:
+    if running:
+        stop()
+    bpy.app.handlers.save_pre.remove(before_save)
+    bpy.app.handlers.load_pre.remove(before_load)

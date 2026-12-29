@@ -1,0 +1,159 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2020, 2021 Dion Moult <dion@thinkmoult.com>
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Parallax: the web camera sees where your head is, and the view turns with it, so that the model stands behind the
+screen as behind a window (fork, 2026-12-29; an experiment)."""
+
+import time
+
+import bpy
+
+from . import follow, parts
+
+
+class ForkParallaxProperties(bpy.types.PropertyGroup):
+    strength: bpy.props.FloatProperty(
+        name="Strength",
+        description="1 turns the view as much as you really move around the point. More gives more depth for less movement",
+        default=1.5,
+        min=0.1,
+        soft_max=4.0,
+        max=8.0,
+    )
+    zoom: bpy.props.FloatProperty(
+        name="Zoom",
+        description="1 zooms as much as you really move towards the screen. 0 does not zoom",
+        default=1.0,
+        min=0.0,
+        max=4.0,
+    )
+    camera: bpy.props.StringProperty(
+        name="Camera",
+        description="A part of its name, when there are several. Empty: the first real one, not one that a program like "
+        "OBS pretends to be. Used the next time Parallax starts",
+    )
+
+
+class Parallax(bpy.types.Operator):
+    bl_idname = "bim.fork_parallax"
+    bl_label = "Parallax"
+    bl_description = (
+        "The view follows your head, seen by the web camera, and turns around the point Blender orbits around. "
+        "No pictures are stored or sent. Press again to turn it off"
+    )
+
+    def invoke(self, context, event):
+        if follow.running or parts.there() or parts.wheel() is None:
+            return self.execute(context)
+        return context.window_manager.invoke_props_dialog(self, width=420, confirm_text="Fetch and Start")
+
+    def draw(self, context):
+        self.layout.label(text="Parallax uses the web camera to see where your head is.")
+        self.layout.label(text="The pictures stay in the memory of this computer. None is stored or sent.")
+        self.layout.label(text=f"The first time, OpenCV is fetched from pypi.org ({parts.wheel()[2]} MB)")
+        self.layout.label(text="and a face finder from github.com (0.2 MB).")
+
+    def execute(self, context):
+        if follow.running:
+            follow.stop()
+            return {"FINISHED"}
+        if not parts.there():
+            if parts.wheel() is None:
+                self.report({"ERROR"}, "There is no camera library for this kind of computer")
+                return {"CANCELLED"}
+            if not bpy.app.online_access:
+                self.report({"ERROR"}, "Allow Online Access in Preferences > System first: a library has to be fetched")
+                return {"CANCELLED"}
+        follow.start(context.window_manager.fork_parallax.camera.strip())
+        return {"FINISHED"}
+
+
+class ParallaxCentre(bpy.types.Operator):
+    bl_idname = "bim.fork_parallax_centre"
+    bl_label = "This Is Straight Ahead"
+    bl_description = "Sit as you usually do and press: here the view is as you set it"
+
+    @classmethod
+    def poll(cls, context):
+        return follow.running
+
+    def execute(self, context):
+        follow.centre()
+        return {"FINISHED"}
+
+
+def draw_button(layout) -> None:
+    """In the header of the 3D view, beside Simple. What went wrong stands there for a while."""
+    text = follow.state if follow.running and parts.busy() else "Parallax"
+    layout.operator("bim.fork_parallax", text=text, icon="CAMERA_DATA", depress=follow.running)
+    when, why = follow.trouble
+    if why and time.time() - when < 30:
+        layout.label(text=why, icon="ERROR")
+
+
+def draw_settings(layout, context) -> None:
+    layout.operator("bim.fork_parallax", text="Stop Parallax" if follow.running else "Parallax", icon="HIDE_OFF")
+    layout.prop(context.window_manager.fork_parallax, "strength")
+    layout.prop(context.window_manager.fork_parallax, "zoom")
+    layout.prop(context.window_manager.fork_parallax, "camera")
+    layout.operator("bim.fork_parallax_centre")
+    if follow.state:
+        layout.label(text=follow.state)
+    if follow.running and follow.camera:
+        layout.label(text=follow.camera, icon="CAMERA_DATA")
+
+
+class ParallaxSettings(bpy.types.Operator):
+    bl_idname = "bim.fork_parallax_settings"
+    bl_label = "Parallax Settings"
+    bl_description = "How much the view turns, and where straight ahead is"
+    bl_options = {"INTERNAL"}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_popup(self, width=300)
+
+    def draw(self, context):
+        draw_settings(self.layout, context)
+
+    def execute(self, context):
+        return {"FINISHED"}
+
+
+class BIM_PT_fork_parallax(bpy.types.Panel):
+    bl_label = "Parallax"
+    bl_idname = "BIM_PT_fork_parallax"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Bonsai"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        draw_settings(self.layout, context)
+
+
+classes = (ForkParallaxProperties, Parallax, ParallaxCentre, ParallaxSettings, BIM_PT_fork_parallax)
+
+
+def register():
+    bpy.types.WindowManager.fork_parallax = bpy.props.PointerProperty(type=ForkParallaxProperties)
+    follow.register()
+
+
+def unregister():
+    follow.unregister()
+    del bpy.types.WindowManager.fork_parallax

@@ -77,6 +77,15 @@ PROJECT = (
     ),
     Entry("People in an Area", "Plants & people", _call("fork_people"), "MODEL", "", "crowd folk människor personer"),
     Entry("Project Name", "Project", _call("fork_simple_project_name"), "", "", "projektnamn byt namn rename"),
+    Entry(
+        "Parallax",
+        "View, on and off",
+        _call("fork_parallax"),
+        "",
+        "",
+        "webcam camera head face kamera ansikte huvud djup",
+    ),
+    Entry("Parallax Settings", "View", _call("fork_parallax_settings"), "", "", "strength styrka kamera"),
     Entry("New Storey", "Project", _call("fork_simple_add_storey"), "MODEL", "", "level floor våning plan"),
 )
 # the keys of the bars that open a row; what is in the row is offered instead

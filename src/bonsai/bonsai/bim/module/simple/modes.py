@@ -26,6 +26,7 @@ import time
 import bpy
 
 import bonsai.tool as tool
+from bonsai.bim.module import parallax
 
 from . import log, storeys
 
@@ -359,3 +360,4 @@ class SwitchMode(bpy.types.Operator):
 def draw_header(self, context) -> None:
     if not mode_of(context.workspace):
         self.layout.operator("bim.fork_simple_mode", text="Simple", icon="HOME").mode = "MODEL"
+    parallax.draw_button(self.layout)
