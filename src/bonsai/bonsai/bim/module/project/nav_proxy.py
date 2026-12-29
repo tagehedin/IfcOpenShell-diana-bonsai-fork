@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import time
 import traceback
 from pathlib import Path
@@ -1434,10 +1435,22 @@ def register() -> None:
         bpy.app.timers.register(_watch, first_interval=1.0, persistent=True)
 
 
+def is_quitting() -> bool:
+    """Blender disables the add-ons when it ends, after it has let go of parts of the file. Reading the model then
+    crashes it, and it can stand there instead of closing (2026-12-29, quit while the links were simplified)."""
+    frame = sys._getframe()
+    while frame is not None:
+        if frame.f_code.co_name == "_on_exit":
+            return True
+        frame = frame.f_back
+    return False
+
+
 def unregister() -> None:
     try:
-        switch_off(settle=False)
-        remove_all()
+        if not is_quitting():
+            switch_off(settle=False)
+            remove_all()
     except Exception:
         pass
     if _State.handler is not None:

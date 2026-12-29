@@ -71,7 +71,11 @@ BVH_BYTES_PER_TRI = 110  # measured 99-110 B per triangle on B311
 BVH_MAX_TRIS = 150_000  # bigger single meshes cost 0.1-0.35 s in one call: left to snapping itself
 MIN_FREE_BYTES = 2 * 1024**3  # free memory that must remain after the trees are built
 MAX_SHARE_OF_RAM = 0.15  # all trees built by the warm-up together stay under this share of physical memory
-ALLOWED_MODALS = {"BIM_OT_nav_simplify_listener", "BIM_OT_refresh_clipping_planes"}  # always running, not user work
+ALLOWED_MODALS = {
+    "BIM_OT_fork_parallax_listener",
+    "BIM_OT_nav_simplify_listener",
+    "BIM_OT_refresh_clipping_planes",
+}  # always running, not user work
 
 
 class _S:

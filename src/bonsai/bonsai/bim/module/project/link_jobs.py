@@ -54,7 +54,12 @@ import bonsai.tool as tool
 
 TICK = 0.5  # seconds between checks
 # Modal operators that run all the time and don't make a swap unsafe.
-ALWAYS_RUNNING_MODALS = {"BIM_OT_refresh_clipping_planes", "BIM_OT_nav_simplify_listener"}  # fork: listener
+# fork: the listeners
+ALWAYS_RUNNING_MODALS = {
+    "BIM_OT_refresh_clipping_planes",
+    "BIM_OT_nav_simplify_listener",
+    "BIM_OT_fork_parallax_listener",
+}
 
 
 def _max_workers() -> int:

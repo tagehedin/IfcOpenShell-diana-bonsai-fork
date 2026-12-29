@@ -25,7 +25,7 @@ from pathlib import Path
 import bpy
 from bpy.app.handlers import persistent
 
-NAMES = ("strength", "zoom", "smoothness", "threshold", "camera")
+NAMES = ("window", "strength", "zoom", "smoothness", "threshold", "camera")
 _reading = False
 
 

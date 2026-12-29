@@ -23,10 +23,18 @@ import time
 
 import bpy
 
-from . import follow, parts, settings
+from . import follow, parts, settings, window
 
 
 class ForkParallaxProperties(bpy.types.PropertyGroup):
+    window: bpy.props.BoolProperty(
+        name="As a Window",
+        update=settings.keep,
+        description="On: the screen is a pane of glass, the view does not turn and what is behind and in front of the "
+        "focus slides apart. Off: the view turns around the focus. It is a window while you look; when you press "
+        "something it is an ordinary view for a moment",
+        default=True,
+    )
     strength: bpy.props.FloatProperty(
         name="Sensitivity",
         update=settings.keep,
@@ -140,6 +148,7 @@ def draw_settings(layout, context) -> None:
     )
     if follow.state:
         layout.label(text=follow.state)
+    layout.prop(props, "window")
     column = layout.column(align=True)
     for name in ("strength", "zoom", "smoothness", "threshold"):
         column.prop(props, name)
@@ -154,7 +163,7 @@ class ParallaxDefaults(bpy.types.Operator):
     bl_description = "Sensitivity, zoom, smoothness and threshold as they were from the beginning"
 
     def execute(self, context):
-        for name in ("strength", "zoom", "smoothness", "threshold"):
+        for name in ("window", "strength", "zoom", "smoothness", "threshold"):
             context.window_manager.fork_parallax.property_unset(name)
         settings.keep()
         return {"FINISHED"}
@@ -188,7 +197,15 @@ class BIM_PT_fork_parallax(bpy.types.Panel):
         draw_settings(self.layout, context)
 
 
-classes = (ForkParallaxProperties, Parallax, ParallaxCentre, ParallaxDefaults, ParallaxSettings, BIM_PT_fork_parallax)
+classes = (
+    ForkParallaxProperties,
+    Parallax,
+    ParallaxCentre,
+    ParallaxDefaults,
+    ParallaxSettings,
+    window.Listener,
+    BIM_PT_fork_parallax,
+)
 
 
 def register():

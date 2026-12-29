@@ -37,7 +37,9 @@ import bpy
 from bpy.app.handlers import persistent
 from mathutils import Quaternion, Vector
 
-from . import parts
+import bonsai.tool as tool
+
+from . import parts, window
 from .calm import Calm
 
 STEP = 1 / 60
@@ -48,8 +50,9 @@ FARTHER = 2.0  # times the threshold, towards the screen: there the camera sees 
 ZOOM = (0.15, 5.0)  # times the user's own distance
 GONE = 1.5  # seconds without a face before the view goes back to the middle
 QUIET = 0.25  # seconds after the user turned the view
+AFTER_PRESS = 0.6  # and after anything was pressed, before the view is a window again
 # operators that only listen; all others make the view wait
-LISTEN = ("bim_ot_nav_simplify_listener",)
+LISTEN = ("bim_ot_nav_simplify_listener", "bim_ot_refresh_clipping_planes", "bim_ot_fork_parallax_listener")
 
 state = ""  # for the panel
 running = False
@@ -83,6 +86,8 @@ class _View:
     angles = (0.0, 0.0)
     written = None  # (rotation, distance) as Blender gave them back
     touched = 0.0  # when the user last turned it
+    eye = 0.0  # the zoom the window shows
+    through = False  # the view is a window: see window.py
 
 
 def _say(text: str) -> None:
@@ -129,6 +134,7 @@ def start(source: str = "") -> None:
     _Head.now, _Head.seen = None, 0.0
     centre()
     _forget_view()
+    window.pressed = 0.0
     if not parts.there():
         parts.fetch()
     if not bpy.app.timers.is_registered(_tick):
@@ -136,10 +142,17 @@ def start(source: str = "") -> None:
 
 
 def stop(why: str = "Off") -> None:
-    global running, _program, trouble
+    global running, trouble
     running = False
     trouble = (time.time(), "" if why == "Off" else why)
     put_back()
+    window.remove()
+    _close_camera()
+    _say(why)
+
+
+def _close_camera() -> None:
+    global _program
     if _program is not None:
         try:
             _program.stdin.close()  # it ends by itself, and lets go of the camera
@@ -150,7 +163,6 @@ def stop(why: str = "Off") -> None:
         except subprocess.TimeoutExpired:
             _program.kill()
         _program = None
-    _say(why)
 
 
 def centre() -> None:
@@ -162,6 +174,7 @@ def centre() -> None:
 
 
 def _forget_view() -> None:
+    _View.through = False
     _View.screen, _View.space, _View.written = "", 0, None
     _View.round, _View.tilt, _View.zoom, _View.angles = Quaternion(), Quaternion(), 1.0, (0.0, 0.0)
 
@@ -178,6 +191,49 @@ def _find():
 def _differs(a, b) -> bool:
     """Both signs of a quaternion are the same rotation."""
     return min(max(abs(x - y) for x, y in zip(a, b)), max(abs(x + y) for x, y in zip(a, b))) > 1e-5
+
+
+def wants_window() -> bool:
+    """Not while a drawing is open: its lines and texts are drawn in every camera view."""
+    if not bpy.context.window_manager.fork_parallax.window:
+        return False
+    return tool.Ifc.get() is None or not tool.Drawing.get_document_props().active_drawing_id
+
+
+def step_aside() -> None:
+    """From the window to the ordinary view of the same place, as near as the head has brought it."""
+    if not _View.through:
+        return
+    _View.through = False
+    area, view = _find()
+    if view is None:
+        return
+    ours = window.is_through(area.spaces.active)
+    window.leave(area.spaces.active)
+    if ours:  # else the user has chosen another view, and that one is left as it is
+        _View.round, _View.tilt, _View.angles = Quaternion(), Quaternion(), (0.0, 0.0)
+        view.view_distance = _View.written[1] / _View.zoom * _Head.zoom
+        _View.zoom, _View.written = _Head.zoom, (view.view_rotation.copy(), view.view_distance)
+    else:
+        if view.view_perspective == "CAMERA" and area.spaces.active.camera is None:  # undone, with the camera in it
+            view.view_perspective = "PERSP"
+        _forget_view()
+
+
+def _look_through(area, view, right: float, up: float) -> None:
+    space = area.spaces.active
+    if not _View.through:
+        view.view_rotation, view.view_distance = users_own(view)
+        _View.round, _View.tilt, _View.zoom, _View.angles = Quaternion(), Quaternion(), 1.0, (0.0, 0.0)
+        _View.written, _View.through = (view.view_rotation.copy(), view.view_distance), True
+        # from the middle, where the ordinary view is, and calmly out to where the head is
+        for calm in (_Head.right, _Head.up):
+            calm.value = calm.speed = 0.0
+        right = up = 0.0
+    rotation, distance = _View.written
+    window.look(space, rotation, distance * _Head.zoom, right, up)
+    _View.angles, _View.eye = (right, up), _Head.zoom
+    area.tag_redraw()
 
 
 def users_own(view):
@@ -204,6 +260,7 @@ def _turntable(user, right: float, up: float):
 
 def put_back() -> None:
     """The view as the user left it."""
+    step_aside()
     _area, view = _find()
     if view is not None and _View.written is not None:
         view.view_rotation, view.view_distance = users_own(view)
@@ -238,6 +295,19 @@ def _turn(now: float) -> str:
     area, view = _choose()
     if view is None:
         return "Waiting: no 3D view here"
+    through = wants_window()
+    if through:
+        window.listen()
+    if _View.through:
+        name = _busy()
+        if name or not through or now - window.pressed < AFTER_PRESS or not window.is_through(area.spaces.active):
+            step_aside()
+            return f"Waiting for {name}" if name else ""
+        right, up = _Head.smooth
+        turned = max(abs(right - _View.angles[0]), abs(up - _View.angles[1])) >= STILL
+        if turned or abs(_Head.zoom / _View.eye - 1) >= CLOSER:
+            _look_through(area, view, right, up)
+        return ""
     if view.view_perspective != "PERSP" or view.lock_rotation:
         put_back()
         return "Waiting: only in perspective (Numpad 5), not in flat views or through a camera"
@@ -249,6 +319,10 @@ def _turn(now: float) -> str:
     if now - _View.touched < QUIET:
         return ""
     right, up = _Head.smooth
+    if through:
+        if now - window.pressed >= AFTER_PRESS:
+            _look_through(area, view, right, up)
+        return ""
     turned = max(abs(right - _View.angles[0]), abs(up - _View.angles[1])) >= STILL
     if not turned and abs(_Head.zoom / _View.zoom - 1) < CLOSER:
         return ""
@@ -364,6 +438,12 @@ def before_save(*_) -> None:
 
 
 @persistent
+def after_load(*_) -> None:
+    if not running:
+        window.remove()  # the file was saved while the view was a window
+
+
+@persistent
 def before_load(*_) -> None:
     if running:
         stop("Off: another file was opened")
@@ -372,10 +452,16 @@ def before_load(*_) -> None:
 def register() -> None:
     bpy.app.handlers.save_pre.append(before_save)
     bpy.app.handlers.load_pre.append(before_load)
+    bpy.app.handlers.load_post.append(after_load)
 
 
 def unregister() -> None:
-    if running:
+    from bonsai.bim.module.project import nav_proxy
+
+    if nav_proxy.is_quitting():  # the model is partly gone; only the camera has to go off
+        _close_camera()
+    elif running:
         stop()
     bpy.app.handlers.save_pre.remove(before_save)
     bpy.app.handlers.load_pre.remove(before_load)
+    bpy.app.handlers.load_post.remove(after_load)
