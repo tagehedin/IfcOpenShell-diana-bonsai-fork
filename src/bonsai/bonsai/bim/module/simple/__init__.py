@@ -90,6 +90,7 @@ classes = (
     build.StepType,
     explore_menu.Key,
     explore_menu.Pick,
+    build.ChooseType,
     build.Settings,
     card.Number,
     card.GlassHeight,

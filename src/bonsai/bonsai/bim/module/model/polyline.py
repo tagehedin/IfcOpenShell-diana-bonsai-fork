@@ -491,6 +491,7 @@ class PolylineOperator(ForkPolylineSnap):
         # Run plane snap once now to initialise input_ui with valid float values.
         # Without this, clicking before the first MOUSEMOVE crashes on "D" field division.
         self._run_plane_snap(context, event)
+        self._snapped_at = self._aim(context, event)  # fork: so the timer sees that the pointer has left this place
 
         tool.Blender.update_viewport()
         context.window_manager.modal_handler_add(self)

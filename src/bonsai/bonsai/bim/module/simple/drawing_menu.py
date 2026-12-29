@@ -118,11 +118,45 @@ def _note(drawing_id: int) -> str:
     return "   ".join(t for t in (scale, data.get("Status"), data.get("Datum")) if t)
 
 
+_places: dict[tuple, tuple] = {}  # the zoom and place one had, for each way drawings look
+_last_way: tuple | None = None
+
+
+def _way(context) -> tuple | None:
+    """The way the open drawing looks; None when the 3D view is not in one."""
+    view = getattr(context.space_data, "region_3d", None)
+    if view is None or view.view_perspective != "CAMERA" or context.scene.camera is None:
+        return None
+    axis = context.scene.camera.matrix_world.to_3x3().col[2].normalized()
+    return (id(tool.Ifc.get()), *(round(v, 2) + 0.0 for v in axis))
+
+
+def _show_place(context, before: tuple | None, fitted: bool) -> None:
+    """From plan to plan, and back from the 3D view, one stays at the same place. That place means nothing in an
+    elevation: there one comes to where one was, and the first time all of it is shown."""
+    global _last_way
+    view, now = getattr(context.space_data, "region_3d", None), _way(context)
+    if now is None:
+        return
+    _last_way = now
+    if fitted or now != before and now not in _places:
+        view_card.see_all_of_it(context)
+    elif now != before:
+        view.view_camera_zoom, view.view_camera_offset = _places[now]
+
+
 def _open(drawing_id: int):
     def do(context, operator):
         menus.show(MODE, "")
         build_here.stop()
+        before = _way(context) or _last_way  # Blender keeps the zoom of the drawing while one looks in 3D
+        if before and (view := getattr(context.space_data, "region_3d", None)):
+            _places[before] = view.view_camera_zoom, tuple(view.view_camera_offset)
         bpy.ops.bim.activate_drawing("INVOKE_DEFAULT", True, drawing=drawing_id)
+        fitted = view_framing.outgrown(tool.Ifc.get().by_id(drawing_id))
+        if fitted:
+            bpy.ops.bim.fork_simple_fit_view("EXEC_DEFAULT", True, draw_again=False)
+        _show_place(context, before, fitted)
 
     return do
 

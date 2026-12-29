@@ -193,11 +193,20 @@ def _get_cut_object_snaps(
             bm = bmesh.new()
             for color, verts_and_tris in DecoratorData.fill_cache[element.id()].items():
                 for verts, tris in verts_and_tris:
-                    bverts = [bm.verts.new(pos) for pos in verts]
+                    kept = {}  # fork: one vertex for each place, so that triangles side by side share an edge
+                    places = [tuple(round(c, 6) for c in pos) for pos in verts]
+                    for place, pos in zip(places, verts):
+                        if place not in kept:
+                            kept[place] = bm.verts.new(pos)
+                    bverts = [kept[place] for place in places]
                     for tri in tris:
-                        verts = [bverts[vi] for vi in tri]
+                        if len(set(verts := [bverts[vi] for vi in tri])) < 3:
+                            continue
                         if not bm.faces.get(verts):
                             bm.faces.new(verts)
+            # fork: the lines between the triangles are not seen; snapping to one gave a floor that was slightly askew
+            for edge in [e for e in bm.edges if len(e.link_faces) > 1]:
+                bm.edges.remove(edge)
 
             snap_points = tool.Raycast.ray_cast_by_proximity(context, event, None, None, bm)
             if snap_points:
@@ -543,6 +552,11 @@ class Snap(bonsai.core.tool.Snap):
                 plane_normal = Vector((1, 0, 0))
 
             assert plane_origin and plane_normal
+            # fork: in an elevation the floor is a line, and what was pointed at landed kilometres away on it
+            if not rv3d.is_perspective:
+                towards = Vector(rv3d.view_matrix.inverted().col[2][:3]).normalized()
+                if abs(towards.dot(plane_normal)) < 0.01:
+                    plane_normal = towards
             plane_normal = tool.Polyline.use_transform_orientations(plane_normal)
             return plane_origin, plane_normal
 
@@ -751,6 +765,9 @@ class Snap(bonsai.core.tool.Snap):
                     cls.update_snapping_point(point["point"], point["type"])
                     return ordered_snaps
 
+        from bonsai.bim.module.model import fork_outer_first  # fork: a wall's corner before its layers'
+
+        ordered_snaps = fork_outer_first.prefer(context, ordered_snaps)
         cls.update_snapping_point(ordered_snaps[0]["point"], ordered_snaps[0]["type"], ordered_snaps[0]["object"])
         return ordered_snaps
 

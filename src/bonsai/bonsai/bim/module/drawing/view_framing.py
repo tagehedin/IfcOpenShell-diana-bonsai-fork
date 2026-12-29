@@ -168,6 +168,33 @@ def part_of(drawing) -> list | None:
     return part if isinstance(part, list) and len(part) == 6 else None
 
 
+def remember_empty(drawing) -> None:
+    """A view made before there was a building stands where the cursor was: it is framed when there is something."""
+    if _corners(None) is None:
+        ifc_file = tool.Ifc.get()
+        pset = ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=PART)
+        ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={"MadeEmpty": True})
+
+
+def outgrown(drawing) -> bool:
+    """Only for a view made in an empty model: never framed yet, or the building has grown out of it."""
+    if not ifcopenshell.util.element.get_pset(drawing, PART, "MadeEmpty") or crop_of(drawing) or part_of(drawing):
+        return False
+    camera = tool.Ifc.get_object(drawing)
+    points = _corners(None) if camera else None
+    if points is None:
+        return False
+    props = tool.Drawing.get_camera_props(camera.data)
+    if (round(props.width, 3), round(props.height, 3)) == (50.0, 50.0):
+        return True
+    inside = np.c_[points, np.ones(len(points))] @ np.array(camera.matrix_world.inverted()).T
+    low, high = inside[:, :3].min(0), inside[:, :3].max(0)
+    wide, tall = props.width / 2 + 1e-3, props.height / 2 + 1e-3
+    if low[0] < -wide or high[0] > wide or low[1] < -tall or high[1] > tall:
+        return True
+    return tool.Drawing.get_drawing_target_view(drawing) == "ELEVATION_VIEW" and high[2] > 0
+
+
 def crop(drawing, left: float, bottom: float, right: float, top: float) -> None:
     """Show only this part of a view, in metres from its middle. It stays so when the scale changes; Fit ends it."""
     camera = tool.Ifc.get_object(drawing) or tool.Drawing.import_drawing(drawing)

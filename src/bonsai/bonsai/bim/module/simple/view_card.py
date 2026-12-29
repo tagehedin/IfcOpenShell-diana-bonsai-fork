@@ -19,6 +19,8 @@
 """What is done with the drawing that is open, on the line above the bar: its name and scale, how it looks, draw it
 again, and so on. A change that shows on paper draws it again at once (fork)."""
 
+import math
+
 import bpy
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
@@ -118,13 +120,28 @@ def _again(context, operator, drawing) -> None:
         operator.report({"ERROR"}, f"{drawing.Name} could not be drawn: {error}")
 
 
-def _see_all_of_it(context) -> None:
+BARS = 125  # px at the top and at the bottom, where Simple's own bars and lines are
+
+
+def _clear_of_the_bars(region, view) -> None:
+    """Smaller, so that nothing of the drawing is behind the bars. Blender's zoom z shows it (√2 + z/50)² / 4 large."""
+    high = region.height - 2 * BARS * bpy.context.preferences.system.ui_scale
+    if high < region.height / 2:
+        return
+    root = math.sqrt(2)
+    view.view_camera_zoom = max(
+        -30.0, ((root + view.view_camera_zoom / 50) * math.sqrt(high / region.height) - root) * 50
+    )
+
+
+def see_all_of_it(context) -> None:
     """The frame has another size now."""
     area = context.area
     region = area and next((r for r in area.regions if r.type == "WINDOW"), None)
     if region and area.type == "VIEW_3D" and area.spaces.active.region_3d.view_perspective == "CAMERA":
         with context.temp_override(area=area, region=region):
             bpy.ops.view3d.view_center_camera()
+        _clear_of_the_bars(region, area.spaces.active.region_3d)
 
 
 class _OnOpenDrawing(tool.Ifc.Operator):
@@ -179,6 +196,8 @@ class FitView(bpy.types.Operator, _OnOpenDrawing):
     bl_idname = "bim.fork_simple_fit_view"
     bl_label = "Fit to the Building"
 
+    draw_again: bpy.props.BoolProperty(default=True, options={"SKIP_SAVE", "HIDDEN"})
+
     def _execute(self, context):
         import bonsai.core.drawing
 
@@ -189,8 +208,9 @@ class FitView(bpy.types.Operator, _OnOpenDrawing):
         tool.Drawing.sync_object_placement(camera)
         bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
         bonsai.core.drawing.sync_references(tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing)
-        _again(context, self, drawing)
-        _see_all_of_it(context)
+        if self.draw_again:
+            _again(context, self, drawing)
+        see_all_of_it(context)
         return {"FINISHED"}
 
 
@@ -270,7 +290,7 @@ class CropView(bpy.types.Operator, _OnOpenDrawing):
         bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
         bonsai.core.drawing.sync_references(tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing)
         _again(context, self, drawing)
-        _see_all_of_it(context)
+        see_all_of_it(context)
         return {"FINISHED"}
 
 

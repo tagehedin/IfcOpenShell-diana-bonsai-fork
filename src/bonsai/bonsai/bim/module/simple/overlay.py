@@ -1505,7 +1505,10 @@ class Press(bpy.types.Operator):
             else:
                 explore_menu.start(*rest, self)
         elif what == "settings":
-            bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=rest[0])
+            if build.ALL[rest[0]][2]:
+                bpy.ops.bim.fork_simple_all_types("INVOKE_DEFAULT", thing=rest[0])
+            else:
+                bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=rest[0])
         elif what == "piece":
             bpy.ops.bim.fork_simple_piece(thing=rest[0], kind=rest[1])
         elif what == "pieces":

@@ -88,11 +88,13 @@ def section_name() -> str:
 
 
 def finish(made) -> None:
-    from . import drawing_menu
+    from . import drawing_menu, view_card
 
     drawing_menu.look_again()
     tool.Drawing.import_drawings()
     bpy.ops.bim.activate_drawing("INVOKE_DEFAULT", True, drawing=made.id())
+    if tool.Drawing.get_drawing_target_view(made) != "MODEL_VIEW":  # that one is as one stood when it was made
+        view_card.see_all_of_it(bpy.context)
 
 
 class MakeViews(bpy.types.Operator, tool.Ifc.Operator):

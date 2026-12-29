@@ -1087,6 +1087,12 @@ class DrawPolylineSlab(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             and event.value == "RELEASE"
             and event.type in {"RET", "NUMPAD_ENTER", "RIGHTMOUSE"}
         ):
+            polylines = (
+                tool.Model.get_polyline_props().insertion_polyline
+            )  # fork: Enter too early stopped with an error
+            if not polylines or len(polylines[0].polyline_points) < 3:
+                self.report({"INFO"}, "Set at least three corners first. Esc puts the tool down")
+                return {"RUNNING_MODAL"}
             self.create_slab_from_polyline(context)
             self.cleanup(context)
             return {"FINISHED"}

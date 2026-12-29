@@ -54,6 +54,11 @@ def _guard_modal(modal_step):
 
     @functools.wraps(modal_step)
     def guarded(self, context, event):
+        if event.type in ENDS:  # one that was pressed before the tool started, in a list or a menu, does not end it
+            if event.value == "PRESS":
+                self._fork_ended_by = event.type
+            elif event.value == "RELEASE" and getattr(self, "_fork_ended_by", None) != event.type:
+                return {"RUNNING_MODAL"}
         try:
             return modal_step(self, context, event)
         except Exception:
@@ -70,6 +75,9 @@ def _guard_modal(modal_step):
     return guarded
 
 
+STARTS_TYPING = {"D", "A", "TAB", "ZERO", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE"}
+STARTS_TYPING |= {f"NUMPAD_{n}" for n in range(10)}
+ENDS = {"RET", "NUMPAD_ENTER", "RIGHTMOUSE"}
 RING_RADIUS = 12  # px, how far beside the pointer other objects are looked for
 RING = [Vector((math.cos(math.radians(a)), math.sin(math.radians(a)))) * RING_RADIUS for a in range(0, 360, 45)]
 SLOW_RAY = 0.0015  # s
@@ -494,15 +502,16 @@ class ForkPolylineSnap:
         return event.mouse_region_x, event.mouse_region_y, view
 
     def _snap_at_click(self, context: bpy.types.Context, event: bpy.types.Event, should_round: bool) -> None:
-        """Called for everything but mouse moves. A press of the left button snaps again when the pointer or the view
-        has changed since the last snap (2026-12-22): the first three moves after a click or key are skipped
+        """Called for everything but mouse moves. A press of the left button, or of a key that starts a number (the
+        length typed goes the way the pointer shows), snaps again when the pointer or the view has changed since the
+        last snap (2026-12-22): the first three moves after a click or key are skipped
         (mousemove_count), and a busy Blender merges a quick move into one or two events, so the point used to land
         where the pointer was before. Nothing is done when the snap is up to date."""
         if event.value not in {"PRESS", "DOUBLE_CLICK"}:
             return
         if event.type == "M":  # the user picks another snap point: a small slip of the hand must not undo that
             self._snap_picked = True
-        if event.type != "LEFTMOUSE":
+        if event.type != "LEFTMOUSE" and event.type not in STARTS_TYPING:
             return
         now, last = self._aim(context, event), getattr(self, "_snapped_at", None)
         picked = getattr(self, "_snap_picked", False)

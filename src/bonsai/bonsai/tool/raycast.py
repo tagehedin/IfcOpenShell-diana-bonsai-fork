@@ -995,15 +995,23 @@ class Raycast(bonsai.core.tool.Raycast):
             rv3d.view_perspective = "ORTHO"
 
         view_vector = tool.Cad.region_2d_to_vector_3d_np(region, rv3d, mouse_pos)
-        ray_origin = tool.Cad.region_2d_to_origin_3d_np(
-            region, rv3d, mouse_pos, clamp=10
-        )  # TODO clamp is hardcoded but might be necessary to adapt
+        # fork: it was 10 m from the middle of the view, so what was nearer in a side view could not be pointed at.
+        # Not everything out to the far clip: that far away the numbers are no longer exact
+        ray_origin = tool.Cad.region_2d_to_origin_3d_np(region, rv3d, mouse_pos, clamp=200)
 
         ray_target = ray_origin + view_vector
         ray_direction = ray_target - ray_origin
 
         if original_perspective == "CAMERA":
             rv3d.view_perspective = "CAMERA"
+            # fork: a drawing begins at its camera. What is behind that is not in it, and all in front of it is
+            space = context.space_data
+            camera = getattr(space, "camera", None) if getattr(space, "use_local_camera", False) else None
+            camera = camera or context.scene.camera
+            if camera is not None and camera.type == "CAMERA" and camera.data.type == "ORTHO":
+                start = camera.matrix_world.translation.dot(view_vector) + camera.data.clip_start
+                ray_origin = ray_origin + view_vector * (start - ray_origin.dot(view_vector))
+                ray_target = ray_origin + view_vector
 
         return ray_origin, ray_target, ray_direction
 
@@ -1312,7 +1320,7 @@ class Raycast(bonsai.core.tool.Raycast):
                             "object": obj,
                             "type": "Edge",
                             "point": intersection[1].copy(),
-                            "edge_verts": (v1, v2),
+                            "edge_verts": (v1.copy(), v2.copy()),  # fork: their mesh is freed before they are read
                             "distance": distance,
                         }
                         points.append(snap_point)

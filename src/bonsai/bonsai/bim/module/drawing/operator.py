@@ -191,6 +191,7 @@ class AddDrawing(bpy.types.Operator, tool.Ifc.Operator):
             for drawing in tool.Ifc.get().by_type("IfcAnnotation"):
                 if drawing.id() not in before and drawing.ObjectType == "DRAWING":
                     view_framing.set_scale(drawing, props.new_drawing_scale)
+                    view_framing.remember_empty(drawing)
                     if props.target_view == "PLAN_VIEW":  # a new plan shows them; existing ones are left alone
                         from bonsai.bim.module.cad2 import void_symbols
 

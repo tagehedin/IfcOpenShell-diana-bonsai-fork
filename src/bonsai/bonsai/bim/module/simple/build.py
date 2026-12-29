@@ -66,6 +66,7 @@ OTHERS = {
     "VAULTS": ("Vaulted Roof", "builtin.select_box", None, "fork_vaulted_roof_draw", "BIM_PT_fork_vaulted_roof", [[(2, 16), (4, 10), (7, 8), (10, 11), (12, 16)], [(12, 16), (14, 7), (17, 4), (20, 8), (22, 16)], [(2, 20), (22, 20)]]),
 }  # fmt: skip
 ALL = {**THINGS, **OTHERS}
+MANAGE = "MANAGE"
 CHIPS = 5
 ON_A_PAGE = 8
 page = 0  # of the bar
@@ -307,6 +308,42 @@ class StepType(bpy.types.Operator):
             tool.Model.get_model_props().relating_type_id = str(wanted)
         context.area.tag_redraw()
         return {"FINISHED"}
+
+
+_choices: list[tuple[str, str, str]] = []  # Blender needs the texts of a list to stay in memory
+
+
+def _every_type(self, context):
+    global _choices
+    _choices = [(str(i), name, "") for i, name in all_types(self.thing)]
+    _choices.append((MANAGE, "Type Manager...", "Copy, rename and remove types"))
+    return _choices
+
+
+class ChooseType(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_all_types"
+    bl_label = "All Types"
+    bl_description = "Every type this can be made of, by name. Type a few letters to find one"
+    bl_options = {"INTERNAL"}
+    bl_property = "type_id"
+
+    thing: bpy.props.EnumProperty(items=[(k, v[0], "") for k, v in ALL.items()], options={"HIDDEN"})
+    type_id: bpy.props.EnumProperty(name="Type", items=_every_type, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return tool.Ifc.get() is not None
+
+    def invoke(self, context, event):
+        if not all_types(self.thing):
+            return bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=self.thing)
+        context.window_manager.invoke_search_popup(self)
+        return {"FINISHED"}
+
+    def execute(self, context):
+        if self.type_id == MANAGE:
+            return bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing=self.thing)
+        return bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=self.thing, type_id=int(self.type_id))
 
 
 class Settings(bpy.types.Operator):

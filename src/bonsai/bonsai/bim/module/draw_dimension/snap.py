@@ -32,9 +32,11 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.cad2 import drawing_view
+from bonsai.bim.module.model import fork_outer_first
 
 CORNER_PX, FACE_PX, AROUND_PX = 14.0, 11.0, 10.0
 SLOW_RAY = 0.003  # s: in a large project one look down at what lies below takes much longer than this
+MANY = 400  # faces: more than a wall with layers and windows has
 STRAIGHT = 0.02  # sine: pieces of a face that go on in the same direction have no corner between them
 JAMB = 0.06  # m: a corner of a wall this close to a door is the door's opening, and moves with the door
 NOT_MEASURED = ("IfcAnnotation", "IfcSpace", "IfcGrid", "IfcOpeningElement", "IfcVirtualElement")
@@ -60,6 +62,7 @@ class Paper:
         self._cuts: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
         self.slow = False  # what lies below the cut is then only looked for where the pointer rests
         self._things, self._boxes = self._cut_through(context)
+        self._levels = self._storeys()
         self.look()
 
     def look(self) -> bool:
@@ -109,6 +112,17 @@ class Paper:
                 boxes.append((*flat.min(axis=0), *flat.max(axis=0)))
         return things, np.array(boxes).reshape(-1, 4)
 
+    def _storeys(self) -> list[tuple]:
+        """In a section or elevation the storeys' levels are lines right across the paper."""
+        if abs(self.matrix[2, 2]) > 0.01 or tool.Ifc.get() is None:
+            return []
+        out, wide = [], tool.Drawing.get_camera_props(self.camera.data).width
+        for storey in tool.Ifc.get().by_type("IfcBuildingStorey"):
+            if (obj := tool.Ifc.get_object(storey)) is not None:
+                y = float(self.flat((*self.point[:2], obj.matrix_world.translation.z))[0][1])
+                out.append((2, storey, (np.array([[[-wide / 2, y], [wide / 2, y]]]), np.zeros((0, 2))), None, None))
+        return out
+
     def _cut_here(self, here) -> list[tuple]:
         near, (x0, y0, x1, y1) = CORNER_PX / self.px, self._boxes.T
         inside = (x0 < here[0] + near) & (x1 > here[0] - near) & (y0 < here[1] + near) & (y1 > here[1] - near)
@@ -155,12 +169,14 @@ class Paper:
     def place(self, context, mouse, moving: bool = False) -> Place:
         depsgraph = context.evaluated_depsgraph_get()
         here = self.on_paper(mouse)
-        there = [(0, element, self._cut(obj, matrix, depsgraph)) for obj, matrix, element in self._cut_here(here)]
+        there = [(0, e, self._cut(o, m, depsgraph), o, m) for o, m, e in self._cut_here(here)]
         best = self._nearest(here, there)
         if best is None or not self.slow:  # what is cut is nearly always what is measured, and is found at once
             if not (moving and self.slow):
-                there += [(1, e, self._seen(o, m, face, depsgraph)) for o, m, face, e in self._hits(context, depsgraph, mouse)]  # fmt: skip
+                there += [(1, e, self._seen(o, m, face, depsgraph), o, m) for o, m, face, e in self._hits(context, depsgraph, mouse)]  # fmt: skip
                 best = self._nearest(here, there)
+        if best is None:  # what is built goes first: a floor's top is usually at the same place
+            best = self._nearest(here, self._levels)
         if best is None:
             return Place(tuple(here))
         return best._replace(element=self._opening(best))
@@ -168,11 +184,11 @@ class Paper:
     def _nearest(self, here, there: list[tuple]) -> Place | None:
         corner = (CORNER_PX / self.px, None)
         faces: list[tuple[float, Place]] = []
-        for rank, element, (some, points) in there:
+        for rank, element, (some, points), obj, matrix in there:
             behind = rank * 3 / self.px  # what is cut counts before what lies below
             if len(points):
                 far = np.linalg.norm(points - here, axis=1)
-                i = int(np.argmin(far))
+                i = self._outermost(obj, matrix, element, points, far)
                 if far[i] + behind < corner[0]:
                     corner = far[i] + behind, Place(tuple(points[i]), None, element, True)
             if len(some):
@@ -181,18 +197,44 @@ class Paper:
                 part = np.clip(((here - some[:, 0]) * way).sum(axis=1) / long, 0, 1)
                 foot = some[:, 0] + way * part[:, None]
                 far = np.linalg.norm(foot - here, axis=1)
-                i = int(np.argmin(far))
+                i = self._outermost(obj, matrix, element, foot, far)
                 if far[i] + behind < FACE_PX / self.px:
                     faces.append(
                         (far[i] + behind, Place(tuple(foot[i]), tuple(way[i] / long[i] ** 0.5), element, True))
                     )
         return corner[1] or (min(faces, key=lambda f: f[0])[1] if faces else None)
 
+    def _outermost(self, obj, matrix, element, points: np.ndarray, far: np.ndarray) -> int:
+        """The nearest one, or one nearly as near on the outside: plaster is a pixel thick, and the dimension of a wall
+        was then 10 mm short."""
+        nearest = int(np.argmin(far))
+        if obj is None or element is not None and not (element.is_a("IfcWall") or element.is_a("IfcSlab")):
+            return nearest
+        close = fork_outer_first.TOO_CLOSE / self.px
+        if far[nearest] > CORNER_PX / self.px:  # too far away to be chosen at all
+            return nearest
+        near = np.flatnonzero(far < far[nearest] + close)
+        near = near[np.linalg.norm(points[near] - points[nearest], axis=1) < close]
+        if len(near) < 2:
+            return nearest
+        flat = np.column_stack((points[near], np.full(len(near), self.depth)))
+        outside = fork_outer_first.sides(obj, flat @ self.matrix[:3, :3].T + self.matrix[:3, 3], matrix)
+        return int(near[np.lexsort((far[near], -outside))[0]])
+
     def _seen(self, obj, matrix, face: int, depsgraph) -> tuple[np.ndarray, np.ndarray]:
-        """The outline of the face that was hit, below the cut."""
+        """The outline of the face that was hit, below the cut. Of a wall also the other layers' faces beside it."""
         mesh = obj.evaluated_get(depsgraph).data
         if not isinstance(mesh, bpy.types.Mesh) or not 0 <= face < len(mesh.polygons):
             return np.zeros((0, 2, 2)), np.zeros((0, 2))
+        hit, those = mesh.polygons[face], [face]
+        element = tool.Ifc.get_entity(obj.original)
+        if len(mesh.polygons) < MANY and (element is None or element.is_a("IfcWall") or element.is_a("IfcSlab")):
+            normal, far = hit.normal, hit.normal.dot(hit.center)
+            those = [p.index for p in mesh.polygons if p.normal.dot(normal) > 0.9999 and abs(normal.dot(p.center) - far) < 1e-4]  # fmt: skip
+        found = [self._outline(mesh, matrix, i) for i in those]
+        return np.concatenate([f[0] for f in found]), np.concatenate([f[1] for f in found])
+
+    def _outline(self, mesh, matrix, face: int) -> tuple[np.ndarray, np.ndarray]:
         points = self.flat([matrix @ mesh.vertices[i].co for i in mesh.polygons[face].vertices])
         pieces = np.stack((points, np.roll(points, -1, axis=0)), axis=1)
         long = np.linalg.norm(pieces[:, 1] - pieces[:, 0], axis=1)
