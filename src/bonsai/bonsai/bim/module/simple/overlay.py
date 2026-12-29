@@ -32,6 +32,7 @@ from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
 import bonsai.tool as tool
+from bonsai.bim.module.painted_view import frame
 from bonsai.bim.module.project import hidden_list
 from bonsai.bim.module.town import reach
 
@@ -52,6 +53,7 @@ from . import (
     new_profile,
     new_type,
     next_values,
+    notes,
     pieces,
     storey_edit,
     storeys,
@@ -90,6 +92,7 @@ def forget() -> None:
     menus.forget()
     issues.forget()
     links.forget()
+    notes.forget()
 
 
 def over(region, x: float, y: float) -> bool:
@@ -730,10 +733,15 @@ def _draw_menu(s: _Sheet, context, now: str) -> None:
     y1 = y0 + 58 * u
     _card(x - 4 * u, y0 - 4 * u, x + w * len(module.BAR) + 4 * u, y1 + 4 * u, CARD, 9 * u)
     for number, (key, name, icon) in enumerate(module.BAR, 1):
-        on = key == live or (key == "ISSUES" and issues.is_open)
+        window = (
+            key == "ISSUES" and issues.is_open or key == "ANNOTATE" and notes.is_open and module.ready(context, key)
+        )
+        on = key == live or window
         s.button(x, y0, x + w, y1, ("bar", key), HOT if on else None)
         usable = not key.startswith(menus.SOON) and module.ready(context, key)
         colour, middle = DARK if on else TEXT if usable else OFF, x + w / 2
+        if not on and hasattr(module, "urgent") and module.urgent(key):
+            colour = HOT
         _icon(icon, middle - 12 * u, y1 - 3 * u, 24 * u, colour, True)
         name = _short(name, size, w - 4 * u)
         _write(name, middle - _width(name, size) / 2, y0 + (18 if numbers else 13) * u, size, colour)
@@ -972,6 +980,9 @@ def _draw_object(s: _Sheet, context) -> None:
         x0, y = _docked_place(s, broad, tall)
     elif now.clear:
         x0, y = _clear_place(s, context, now, place[:2], broad, tall)
+    if beside_ := notes.box.get(s.region.as_pointer()):  # the tools of the drawing keep their place
+        if x0 + broad + 6 * u > beside_[0] and y > beside_[1]:
+            x0 = beside_[0] - broad - 14 * u
     _card(x0 - 6 * u, y - tall - 2 * u, x0 + broad + 6 * u, y + 4 * u, CARD, 9 * u)
     s.buttons.append((x0 - 6 * u, y - tall - 2 * u, x0 + broad + 6 * u, y + 4 * u, ("nothing",)))
     _write(_short(now.title, size, wide - 16 * u), x0 + 8 * u, y - 17 * u, size, TEXT)
@@ -1159,6 +1170,9 @@ class SimpleOverlay(bpy.types.Gizmo):
             if now == "MODEL" and context.mode == "OBJECT" and tool.Ifc.get() is not None:
                 log.part("axes", _draw_axes, s, context)  # the first ones: everything else lies on top of them
             log.part("modes", _draw_modes, s, now, context)
+            bar = ""
+            if tool.Ifc.get() is not None and now == "LINKS":
+                log.part("links", links.draw, s, context)  # the rows of the bar lie on top of it
             if bar := menus.mode(context):
                 log.part("menu", _draw_menu, s, context, bar)
             if tool.Ifc.get() is None:
@@ -1171,11 +1185,14 @@ class SimpleOverlay(bpy.types.Gizmo):
                 log.part("storeys", _draw_ladder, s, context.scene, _rows(now))
                 if now == "MODEL" and context.mode == "OBJECT":
                     log.part("bar", _draw_bar, s, context)
+            if tool.Ifc.get() is not None and (bar == "DRAWINGS" or now == "DRAWINGS" and context.mode != "OBJECT"):
+                if not frame.is_open(context):
+                    log.part("notes", notes.draw, s, context, *_under_the_axes(s, context))
+            else:
+                notes.box.clear()
             if tool.Ifc.get() is not None and now in WITH_CARDS:
                 log.part("dock", _draw_dock, s)
                 log.part("card", _draw_object, s, context)
-            if tool.Ifc.get() is not None and now == "LINKS":
-                log.part("links", links.draw, s, context, *_under_the_axes(s, context))
             if tool.Ifc.get() is not None and now == "CLASHES":
                 log.part("issues", issues.draw, s, context, *_under_the_axes(s, context))
             if find.is_open(context.region):
@@ -1271,6 +1288,12 @@ class Press(bpy.types.Operator):
             return issues.about(_hover)
         if _hover and _hover[0] == "links":
             return links.about(_hover)
+        if _hover and _hover[0] == "note":
+            return notes.about(_hover)
+        if _hover and _hover[0] == "tile":
+            now = menus.mode(context)
+            tell = getattr(menus.module(now), "about_tile", None)
+            return tell(menus.opened(now), _hover[1]) if tell else ""
         if _hover and _hover[0] == "next":  # next_values says what each is
             return next(v.about for v in next_values.of_thing(_hover[1]) if v.prop == _hover[2])
         if _hover and _hover[0] == "link_eye":
@@ -1396,6 +1419,8 @@ class Press(bpy.types.Operator):
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
         elif what == "links":
             links.press(context, rest[0], rest[1:], self.more, self)
+        elif what == "note":
+            notes.press(context, rest[0], self)
         elif what == "issue":
             issues.press(context, rest[0], rest[1:], self)
         elif what == "dock":

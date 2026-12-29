@@ -15,20 +15,20 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Links: every linked model in a list at the left, with an eye as in the Outliner, and at the right what can be done with
-the ones that are chosen. The buttons are Bonsai's own, from its Links panel; Shift chooses more than one."""
+"""Links: every linked model in a list at the left, with an eye as in the Outliner; Shift chooses more than one.
+What can be done with them stands on the bar (links_menu.py); the operators are Bonsai's own, from its Links panel."""
 
 import os
 
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.project import hidden_list, link_storeys, nav_proxy
+from bonsai.bim.module.project import nav_proxy
 
 MODE = "LINKS"
-first = {"LINKS": 0, "STOREYS": 0}  # the uppermost line that is shown
+first = {"LINKS": 0}  # the uppermost line that is shown
 _window: dict[int, list[tuple]] = {}  # region: (x0, y0, x1, y1, part) that the mouse wheel moves
-_most = {"LINKS": 0, "STOREYS": 0}  # as far as each can be scrolled
+_most = {"LINKS": 0}  # as far as it can be scrolled
 _storeys: tuple = (None, [])  # of the chosen link: what it was looked up for, and the names
 
 # the property, what it says, what is behind it, the operator that turns it
@@ -81,7 +81,7 @@ def props():
 def forget() -> None:
     global _storeys
     _window.clear()
-    first.update(LINKS=0, STOREYS=0)
+    first.update(LINKS=0)
     _storeys = (None, [])
 
 
@@ -116,7 +116,7 @@ def choose(index: int, more: bool) -> None:
     if not more or sum(link.selected for link in links) < 2:
         for link in links:
             link.selected = False
-    props().active_link_index, first["STOREYS"] = index, 0
+    props().active_link_index = index
 
 
 def is_shown(link) -> bool:
@@ -190,10 +190,9 @@ def _scroll(part: str, to: int) -> None:
     first[part] = max(0, min(to, _most[part]))
 
 
-def draw(s, context, right: float, top: float) -> None:
+def draw(s, context) -> None:
     _window[s.region.as_pointer()] = []
     _draw_list(s)
-    _draw_actions(s, right, top)
 
 
 def _fit(part: str, count: int, fit: int) -> int:
@@ -218,11 +217,12 @@ def _draw_list(s) -> None:
     states = [_state(link) for link in links]
     texts = [o._width(n, size) + (o._width(t, small) + 14 * u if t else 0) for n, (t, _) in zip(called, states)]
     wide = max(190 * u, min(380 * u, (s.right - s.left) * 0.34, max(texts) + 60 * u))
-    fit = min(len(links), max(3, int((s.top - s.bottom - 210 * u) // high)))
+    low, over = s.bottom + 130 * u, s.top - 54 * u  # above the bar and the line over it, below the switch
+    fit = min(len(links), max(3, int((over - low - 68 * u) // high)))
     top = _fit("LINKS", len(links), fit)
     more = 18 * u if len(links) > fit else 0
     tall = 32 * u + fit * high + 2 * more
-    x0, y = s.left + 12 * u, (s.top + s.bottom + tall) / 2
+    x0, y = s.left + 12 * u, (over + low + tall) / 2
     x1 = x0 + wide
     o._card(x0 - 3 * u, y - tall - 3 * u, x1 + 3 * u, y + 3 * u, o.CARD, 8 * u)
     s.buttons.append((x0 - 3 * u, y - tall - 3 * u, x1 + 3 * u, y + 3 * u, ("nothing",)))
@@ -255,143 +255,10 @@ def _draw_list(s) -> None:
         _more(s, o, "LINKS", x0, x1, y, 3, f"{len(links) - top - fit} more below")
 
 
-def _draw_actions(s, right: float, top: float) -> None:
-    """At the right, under Blender's axes, as the issues in Clashes."""
-    from bonsai.bim.module.project import operator
-
-    from . import overlay as o
-
-    u, size, small = s.u, 11 * s.u, 10 * s.u
-    links, called, picked = props().links, names(), chosen()
-    wide = 300 * u
-    x1, x0 = right, right - wide
-    low = max(s.bottom + 14 * u, hidden_list.tops.get(s.region.as_pointer(), 0.0) + 10 * u)
-    lines = []  # (height, paint(y))
-
-    def gap(tall: float = 8):
-        lines.append((tall * u, lambda y: None))
-
-    def text(words: str, colour=o.DIM, tall: float = 16, large: float = small):
-        lines.append(
-            (
-                tall * u,
-                lambda y: o._write(o._short(words, large, wide - 24 * u), x0 + 12 * u, y - 12 * u, large, colour),
-            )
-        )
-
-    def buttons(*row):
-        """(key, name, back) side by side, over the whole width."""
-
-        def paint(y):
-            w = (wide - 16 * u - 4 * u * (len(row) - 1)) / len(row)
-            for i, (key, name, back) in enumerate(row):
-                x = x0 + 8 * u + i * (w + 4 * u)
-                action = ("links", key)
-                s.button(
-                    x,
-                    y - 28 * u,
-                    x + w,
-                    y,
-                    action,
-                    o.HOVER if o._hover == action and not back else back or o.HOVER_LESS,
-                )
-                name = o._short(name, size, w - 8 * u)
-                o._write(name, x + (w - o._width(name, size)) / 2, y - 18 * u, size, o.TEXT)
-
-        lines.append((32 * u, paint))
-
-    stale = sum(link.filepath in operator._stale_link_paths for link in links)
-    gap()
-    buttons(("link", "Link IFC", None if links else o.HOT))
-    if links:
-        latest = f"Reload Latest ({stale})" if stale else "Reload Latest"
-        buttons(("latest", latest, o.HOT if stale else None), ("all", "Reload All", None))
-        if any(not link.is_loaded for link in links):
-            buttons(("load_all", "Load All", None))
-    if picked:
-        chosen_links = [links[i] for i in picked]
-        one = chosen_links[0] if len(picked) == 1 else None
-        loaded = all(link.is_loaded for link in chosen_links)
-        lines.append((13 * u, lambda y: o._card(x0 + 10 * u, y - 6 * u, x1 - 10 * u, y - 5 * u, o.HOVER, 0)))
-        text(called[picked[0]] if one else f"{len(picked)} links are chosen", o.TEXT, 19, 12 * u)
-        if one and loaded:
-            text(
-                {
-                    "FULL_COMPATIBLE": "Same coordinate system",
-                    "NOT_COMPATIBLE": "Another coordinate system than this project",
-                }.get(one.georeferenced, "Has no coordinate system")
-                + (", moved" if one.has_transformation else "")
-            )
-        gap(5)
-        if one and one.is_editing:
-            buttons(("keep", "Keep This Place", o.HOT), ("back", "Put It Back", None))
-        buttons(("reload", "Reload", None), *([("from", "Reload From...", None)] if one else []))
-        if loaded:
-            move = [("move", "Move", None)] if one and not one.is_editing else []
-            buttons(*move, ("select", "Select", None), *([("find", "Find Object...", None)] if one else []))
-        buttons(("unload", "Unload", None) if loaded else ("load", "Load", None), ("remove", "Remove...", None))
-        if loaded:
-            gap(4)
-            for prop, name, _about, _op, _more_ in SWITCHES:
-                lines.append(
-                    (25 * u, lambda y, prop=prop, name=name: _switch(s, o, chosen_links, prop, name, x0, x1, y))
-                )
-    gap(3)
-    lines.append((26 * u, lambda y: _quiet(s, o, "panels", "All settings", x0, x1, y)))
-    room = top - low - sum(line[0] for line in lines)
-    rows, handle = [], None
-    if picked and one and loaded and (handle := tool.Project.get_link_empty_handle(one)):
-        rows = storeys_of(picked[0])
-    fit = min(len(rows), int((room - 24 * u) // (22 * u)))
-    if fit < min(3, len(rows)):
-        rows, fit = [], 0
-    if rows:
-        start, hidden = _fit("STOREYS", len(rows), fit), link_storeys.hidden(handle)
-        at = len(lines) - 2
-        words = "Storeys" if fit == len(rows) else f"Storeys   {start + 1}-{start + fit} of {len(rows)}"
-        new = [(20 * u, lambda y: o._write(words, x0 + 12 * u, y - 15 * u, small, o.DIM))]
-        for name in rows[start : start + fit]:
-            new.append((22 * u, lambda y, name=name: _storey(s, o, name, name not in hidden, x0, x1, y)))
-        lines[at:at] = new
-    tall = sum(line[0] for line in lines)
-    o._card(x0 - 3 * u, top - tall - 3 * u, x1 + 3 * u, top + 3 * u, (*o.CARD[:3], 0.97), 9 * u)
-    s.buttons.append((x0 - 3 * u, top - tall - 3 * u, x1 + 3 * u, top + 3 * u, ("nothing",)))
-    _window[s.region.as_pointer()].append((x0, top - tall, x1, top, "STOREYS"))
-    y = top
-    for high, paint in lines:
-        paint(y)
-        y -= high
-
-
-def _switch(s, o, links: list, prop: str, name: str, x0: float, x1: float, y: float) -> None:
-    u, on = s.u, all(getattr(link, prop) for link in links)
-    s.button(x0 + 8 * u, y - 24 * u, x1 - 8 * u, y - u, ("links", "switch", prop))
-    o._write(name, x0 + 14 * u, y - 16 * u, 11 * u, o.TEXT if on else o.DIM)
-    left, middle = x1 - 42 * u, y - 12.5 * u
-    o._card(left, middle - 7 * u, left + 26 * u, middle + 7 * u, o.HOT if on else o.OFF, 7 * u)
-    knob = left + (14 if on else 2) * u
-    o._card(knob, middle - 5 * u, knob + 10 * u, middle + 5 * u, o.LIGHT, 5 * u)
-
-
-def _storey(s, o, name: str, on: bool, x0: float, x1: float, y: float) -> None:
-    u = s.u
-    s.button(x0 + 8 * u, y - 21 * u, x1 - 8 * u, y, ("links", "storey", name))
-    o._icon(o.EYE if on else o.EYE + o.CROSSED, x0 + 13 * u, y - 3 * u, 15 * u, o.TEXT if on else o.DIM)
-    o._write(o._short(name, 11 * u, x1 - x0 - 56 * u), x0 + 36 * u, y - 14 * u, 11 * u, o.TEXT if on else o.DIM)
-
-
-def _quiet(s, o, key: str, name: str, x0: float, x1: float, y: float) -> None:
-    u, action = s.u, ("links", key)
-    s.button(x0 + 8 * u, y - 23 * u, x1 - 8 * u, y - u, action)
-    o._write(name, x0 + 14 * u, y - 16 * u, 11 * u, o.TEXT if o._hover == action else o.DIM)
-
-
 # --- what the buttons do ---------------------------------------------------------------------------------------
 
 
 def about(action: tuple) -> str:
-    if action[1] == "switch":
-        return next(what for prop, _name, what, _op, _more in SWITCHES if prop == action[2])
     return ABOUT.get(action[1], "")
 
 

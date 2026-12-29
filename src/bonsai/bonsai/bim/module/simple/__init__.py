@@ -29,7 +29,8 @@ new_opening.py  the part of that window for doors and windows: kind, size and fr
 new_type.py  Edit and the plus on the row of types: a type in one window
 more.py     More and All IFC Data on that card
 welcome.py  New Project and Open IFC, while there is none
-links.py    Links: the list of linked models, and what can be done with them
+links.py    Links: the list of linked models; links_menu.py what can be done with them, on the bar
+notes.py    the window with dimensions, texts and lines in Drawings
 issues.py   the window with the BCF issues in Clashes: the list, and everything in the chosen one
 find.py     Do Anything (Ctrl F): a search over all of the above
 storeys.py  one click: draw on this storey, and hide what is above it

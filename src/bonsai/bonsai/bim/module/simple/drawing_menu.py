@@ -33,7 +33,7 @@ from bonsai.bim.module.drawing import titleblock_data, view_framing
 from bonsai.bim.module.drawing.prop import new_drawing_scales
 from bonsai.bim.module.sheet_view import title_block
 
-from . import menus, new_view, view_card
+from . import menus, new_view, notes, view_card
 from .menus import Tile
 
 MODE = "DRAWINGS"
@@ -125,25 +125,6 @@ def _open(drawing_id: int):
     return do
 
 
-def _annotate(kind: str):
-    def do(context, operator):
-        now = active()
-        if now is None:
-            operator.report({"WARNING"}, "Open a drawing first")
-            return
-        if kind == "LEVEL":
-            tool.Drawing.get_annotation_props().object_type = (
-                "PLAN_LEVEL" if now[1] in GROUPS["PLANS"] else "SECTION_LEVEL"
-            )
-        else:
-            tool.Drawing.get_annotation_props().object_type = kind
-        menus.show(MODE, "")
-        bpy.ops.wm.tool_set_by_id(name="bim.annotation_tool")
-        bpy.ops.bim.annotation_hotkey("INVOKE_DEFAULT", True, hotkey="S_A")
-
-    return do
-
-
 def _run(name: str, **settings):
     def do(context, operator):
         menus.show(MODE, "")
@@ -153,18 +134,8 @@ def _run(name: str, **settings):
 
 
 def tiles(context, key: str) -> list[Tile]:
-    if key == "ANNOTATE":
-        return [
-            Tile("Dimension Chain", _run("fork_dimension_chain")),
-            Tile("Dimension", _annotate("DIMENSION")),
-            Tile("Text", _annotate("TEXT")),
-            Tile("Tags", _run("tag_drawing")),
-            Tile("Level", _annotate("LEVEL")),
-            Tile("Leader", _annotate("TEXT_LEADER")),
-            Tile("Line", _annotate("LINEWORK")),
-            Tile("Callout", _run("fork_callout_frame")),
-            Tile("Revision Cloud", _annotate("REVISION_CLOUD")),
-        ]
+    if key == "ANNOTATE":  # they stand in the window at the right; this is for Do Anything
+        return notes.tiles()
     if key == "UPDATE":
         return [
             Tile("Update All", _run("fork_simple_update_drawings", every=True)),
@@ -207,7 +178,9 @@ def press(context, key: str, operator) -> None:
         modes.toggle_panels(context.window, MODE)
     elif key == "ANNOTATE" and active() is None:
         operator.report({"INFO"}, "Open the drawing to write on first")
-    elif key in ("ANNOTATE", "UPDATE") or drawings(key):
+    elif key == "ANNOTATE":
+        notes.show(not notes.is_open)
+    elif key == "UPDATE" or drawings(key):
         menus.show(MODE, key)
     else:
         operator.report({"INFO"}, "There are none yet. New View makes one")

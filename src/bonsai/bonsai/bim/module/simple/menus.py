@@ -58,9 +58,15 @@ first: dict[str, int] = {}  # mode: tiles left out before those that are shown
 
 
 def module(mode: str):
-    from . import clash_menu, drawing_menu, sheet_menu, spaces_menu
+    from . import clash_menu, drawing_menu, links_menu, sheet_menu, spaces_menu
 
-    return {"SPACES": spaces_menu, "DRAWINGS": drawing_menu, "SHEETS": sheet_menu, "CLASHES": clash_menu}.get(mode)
+    return {
+        "SPACES": spaces_menu,
+        "DRAWINGS": drawing_menu,
+        "SHEETS": sheet_menu,
+        "LINKS": links_menu,
+        "CLASHES": clash_menu,
+    }.get(mode)
 
 
 def mode(context) -> str:

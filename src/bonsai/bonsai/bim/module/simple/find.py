@@ -92,6 +92,7 @@ PROJECT = (
 WITH_ROWS = {
     "DRAWINGS": ("PLANS", "SECTIONS", "ELEVATIONS", "OTHERS", "ANNOTATE", "UPDATE", "NEW"),
     "SHEETS": ("SHEETS", "WRITE", "NEW"),
+    "LINKS": (),
     "CLASHES": ("SETS", "ISSUES"),
 }
 
@@ -207,7 +208,7 @@ def _bars(context) -> list[Entry]:
             return lambda context, operator: bar.press(context, key, operator)
 
         for key, name, _icon in bar.BAR:
-            if key.startswith(menus.SOON) or key == "PANELS":
+            if key.startswith(menus.SOON) or key in ("PANELS", "link"):  # link stands among the others
                 continue
             where = f"{modes.MODES[mode]}, {name}"
             if key not in with_rows:
