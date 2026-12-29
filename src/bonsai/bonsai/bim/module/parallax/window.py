@@ -20,8 +20,8 @@
 sheared so that everything at the depth of the focus stands still. What is behind it slides one way, what is in front of
 it the other way.
 
-The pane stands upright, as windows do, also when one looks down through it: then what is vertical is vertical on the
-screen and stays so (Martin 2026-12-29: with a pane that leans with the view, Z leaned when the head moved sideways). It
+With two-point perspective the pane stands upright, as windows do, also when one looks down through it: then what is vertical is vertical on the
+screen and stays so (Martin 2026-12-29: with a pane that leans with the view, Z leaned when the head moved sideways; he then chose three points as the usual one, and this as a choice). It
 is the perspective of a camera with a shift lens. Looking steeply down that would be a distorted picture, so there it
 goes over, little by little, to a view that turns: see `share_of_turn`.
 
@@ -29,7 +29,11 @@ Blender's ordinary view cannot be sheared, a camera can (its lens shift). So a c
 eye is, only for this one view; the camera of the scene is not touched. It is in no scene: moving an object that is in one makes Blender go
 through every linked model again (0.3 s in a large project), and nothing of it is saved. Its frame is made so large that it is outside
 the view. Much of Bonsai takes a camera view for a drawing, so the camera is only used while one looks: `Listener` goes
-back to the ordinary view before a press reaches a button or a tool."""
+back to the ordinary view before a press reaches a button or a tool.
+
+While one orbits, pans or walks, Blender's operator works in the ordinary view, which is the view the head's movement is
+laid on. Blender hears events, runs timers and then draws: our timer puts the camera in place, and `after_draw` takes it
+away again, so the operator never meets it (it refuses to orbit in a camera view)."""
 
 import math
 import time
@@ -49,6 +53,17 @@ MOVES = ("WHEEL", "TRACKPAD", "NDOF")
 
 pressed = 0.0  # when something was last pressed
 _again = 0.0
+_handler = None
+_keys: set = set()  # (type, shift, ctrl, alt, oskey) that start a navigation
+NAVIGATION = (
+    "view3d.rotate",
+    "view3d.move",
+    "view3d.zoom",
+    "view3d.dolly",
+    "view3d.walk",
+    "view3d.fly",
+    "view3d.navigate",
+)
 
 
 def eye():
@@ -91,7 +106,7 @@ def share_of_turn(rotation) -> float:
     return part * part * (3 - 2 * part)
 
 
-def look(space, rotation, distance: float, right: float, up: float, upright: float = 1.0) -> None:
+def look(space, rotation, distance: float, right: float, up: float, upright: float = 1.0, focus=None) -> None:
     """`right`, `up`: how far the eye is from the middle, as angles seen from the focus. `upright`: 1 with an upright
     pane, 0 with one that leans with the view."""
     lean = looks_down(rotation) * upright
@@ -109,7 +124,7 @@ def look(space, rotation, distance: float, right: float, up: float, upright: flo
     ):  # fmt: skip
         if getattr(data, name) != value:
             setattr(data, name, value)
-    place = region.view_location + rotation @ Vector((*aside, distance))
+    place = (region.view_location if focus is None else focus) + rotation @ Vector((*aside, distance))
     obj.matrix_world = Matrix.LocRotScale(place, rotation, None)
     if not is_through(space):
         space.use_local_camera = True
@@ -124,6 +139,36 @@ def leave(space) -> None:
         space.region_3d.view_perspective = "PERSP"
     if space.use_local_camera and space.camera == eye():
         space.use_local_camera = False
+
+
+def after_draw() -> None:
+    from . import follow
+
+    space = bpy.context.space_data
+    if follow.is_navigating(space):
+        view = bpy.context.region_data
+        view.view_perspective, view.view_rotation = "PERSP", follow.own_rotation()
+        view.update()  # walking starts each step from the matrices, not from the place
+
+
+def begin() -> None:
+    global _handler, pressed
+    pressed = 0.0
+    if _handler is None:
+        _handler = bpy.types.SpaceView3D.draw_handler_add(after_draw, (), "WINDOW", "POST_PIXEL")
+    _keys.clear()
+    for keymap in bpy.context.window_manager.keyconfigs.user.keymaps:
+        if keymap.name == "3D View":
+            for item in keymap.keymap_items:
+                if item.active and item.idname in NAVIGATION:
+                    _keys.add((item.type, bool(item.shift), bool(item.ctrl), bool(item.alt), bool(item.oskey)))
+
+
+def end() -> None:
+    global _handler
+    if _handler is not None:
+        bpy.types.SpaceView3D.draw_handler_remove(_handler, "WINDOW")
+        _handler = None
 
 
 def listen() -> None:
@@ -156,14 +201,18 @@ class Listener(bpy.types.Operator):
         from . import follow
 
         now = time.perf_counter()
-        if not follow.running or not follow.wants_window() or now - self.started > LISTENS:
+        if not follow.running or now - self.started > LISTENS:
             _again = now + 0.2
             return {"FINISHED", "PASS_THROUGH"}
         if event.type.startswith(MOVES) or (event.value == "PRESS" and event.type not in SILENT):
             if not event.type.startswith("TIMER"):
-                pressed = now
                 try:
-                    follow.step_aside()
+                    keys = (event.type, event.shift, event.ctrl, event.alt, event.oskey)
+                    if event.type.startswith(MOVES) or keys in _keys:
+                        follow.give_back()
+                    else:
+                        pressed = now
+                        follow.step_aside()
                 except Exception as error:
                     print("Parallax:", error)
         return {"PASS_THROUGH"}

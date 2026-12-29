@@ -41,6 +41,15 @@ class ForkParallaxProperties(bpy.types.PropertyGroup):
         update=settings.keep,
         default="PARALLAX",
     )
+    points: bpy.props.EnumProperty(
+        name="Perspective",
+        items=(
+            ("THREE", "3-Point", "As Blender's ordinary view. Looking down, verticals lean when your head moves"),
+            ("TWO", "2-Point", "Verticals stay vertical, as with a shift lens. Steep views turn instead"),
+        ),
+        update=settings.keep,
+        default="THREE",
+    )
     strength: bpy.props.FloatProperty(
         name="Sensitivity",
         update=settings.keep,
@@ -96,6 +105,9 @@ class Parallax(bpy.types.Operator):
     def invoke(self, context, event):
         if follow.running or parts.there() or parts.wheel() is None:
             return self.execute(context)
+        if why := follow.missing(context.window_manager.fork_parallax.camera.strip()):
+            follow.stop(why)
+            return {"CANCELLED"}
         return context.window_manager.invoke_props_dialog(self, width=420, confirm_text="Fetch and Start")
 
     def draw(self, context):
@@ -141,7 +153,9 @@ def draw_button(layout) -> None:
     row.popover(panel="BIM_PT_fork_parallax", text="")
     when, why = follow.trouble
     if why and time.time() - when < 30:
-        layout.label(text=why, icon="ERROR")
+        red = layout.row()
+        red.alert = True
+        red.label(text=why.split(". ")[0], icon="ERROR")
 
 
 def draw_settings(layout, context) -> None:
@@ -152,9 +166,19 @@ def draw_settings(layout, context) -> None:
         icon="CAMERA_DATA",
         depress=follow.running,
     )
-    if follow.state:
+    why = "" if follow.running else follow.trouble[1]
+    if why:
+        first, *rest = why.split(". ")
+        red = layout.row()
+        red.alert = True
+        red.label(text=first, icon="ERROR")
+        for text in rest:
+            layout.label(text=text)
+    elif follow.state:
         layout.label(text=follow.state)
     layout.row(align=True).prop(props, "mode", expand=True)
+    if props.mode == "PARALLAX":
+        layout.row(align=True).prop(props, "points", expand=True)
     column = layout.column(align=True)
     for name in ("strength", "zoom", "smoothness", "threshold"):
         column.prop(props, name)
@@ -169,7 +193,7 @@ class ParallaxDefaults(bpy.types.Operator):
     bl_description = "Sensitivity, zoom, smoothness and threshold as they were from the beginning"
 
     def execute(self, context):
-        for name in ("mode", "strength", "zoom", "smoothness", "threshold"):
+        for name in ("mode", "points", "strength", "zoom", "smoothness", "threshold"):
             context.window_manager.fork_parallax.property_unset(name)
         settings.keep()
         return {"FINISHED"}

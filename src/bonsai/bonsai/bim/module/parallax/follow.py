@@ -23,7 +23,8 @@ when the view was last turned). That point stands still on the screen; what is n
 turns as a turntable, so the horizon stays level, and leaning towards the screen zooms in on that point.
 
 The user's own view is never lost: only a turn and a zoom are laid on top of it, and taken off again when the mode ends and before
-a file is saved. While an operator is running (orbiting, moving, drawing a wall) the view keeps the turn it has."""
+a file is saved. It is laid on also while the user orbits, pans or walks. While a tool is running (moving, drawing a
+wall) the view keeps the turn it has."""
 
 import math
 import queue
@@ -50,6 +51,14 @@ FARTHER = 2.0  # times the threshold, towards the screen: there the camera sees 
 ZOOM = (0.15, 5.0)  # times the user's own distance
 GONE = 1.5  # seconds without a face before the view goes back to the middle
 QUIET = 0.25  # seconds after the user turned the view
+NAVIGATES = (
+    "view3d_ot_rotate",
+    "view3d_ot_move",
+    "view3d_ot_zoom",
+    "view3d_ot_dolly",
+    "view3d_ot_walk",
+    "view3d_ot_fly",
+)
 AFTER_PRESS = 0.6  # and after anything was pressed, before the view is a window again
 # operators that only listen; all others make the view wait
 LISTEN = ("bim_ot_nav_simplify_listener", "bim_ot_refresh_clipping_planes", "bim_ot_fork_parallax_listener")
@@ -89,6 +98,10 @@ class _View:
     eye = 0.0  # the zoom the window shows
     upright = Calm(0.0, 0.0, 1.0)  # the pane is raised calmly when the view becomes a window
     raised = 0.0  # how far it is on the screen
+    navigating = False
+    laid = 1.0  # the distance of the view when it was last not walked in (then it is 0)
+    own = None  # the rotation while navigating: drawing through a camera writes the camera's over it
+    calm = True  # go out from the middle when the view becomes a window
     through = False  # the view is a window: see window.py
 
 
@@ -109,18 +122,34 @@ def _read(pipe) -> None:
     _lines.put("end")
 
 
+def missing(source: str) -> str:
+    """Why there is no camera to use, or "". Asked before anything is fetched from the internet."""
+    try:
+        said = subprocess.run(
+            [sys.executable, "-I", str(Path(__file__).with_name("camera.py")), "", "", source],
+            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=10, **_hidden(),
+        ).stdout  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return ""  # the real start will tell
+    return said[2:].strip() if said.startswith("!") else ""
+
+
+def _hidden() -> dict:
+    return {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+
+
 def _open_camera() -> None:
     global _program, _lines
     _lines = queue.SimpleQueue()
-    extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
     _program = subprocess.Popen(
         [sys.executable, "-I", str(Path(__file__).with_name("camera.py"))]
         + [str(parts.folder() / "lib"), str(parts.folder() / "face.onnx"), _source],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
-        **extra,
+        encoding="utf-8",
+        errors="replace",
+        **_hidden(),
     )
     threading.Thread(target=_read, args=(_program.stdout,), daemon=True).start()
 
@@ -136,7 +165,7 @@ def start(source: str = "") -> None:
     _Head.now, _Head.seen = None, 0.0
     centre()
     _forget_view()
-    window.pressed = 0.0
+    window.begin()
     if not parts.there():
         parts.fetch()
     if not bpy.app.timers.is_registered(_tick):
@@ -148,6 +177,7 @@ def stop(why: str = "Off") -> None:
     running = False
     trouble = (time.time(), "" if why == "Off" else why)
     put_back()
+    window.end()
     window.remove()
     _close_camera()
     _say(why)
@@ -176,7 +206,8 @@ def centre() -> None:
 
 
 def _forget_view() -> None:
-    _View.through = False
+    _View.through = _View.navigating = False
+    _View.calm = True
     _View.screen, _View.space, _View.written = "", 0, None
     _View.round, _View.tilt, _View.zoom, _View.angles = Quaternion(), Quaternion(), 1.0, (0.0, 0.0)
 
@@ -214,12 +245,105 @@ def step_aside() -> None:
     window.leave(area.spaces.active)
     if ours:  # else the user has chosen another view, and that one is left as it is
         _View.round, _View.tilt, _View.angles = Quaternion(), Quaternion(), (0.0, 0.0)
+        view.view_rotation = _View.written[0]  # the drawing has written the camera's
         view.view_distance = _View.written[1] / _View.zoom * _Head.zoom
         _View.zoom, _View.written = _Head.zoom, (view.view_rotation.copy(), view.view_distance)
     else:
         if view.view_perspective == "CAMERA" and area.spaces.active.camera is None:  # undone, with the camera in it
             view.view_perspective = "PERSP"
         _forget_view()
+
+
+def _redraw(area) -> None:
+    """Only the view itself: with the whole area the header and the side panel would be drawn anew for every picture."""
+    for region in area.regions:
+        if region.type == "WINDOW":
+            region.tag_redraw()
+
+
+def give_back() -> None:
+    """The user's own view, for a navigation that is about to begin. The next step lays the head's part on it again."""
+    area, view = _find()
+    if view is None or _View.navigating:
+        return
+    if _View.through:
+        _View.through = False
+        if window.is_through(area.spaces.active):
+            window.leave(area.spaces.active)
+            view.view_rotation, view.view_distance = _View.written
+    if _View.written is None or view.view_perspective != "PERSP":
+        return
+    view.view_rotation, view.view_distance = users_own(view)
+    _View.round, _View.tilt, _View.zoom, _View.angles = Quaternion(), Quaternion(), 1.0, (0.0, 0.0)
+    _View.written, _View.laid, _View.calm, _View.touched = None, view.view_distance, False, 0.0
+    if not bpy.app.timers.is_registered(_at_once):
+        bpy.app.timers.register(_at_once, first_interval=0.0)
+
+
+def _at_once():
+    """Before the next picture, or one would be seen without the head's part, and until `_tick` comes as often."""
+    if running:
+        try:
+            _turn(time.perf_counter())
+        except Exception as error:
+            print("Parallax:", error)
+            return None
+        return 0.0 if _View.navigating else None
+    return None
+
+
+def own_rotation():
+    return _View.own
+
+
+def is_navigating(space) -> bool:
+    return running and _View.navigating and space is not None and space.as_pointer() == _View.space
+
+
+def _navigation() -> bool:
+    return any(
+        operator is not None and operator.bl_idname.lower().replace(".", "_ot_") in NAVIGATES
+        for w in bpy.context.window_manager.windows
+        for operator in w.modal_operators
+    )
+
+
+def _show(space, rotation, distance: float, right: float, up: float, focus=None) -> None:
+    """Through the camera: `rotation` and `distance` are the user's own."""
+    if wants_window():
+        raised = _View.upright.value  # 0: three points
+        turn = window.share_of_turn(rotation) * raised
+    else:
+        raised, turn = 0.0, 1.0
+    around, tilt = _turntable(rotation, right * turn, up * turn)
+    rest = 1 - turn
+    seen = around @ rotation @ tilt
+    window.look(space, seen, distance * _Head.zoom, right * rest, up * rest, raised * rest, focus)
+    _View.raised, _View.angles, _View.eye = raised, (right, up), _Head.zoom
+
+
+def _navigate(area, view) -> None:
+    """One picture while Blender's operator moves the ordinary view."""
+    _View.navigating, _View.through, _View.own = True, False, view.view_rotation.copy()
+    far = view.view_distance > 1e-6
+    laid = view.view_distance if far else _View.laid
+    ahead = view.view_rotation @ Vector((0, 0, 1))
+    focus = view.view_location.copy() if far else view.view_location - ahead * laid  # walking: the place of the eye
+    rotation = _View.round.inverted() @ view.view_rotation @ _View.tilt.inverted()
+    _show(area.spaces.active, rotation, laid / _View.zoom, *_Head.smooth, focus)
+    _redraw(area)  # always: it is the drawing that gives the ordinary view back to the operator
+
+
+def _navigated(area, view) -> None:
+    """The operator has ended; its view is the user's own from now on."""
+    _View.navigating = False
+    if view.view_perspective == "CAMERA":
+        view.view_perspective, view.view_rotation = "PERSP", _View.own
+    window.leave(area.spaces.active)
+    _View.written, _View.touched = (view.view_rotation.copy(), view.view_distance), 0.0
+    _View.angles = (99.0, 99.0)  # so that the turn is laid on again
+    _View.calm = False
+    window.pressed = 0.0
 
 
 def _look_through(area, view, right: float, up: float) -> None:
@@ -229,20 +353,15 @@ def _look_through(area, view, right: float, up: float) -> None:
         _View.round, _View.tilt, _View.zoom, _View.angles = Quaternion(), Quaternion(), 1.0, (0.0, 0.0)
         _View.written, _View.through = (view.view_rotation.copy(), view.view_distance), True
         # from the middle, where the ordinary view is, and calmly out to where the head is
-        for calm in (_Head.right, _Head.up):
-            calm.value = calm.speed = 0.0
-        _View.upright.start(0.0)
-        _View.upright.rest(1.0)
-        right = up = 0.0
+        if _View.calm:
+            for calm in (_Head.right, _Head.up):
+                calm.value = calm.speed = 0.0
+            _View.upright.start(0.0)
+            right = up = 0.0
+        _View.calm = True
     rotation, distance = _View.written
-    turn = window.share_of_turn(rotation)
-    around, tilt = _turntable(rotation, right * turn, up * turn)
-    seen = around @ rotation @ tilt
-    raised = _View.upright.value
-    window.look(space, seen, distance * _Head.zoom, right * (1 - turn), up * (1 - turn), raised * (1 - turn))
-    _View.raised = raised
-    _View.angles, _View.eye = (right, up), _Head.zoom
-    area.tag_redraw()
+    _show(space, rotation, distance, right, up)
+    _redraw(area)
 
 
 def users_own(view):
@@ -269,8 +388,10 @@ def _turntable(user, right: float, up: float):
 
 def put_back() -> None:
     """The view as the user left it."""
+    area, view = _find()
+    if _View.navigating and view is not None:
+        _navigated(area, view)
     step_aside()
-    _area, view = _find()
     if view is not None and _View.written is not None:
         view.view_rotation, view.view_distance = users_own(view)
     _forget_view()
@@ -304,9 +425,14 @@ def _turn(now: float) -> str:
     area, view = _choose()
     if view is None:
         return "Waiting: no 3D view here"
+    window.listen()
+    if _navigation() and (view.view_perspective == "PERSP" or _View.navigating) and not view.lock_rotation:
+        _navigate(area, view)
+        return ""
+    if _View.navigating:
+        _navigated(area, view)
+    _View.laid = view.view_distance
     through = wants_window()
-    if through:
-        window.listen()
     if _View.through:
         name = _busy()
         if name or not through or now - window.pressed < AFTER_PRESS or not window.is_through(area.spaces.active):
@@ -340,7 +466,7 @@ def _turn(now: float) -> str:
     _View.zoom, _View.angles = _Head.zoom, (right, up)
     view.view_rotation, view.view_distance = _View.round @ user @ _View.tilt, distance * _View.zoom
     _View.written = view.view_rotation.copy(), view.view_distance
-    area.tag_redraw()
+    _redraw(area)
     return ""
 
 
@@ -396,6 +522,7 @@ def _follow(now: float, passed: float) -> None:
         _Head.right.rest(0.0), _Head.up.rest(0.0), _Head.far.rest(1.0)
     _Head.smooth = [_Head.right.step(passed, props.smoothness), _Head.up.step(passed, props.smoothness)]
     far = _Head.far.step(passed, props.smoothness)
+    _View.upright.goal = 1.0 if props.points == "TWO" else 0.0
     _View.upright.step(passed, props.smoothness)
     _Head.zoom = max(ZOOM[0], min(ZOOM[1], max(far, 0.05) ** props.zoom))
 
@@ -438,7 +565,7 @@ def _tick():
         traceback.print_exc()
         stop(f"Stopped by a fault: {error}")
         return None
-    return STEP
+    return 0.0 if _View.navigating else STEP  # before every picture
 
 
 @persistent

@@ -25,7 +25,7 @@ from pathlib import Path
 import bpy
 from bpy.app.handlers import persistent
 
-NAMES = ("mode", "strength", "zoom", "smoothness", "threshold", "camera")
+NAMES = ("mode", "points", "strength", "zoom", "smoothness", "threshold", "camera")
 _reading = False
 
 
@@ -34,13 +34,28 @@ def _file() -> Path:
 
 
 def keep(_props=None, _context=None) -> None:
+    """Written once, when a slider has come to rest."""
     if _reading:
         return
+    if bpy.app.timers.is_registered(_write):
+        bpy.app.timers.unregister(_write)
+    bpy.app.timers.register(_write, first_interval=0.5)
+
+
+def _write() -> None:
     props = bpy.context.window_manager.fork_parallax
     try:
         _file().write_text(json.dumps({n: getattr(props, n) for n in NAMES if props.is_property_set(n)}))
     except OSError as error:
         print("Parallax: the settings could not be kept:", error)
+
+
+@persistent
+def _write_now(*_) -> None:
+    """Another file is opened, or Blender closes, before the slider has come to rest."""
+    if bpy.app.timers.is_registered(_write):
+        bpy.app.timers.unregister(_write)
+        _write()
 
 
 @persistent
@@ -61,9 +76,12 @@ def read(*_) -> None:
 
 
 def register() -> None:
+    bpy.app.handlers.load_pre.append(_write_now)
     bpy.app.handlers.load_post.append(read)
     bpy.app.timers.register(read, first_interval=0.1)
 
 
 def unregister() -> None:
+    _write_now()
+    bpy.app.handlers.load_pre.remove(_write_now)
     bpy.app.handlers.load_post.remove(read)

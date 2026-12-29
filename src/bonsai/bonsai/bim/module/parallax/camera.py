@@ -26,6 +26,7 @@ sent anywhere. The first line, "= name", tells which camera it is. It ends, and 
 
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -34,7 +35,10 @@ from pathlib import Path
 SPREAD = 38.0  # millimetres: how far eyes, nose and mouth of an adult lie from their middle, on average
 BOX = 150.0  # the side of a square as large as the face
 WIDTH = 480  # of the picture that is searched: at 320 the distance is unsteady, at 640 it costs twice the time
-PRETENDED = ("virtual", "obs", "droidcam", "ndi", "snap camera", "manycam")
+PRETENDED = re.compile(r"virtual|\bobs\b|droidcam|\bndi\b|snap camera|manycam", re.I)  # OBSBOT is a real one
+INFRARED = re.compile(
+    r"\bir\b|infrared", re.I
+)  # for signing in to Windows: listed as a camera, sees no ordinary picture
 FOCAL = 0.85  # of the width of the picture; an ordinary web camera
 
 
@@ -72,8 +76,8 @@ def _names_on_linux() -> list[tuple[int, str]]:
     return sorted(found)
 
 
-def _names_on_windows() -> list[tuple[int, str]]:
-    """Asks DirectShow, in the same order as OpenCV counts them. There is no simpler way to their names."""
+def _names_on_windows() -> list[tuple[int, str]] | None:
+    """Built-in ones and those on USB alike. Asks DirectShow, in the same order as OpenCV counts them. There is no simpler way to their names."""
     import ctypes
     import uuid
     from ctypes import byref, c_long, c_ulong, c_void_p, c_wchar_p
@@ -94,7 +98,7 @@ def _names_on_windows() -> list[tuple[int, str]]:
     system, wanted = guid("62BE5D10-60EB-11D0-BD3B-00A0C911CE86"), guid("29840822-5B84-11D0-BD3B-00A0C911CE86")
     video, bag_kind = guid("860BB310-5D01-11D0-BD3B-00A0C911CE86"), guid("55272A00-42CB-11CE-8135-00AA004BB851")
     if ole.CoCreateInstance(byref(system), None, 1, byref(wanted), byref(maker)) != 0:
-        return []
+        return None
     if call(maker, 3, (c_void_p, c_void_p, c_ulong), byref(video), byref(cameras), 0) != 0:
         return []
     found = []
@@ -112,21 +116,22 @@ def _names_on_windows() -> list[tuple[int, str]]:
         found.append((len(found), name))
 
 
-def cameras() -> list[tuple[int, str]]:
-    """[(number, name)]. The numbers change when something is plugged in, so a camera is chosen by its name."""
+def cameras() -> list[tuple[int, str]] | None:
+    """[(number, name)], or None when they can't be listed. The numbers change when something is plugged in, so a camera is chosen by its name."""
     try:
         if sys.platform == "win32":
             return _names_on_windows()
-        return _names_on_linux() if sys.platform == "linux" else []
+        return _names_on_linux() if sys.platform == "linux" else None
     except Exception:
-        return []
+        return None
 
 
 def choose(found: list[tuple[int, str]], wanted: str) -> list[tuple[int, str]]:
     """Those to try, the best first. Without a wish: not the ones that other programs pretend to be."""
     if wanted:
         return [c for c in found if wanted.casefold() in c[1].casefold()]
-    return [c for c in found if not any(word in c[1].casefold() for word in PRETENDED)]
+    real = [c for c in found if not PRETENDED.search(c[1])]
+    return sorted(real, key=lambda c: bool(INFRARED.search(c[1])))
 
 
 def _open(cv2, number: int):
@@ -141,28 +146,30 @@ def _open(cv2, number: int):
 
 
 def main(library: str, model: str, source: str) -> None:
-    threading.Thread(target=_end_with_blender, daemon=True).start()
-    sys.path.insert(0, library)
-    import cv2
-
-    cv2.setNumThreads(1)  # Blender needs the processor more
+    """Without a `library`: only whether there is a camera."""
     film = Path(source).suffix == ".png"
+    if library:
+        threading.Thread(target=_end_with_blender, daemon=True).start()
+        sys.path.insert(0, library)
+        import cv2
+
+        cv2.setNumThreads(1)  # Blender needs the processor more
     if film:
         camera = cv2.VideoCapture(source)
     else:
         found = cameras()
-        tried = choose(found, source) if found else [(0, "Camera")]
+        tried = [(0, "Camera")] if found is None else choose(found, source)
         if not tried:
             there = ", ".join(name for _number, name in found)
-            return say(
-                f"! No camera is called {source}. There is: {there}"
-                if source
-                else f"! No web camera. There is: {there}"
-            )
+            return say("! Webcam not found" + (f". There is: {there}" if there else ""))
+        if not library:
+            return say(f"= {tried[0][1]}")
         for number, name in tried:
             if (camera := _open(cv2, number)) is not None:
                 break
         else:
+            if found is None:
+                return say("! Webcam not found")
             return say(
                 f"! {tried[0][1]} does not answer. Another program may be using it, or it is blocked in the system"
             )
@@ -199,6 +206,7 @@ def main(library: str, model: str, source: str) -> None:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # names of cameras can hold any letter
     try:
         main(*sys.argv[1:4])
     except Exception as error:
