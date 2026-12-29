@@ -39,6 +39,8 @@ PRETENDED = re.compile(r"virtual|\bobs\b|droidcam|\bndi\b|snap camera|manycam", 
 INFRARED = re.compile(
     r"\bir\b|infrared", re.I
 )  # for signing in to Windows: listed as a camera, sees no ordinary picture
+PACE, REST = 1 / 30, 1 / 10  # seconds between two searches: when the head moves, and when it has been still a while
+MOVED = 15.0  # millimetres: more than somebody who sits still sways
 FOCAL = 0.85  # of the width of the picture; an ordinary web camera
 
 
@@ -178,8 +180,17 @@ def main(library: str, model: str, source: str) -> None:
         camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
         camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     detector, size, missed = None, None, 0
+    last, still, searched = None, time.perf_counter(), 0.0
     while True:
-        ok, picture = camera.read()
+        # every picture is taken from the camera, or old ones would queue up; not every one is searched
+        ok = camera.grab()
+        now = time.perf_counter()
+        if ok and not film and now - searched < (REST if now - still > 2 else PACE) * 0.9:
+            continue
+        searched = now
+        picture = None
+        if ok:
+            ok, picture = camera.retrieve()
         if not ok:
             if film:
                 return
@@ -202,7 +213,11 @@ def main(library: str, model: str, source: str) -> None:
             say("-")
             continue
         nearest = max(faces, key=lambda f: f[2] * f[3])  # the one at the screen, not somebody behind
-        say("%.1f %.1f %.1f" % place([float(v) for v in nearest], width, height))
+        spot = place([float(v) for v in nearest], width, height)
+        # the distance is three times as unsteady as the rest
+        if last is None or math.dist(spot[:2], last[:2]) > MOVED or abs(spot[2] - last[2]) > 3 * MOVED:
+            last, still = spot, now
+        say("%.1f %.1f %.1f" % spot)
 
 
 if __name__ == "__main__":

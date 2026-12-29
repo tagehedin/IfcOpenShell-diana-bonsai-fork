@@ -86,6 +86,15 @@ class ForkParallaxProperties(bpy.types.PropertyGroup):
         precision=0,
         step=100,
     )
+    rate: bpy.props.IntProperty(
+        name="Max Frame Rate",
+        description="Pictures per second when your head moves. Each one draws the whole model: lower it if the computer "
+        "works too hard",
+        update=settings.keep,
+        default=30,
+        min=5,
+        max=60,
+    )
     camera: bpy.props.StringProperty(
         name="Web Camera",
         update=settings.keep,
@@ -180,7 +189,7 @@ def draw_settings(layout, context) -> None:
     if props.mode == "PARALLAX":
         layout.row(align=True).prop(props, "points", expand=True)
     column = layout.column(align=True)
-    for name in ("strength", "zoom", "smoothness", "threshold"):
+    for name in ("strength", "zoom", "smoothness", "threshold", "rate"):
         column.prop(props, name)
     layout.operator("bim.fork_parallax_centre")
     layout.prop(props, "camera", icon="CAMERA_DATA", placeholder=follow.camera or "The first real one")
@@ -193,7 +202,7 @@ class ParallaxDefaults(bpy.types.Operator):
     bl_description = "Sensitivity, zoom, smoothness and threshold as they were from the beginning"
 
     def execute(self, context):
-        for name in ("mode", "points", "strength", "zoom", "smoothness", "threshold"):
+        for name in ("mode", "points", "strength", "zoom", "smoothness", "threshold", "rate"):
             context.window_manager.fork_parallax.property_unset(name)
         settings.keep()
         return {"FINISHED"}

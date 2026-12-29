@@ -44,6 +44,7 @@ from . import parts, window
 from .calm import Calm
 
 STEP = 1 / 60
+IDLE = 1 / 15  # seconds between pictures while a navigation is held still
 CLOSER = 0.0002  # and a smaller part of the distance
 STILL = math.radians(0.003)  # a smaller turn is not drawn, so a head that is still costs nothing
 MOST = math.radians(50)
@@ -100,6 +101,8 @@ class _View:
     raised = 0.0  # how far it is on the screen
     navigating = False
     laid = 1.0  # the distance of the view when it was last not walked in (then it is 0)
+    drawn = 0.0  # when a picture was last asked for
+    shown: tuple = ()  # what the last picture while navigating was made from
     own = None  # the rotation while navigating: drawing through a camera writes the camera's over it
     calm = True  # go out from the middle when the view becomes a window
     through = False  # the view is a window: see window.py
@@ -261,6 +264,15 @@ def _redraw(area) -> None:
             region.tag_redraw()
 
 
+def _due(now: float) -> bool:
+    """Not more pictures for the head's sake than the user allows: each one draws the whole model."""
+    rate = bpy.context.window_manager.fork_parallax.rate
+    if now - _View.drawn < 1 / rate - STEP / 2:
+        return False
+    _View.drawn = now
+    return True
+
+
 def give_back() -> None:
     """The user's own view, for a navigation that is about to begin. The next step lays the head's part on it again."""
     area, view = _find()
@@ -323,7 +335,20 @@ def _show(space, rotation, distance: float, right: float, up: float, focus=None)
 
 
 def _navigate(area, view) -> None:
-    """One picture while Blender's operator moves the ordinary view."""
+    """One picture while Blender's operator moves the ordinary view.
+
+    Giving the ordinary view back after a picture makes Blender ask for the next one, so there is always a next one, and
+    each draws the whole model. When the user holds still, waiting here is what keeps the computer from working in vain;
+    a press or a movement that comes meanwhile is handled right after."""
+    place = (*view.view_rotation, *view.view_location, view.view_distance)
+    head = (*_Head.smooth, _Head.zoom, _View.upright.value)
+    if _View.navigating and _View.shown and place == _View.shown[0]:
+        moved = max(abs(head[0] - _View.shown[1][0]), abs(head[1] - _View.shown[1][1])) >= STILL
+        moved = moved or abs(head[2] / _View.shown[1][2] - 1) >= CLOSER or abs(head[3] - _View.shown[1][3]) > 1e-4
+        pace = 1 / bpy.context.window_manager.fork_parallax.rate if moved else IDLE
+        time.sleep(min(max(_View.drawn + pace - time.perf_counter(), 0.0), IDLE))
+    _View.drawn = time.perf_counter()
+    _View.shown = place, head
     _View.navigating, _View.through, _View.own = True, False, view.view_rotation.copy()
     far = view.view_distance > 1e-6
     laid = view.view_distance if far else _View.laid
@@ -336,7 +361,7 @@ def _navigate(area, view) -> None:
 
 def _navigated(area, view) -> None:
     """The operator has ended; its view is the user's own from now on."""
-    _View.navigating = False
+    _View.navigating, _View.shown = False, ()
     if view.view_perspective == "CAMERA":
         view.view_perspective, view.view_rotation = "PERSP", _View.own
     window.leave(area.spaces.active)
@@ -440,7 +465,8 @@ def _turn(now: float) -> str:
             return f"Waiting for {name}" if name else ""
         right, up = _Head.smooth
         turned = max(abs(right - _View.angles[0]), abs(up - _View.angles[1])) >= STILL
-        if turned or abs(_Head.zoom / _View.eye - 1) >= CLOSER or abs(_View.upright.value - _View.raised) > 1e-4:
+        moved = turned or abs(_Head.zoom / _View.eye - 1) >= CLOSER or abs(_View.upright.value - _View.raised) > 1e-4
+        if moved and _due(now):
             _look_through(area, view, right, up)
         return ""
     if view.view_perspective != "PERSP" or view.lock_rotation:
@@ -459,7 +485,7 @@ def _turn(now: float) -> str:
             _look_through(area, view, right, up)
         return ""
     turned = max(abs(right - _View.angles[0]), abs(up - _View.angles[1])) >= STILL
-    if not turned and abs(_Head.zoom / _View.zoom - 1) < CLOSER:
+    if (not turned and abs(_Head.zoom / _View.zoom - 1) < CLOSER) or not _due(now):
         return ""
     user, distance = users_own(view)
     _View.round, _View.tilt = _turntable(user, right, up)
