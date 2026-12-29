@@ -23,12 +23,13 @@ import time
 
 import bpy
 
-from . import follow, parts
+from . import follow, parts, settings
 
 
 class ForkParallaxProperties(bpy.types.PropertyGroup):
     strength: bpy.props.FloatProperty(
-        name="Strength",
+        name="Sensitivity",
+        update=settings.keep,
         description="1 turns the view as much as you really move around the point. More gives more depth for less movement",
         default=1.5,
         min=0.1,
@@ -37,13 +38,34 @@ class ForkParallaxProperties(bpy.types.PropertyGroup):
     )
     zoom: bpy.props.FloatProperty(
         name="Zoom",
+        update=settings.keep,
         description="1 zooms as much as you really move towards the screen. 0 does not zoom",
         default=1.0,
         min=0.0,
         max=4.0,
     )
+    smoothness: bpy.props.FloatProperty(
+        name="Smoothness",
+        update=settings.keep,
+        description="Seconds the view takes to come after your head. More is calmer, less is quicker",
+        default=0.3,
+        min=0.05,
+        max=1.5,
+    )
+    threshold: bpy.props.FloatProperty(
+        name="Still Threshold (mm)",
+        update=settings.keep,
+        description="When your head is nearly still the view stops, until you have moved farther than this. "
+        "Towards the screen it is twice as much. 0 never stops",
+        default=20.0,
+        min=0.0,
+        max=100.0,
+        precision=0,
+        step=100,
+    )
     camera: bpy.props.StringProperty(
         name="Camera",
+        update=settings.keep,
         description="A part of its name, when there are several. Empty: the first real one, not one that a program like "
         "OBS pretends to be. Used the next time Parallax starts",
     )
@@ -100,22 +122,42 @@ class ParallaxCentre(bpy.types.Operator):
 def draw_button(layout) -> None:
     """In the header of the 3D view, beside Simple. What went wrong stands there for a while."""
     text = follow.state if follow.running and parts.busy() else "Parallax"
-    layout.operator("bim.fork_parallax", text=text, icon="CAMERA_DATA", depress=follow.running)
+    row = layout.row(align=True)
+    row.operator("bim.fork_parallax", text=text, icon="CAMERA_DATA", depress=follow.running)
+    row.popover(panel="BIM_PT_fork_parallax", text="")
     when, why = follow.trouble
     if why and time.time() - when < 30:
         layout.label(text=why, icon="ERROR")
 
 
 def draw_settings(layout, context) -> None:
-    layout.operator("bim.fork_parallax", text="Stop Parallax" if follow.running else "Parallax", icon="HIDE_OFF")
-    layout.prop(context.window_manager.fork_parallax, "strength")
-    layout.prop(context.window_manager.fork_parallax, "zoom")
-    layout.prop(context.window_manager.fork_parallax, "camera")
-    layout.operator("bim.fork_parallax_centre")
+    props = context.window_manager.fork_parallax
+    layout.operator(
+        "bim.fork_parallax",
+        text="Stop Parallax" if follow.running else "Start Parallax",
+        icon="CAMERA_DATA",
+        depress=follow.running,
+    )
     if follow.state:
         layout.label(text=follow.state)
-    if follow.running and follow.camera:
-        layout.label(text=follow.camera, icon="CAMERA_DATA")
+    column = layout.column(align=True)
+    for name in ("strength", "zoom", "smoothness", "threshold"):
+        column.prop(props, name)
+    layout.operator("bim.fork_parallax_centre")
+    layout.prop(props, "camera", icon="CAMERA_DATA", placeholder=follow.camera or "The first real one")
+    layout.operator("bim.fork_parallax_defaults")
+
+
+class ParallaxDefaults(bpy.types.Operator):
+    bl_idname = "bim.fork_parallax_defaults"
+    bl_label = "Default Settings"
+    bl_description = "Sensitivity, zoom, smoothness and threshold as they were from the beginning"
+
+    def execute(self, context):
+        for name in ("strength", "zoom", "smoothness", "threshold"):
+            context.window_manager.fork_parallax.property_unset(name)
+        settings.keep()
+        return {"FINISHED"}
 
 
 class ParallaxSettings(bpy.types.Operator):
@@ -146,14 +188,16 @@ class BIM_PT_fork_parallax(bpy.types.Panel):
         draw_settings(self.layout, context)
 
 
-classes = (ForkParallaxProperties, Parallax, ParallaxCentre, ParallaxSettings, BIM_PT_fork_parallax)
+classes = (ForkParallaxProperties, Parallax, ParallaxCentre, ParallaxDefaults, ParallaxSettings, BIM_PT_fork_parallax)
 
 
 def register():
     bpy.types.WindowManager.fork_parallax = bpy.props.PointerProperty(type=ForkParallaxProperties)
+    settings.register()
     follow.register()
 
 
 def unregister():
     follow.unregister()
+    settings.unregister()
     del bpy.types.WindowManager.fork_parallax

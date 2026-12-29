@@ -31,8 +31,9 @@ import threading
 import time
 from pathlib import Path
 
-EYES = 63.0  # millimetres between the pupils of an adult
-MOUTH = 72.0  # and from between them down to the mouth: this one is right when the head is turned sideways
+SPREAD = 38.0  # millimetres: how far eyes, nose and mouth of an adult lie from their middle, on average
+BOX = 150.0  # the side of a square as large as the face
+WIDTH = 480  # of the picture that is searched: at 320 the distance is unsteady, at 640 it costs twice the time
 PRETENDED = ("virtual", "obs", "droidcam", "ndi", "snap camera", "manycam")
 FOCAL = 0.85  # of the width of the picture; an ordinary web camera
 
@@ -41,8 +42,11 @@ def place(face, width: int, height: int) -> tuple[float, float, float]:
     """The point between the eyes. `face` is a row from the detector: box, right eye, left eye, nose, mouth corners."""
     right, left = (face[4], face[5]), (face[6], face[7])
     middle = ((right[0] + left[0]) / 2, (right[1] + left[1]) / 2)
-    mouth = ((face[10] + face[12]) / 2, (face[11] + face[13]) / 2)
-    scale = max(math.dist(right, left) / EYES, math.dist(middle, mouth) / MOUTH, 1e-6)  # pixels per millimetre
+    points = [(face[4 + 2 * i], face[5 + 2 * i]) for i in range(5)]
+    centre = sum(p[0] for p in points) / 5, sum(p[1] for p in points) / 5
+    spread = math.sqrt(sum(math.dist(p, centre) ** 2 for p in points) / 5)
+    # two measures of the size, wrong in different ways: together they are steadier than either (pixels per millimetre)
+    scale = max(math.sqrt(spread / SPREAD * math.sqrt(face[2] * face[3]) / BOX), 1e-6)
     focal = FOCAL * width
     # the camera looks at the user: what is to the left in its picture is to the user's right
     return (width / 2 - middle[0]) / scale, (height / 2 - middle[1]) / scale, focal / scale
@@ -181,8 +185,7 @@ def main(library: str, model: str, source: str) -> None:
         if film:
             time.sleep(1 / 30)
         height, width = picture.shape[:2]
-        small = 320 / width
-        picture = cv2.resize(picture, (320, round(height * small)))
+        picture = cv2.resize(picture, (WIDTH, round(height * WIDTH / width)), interpolation=cv2.INTER_AREA)
         height, width = picture.shape[:2]
         if size != (width, height):
             size = (width, height)

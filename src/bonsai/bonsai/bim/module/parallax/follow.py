@@ -38,11 +38,13 @@ from bpy.app.handlers import persistent
 from mathutils import Quaternion, Vector
 
 from . import parts
+from .calm import Calm
 
 STEP = 1 / 60
-CLOSER = 0.003  # and a smaller part of the distance
-STILL = math.radians(0.04)  # a smaller turn is not drawn, so a head that is still costs nothing
+CLOSER = 0.0002  # and a smaller part of the distance
+STILL = math.radians(0.003)  # a smaller turn is not drawn, so a head that is still costs nothing
 MOST = math.radians(50)
+FARTHER = 2.0  # times the threshold, towards the screen: there the camera sees less exactly
 ZOOM = (0.15, 5.0)  # times the user's own distance
 GONE = 1.5  # seconds without a face before the view goes back to the middle
 QUIET = 0.25  # seconds after the user turned the view
@@ -62,6 +64,10 @@ class _Head:
     middle = None  # (x, y, z) that means straight ahead
     first: list = []  # places while the middle is being found
     now = None
+    # smaller movements than 0.2 degrees or 1.2 % of the distance are the camera, not the head
+    right = Calm(0.0, math.radians(0.2), math.radians(8))
+    up = Calm(0.0, math.radians(0.2), math.radians(8))
+    far = Calm(1.0, 0.012, 0.35, still=0.35, many=5)  # times the first distance; the least exact measure
     seen = 0.0  # when there last was a face
     smooth = [0.0, 0.0]  # radians to the right and up
     zoom = 1.0  # times the distance
@@ -119,6 +125,7 @@ def start(source: str = "") -> None:
         return
     running, _source, camera = True, source, ""
     _Head.smooth, _Head.zoom = [0.0, 0.0], 1.0
+    _Head.right.start(0.0), _Head.up.start(0.0), _Head.far.start(1.0)
     _Head.now, _Head.seen = None, 0.0
     centre()
     _forget_view()
@@ -283,34 +290,30 @@ def _listen(now: float) -> str:
             _Head.first.append(_Head.now)
             if len(_Head.first) >= 10:  # a third of a second; the middle one of each, so one bad picture does nothing
                 _Head.middle = tuple(sorted(v)[5] for v in zip(*_Head.first))
+        else:
+            _measured(now)
     return ""
 
 
-def _wanted(now: float) -> tuple[float, float, float]:
-    """(to the right, up, times the distance)"""
-    if _Head.now is None or _Head.middle is None or now - _Head.seen > GONE:
-        return 0.0, 0.0, 1.0
+def _measured(now: float) -> None:
     props = bpy.context.window_manager.fork_parallax
     x, y, z = _Head.now
-    angles = (math.atan2(v - m, max(z, 150.0)) * props.strength for v, m in zip((x, y), _Head.middle))
-    zoom = (max(z, 150.0) / _Head.middle[2]) ** props.zoom
-    return *(max(-MOST, min(MOST, a)) for a in angles), max(ZOOM[0], min(ZOOM[1], zoom))
+    hold = props.threshold
+    _Head.far.measured(max(z, 150.0) / _Head.middle[2], now, hold * FARTHER / _Head.middle[2])
+    away = _Head.far.even * _Head.middle[2]  # the calm distance: the turn would shake with the measured one
+    for calm, value, middle in ((_Head.right, x, _Head.middle[0]), (_Head.up, y, _Head.middle[1])):
+        calm.measured(
+            max(-MOST, min(MOST, math.atan2(value - middle, away) * props.strength)), now, hold / away * props.strength
+        )
 
 
 def _follow(now: float, passed: float) -> None:
-    """Small movements are mostly noise from the camera and are evened out; large ones are followed at once."""
-    *wanted, zoom = _wanted(now)
-    far = max(abs(w - s) for w, s in zip(wanted, _Head.smooth))
-    share = min(far / math.radians(3), 1.0)
-    slowness = 0.18 + (0.045 - 0.18) * share
-    if now - _Head.seen > GONE:
-        slowness = 0.4
-    part = 1 - math.exp(-passed / slowness)
-    _Head.smooth = [s + (w - s) * part for w, s in zip(wanted, _Head.smooth)]
-    # how far away a face is, is measured less exactly than where it is
-    share = min(abs(zoom / _Head.zoom - 1) / 0.12, 1.0)
-    slowness = 0.4 if now - _Head.seen > GONE else 0.35 + (0.08 - 0.35) * share
-    _Head.zoom += (zoom - _Head.zoom) * (1 - math.exp(-passed / slowness))
+    props = bpy.context.window_manager.fork_parallax
+    if _Head.middle is None or now - _Head.seen > GONE:
+        _Head.right.rest(0.0), _Head.up.rest(0.0), _Head.far.rest(1.0)
+    _Head.smooth = [_Head.right.step(passed, props.smoothness), _Head.up.step(passed, props.smoothness)]
+    far = _Head.far.step(passed, props.smoothness)
+    _Head.zoom = max(ZOOM[0], min(ZOOM[1], max(far, 0.05) ** props.zoom))
 
 
 _last = 0.0
