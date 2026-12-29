@@ -27,13 +27,19 @@ from . import follow, parts, settings, window
 
 
 class ForkParallaxProperties(bpy.types.PropertyGroup):
-    window: bpy.props.BoolProperty(
-        name="As a Window",
+    mode: bpy.props.EnumProperty(
+        name="Mode",
+        items=(
+            ("CAMERA", "Camera", "The view moves around the focus as your head moves"),
+            (
+                "PARALLAX",
+                "Parallax",
+                "The screen is a window: the view does not turn, and what is behind and in front of the focus slides "
+                "apart. When you press something it is an ordinary view for a moment",
+            ),
+        ),
         update=settings.keep,
-        description="On: the screen is a pane of glass, the view does not turn and what is behind and in front of the "
-        "focus slides apart. Off: the view turns around the focus. It is a window while you look; when you press "
-        "something it is an ordinary view for a moment",
-        default=True,
+        default="PARALLAX",
     )
     strength: bpy.props.FloatProperty(
         name="Sensitivity",
@@ -72,7 +78,7 @@ class ForkParallaxProperties(bpy.types.PropertyGroup):
         step=100,
     )
     camera: bpy.props.StringProperty(
-        name="Camera",
+        name="Web Camera",
         update=settings.keep,
         description="A part of its name, when there are several. Empty: the first real one, not one that a program like "
         "OBS pretends to be. Used the next time Parallax starts",
@@ -148,7 +154,7 @@ def draw_settings(layout, context) -> None:
     )
     if follow.state:
         layout.label(text=follow.state)
-    layout.prop(props, "window")
+    layout.row(align=True).prop(props, "mode", expand=True)
     column = layout.column(align=True)
     for name in ("strength", "zoom", "smoothness", "threshold"):
         column.prop(props, name)
@@ -163,7 +169,7 @@ class ParallaxDefaults(bpy.types.Operator):
     bl_description = "Sensitivity, zoom, smoothness and threshold as they were from the beginning"
 
     def execute(self, context):
-        for name in ("window", "strength", "zoom", "smoothness", "threshold"):
+        for name in ("mode", "strength", "zoom", "smoothness", "threshold"):
             context.window_manager.fork_parallax.property_unset(name)
         settings.keep()
         return {"FINISHED"}

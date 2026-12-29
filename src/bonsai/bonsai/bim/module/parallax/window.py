@@ -20,6 +20,11 @@
 sheared so that everything at the depth of the focus stands still. What is behind it slides one way, what is in front of
 it the other way.
 
+The pane stands upright, as windows do, also when one looks down through it: then what is vertical is vertical on the
+screen and stays so (Martin 2026-12-29: with a pane that leans with the view, Z leaned when the head moved sideways). It
+is the perspective of a camera with a shift lens. Looking steeply down that would be a distorted picture, so there it
+goes over, little by little, to a view that turns: see `share_of_turn`.
+
 Blender's ordinary view cannot be sheared, a camera can (its lens shift). So a camera of our own stands exactly where the
 eye is, only for this one view; the camera of the scene is not touched. It is in no scene: moving an object that is in one makes Blender go
 through every linked model again (0.3 s in a large project), and nothing of it is saved. Its frame is made so large that it is outside
@@ -30,12 +35,13 @@ import math
 import time
 
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 NAME = "Parallax Eye"
 LARGE = 4.0  # times as large as the view: the frame of the camera
 SENSOR = 36.0  # what Blender counts with in its ordinary views
 CAMERA_ZOOM = (math.sqrt(2 * LARGE) - math.sqrt(2)) * 50
+UPRIGHT, STEEP = math.radians(35), math.radians(60)  # below the horizon: the pane is upright, it is a turn
 LISTENS = 30.0  # seconds; then it begins again, so that Blender can save its recovery file in between
 SILENT = {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE", "WINDOW_DEACTIVATE", "NONE"}
 SILENT |= {side + key for side in ("LEFT_", "RIGHT_") for key in ("SHIFT", "CTRL", "ALT")} | {"OSKEY"}
@@ -71,12 +77,31 @@ def is_through(space) -> bool:
     return space.region_3d.view_perspective == "CAMERA" and space.camera is not None and space.camera == eye()
 
 
-def look(space, rotation, distance: float, right: float, up: float) -> None:
-    """`right`, `up`: how far the eye is from the middle, as angles seen from the focus."""
+def looks_down(rotation) -> float:
+    """Radians below the horizon; negative when looking up."""
+    return math.asin(max(-1.0, min(1.0, (rotation @ Vector((0, 0, 1))).z)))
+
+
+def share_of_turn(rotation) -> float:
+    """0: only a window, 1: only a turn."""
+    if (rotation @ Vector((0, 1, 0))).z < -1e-4:  # upside down
+        return 1.0
+    part = (abs(looks_down(rotation)) - UPRIGHT) / (STEEP - UPRIGHT)
+    part = max(0.0, min(1.0, part))
+    return part * part * (3 - 2 * part)
+
+
+def look(space, rotation, distance: float, right: float, up: float, upright: float = 1.0) -> None:
+    """`right`, `up`: how far the eye is from the middle, as angles seen from the focus. `upright`: 1 with an upright
+    pane, 0 with one that leans with the view."""
+    lean = looks_down(rotation) * upright
+    rotation = rotation @ Quaternion((1, 0, 0), lean)
+    high = distance * math.sin(lean)  # the eye above the focus, along the pane
+    distance = distance * math.cos(lean)  # and from the pane
     obj, region = _make(), space.region_3d
     data = obj.data
-    lens = space.lens / LARGE
-    aside = distance * math.tan(right), distance * math.tan(up)
+    lens = space.lens / LARGE * math.cos(lean)  # the focus as large as in the ordinary view
+    aside = distance * math.tan(right), high + distance * math.tan(up)
     for name, value in (
         ("sensor_fit", "AUTO"), ("sensor_width", SENSOR), ("lens", lens),
         ("clip_start", space.clip_start), ("clip_end", space.clip_end),

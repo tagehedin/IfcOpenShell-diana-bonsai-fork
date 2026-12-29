@@ -87,6 +87,8 @@ class _View:
     written = None  # (rotation, distance) as Blender gave them back
     touched = 0.0  # when the user last turned it
     eye = 0.0  # the zoom the window shows
+    upright = Calm(0.0, 0.0, 1.0)  # the pane is raised calmly when the view becomes a window
+    raised = 0.0  # how far it is on the screen
     through = False  # the view is a window: see window.py
 
 
@@ -195,7 +197,7 @@ def _differs(a, b) -> bool:
 
 def wants_window() -> bool:
     """Not while a drawing is open: its lines and texts are drawn in every camera view."""
-    if not bpy.context.window_manager.fork_parallax.window:
+    if bpy.context.window_manager.fork_parallax.mode != "PARALLAX":
         return False
     return tool.Ifc.get() is None or not tool.Drawing.get_document_props().active_drawing_id
 
@@ -229,9 +231,16 @@ def _look_through(area, view, right: float, up: float) -> None:
         # from the middle, where the ordinary view is, and calmly out to where the head is
         for calm in (_Head.right, _Head.up):
             calm.value = calm.speed = 0.0
+        _View.upright.start(0.0)
+        _View.upright.rest(1.0)
         right = up = 0.0
     rotation, distance = _View.written
-    window.look(space, rotation, distance * _Head.zoom, right, up)
+    turn = window.share_of_turn(rotation)
+    around, tilt = _turntable(rotation, right * turn, up * turn)
+    seen = around @ rotation @ tilt
+    raised = _View.upright.value
+    window.look(space, seen, distance * _Head.zoom, right * (1 - turn), up * (1 - turn), raised * (1 - turn))
+    _View.raised = raised
     _View.angles, _View.eye = (right, up), _Head.zoom
     area.tag_redraw()
 
@@ -305,7 +314,7 @@ def _turn(now: float) -> str:
             return f"Waiting for {name}" if name else ""
         right, up = _Head.smooth
         turned = max(abs(right - _View.angles[0]), abs(up - _View.angles[1])) >= STILL
-        if turned or abs(_Head.zoom / _View.eye - 1) >= CLOSER:
+        if turned or abs(_Head.zoom / _View.eye - 1) >= CLOSER or abs(_View.upright.value - _View.raised) > 1e-4:
             _look_through(area, view, right, up)
         return ""
     if view.view_perspective != "PERSP" or view.lock_rotation:
@@ -387,6 +396,7 @@ def _follow(now: float, passed: float) -> None:
         _Head.right.rest(0.0), _Head.up.rest(0.0), _Head.far.rest(1.0)
     _Head.smooth = [_Head.right.step(passed, props.smoothness), _Head.up.step(passed, props.smoothness)]
     far = _Head.far.step(passed, props.smoothness)
+    _View.upright.step(passed, props.smoothness)
     _Head.zoom = max(ZOOM[0], min(ZOOM[1], max(far, 0.05) ** props.zoom))
 
 
