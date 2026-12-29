@@ -50,6 +50,8 @@ class Next(NamedTuple):
     def write(self, metres: float) -> None:
         with value_live.by_bonsai():  # only for the next one: what is selected stays as it is
             holder, number = self.holder(), metres * (1000 if self.of else 1)
+            if self.of == "fork_furniture" and self.prop == "width" and holder.kind in pieces.foliage.KINDS:
+                holder.depth *= number / holder.width  # there is no depth in the row: a tree stays as round as it is
             setattr(holder, self.prop, round(number) if isinstance(getattr(holder, self.prop), int) else number)
             if self.turns_off:
                 setattr(holder, self.turns_off, False)
@@ -63,7 +65,15 @@ LINE = Next(
     choices=(("EXTERIOR", "Outside"), ("CENTER", "Centre"), ("INTERIOR", "Inside")),
 )
 IN_A_ROW = Next("In a Row", "count", 0.001, "How many are placed beside each other", of="fork_furniture")
+ABOVE_FLOOR = Next("Above Floor", "above_floor", 0.0, "From the floor to its underside", of="fork_furniture")
 SPACING = Next("Every", "spacing", 0.05, "From the middle of one to the middle of the next", of="fork_furniture")
+WORKTOP = Next(
+    "",
+    "worktop",
+    about="Whether the next base cabinets get a worktop",
+    choices=((True, "Worktop"), (False, "No Worktop")),
+    of="fork_cabinets",
+)
 VALUES = {
     "GRID": (
         Next(
@@ -91,6 +101,10 @@ VALUES = {
         for name, prop, least in (("Width", "width", 0.1), ("Depth", "depth", 0.02), ("Height", "height", 0.005))
     )
     + (IN_A_ROW,),
+    "CABINETS": (
+        Next("Depth", "depth", 0.2, "Depth of the next cabinets", of="fork_cabinets"),
+        Next("Height", "height", 0.3, "Height of the next cabinets, without the worktop", of="fork_cabinets"),
+    ),
     "PLANTS": (
         Next("Width", "width", 0.1, "Width of the next one", of="fork_furniture"),
         Next("Height", "height", 0.1, "Height of the next one", of="fork_furniture"),
@@ -220,10 +234,14 @@ def of_thing(thing: str) -> tuple:
     """The values of the next one. Those of a town depend on what is drawn of it."""
     if thing == "UNDERLAY":
         return PICTURE.get(pieces.chosen(thing), ()) if pieces.picture.pictures() else ()
+    if thing == "CABINETS" and pieces.chosen(thing) == "BASE":
+        return (*VALUES[thing], WORKTOP)
     if thing == "VAULTS":
         return VAULTS.get(pieces.chosen(thing), ())
-    if thing in ("FURNITURE", "PLANTS") and bpy.context.window_manager.fork_furniture.count > 1:
-        return (*VALUES[thing], SPACING)
+    if thing in ("FURNITURE", "PLANTS"):
+        piece = bpy.context.window_manager.fork_furniture
+        hanging = (ABOVE_FLOOR,) if thing == "FURNITURE" and piece.kind in pieces.logic.ABOVE_FLOOR else ()
+        return (*VALUES[thing], *hanging, *((SPACING,) if piece.count > 1 else ()))
     return TOWN.get(pieces.chosen(thing), ()) if thing == "TOWN" else VALUES.get(thing, ())
 
 

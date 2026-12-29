@@ -48,6 +48,7 @@ class Aim:
     """Made when the tool starts: the walls that are seen then."""
 
     def __init__(self) -> None:
+        from bonsai.bim.module.cabinets import linked
         from bonsai.bim.module.cabinets import operator as cabinets
 
         self.quarters = 0
@@ -61,26 +62,23 @@ class Aim:
                 self.walls.append(obj)
                 boxes.append((corners.min(0), corners.max(0)))
         self.boxes = np.array(boxes).reshape(-1, 2, 3)
-        self.has_links = any(link.is_loaded for link in tool.Project.get_project_props().links)
+        self.has_links = linked.any_loaded()
 
     def _hits(self, context, at: Vector, reach: float):
         """(normal, how far in front of the face) of what is near, seen in 24 directions."""
+        from bonsai.bim.module.cabinets import linked
         from bonsai.bim.module.cabinets import operator as cabinets
 
         here = np.array(at)
         near = ((self.boxes[:, 0] - reach <= here) & (self.boxes[:, 1] + reach >= here)).all(axis=1)
         objects = [self.walls[i] for i in np.flatnonzero(near)]
-        depsgraph = context.evaluated_depsgraph_get() if self.has_links and not objects else None
-        if not objects and depsgraph is None:
+        if not objects and self.has_links:  # the walls may be those of a linked file
+            objects = [linked.Faces(context, cabinets.WALLS)]
+        if not objects:
             return
         for i in range(24):
             way = Vector((math.cos(i * math.pi / 12), math.sin(i * math.pi / 12), 0.0))
-            if objects:
-                found = cabinets._cast(objects, at, way, reach * 1.1)
-            else:  # the walls may be those of a linked file
-                hit, place, normal, _index, obj, _matrix = tool.Raycast.visible_ray_cast(context, depsgraph, at, way)
-                seen = hit and (place - at).length <= reach * 1.1 and tool.Ifc.get_entity(obj.original) is None
-                found = (place, normal) if seen else None
+            found = cabinets._cast(objects, at, way, reach * 1.1)
             if found is None or abs(found[1].z) > 0.1 or abs(found[1].dot(way)) < 0.5:
                 continue
             normal = Vector((found[1].x, found[1].y, 0.0)).normalized()

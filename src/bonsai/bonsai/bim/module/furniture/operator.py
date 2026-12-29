@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import bpy
+import ifcopenshell.util.element
 from mathutils import Vector
 
 import bonsai.tool as tool
@@ -15,7 +16,7 @@ from bonsai.bim.module.furniture import builder, logic, symbols
 def _usual(self, context):
     _, _, _, _, (self.width, self.depth, self.height), materials = logic.KINDS[self.kind]
     self.main, self.legs = materials["main"], materials.get("legs", "")
-    self.above_floor = 1500 if self.kind in logic.HANGING else 0
+    self.above_floor = logic.ABOVE_FLOOR.get(self.kind, 0)
     self.spacing = self.width + 150
     self.pot = logic.usually_potted(self.kind)
 
@@ -28,7 +29,11 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
     depth: bpy.props.FloatProperty(name="Depth (mm)", default=850, min=20, max=10000, precision=0)
     height: bpy.props.FloatProperty(name="Height (mm)", default=780, min=5, max=30000, precision=0)
     above_floor: bpy.props.FloatProperty(
-        name="Above Floor (mm)", description="A pendant lamp: the underside of its shade", min=0, max=8000, precision=0
+        name="Above Floor (mm)",
+        description="A lamp: the underside of its shade. A hob: the top of the worktop",
+        min=0,
+        max=8000,
+        precision=0,
     )
     count: bpy.props.IntProperty(name="Number in a Row", default=1, min=1, max=50)
     spacing: bpy.props.FloatProperty(
@@ -62,7 +67,7 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
 
 AGAINST_WALL = 0.05  # metres: clicked this close to a wall, the back goes exactly on it
 SHORT_CORD = 0.1  # m
-LOOSE = (*logic.CENTRED, "RUG", "STOOL", "LOUNGE_CHAIR", "OTTOMAN", "MARKET_STALL")  # never pulled to a wall
+LOOSE = (*logic.CENTRED, "HOB", "RUG", "STOOL", "LOUNGE_CHAIR", "OTTOMAN", "MARKET_STALL")  # never pulled to a wall
 
 
 def walls_near(context, point: Vector) -> list[tuple[float, float, float]]:
@@ -214,9 +219,11 @@ class StoreFurnitureShapes(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         file = tool.Ifc.get()
-        added = sum(symbols.store(file, element_type) for element_type in file.by_type("IfcTypeProduct"))
+        loose = [e for e in file.by_type("IfcFurnishingElement") if not ifcopenshell.util.element.get_type(e)]
+        found = (*file.by_type("IfcTypeProduct"), *loose)  # fillers and worktops have no type
+        added = sum(symbols.store(file, element_type) for element_type in found)
         if not added:
             self.report({"INFO"}, "Every type has its 2D shapes already")
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Added 2D shapes to {added} types")
+        self.report({"INFO"}, f"Added 2D shapes to {added} types and loose pieces")
         return {"FINISHED"}

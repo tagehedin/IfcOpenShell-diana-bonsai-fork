@@ -555,8 +555,17 @@ class Snap(bonsai.core.tool.Snap):
             # fork: in an elevation the floor is a line, and what was pointed at landed kilometres away on it
             if not rv3d.is_perspective:
                 towards = Vector(rv3d.view_matrix.inverted().col[2][:3]).normalized()
-                if abs(towards.dot(plane_normal)) < 0.01:
+                floor_is_a_line = abs(towards.dot(plane_normal)) < 0.01
+                if floor_is_a_line:
                     plane_normal = towards
+                # fork: seen from the side a free point lies on the surface under the pointer, the next ones as deep
+                from bonsai.bim.module.model import fork_side_view
+
+                if abs(towards.z) < 0.01 and (floor_is_a_line or not tool_state.plane_method):
+                    if last_polyline_point:
+                        plane_origin = Vector((last_polyline_point.x, last_polyline_point.y, last_polyline_point.z))
+                    elif (on_surface := fork_side_view.origin(context, event)) is not None:
+                        plane_origin = on_surface
             plane_normal = tool.Polyline.use_transform_orientations(plane_normal)
             return plane_origin, plane_normal
 

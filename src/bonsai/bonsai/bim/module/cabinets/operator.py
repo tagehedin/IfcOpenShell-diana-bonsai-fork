@@ -5,13 +5,12 @@ from __future__ import annotations
 import math
 
 import bpy
-from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
-from bonsai.bim.module.cabinets import builder, logic, preview
+from bonsai.bim.module.cabinets import builder, linked, logic, preview
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 
@@ -63,6 +62,8 @@ def _surfaces(context, classes: tuple[str, ...], lo: Vector, hi: Vector, hidden:
             corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
             if all(min(c[i] for c in corners) <= hi[i] and max(c[i] for c in corners) >= lo[i] for i in range(3)):
                 out.append(obj)
+    if linked.any_loaded():
+        out.append(linked.Faces(context, classes))
     return out
 
 
@@ -71,6 +72,11 @@ def _cast(objects: list, start: Vector, direction: Vector, distance: float):
     model stops at cabinets that are already there, and their backs and undersides lie exactly on wall and floor."""
     best = None
     for obj in objects:
+        if isinstance(obj, linked.Faces):
+            found = obj.cast(start, direction, distance)
+            if found and (best is None or (found[0] - start).length < (best[0] - start).length):
+                best = found
+            continue
         inverse = obj.matrix_world.inverted()
         local = inverse.to_3x3() @ direction
         if obj.visible_get():
@@ -169,9 +175,8 @@ class TwoClicks(PolylineOperator):
     def _click_on_floor(self, context, event, clicked, first: bool) -> None:
         """A garden lies below the storey's level: there the pointer's place on that level is another one than the
         place on the lawn that the user points at."""
-        mouse = (event.mouse_region_x, event.mouse_region_y)
-        origin = region_2d_to_origin_3d(context.region, context.region_data, mouse)
-        direction = region_2d_to_vector_3d(context.region, context.region_data, mouse)
+        # also in a drawing, where the view's own ray begins somewhere inside the building
+        origin, _, direction = tool.Raycast.get_viewport_ray_data(context, (event.mouse_region_x, event.mouse_region_y))
         place = None
         if first:
             level = tool.Root.get_default_container_elevation()

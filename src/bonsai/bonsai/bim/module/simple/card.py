@@ -42,7 +42,7 @@ from mathutils import Vector
 import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import operator as glass
 
-from . import build, build_here, explore_menu, modes
+from . import build, build_here, cabinet_card, explore_menu, modes
 
 NUMBER = "NUMBER"  # a length: a click opens it for typing
 CHOICE = "CHOICE"  # a text: a click does something about it
@@ -519,7 +519,9 @@ def _hotkey(key: str) -> Callable:
 def _turn() -> None:
     obj = bpy.context.active_object
     if tool.Model.get_usage_type(tool.Ifc.get_entity(obj)) == "PROFILE":
-        bpy.ops.bim.hotkey("INVOKE_DEFAULT", True, hotkey="S_R")
+        # round the upright one of its own axes: a column spins, a beam swings to another direction in the plan
+        upright = max(range(3), key=lambda i: abs(obj.matrix_world.col[i].normalized().z))
+        bpy.ops.bim.rotate_90("EXEC_DEFAULT", True, axis="XYZ"[upright])
         return
     place = tuple(obj.matrix_world.translation)
     bpy.ops.transform.rotate("EXEC_DEFAULT", True, value=math.pi / 2, orient_axis="Z", center_override=place)
@@ -792,6 +794,7 @@ ITEMS = {
     "GROUND_TREE": Item("Plant a Tree", BUTTON, None, _plant, "Put trees on the ground. The row above the bar has the other plants"),
     "ANOTHER": Item("Another", BUTTON, _can_have_another, _another, "Take the tool that makes it, with the same type, and start"),
     "ALIKE": Item("Select Alike", BUTTON, _has_alike, _select_alike, "Select all of the same type, to change them together"),
+    "CABINET": Item("Front", CHOICE, cabinet_card.kind_of, cabinet_card.choose, "Drawers, a door, a sink, an oven or open shelves"),
     "PIECE_WIDTH": Item("Width", NUMBER, _of_piece("width"), _change_piece("width"), least=0.02),
     "PIECE_DEPTH": Item("Depth", NUMBER, _of_piece("depth"), _change_piece("depth"), least=0.02),
     "PIECE_HEIGHT": Item("Height", NUMBER, _of_piece("height"), _change_piece("height"), least=0.005),
@@ -861,7 +864,8 @@ CARDS = (
     ("IfcCurtainWall", "Curtain Wall", ("GLASS_HEIGHT", "PANELS", "EDIT_GLASS", "STOREY", "COPY")),
     ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
     ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
-    ("IfcElement", "", (*PIECE, "TYPE", "STOREY", *OWN, "TURN", "COPY")),
+    ("IfcMember", "Member", ("BEAM_LENGTH", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
+    ("IfcElement", "", ("CABINET", *PIECE, "TYPE", "STOREY", *OWN, "TURN", "COPY")),
     ("IfcGridAxis", "Grid Axis", AXIS),
     ("IfcAnnotation", "Note", ("OPEN_VIEW", "TEXT", "COPY")),
 )
@@ -964,6 +968,8 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
     if None not in kinds:
         keys += PIECE
         title = f"{len(found)} {_plain_name(elements[0])}s" if len(kinds) == 1 else title
+    if all(cabinet_card.kind_of(None, e) for e in elements):
+        keys.append("CABINET")
     if all(_block(e) for e in elements):
         return f"{len(found)} Blocks", [(k, ITEMS[k]) for k in (*BLOCK, "COPY", *(() if thing else ("HIDE",)))]
     if len({e.is_a() for e in elements}) == 1:

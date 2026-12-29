@@ -240,6 +240,7 @@ def _raycast_object(context: bpy.types.Context, event: bpy.types.Event) -> Union
     coord = (event.mouse_x - region.x, event.mouse_y - region.y)
     origin = view3d_utils.region_2d_to_origin_3d(region, rv3d, coord)
     direction = view3d_utils.region_2d_to_vector_3d(region, rv3d, coord)
+    origin = tool.Raycast.from_camera(rv3d, origin, direction)
 
     depsgraph = context.evaluated_depsgraph_get()
     hit, _loc, _norm, _face_index, obj, _matrix = tool.Raycast.visible_ray_cast(context, depsgraph, origin, direction)

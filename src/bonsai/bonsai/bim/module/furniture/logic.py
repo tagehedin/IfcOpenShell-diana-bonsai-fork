@@ -46,6 +46,7 @@ KINDS = {
         (1900, 1700, 720),
         {"main": "Ek", "legs": "Svart stål"},
     ),
+    "HOB": ("Hob", "Häll", "IfcElectricAppliance", "ELECTRICCOOKER", (560, 510, 6), {"main": "Svart glas"}),
     "MAILBOX": ("Mailbox", "Brevlåda", FURNITURE, "MAILBOX", (420, 250, 1200), {"main": "Rostfritt stål"}),
     "MARKET_STALL": (
         "Market Stall",
@@ -268,6 +269,7 @@ def _legs(w, d, top, inset=40.0, size=40.0):
 
 
 HANGING = ("PENDANT", "PAPER_LAMP")  # from the ceiling by a cord
+ABOVE_FLOOR = {"PENDANT": 1500, "PAPER_LAMP": 1500, "HOB": 900}  # usual height; the hob lies on a worktop
 CENTRED = (*HANGING, *foliage.KINDS)  # placed by their middle
 
 
@@ -298,9 +300,12 @@ def _solids(kind: str, w: float, d: float, h: float, cord: float = 0.0, pot: boo
     """The solids of a piece (trees and plants are meshes: foliage.py). cord: how far a pendant hangs below the ceiling."""
     if kind not in KINDS:
         raise FurnitureError(f"There is no piece called {kind}.")
-    least = {"RUG": (100, 100, SMALLEST), "LADDER": (200, 20, 250), "CURTAIN": (300, 40, 250)}.get(
-        kind, (250, 250, 250)
-    )
+    least = {
+        "RUG": (100, 100, SMALLEST),
+        "LADDER": (200, 20, 250),
+        "CURTAIN": (300, 40, 250),
+        "HOB": (250, 250, 3),
+    }.get(kind, (250, 250, 250))
     if w < least[0] or d < least[1] or h < least[2]:
         raise FurnitureError(f"Too small: at least {least[0]} x {least[1]} x {least[2]:.0f} mm.")
     if kind in foliage.KINDS:
@@ -412,6 +417,17 @@ def _solids(kind: str, w: float, d: float, h: float, cord: float = 0.0, pot: boo
         top = [(-w * 0.31, 0), (-w / 2, -d * 0.62), (0, -d), (w / 2, -d * 0.62), (w * 0.31, 0)]
         feet = [(px * 0.86, c + (py - c) * 0.86) for px, py in top]
         return [(m, top, h - 40, h, None)] + [("legs", circle(*p, 16, 12), 0, h - 40, None) for p in feet]
+    if kind == "HOB":  # a glass plate, and where the pans stand
+        r = min(w * 0.18, d * 0.2)
+        zones = [
+            (-w * 0.24, -d * 0.27, 0.8),
+            (w * 0.24, -d * 0.27, 1),
+            (-w * 0.24, -d * 0.73, 1),
+            (w * 0.24, -d * 0.73, 0.8),
+        ]
+        return [(m, rect(-x, -d, x, 0), 0, h - 1, None)] + [
+            (m, circle(a, b, r * f), h - 1, h, None) for a, b, f in zones
+        ]
     if kind == "MAILBOX":  # a box on two posts, the lid a little larger
         box, y, side = h - min(300.0, h / 3), -d / 2, x * 0.55
         out = [(m, circle(px, y, 12, 12), 0, box, None) for px in (-side, side)]

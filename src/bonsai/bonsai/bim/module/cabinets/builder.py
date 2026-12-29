@@ -142,6 +142,9 @@ class Maker:
         element, obj = self._element(name, matrix, container)
         self._set_materials(element, [part])
         tool.Model.replace_object_ifc_representation(self.body, obj, self._shape([(part, box)]))
+        from bonsai.bim.module.furniture import symbols
+
+        symbols.store(self.file, element)  # or a plan would draw a tall filler as a wall it cuts through
         return element
 
 

@@ -1169,6 +1169,8 @@ class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operato
             self.relating_type = tool.Ifc.get().by_id(int(relating_type_id))
 
     def create_profiles_from_polyline(self, context: bpy.types.Context) -> Union[set[str], None]:
+        from bonsai.bim.module.model import fork_side_view
+
         if not self.relating_type:
             return {"FINISHED"}
 
@@ -1201,6 +1203,7 @@ class DrawPolylineProfile(bpy.types.Operator, PolylineOperator, tool.Ifc.Operato
                                 obj1_guid=tool.Ifc.get_entity(profile1["obj"]).GlobalId,
                                 obj2_guid=tool.Ifc.get_entity(profile2["obj"]).GlobalId,
                             )
+            fork_side_view.give_storey(context, self.tool_state, [p["obj"] for p in profiles])
 
     def modal(self, context, event):
         return IfcStore.execute_ifc_operator(self, context, event, method="MODAL")

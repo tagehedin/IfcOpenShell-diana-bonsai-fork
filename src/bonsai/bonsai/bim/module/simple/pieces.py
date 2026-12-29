@@ -22,6 +22,7 @@ as types do for walls. A click draws with it; Ctrl and the wheel, or All Pieces,
 import bpy
 
 import bonsai.tool as tool
+from bonsai.bim.module.cabinets.logic import RUNS
 from bonsai.bim.module.furniture import foliage, logic
 from bonsai.bim.module.terrain import builder as terrain
 from bonsai.bim.module.town.operator import THINGS as TOWN
@@ -37,6 +38,7 @@ GROUPS = {
         ("Seating", ("CHAIR", "SOFA", "L_SOFA", "ARMCHAIR", "LOUNGE_CHAIR", "OTTOMAN", "STOOL", "BENCH")),
         ("Tables", ("TABLE", "ROUND_TABLE", "FIVE_TABLE", "DESK")),
         ("Beds and Storage", ("BED", "SHELF", "SIDEBOARD")),
+        ("Kitchen", ("HOB",)),
         ("Bathroom", ("WC", "BASIN", "BATH")),
         ("Light", ("PENDANT", "PAPER_LAMP", "FLOOR_LAMP")),
         ("Shops", ("MARKET_STALL",)),
@@ -49,6 +51,7 @@ GROUPS = {
         ("People", ("PERSON",)),
     ),
 }
+CABINETS = {"BASE": "kök bänkskåp", "WALL": "kök väggskåp", "TALL": "kök högskåp", "WARDROBE": "garderob"}
 _latest: dict[str, list[str]] = {}  # thing: what was taken outside the first ones, the oldest first
 # the order they are usually wanted in; the rest follow in the menu
 FIRST = {
@@ -74,6 +77,8 @@ def of(thing: str) -> list[tuple[str, str]]:
         return [(k, about[0]) for k, about in VAULTS.items() if k != "NEW" or vaults.roofs()]
     if thing == "UNDERLAY":
         return [(k, name) for k, name in UNDERLAY.items() if k in ("PICTURE", "DXF") or picture.pictures()]
+    if thing == "CABINETS":
+        return [(k, about[0]) for k, about in RUNS.items()]
     if thing not in FIRST:
         return []
     kinds = [k for k in logic.KINDS if (k in foliage.KINDS) == (thing == "PLANTS")]
@@ -83,7 +88,7 @@ def of(thing: str) -> list[tuple[str, str]]:
 
 def swedish(kind: str) -> str:
     """What the type is called in the project; it finds the piece as well."""
-    return logic.KINDS[kind][1] if kind in logic.KINDS else ""
+    return CABINETS.get(kind) or (logic.KINDS[kind][1] if kind in logic.KINDS else "")
 
 
 def props():
@@ -97,6 +102,8 @@ def chosen(thing: str) -> str:
         return _town
     if thing == "VAULTS":
         return _vaults
+    if thing == "CABINETS":
+        return bpy.context.window_manager.fork_cabinets.run
     if thing == "UNDERLAY":
         return _underlay if picture.pictures() else "PICTURE"  # a picture goes on with its scale
     return props().kind if props().kind in [k for k, _name in of(thing)] else ""
@@ -133,6 +140,10 @@ def choose(thing: str, kind: str = "") -> None:
         return
     if thing == "VAULTS":
         _vaults = kind
+        return
+    if thing == "CABINETS":
+        if bpy.context.window_manager.fork_cabinets.run != kind:  # or a size that was typed is forgotten
+            bpy.context.window_manager.fork_cabinets.run = kind
         return
     if thing == "UNDERLAY":
         _underlay = kind

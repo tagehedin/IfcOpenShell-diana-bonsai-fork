@@ -208,6 +208,22 @@ class ForkRaycast:
         return False, Vector(), Vector(), -1, None, mathutils.Matrix.Identity(4)
 
     @classmethod
+    def from_camera(cls, view: bpy.types.RegionView3D, origin: Vector, direction: Vector) -> Vector:
+        """Where the ray under the pointer begins in a drawing: at its camera. Blender's region_2d_to_origin_3d begins
+        half way into what the camera reaches, often behind the building, and the ray met nothing."""
+        if view.view_perspective != "CAMERA":
+            return origin
+        camera = bpy.context.scene.camera
+        for area in view.id_data.areas:  # the view belongs to one of the screen's areas, which can have its own camera
+            space = area.spaces.active
+            if area.type == "VIEW_3D" and space.region_3d == view and space.use_local_camera:
+                camera = space.camera
+        if camera is None or camera.type != "CAMERA" or camera.data.type != "ORTHO":
+            return origin
+        way = direction.normalized()
+        return origin + way * (camera.matrix_world.translation.dot(way) + camera.data.clip_start - origin.dot(way))
+
+    @classmethod
     def visible_ray_cast(
         cls,
         context: bpy.types.Context,
@@ -524,6 +540,7 @@ ADDITIONS = {
         "_get_combined_clip_planes",
         "_ray_clip_entry_t",
         "_shown_boxes",
+        "from_camera",
         "_nearest_shown",
         "_shown_face_at",
         "_cast_in_view",

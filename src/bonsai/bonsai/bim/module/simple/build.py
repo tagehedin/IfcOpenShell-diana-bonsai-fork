@@ -45,7 +45,7 @@ OTHERS = {
     "PLANTS": ("Plants", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(12, 21), (12, 10)], [(12, 13), (6, 11), (4, 6), (9, 6), (12, 10), (14, 4), (20, 4), (19, 10), (12, 13)], [(8, 21), (16, 21)]]),
     "POOL": ("Pool", "builtin.select_box", None, "fork_draw_pool", "BIM_PT_fork_pool", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(6, 10), (9, 9), (12, 10), (15, 11), (18, 10)], [(6, 15), (9, 14), (12, 15), (15, 16), (18, 15)]]),
     "GROUND": ("Ground", "builtin.select_box", None, "fork_terrain_draw", "BIM_PT_fork_terrain", [[(2, 15), (7, 10), (11, 13), (16, 7), (22, 12)], [(2, 20), (22, 20)]]),
-    "TOWN": ("Town", "builtin.select_box", None, "fork_town_draw", "BIM_PT_fork_town", [[(3, 3), (10, 3), (10, 10), (3, 10), (3, 3)], [(14, 3), (21, 3), (21, 10), (14, 10), (14, 3)], [(3, 14), (10, 14), (10, 21), (3, 21), (3, 14)], [(14, 21), (21, 21), (21, 14), (14, 21)]]),
+    "CABINETS": ("Cabinets", "builtin.select_box", None, "fork_cabinets_draw", "BIM_PT_fork_cabinets", [[(3, 6), (21, 6), (21, 20), (3, 20), (3, 6)], [(2, 6), (22, 6)], [(9, 6), (9, 20)], [(15, 6), (15, 20)], [(5, 9), (7, 9)], [(11, 9), (13, 9)], [(17, 9), (19, 9)]]),
     "UNDERLAY": ("Underlay", "builtin.select_box", None, "fork_underlay_start", "BIM_PT_underlag", [[(3, 7), (21, 7), (21, 21), (3, 21), (3, 7)], [(3, 18), (9, 12), (13, 16), (16, 13), (21, 18)], [(6, 4), (18, 4)]]),
     "BEAM": ("Beam", "bim.beam_tool", "IfcBeamType", "", "", [[(2, 8), (22, 8)], [(2, 16), (22, 16)], [(2, 5), (2, 19)], [(22, 5), (22, 19)]]),
     "RAILING": ("Railing", "bim.railing_tool", "IfcRailingType", "", "", [[(2, 6), (22, 6)], [(2, 19), (22, 19)], [(4, 6), (4, 19)], [(8, 6), (8, 19)], [(12, 6), (12, 19)], [(16, 6), (16, 19)], [(20, 6), (20, 19)]]),
@@ -64,6 +64,7 @@ OTHERS = {
     "DUCT": ("Duct", "bim.duct_tool", "IfcDuctSegmentType", "", "", [[(3, 8), (16, 8), (16, 19), (3, 19), (3, 8), (8, 4), (21, 4), (16, 8)], [(21, 4), (21, 15), (16, 19)]]),
     "CABLE_CARRIER": ("Cable Carrier", "bim.cable_carrier_tool", "IfcCableCarrierSegmentType", "", "", [[(2, 8), (22, 8)], [(2, 16), (22, 16)], [(5, 8), (5, 16)], [(9.5, 8), (9.5, 16)], [(14, 8), (14, 16)], [(18.5, 8), (18.5, 16)]]),
     "VAULTS": ("Vaulted Roof", "builtin.select_box", None, "fork_vaulted_roof_draw", "BIM_PT_fork_vaulted_roof", [[(2, 16), (4, 10), (7, 8), (10, 11), (12, 16)], [(12, 16), (14, 7), (17, 4), (20, 8), (22, 16)], [(2, 20), (22, 20)]]),
+    "TOWN": ("Town", "builtin.select_box", None, "fork_town_draw", "BIM_PT_fork_town", [[(3, 3), (10, 3), (10, 10), (3, 10), (3, 3)], [(14, 3), (21, 3), (21, 10), (14, 10), (14, 3)], [(3, 14), (10, 14), (10, 21), (3, 21), (3, 14)], [(14, 21), (21, 21), (21, 14), (14, 21)]]),
 }  # fmt: skip
 ALL = {**THINGS, **OTHERS}
 MANAGE = "MANAGE"

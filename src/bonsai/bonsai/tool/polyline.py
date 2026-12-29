@@ -109,6 +109,8 @@ class Polyline(bonsai.core.tool.Polyline):
         cls, context: bpy.types.Context, input_ui: PolylineUI, tool_state: ToolState, should_round: bool = False
     ) -> None:
 
+        from bonsai.bim.module.model import fork_side_view
+
         polyline_props = tool.Model.get_polyline_props()
         polyline_data = polyline_props.insertion_polyline
         if len(polyline_data) > 0:
@@ -177,6 +179,9 @@ class Polyline(bonsai.core.tool.Polyline):
             angle = tool.Cad.angle_3_vectors(
                 second_to_last_point, last_point, mouse_vector, new_angle=None, degrees=True
             )
+            if (towards := fork_side_view.towards_viewer(context, tool_state)) is not None:  # fork
+                before = second_to_last_point if len(polyline_points) > 1 else None
+                angle = fork_side_view.angle(towards, last_point, before, mouse_vector)
 
             # Round angle to the nearest 0.05
             angle = round(angle / 0.05) * 0.05 if distance < angle_round_threshold else angle
@@ -260,6 +265,8 @@ class Polyline(bonsai.core.tool.Polyline):
 
     @classmethod
     def calculate_x_y_and_z(cls, context: bpy.types.Context, input_ui: PolylineUI, tool_state: ToolState) -> None:
+        from bonsai.bim.module.model import fork_side_view
+
         polyline_props = tool.Model.get_polyline_props()
         polyline_data = polyline_props.insertion_polyline
         if len(polyline_data) > 0:
@@ -318,7 +325,10 @@ class Polyline(bonsai.core.tool.Polyline):
         if distance < 0 or distance > 0:
             angle = radians(input_ui.get_number_value("A"))
 
-            if round(abs(angle), 4) == round(math.pi, 4):
+            if (towards := fork_side_view.towards_viewer(context, tool_state)) is not None:  # fork
+                before = second_to_last_point if len(polyline_points) > 1 else None
+                rot_vector = fork_side_view.direction(towards, last_point, before, math.degrees(angle))
+            elif round(abs(angle), 4) == round(math.pi, 4):
                 # 180 degrees is straight on: the continuation of the previous leg. Rotating by it
                 # is ill-defined when the mouse sits on that leg's line (no rotation axis), so use
                 # the leg's own direction instead. Previously this forced x = -1, which is only

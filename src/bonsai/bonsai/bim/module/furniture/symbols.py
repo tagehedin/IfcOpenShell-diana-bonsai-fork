@@ -15,7 +15,7 @@ import functools
 import numpy as np
 
 SOFT = ("SOFA", "L_SOFA", "ARMCHAIR", "CHAIR", "LOUNGE_CHAIR", "OTTOMAN")
-FITTINGS = ("WC", "BASIN", "BATH")
+FITTINGS = ("WC", "BASIN", "BATH", "HOB")
 MANY_LEAVES = (
     "TREE",
     "SLIM_TREE",
@@ -132,7 +132,46 @@ def of_type(element, front: bool = False) -> tuple[Lines, tuple[float, float]] |
         return (lines, heights) if lines else None
     if not front and (data := cabinets.data_of(element)):
         return _of_cabinet(data["kind"], data["width"], data["depth"], data["height"])
+    if not front and element.is_a("IfcFurnishingElement") and (box := _box(element)) is not None:
+        (x0, y0, z0), (x1, y1, z1) = box
+        return [np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])], (z0, z1)
     return None
+
+
+def _box(element) -> np.ndarray | None:
+    """(lowest, highest) corner in millimetres of a piece without a type that is one plain box: the filler and the
+    worktop of a run of cabinets. Read from its shape, as it can have been stretched since it was made."""
+    import ifcopenshell.util.placement
+    import ifcopenshell.util.representation
+    import ifcopenshell.util.unit
+
+    body = ifcopenshell.util.representation.get_representation(element, "Model", "Body", "MODEL_VIEW")
+    if body is None or len(body.Items) != 1 or not body.Items[0].is_a("IfcExtrudedAreaSolid"):
+        return None
+    solid = body.Items[0]
+    if not solid.SweptArea.is_a("IfcArbitraryClosedProfileDef") or solid.SweptArea.is_a(
+        "IfcArbitraryProfileDefWithVoids"
+    ):
+        return None
+    curve = solid.SweptArea.OuterCurve
+    if curve.is_a("IfcPolyline"):
+        points = [p.Coordinates for p in curve.Points]
+    elif curve.is_a("IfcIndexedPolyCurve") and not any(s.is_a("IfcArcIndex") for s in curve.Segments or ()):
+        points = curve.Points.CoordList
+    else:
+        return None
+    low = np.array([(p[0], p[1], 0.0) for p in points], float)
+    corners = np.vstack((low, low + np.array(solid.ExtrudedDirection.DirectionRatios) * solid.Depth))
+    if solid.Position:
+        place = np.array(ifcopenshell.util.placement.get_axis2placement(solid.Position))
+        corners = corners @ place[:3, :3].T + place[:3, 3]
+    corners *= ifcopenshell.util.unit.calculate_unit_scale(element.file) * 1000
+    box = np.array((corners.min(0), corners.max(0)))
+    # all of them in the corners of the box, and all eight taken: nothing cut off, nothing turned
+    is_high = np.abs(corners - box[1]) < 0.1
+    if not np.all(is_high | (np.abs(corners - box[0]) < 0.1)) or len(np.unique(is_high, axis=0)) != 8:
+        return None
+    return box
 
 
 @functools.lru_cache(maxsize=256)

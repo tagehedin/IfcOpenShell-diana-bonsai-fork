@@ -137,6 +137,7 @@ def _through(context, event) -> list[bpy.types.Object]:
     mouse = (event.mouse_region_x, event.mouse_region_y)
     origin = region_2d_to_origin_3d(context.region, context.region_data, mouse)
     way = region_2d_to_vector_3d(context.region, context.region_data, mouse)
+    origin = tool.Raycast.from_camera(context.region_data, origin, way)
     depsgraph, found = context.evaluated_depsgraph_get(), []
     for _ in range(MOST_HITS):
         hit, place, _normal, _index, obj, _matrix = tool.Raycast.visible_ray_cast(context, depsgraph, origin, way)

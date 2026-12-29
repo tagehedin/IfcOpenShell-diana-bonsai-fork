@@ -47,6 +47,7 @@ from bonsai.bim.module.project import visibility_why
 
 from . import (
     build,
+    cabinet_card,
     card,
     clash_menu,
     drawing_menu,
@@ -137,6 +138,7 @@ classes = (
     new_profile.ForkNewProfileProps,
     new_profile.NewProfileType,
     storeys.GoToStorey,
+    cabinet_card.CabinetMenu,
     pick_in_plan.PickInPlan,
     tab_through.TabThrough,
     storey_edit.AddStorey,
