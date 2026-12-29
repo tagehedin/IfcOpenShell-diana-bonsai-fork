@@ -52,6 +52,7 @@ DEFAULTS = {
     "span": [0.0, 0.0],  # from the start to the finish, along the first flight and to its left
     "lower_run": 0.0,
     "upper_run": 0.0,
+    "wanted_going": 0.0,  # a drawn U stair's tread depth, as start and finish do not give it; 0 = suits the riser
 }
 
 # Warnings, not laws: the usual Swedish rules of thumb. Head height 2.0 m: Martin 2026-12-22.
@@ -295,7 +296,8 @@ def solve(settings: dict) -> dict:
             )
         arc = math.pi * abs(dy) / 2
         # start and finish don't say how long the flights are: take the tread that suits the riser
-        total = max(treads * max(IDEAL_STEP - 2 * s["rise"] / (treads + 1), MIN_GOING), arc + abs(dx))
+        wanted = float(s["wanted_going"]) or max(IDEAL_STEP - 2 * s["rise"] / (treads + 1), MIN_GOING)
+        total = max(treads * wanted, arc + abs(dx))
         straight = total - arc
         s.update(angle=180.0, inner_radius=inner, lower_run=(straight + dx) / 2, upper_run=(straight - dx) / 2)
     else:

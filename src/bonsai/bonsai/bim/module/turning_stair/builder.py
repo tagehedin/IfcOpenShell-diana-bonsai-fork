@@ -246,13 +246,16 @@ def matrix_between(settings: dict, start, finish, flip: bool, z: float) -> tuple
 
 
 def with_parts(objects) -> list:
-    """The objects, plus every part of the turning stairs among them. For Bonsai's Delete."""
+    """The objects, plus every part of the turning stairs among them. For Bonsai's Delete. The flight counts as the
+    stair: it is what one clicks, and without it railings and an unseen stair were left. A railing can go alone."""
     out, seen = list(objects), {o.name for o in objects}
     for obj in objects:
         element = tool.Ifc.get_entity(obj)
-        if element is None or not element.is_a("IfcStair") or data_of(element) is None:
+        if element is None or not (element.is_a("IfcStair") or element.is_a("IfcStairFlight")):
             continue
-        for part in ifcopenshell.util.element.get_parts(element):
+        if (stair := stair_of(element)) is None:
+            continue
+        for part in (stair, *ifcopenshell.util.element.get_parts(stair)):
             part_obj = tool.Ifc.get_object(part)
             if part_obj is not None and part_obj.name not in seen:
                 seen.add(part_obj.name)

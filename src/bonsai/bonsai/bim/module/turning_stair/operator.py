@@ -77,6 +77,14 @@ class TurningStairSettings:
     )
     width: bpy.props.FloatProperty(name="Width (mm)", default=900, min=400, max=5000, precision=0)
     going: bpy.props.FloatProperty(name="Tread Depth (mm)", default=240, min=100, max=1000, precision=0)
+    wanted_going: bpy.props.FloatProperty(
+        name="Tread Depth (mm)",
+        description="On the walking line. Less makes a U stair shorter. 0: the depth that suits the step height",
+        default=0,
+        min=0,
+        max=1000,
+        precision=0,
+    )
     turn: bpy.props.EnumProperty(
         name="Turn",
         items=[("RIGHT", "Right", "Turns to the right on the way up"), ("LEFT", "Left", "Turns to the left")],
@@ -124,7 +132,7 @@ class TurningStairSettings:
     def draw_settings(self, layout) -> None:
         custom, guarded = self.shape == "CUSTOM", self.outer_guard or self.inner_guard
         for group in (
-            ("rise", "risers", "width", *(("going",) if custom else ())),
+            ("rise", "risers", "width", *{"CUSTOM": ("going",), "U": ("wanted_going",)}.get(self.shape, ())),
             ("angle", "lower", "winders", "inner_radius") if custom else ("inner_radius",) if self.shape == "L" else (),
             ("thickness", "outer_guard", "inner_guard", *(("guard_thickness",) if guarded else ())),
         ):
