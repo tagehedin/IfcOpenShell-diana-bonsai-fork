@@ -346,6 +346,27 @@ class ChooseType(bpy.types.Operator):
         return bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=self.thing, type_id=int(self.type_id))
 
 
+def _close_when_drawing(window) -> None:
+    """A form closes when the pointer leaves it, but not when its own Draw button has started a tool, which gets the
+    pointer's moves instead: the form then stayed on top of what one draws. Showing the same screen again closes it."""
+    from . import overlay
+
+    looks = 1200  # two minutes: the form is long gone
+
+    def look():
+        nonlocal looks
+        looks -= 1
+        if looks <= 0 or window not in list(bpy.context.window_manager.windows):
+            return None
+        with bpy.context.temp_override(window=window):
+            if not overlay.is_drawing(bpy.context):
+                return 0.1
+        window.screen = window.screen
+        return None
+
+    bpy.app.timers.register(look, first_interval=0.1)
+
+
 class Settings(bpy.types.Operator):
     bl_idname = "bim.fork_simple_settings"
     bl_label = "Settings"
@@ -361,6 +382,7 @@ class Settings(bpy.types.Operator):
     def invoke(self, context, event):
         _name, tool_id, of_class, _operator, panel, _icon = ALL[self.thing]
         if not of_class:
+            _close_when_drawing(context.window)
             return bpy.ops.wm.call_panel("INVOKE_DEFAULT", name=panel, keep_open=True)
         for obj in context.selected_objects:
             obj.select_set(False)

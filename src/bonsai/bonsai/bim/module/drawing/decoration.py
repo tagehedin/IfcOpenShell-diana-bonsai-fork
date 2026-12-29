@@ -2195,7 +2195,8 @@ class DecorationsHandler:
         handler = cls()
         # NOTE: we USE POST_PIXEL here so that we can use both POLYLINE_UNIFORM_COLOR
         # and drawing text in the same handler. BUT this means that we supply coordinates in WINSPACE
-        cls.installed = SpaceView3D.draw_handler_add(handler, (context,), "WINDOW", "POST_PIXEL")
+        # fork: with the same coordinates but one step earlier, so that gizmos (Simple's cards and bars) lie on top
+        cls.installed = SpaceView3D.draw_handler_add(handler.draw_in_pixels, (context,), "WINDOW", "POST_VIEW")
         DecoratorData.clear_cache()
 
     @classmethod
@@ -2247,6 +2248,18 @@ class DecorationsHandler:
 
             for decorator in self.decorators.values():
                 decorator.font_id = font_id
+
+    def draw_in_pixels(self, _context):
+        """fork: as POST_PIXEL would draw it, from POST_VIEW."""
+        context = bpy.context  # the region that is drawn now
+        width, height = context.region.width, context.region.height
+        gpu.state.depth_test_set("NONE")
+        with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+            gpu.matrix.load_identity()
+            gpu.matrix.load_projection_matrix(
+                Matrix(((2 / width, 0, 0, -1), (0, 2 / height, 0, -1), (0, 0, -1e-4, 0), (0, 0, 0, 1)))
+            )
+            self(context)
 
     def __call__(self, context):
         # Check if any viewport is in local view

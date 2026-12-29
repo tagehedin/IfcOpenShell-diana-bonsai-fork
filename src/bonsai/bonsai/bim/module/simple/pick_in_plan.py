@@ -45,6 +45,31 @@ def filling_at(context, event) -> bpy.types.Object | None:
     return None
 
 
+def glazed_filling_at(context, event) -> bpy.types.Object | None:
+    """The same for the doors and windows that stand in a curtain wall."""
+    from bpy_extras.view3d_utils import region_2d_to_origin_3d
+
+    from bonsai.bim.module.curtain_wall import builder, panels
+    from bonsai.bim.module.model import plan_host
+
+    view = context.region_data
+    at = region_2d_to_origin_3d(context.region, view, (event.mouse_region_x, event.mouse_region_y))
+    at.z = context.scene.camera.matrix_world.translation.z
+    metre_per_px = 2.0 / (abs(view.window_matrix[0][0]) * max(context.region.width, 1))
+    for wall in tool.Ifc.get().by_type("IfcCurtainWall"):
+        obj = tool.Ifc.get_object(wall)
+        if obj is None or not obj.visible_get() or (layout := panels.layout_of(wall)) is None:
+            continue
+        local = obj.matrix_world.inverted_safe() @ at
+        if not 0 <= local.z <= max((part.z1 for part in layout.parts), default=0) / 1000:
+            continue  # of another storey
+        key = panels.pane_from_above(layout, local, plan_host.NEAR_PX * metre_per_px + panels.BESIDE)
+        filling = tool.Ifc.get_object(element) if key and (element := builder.parts_of(wall).get(key)) else None
+        if filling is not None and filling.visible_get():
+            return filling
+    return None
+
+
 class PickInPlan(bpy.types.Operator):
     bl_idname = "bim.fork_simple_pick_in_plan"
     bl_label = "Select Door or Window"
@@ -60,7 +85,7 @@ class PickInPlan(bpy.types.Operator):
         return tool.Ifc.get() is not None and plan_host.is_open_plan(context)
 
     def invoke(self, context, event):
-        if (obj := filling_at(context, event)) is None:
+        if (obj := filling_at(context, event) or glazed_filling_at(context, event)) is None:
             return {"PASS_THROUGH"}
         tool.Blender.select_and_activate_single_object(context, obj)
         return {"FINISHED"}

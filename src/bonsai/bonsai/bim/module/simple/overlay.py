@@ -970,6 +970,8 @@ def _draw_object(s: _Sheet, context) -> None:
         _folded = now.ids
         _at_the_object(now)
     _drew = False
+    if not now:
+        _folded = ()  # chosen again it is what one wants to change
     if not now or not (place := (0.0, 0.0, False) if docked else _card_place(context, now)):
         return
     if docked or card.typing or more.depth or now.ids != _folded:

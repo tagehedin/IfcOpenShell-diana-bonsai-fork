@@ -25,6 +25,8 @@ The picked panes are kept as keys of the wall's grid on the WindowManager (a too
 
 from __future__ import annotations
 
+import math
+
 import bpy
 import gpu
 import ifcopenshell.util.element
@@ -53,6 +55,7 @@ NAVIGATION = {
     "NUMPAD_PLUS",
     "NUMPAD_MINUS",
 }
+NEAR_PX, BESIDE = 10.0, 0.05  # from above: this far beside the line counts (px, plus metres of frame)
 PICKED = (0.20, 0.55, 1.0, 0.35)
 HOVER = (1.0, 0.75, 0.15, 1.0)
 
@@ -120,6 +123,27 @@ def pane_at(layout, origin, direction) -> str | None:
                 if s0 <= s <= s1 and z0 <= z <= z1:
                     best = (distance, part.key)
                     break
+    return best[1] if best else None
+
+
+def pane_from_above(layout, at, reach: float) -> str | None:
+    """The panel a point (in the wall's frame, metres) lies in or beside, at most `reach` away: seen from above the
+    panes are lines. Above or below the wall counts as its top or bottom row."""
+    parts = [p for p in layout.parts if p.grid]
+    if not parts:
+        return None
+    z = min(max(at.z * 1000, min(p.grid[2] for p in parts)), max(p.grid[3] for p in parts))
+    best = None
+    for part in parts:
+        s0, s1, z0, z1 = part.grid
+        if not z0 <= z <= z1:
+            continue
+        (px, py), (dx, dy) = layout.pts[part.seg], layout.dirs[part.seg]
+        x, y = at.x * 1000 - px, at.y * 1000 - py
+        s = x * dx + y * dy
+        away = math.hypot(max(s0 - s, s - s1, 0.0), y * dx - x * dy)
+        if away <= reach * 1000 and (best is None or away < best[0]):
+            best = (away, part.key)
     return best[1] if best else None
 
 
@@ -336,6 +360,12 @@ class EditPanels(bpy.types.Operator):
         if not region_3d.is_perspective:  # an orthographic view's origin can lie in front of the wall
             origin = origin - direction * 10000
         inverse = obj.matrix_world.inverted_safe()
+        if not region_3d.is_perspective and abs(direction.z) > 0.999:
+            camera = bpy.context.scene.camera
+            if region_3d.view_perspective == "CAMERA" and camera is not None:  # a plan: where it is cut
+                origin.z = camera.matrix_world.translation.z
+            metre_per_px = 2.0 / (abs(region_3d.window_matrix[0][0]) * max(region.width, 1))
+            return pane_from_above(layout, inverse @ origin, NEAR_PX * metre_per_px + BESIDE)
         return pane_at(layout, inverse @ origin, inverse.to_3x3() @ direction)
 
 
