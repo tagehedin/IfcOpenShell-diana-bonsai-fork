@@ -34,7 +34,7 @@ GROUPS = (
         "Dimensions",
         (
             ("chain", "Chain", "Dimension the selected walls: ends, openings and walls that meet them, outside the building. Only in plans", [[(3, 15), (21, 15)], [(4, 11), (4, 19)], [(10, 11), (10, 19)], [(14, 11), (14, 19)], [(20, 11), (20, 19)]]),
-            ("DIMENSION", "Dimension", "A dimension line. Put its ends where you want to measure", TICKS),
+            ("DIMENSION", "Dimension", "Click two corners or faces, then where the line goes. Select what it measures to type another distance", TICKS),
             ("walls", "Fit to Walls", "Give the selected dimensions a point at every wall, door and window beside them", [*TICKS, [(9, 4), (9, 19)], [(14, 4), (14, 19)]]),
             ("LEVEL", "Level", "The height of a floor in a plan, or of a level in a section", [[(4, 19), (20, 19)], [(8, 11), (12, 18), (16, 11), (8, 11)]]),
             ("ANGLE", "Angle", "The angle between two lines", [[(4, 19), (20, 19)], [(4, 19), (16, 6)], [(13, 19), (12, 14), (10, 12)]]),
@@ -106,7 +106,7 @@ def start(context, key: str, operator) -> None:
         operator.report({"WARNING"}, "Open the drawing to write on first")
         return
     menus.show(drawing_menu.MODE, "")
-    names = {"chain": "fork_dimension_chain", "walls": "dimension_to_walls", "tags": "tag_drawing", "callout": "fork_callout_frame"}  # fmt: skip
+    names = {"chain": "fork_dimension_chain", "walls": "dimension_to_walls", "tags": "tag_drawing", "callout": "fork_callout_frame", "DIMENSION": "fork_draw_dimension"}  # fmt: skip
     if key in names:
         getattr(bpy.ops.bim, names[key])("INVOKE_DEFAULT", True)
         return

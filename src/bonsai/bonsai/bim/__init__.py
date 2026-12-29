@@ -114,6 +114,7 @@ modules = {
     "sheet_view": None,  # fork: open a sheet in the 3D view and place its views (bim/module/sheet_view)
     "sheet_series": None,  # fork: Planark i serie (bim/module/sheet_series)
     "dim_chain": None,  # fork: Måttkedja, automatic dimension chains (bim/module/dim_chain)
+    "draw_dimension": None,  # fork: dimensions that know what they measure (bim/module/draw_dimension)
     "room_finish": None,  # fork: Ytskikt i rum, IfcCovering per room side (bim/module/room_finish)
     "provision": None,  # fork: Håltagning, provisions for voids from MEP crossings (bim/module/provision)
     "uppstallning": None,  # fork: Uppställningar, door/window schedules with elevations (bim/module/uppstallning)

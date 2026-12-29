@@ -452,7 +452,9 @@ def is_outside_host(obj: bpy.types.Object, host_obj: bpy.types.Object) -> bool:
         overlap = min(max(p[i] for p in pts), max(h[i] for h in host)) - max(
             min(p[i] for p in pts), min(h[i] for h in host)
         )
-        if overlap < OUTSIDE_TOLERANCE:
+        # In a plan drawing a door is its flat symbol, without height: lying in the wall's extent is enough then.
+        flat = max(p[i] for p in pts) - min(p[i] for p in pts) < OUTSIDE_TOLERANCE
+        if overlap < (-OUTSIDE_TOLERANCE if flat else OUTSIDE_TOLERANCE):
             return True
     return False
 
@@ -617,6 +619,13 @@ class UpdateFillingsAfterTransform(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"INTERNAL"}
 
     def execute(self, context):
+        self._fillings(context)
+        from bonsai.bim.module.draw_dimension import references
+
+        references.after_move()  # dimensions follow what they measure, in the same undo step
+        return {"FINISHED"}
+
+    def _fillings(self, context):
         global _running
         if _running or not tool.Ifc.get():
             return {"FINISHED"}

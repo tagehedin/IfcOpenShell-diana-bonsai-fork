@@ -76,11 +76,20 @@ def local_bounds(obj: bpy.types.Object) -> Optional[tuple[Vector, Vector]]:
     return Vector((x0, y0, z0)), Vector((x1, y1, z1))
 
 
+def is_plan_symbol(obj: bpy.types.Object) -> bool:
+    """In a plan drawing a door or window is shown as a flat symbol, without height."""
+    return max(c[2] for c in obj.bound_box) - min(c[2] for c in obj.bound_box) < 0.001
+
+
 def local_corners(obj: bpy.types.Object) -> list[Vector]:
     """The 8 corners of the object's box in its local axes, in Blender's bound_box order, without the trim."""
     bounds = local_bounds(obj)
     if bounds is None:
-        return [Vector(c) for c in obj.bound_box]
+        corners = [Vector(c) for c in obj.bound_box]
+        if is_plan_symbol(obj):  # the leaf stands open in it, far out in the room: the door itself is on its line
+            for c in corners:
+                c.y = 0.0
+        return corners
     lo, hi = bounds
     return [
         Vector((lo.x, lo.y, lo.z)),

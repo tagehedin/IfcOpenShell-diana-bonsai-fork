@@ -131,6 +131,10 @@ def write_inset_pset(obj: bpy.types.Object) -> bool:
     element = tool.Ifc.get_entity(obj)
     if value is None or not element:
         return False
+    from bonsai.bim.module.window_trim import karm_box
+
+    if karm_box.is_plan_symbol(obj) and frame_front_local_y(element) is None:
+        return False  # its symbol in a plan drawing doesn't tell where the frame is
     ifc_file = tool.Ifc.get()
     # 0.01 mm resolution: measuring through placements leaves float noise (99.999993) that schedules would show
     unit_value = round(round(value, 5) / ifcopenshell.util.unit.calculate_unit_scale(ifc_file), 6) + 0.0  # no -0.0
