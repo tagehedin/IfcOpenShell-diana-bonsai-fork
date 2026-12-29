@@ -29,7 +29,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import build, card, explore_menu, menus, modes, pieces, storeys
+from . import build, build_here, card, explore_menu, menus, modes, pieces, storeys
 
 ROWS = 9
 PATIENCE = 20.0  # seconds, for a mode that has to be opened first
@@ -303,7 +303,8 @@ def _start(context, entry: Entry, operator) -> None:
         _used.remove(what)
     _used.insert(0, what)
     del _used[ROWS:]
-    if not entry.mode or modes.mode_of(context.workspace) == entry.mode:
+    here = entry.mode == "MODEL" and build_here.now(context) and entry.note != "Go to storey"
+    if not entry.mode or here or modes.mode_of(context.workspace) == entry.mode:
         menus.run(context, menus.Tile(entry.name, entry.do), operator)
         return
     bpy.ops.bim.fork_simple_mode(mode=entry.mode)

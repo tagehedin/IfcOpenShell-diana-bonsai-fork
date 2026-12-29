@@ -51,6 +51,6 @@ def start_with(element, props) -> None:
     materials = builder.Materials(ifc_file, body)
     frame, _ = materials.get(FRAMES.get(auto.kind_of_name(element.Name or ""), NEUTRAL))
     glass, _ = materials.get(GLASS)
-    AuthoringData.load()  # the lists of materials to choose from
+    AuthoringData.load_again()  # the lists of materials to choose from
     props.lining_material = props.framing_material = str(frame.id())
     props.glazing_material = str(glass.id())

@@ -42,7 +42,7 @@ from mathutils import Vector
 import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import operator as glass
 
-from . import build, explore_menu, modes
+from . import build, build_here, explore_menu, modes
 
 NUMBER = "NUMBER"  # a length: a click opens it for typing
 CHOICE = "CHOICE"  # a text: a click does something about it
@@ -887,7 +887,9 @@ def subjects(context) -> list[tuple[bpy.types.Object, Any]]:
         element = tool.Ifc.get_entity(obj)
         if element is None or element.is_a("IfcFeatureElement"):
             return []
-        if modes.mode_of(context.workspace) == "DRAWINGS":
+        if modes.mode_of(context.workspace) == "DRAWINGS" and not (
+            build_here.now(context) and not element.is_a("IfcAnnotation")
+        ):
             if not element.is_a("IfcAnnotation") or _is_drawing(element) or len(selected) > 1:
                 return []
         elif not element.is_a("IfcElement") and not (element.is_a("IfcGridAxis") and len(selected) == 1):
@@ -904,7 +906,7 @@ def subject(context) -> tuple[bpy.types.Object, Any] | None:
 
 def in_hand(context) -> str:
     """The thing on the bar whose tool is in hand, also when it was not taken with the bar; "" for any other tool."""
-    if modes.mode_of(context.workspace) != "MODEL":
+    if not build_here.can_build(context):
         return ""
     if build.is_chosen(context, build.current):
         return build.current

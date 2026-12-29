@@ -33,7 +33,7 @@ from bonsai.bim.module.drawing import titleblock_data, view_framing
 from bonsai.bim.module.drawing.prop import new_drawing_scales
 from bonsai.bim.module.sheet_view import title_block
 
-from . import menus, new_view, notes, view_card
+from . import build_here, menus, new_view, notes, view_card
 from .menus import Tile
 
 MODE = "DRAWINGS"
@@ -47,6 +47,7 @@ BAR = (
     ("NEW", "New View", [FRAME, [(12, 8), (12, 16)], [(8, 12), (16, 12)]]),
     ("UPDATE", "All Drawings", [[(19, 8), (15, 5), (10, 5), (6, 8), (5, 12), (6, 16), (10, 19), (15, 19), (19, 16)], [(19, 3), (19, 8), (14, 8)]]),
     ("PANELS", "Panels", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(9, 5), (9, 19)], [(5, 9), (7, 9)], [(5, 12), (7, 12)]]),
+    ("BUILD", "Build", [[(3, 8), (15, 12), (15, 21), (3, 17), (3, 8)], [(3, 8), (9, 4), (21, 8), (15, 12)], [(21, 8), (21, 17), (15, 21)]]),
 )  # fmt: skip
 GROUPS = {
     "PLANS": ("PLAN_VIEW", "REFLECTED_PLAN_VIEW"),
@@ -120,6 +121,7 @@ def _note(drawing_id: int) -> str:
 def _open(drawing_id: int):
     def do(context, operator):
         menus.show(MODE, "")
+        build_here.stop()
         bpy.ops.bim.activate_drawing("INVOKE_DEFAULT", True, drawing=drawing_id)
 
     return do
@@ -149,7 +151,7 @@ def tiles(context, key: str) -> list[Tile]:
 
 
 def ready(context, key: str) -> bool:
-    if key == "ANNOTATE":
+    if key in ("ANNOTATE", "BUILD"):
         return active() is not None
     return bool(drawings()) if key == "UPDATE" else key in ("NEW", "PANELS") or bool(drawings(key))
 
@@ -176,8 +178,10 @@ def press(context, key: str, operator) -> None:
         menus.show(MODE, key)
     elif key == "PANELS":
         modes.toggle_panels(context.window, MODE)
-    elif key == "ANNOTATE" and active() is None:
-        operator.report({"INFO"}, "Open the drawing to write on first")
+    elif key in ("ANNOTATE", "BUILD") and active() is None:
+        operator.report({"INFO"}, f"Open the drawing to {'build' if key == 'BUILD' else 'write on'} first")
+    elif key == "BUILD":
+        build_here.start(context)
     elif key == "ANNOTATE":
         notes.show(not notes.is_open)
     elif key == "UPDATE" or drawings(key):

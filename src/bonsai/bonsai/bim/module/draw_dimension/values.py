@@ -61,25 +61,36 @@ def parts(context) -> list[tuple]:
     return []
 
 
+def _placed(context, u: float) -> list[tuple]:
+    """(annotation id, number of the part, distance, middle of the line, place of the button) of those in view."""
+    out = []
+    for annotation_id, i, a, b, _far in parts(context):
+        ends = [location_3d_to_region_2d(context.region, context.region_data, Vector(p)) for p in (a, b)]
+        if None in ends or (ends[1] - ends[0]).length < 1:
+            continue
+        way, middle = (ends[1] - ends[0]).normalized(), (ends[0] + ends[1]) / 2
+        at = middle + Vector((way.y, -way.x)) * 18 * u  # the dimension's own number is on the other side
+        if 0 < at.x < context.region.width and 0 < at.y < context.region.height:
+            out.append((annotation_id, i, float(np.linalg.norm(b - a)), middle, at))
+    return out
+
+
+def boxes(context, u: float) -> list[tuple[float, float, float, float]]:
+    """Where the numbers that can be typed are, with the dimension's own beside them: the card keeps off them."""
+    half = 42 * u
+    return [(m.x - half, m.y - half, m.x + half, m.y + half) for *_rest, m, _at in _placed(context, u)]
+
+
 def draw(s, context) -> None:
     """In Simple: a button on each number that can be typed."""
     from bonsai.bim.module.simple import overlay as o
 
-    u, size, found = s.u, 12 * s.u, parts(context)
-    if typing and typing not in [p[:2] for p in found]:
+    u, size, found = s.u, 12 * s.u, _placed(context, s.u)
+    if typing and typing not in [p[:2] for p in parts(context)]:
         return
-    for annotation_id, i, a, b, _far in found:
-        ends = [location_3d_to_region_2d(context.region, context.region_data, Vector(p)) for p in (a, b)]
-        if None in ends or (ends[1] - ends[0]).length < 1:
-            continue
-        way = (ends[1] - ends[0]).normalized()
-        at = (ends[0] + ends[1]) / 2 + Vector(
-            (way.y, -way.x)
-        ) * 18 * u  # the dimension's own number is on the other side
-        if not (0 < at.x < context.region.width and 0 < at.y < context.region.height):
-            continue
+    for annotation_id, i, distance, _middle, at in found:
         open_ = typing == (annotation_id, i)
-        shown = f"{np.linalg.norm(b - a) * 1000:.0f}"
+        shown = f"{distance * 1000:.0f}"
         words = (text or shown) if open_ else shown
         wide = max(o._width(words, size), 28 * u) + 14 * u
         box = (at.x - wide / 2, at.y - 11 * u, at.x + wide / 2, at.y + 11 * u)

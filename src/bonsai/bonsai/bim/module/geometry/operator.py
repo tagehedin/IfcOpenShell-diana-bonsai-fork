@@ -3085,6 +3085,10 @@ class OverrideModeSetEdit(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def invoke(self, context, event):
+        from bonsai.bim.module.simple import tab_through  # fork: there Tab steps through what is under the pointer
+
+        if tab_through.takes(context, event):
+            return bpy.ops.bim.fork_simple_tab_through("INVOKE_DEFAULT")
         return IfcStore.execute_ifc_operator(self, context, event, method="INVOKE")
 
     def _invoke(self, context, event):

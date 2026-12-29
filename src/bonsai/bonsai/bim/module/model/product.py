@@ -216,16 +216,23 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         # to a corner, midpoint or edge. A grid line has no object: a wall that stands on it is still a wall
         if event.ctrl and snapped["type"] != "Face" and snapped.get("object") is not None:
             return
-        mouse = (event.mouse_region_x, event.mouse_region_y)
-        origin, _, direction = tool.Raycast.get_viewport_ray_data(context, mouse)
-        hit, location, _, _, obj, _ = tool.Raycast.visible_ray_cast(
-            context, context.evaluated_depsgraph_get(), Vector(origin), Vector(direction)
-        )
-        obj = obj.original if hit and obj is not None else None
-        element = tool.Ifc.get_entity(obj) if obj is not None else None
-        if element is None or not element.is_a("IfcWall"):
-            return
-        local = obj.matrix_world.inverted() @ location
+        from bonsai.bim.module.model import plan_host
+
+        if plan_host.is_open_plan(context):
+            if (found := plan_host.wall_at(context, event)) is None:
+                return
+            obj, local = found
+        else:
+            mouse = (event.mouse_region_x, event.mouse_region_y)
+            origin, _, direction = tool.Raycast.get_viewport_ray_data(context, mouse)
+            hit, location, _, _, obj, _ = tool.Raycast.visible_ray_cast(
+                context, context.evaluated_depsgraph_get(), Vector(origin), Vector(direction)
+            )
+            obj = obj.original if hit and obj is not None else None
+            element = tool.Ifc.get_entity(obj) if obj is not None else None
+            if element is None or not element.is_a("IfcWall"):
+                return
+            local = obj.matrix_world.inverted() @ location
         local.x = self._within_wall(obj, local, round(local.x, 2))  # 10 mm steps from the start of the wall
         location = obj.matrix_world @ local
         self.wall_hit = (obj.name, location)
@@ -511,6 +518,8 @@ class AddOccurrence(bpy.types.Operator, tool.Ifc.Operator):
         for existing_occurrence in ifcopenshell.util.element.get_types(relating_type):
             if existing_obj := tool.Ifc.get_object(existing_occurrence):
                 existing_context = tool.Geometry.get_active_representation_context(existing_obj)
+                if existing_context and existing_context.ContextType == "Plan":
+                    existing_context = None  # fork: a drawing's flat symbol; holes and levels need the real shape
                 break
 
         if material and material.is_a("IfcMaterialProfileSet"):
@@ -598,7 +607,9 @@ class AddOccurrence(bpy.types.Operator, tool.Ifc.Operator):
         if not representation and element.Representation:
             representation = element.Representation.Representations[0]
 
-        if representation:
+        from bonsai.bim.module.drawing import fork_new_shape
+
+        if representation and not fork_new_shape.has_shape(obj, representation):  # fork
             bonsai.core.geometry.switch_representation(
                 tool.Ifc,
                 tool.Geometry,
@@ -679,6 +690,8 @@ class AddOccurrence(bpy.types.Operator, tool.Ifc.Operator):
             new_port.PredefinedType = port.PredefinedType
             new_port.SystemType = port.SystemType
             ifcopenshell.api.geometry.edit_object_placement(ifc_file, product=new_port, matrix=mat, is_si=True)
+
+        fork_new_shape.show(context, element)
 
         if ifc_class == "IfcDoorType" and len(context.selected_objects) >= 1:
             pass
@@ -778,7 +791,7 @@ class LoadTypeThumbnails(bpy.types.Operator):
         # Only process at most one paginated class at a time.
         # Large projects have hundreds of types which can lead to unnecessary lag.
         if not AuthoringData.is_loaded:
-            AuthoringData.load()
+            AuthoringData.load_again()
         queue = [tool.Ifc.get().by_id(t["id"]) for t in AuthoringData.data["paginated_relating_types"]]
 
         # The active type may be in another page than the active one:

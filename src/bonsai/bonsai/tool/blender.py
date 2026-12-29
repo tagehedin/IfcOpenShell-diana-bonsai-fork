@@ -983,6 +983,8 @@ class Blender(bonsai.core.tool.Blender):
                 {"properties": [("mode", "AND")]},
             ),
             # left-click selection keymap
+            # fork: in an open plan a click between the lines of a door takes the door; elsewhere it passes through
+            ("bim.fork_simple_pick_in_plan", {"type": "LEFTMOUSE", "value": "PRESS"}, None),
             ("view3d.select", {"type": "LEFTMOUSE", "value": "PRESS"}, {"properties": [("deselect_all", True)]}),
             (
                 "view3d.select",

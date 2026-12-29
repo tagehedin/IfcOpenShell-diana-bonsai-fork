@@ -82,19 +82,19 @@ def _update_wall_container(self: "BIMModelProperties", context: bpy.types.Contex
 
 def get_ifc_class(self: "BIMModelProperties", context: bpy.types.Context) -> list[tuple[str, str, str]]:
     if not AuthoringData.is_loaded:
-        AuthoringData.load()
+        AuthoringData.load_again()
     return AuthoringData.data["ifc_classes"]
 
 
 def get_boundary_class(self: "BIMModelProperties", context: bpy.types.Context) -> list[tuple[str, str, str]]:
     if not AuthoringData.is_loaded:
-        AuthoringData.load()
+        AuthoringData.load_again()
     return AuthoringData.data["boundary_class"]
 
 
 def get_relating_type_id(self: "BIMModelProperties", context: bpy.types.Context) -> list[tuple[str, str, str]]:
     if not AuthoringData.is_loaded:
-        AuthoringData.load()
+        AuthoringData.load_again()
     return AuthoringData.data["relating_type_id"]
 
 
@@ -102,7 +102,7 @@ def get_materials(
     self: Union["BIMWindowProperties", "BIMDoorProperties"], context: bpy.types.Context
 ) -> list[tuple[str, str, str]]:
     if not AuthoringData.is_loaded:
-        AuthoringData.load()
+        AuthoringData.load_again()
     return AuthoringData.data["materials"]
 
 

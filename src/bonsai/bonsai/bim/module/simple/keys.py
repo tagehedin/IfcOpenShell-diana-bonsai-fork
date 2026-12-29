@@ -82,6 +82,20 @@ def register() -> None:
     # In the keymap of Object Mode, because Blender's own Space, playing an animation, is asked before "3D View"
     objects = config.keymaps.new(name="Object Mode", space_type="EMPTY")
     _items.append((objects, objects.keymap_items.new("bim.fork_simple_draw", "SPACE", "PRESS")))
+    _items.append((objects, objects.keymap_items.new("bim.fork_simple_pick_in_plan", "LEFTMOUSE", "CLICK")))
+    always = config.keymaps.new(name="Object Non-modal", space_type="EMPTY")
+    # Tab itself is Bonsai's (OverrideModeSetEdit), which hands it on where Simple is
+    item = always.keymap_items.new("bim.fork_simple_tab_through", "TAB", "PRESS", shift=True, head=True)
+    item.properties.back = True
+    _items.append((always, item))
+    for name in (
+        "Tweak",
+        "Tweak (fallback)",
+        "Select Box",
+        "Select Box (fallback)",
+    ):  # these select already at the press
+        chosen = config.keymaps.new(name=f"3D View Tool: {name}", space_type="VIEW_3D", tool=True)
+        _items.append((chosen, chosen.keymap_items.new("bim.fork_simple_pick_in_plan", "LEFTMOUSE", "PRESS")))
     for wheel, step in (("WHEELUPMOUSE", -1), ("WHEELDOWNMOUSE", 1)):  # Ctrl: the types of the tool in hand
         item = keymap.keymap_items.new("bim.fork_simple_step_type", wheel, "PRESS", ctrl=True)
         item.properties.step = step

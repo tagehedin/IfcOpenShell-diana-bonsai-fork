@@ -328,7 +328,7 @@ def _read_headers(obj, element):
 
     si_conversion = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
     if not AuthoringData.is_loaded:
-        AuthoringData.load()
+        AuthoringData.load_again()  # fork
 
     from bonsai.bim.module.model import type_memory  # fork
 

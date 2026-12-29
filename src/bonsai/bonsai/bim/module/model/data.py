@@ -101,6 +101,13 @@ class AuthoringData:
         cls.data["is_regenable_element"] = cls.is_regenable_element()
 
     @classmethod
+    def load_again(cls):
+        """fork: as load(), but the types of the tool in hand stay the ones listed. Without its class the list held
+        every type of the project, and a chosen door became a column. The tool's header put that right, but it is not
+        always shown (in a drawing, or with the header hidden)."""
+        cls.load(cls.data.get("ifc_element_type"))
+
+    @classmethod
     def default_container(cls) -> str | None:
         props = tool.Spatial.get_spatial_props()
         if props.default_container:

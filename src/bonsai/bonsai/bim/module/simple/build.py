@@ -138,6 +138,16 @@ def list_types(of_class: str) -> None:
         props.ifc_class = of_class
 
 
+def keep_types_listed(thing: str) -> None:
+    """In Model the header of Blender's tool lists the types again after every change; in a drawing that header is not
+    shown, so the bar does it. Without it the chosen type is forgotten and no height or base can be set."""
+    from bonsai.bim.module.model.data import AuthoringData
+
+    of_class = class_of(thing)
+    if of_class and (not AuthoringData.is_loaded or AuthoringData.data.get("ifc_element_type") != of_class):
+        AuthoringData.load(of_class)
+
+
 def pages() -> list[list[str]]:
     """Eight things at a time: the usual ones first, then the others in the order they are used."""
     usual, others = [t for t in THINGS if t != "OTHER"], list(OTHERS)
@@ -172,9 +182,9 @@ class Build(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        from . import modes
+        from . import build_here
 
-        if modes.mode_of(context.workspace) != "MODEL" or context.mode != "OBJECT":
+        if not build_here.can_build(context) or context.mode != "OBJECT":
             return False
         return tool.Ifc.get() is not None and context.space_data is not None and context.space_data.type == "VIEW_3D"
 

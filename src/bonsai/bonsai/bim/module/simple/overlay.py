@@ -39,6 +39,7 @@ from bonsai.bim.module.town import reach
 
 from . import (
     build,
+    build_here,
     card,
     clash_menu,
     explore_menu,
@@ -58,6 +59,7 @@ from . import (
     pieces,
     storey_edit,
     storeys,
+    tab_through,
     welcome,
 )
 
@@ -612,7 +614,28 @@ def _draw_bar(s: _Sheet, context) -> None:
             _write(key, middle - _width(key, small) / 2, y0 + 5 * u, small, colour if on else DIM)
         x += w
     if build.is_chosen(context, build.current):
+        if build_here.now(context):
+            build.keep_types_listed(build.current)
         _draw_chips(s, y1 + 14 * u)
+
+
+def _draw_done(s: _Sheet, context) -> None:
+    """In which drawing one builds, dimensions, and the way back. Below the modes, out of the way of the tools."""
+    u, size, element = s.u, 11 * s.u, build_here.drawing()
+    name = f"Building in {element.Name or 'Unnamed'}" if element else "Building"
+    offered = (("Dimension", ("note", "DIMENSION")), ("Done", ("built",)))
+    wide = [_width(t, size) + 24 * u for t in (name, *(label for label, _action in offered))]
+    x = context.window.width / 2 - s.region.x - sum(wide) / 2
+    y0 = s.top - 78 * u
+    _card(x - 3 * u, y0 - 3 * u, x + sum(wide) + 3 * u, y0 + 29 * u, CARD, 8 * u)
+    _write(name, x + 12 * u, y0 + 9 * u, size, DIM)
+    x += wide[0]
+    for (label, action), width in zip(offered, wide[1:]):
+        s.button(x, y0, x + width, y0 + 26 * u, action)
+        if _hover == action:
+            _card(x + 1 * u, y0 + 1 * u, x + width - 1 * u, y0 + 25 * u, HOVER, 6 * u)
+        _write(label, x + 12 * u, y0 + 9 * u, size, TEXT)
+        x += width
 
 
 def _draw_axes(s: _Sheet, context) -> None:
@@ -920,7 +943,7 @@ def _draw_folded(s: _Sheet, now: card.Card, place: tuple) -> bool:
     number = next((i for i in now.items if i[1].kind == card.NUMBER and not isinstance(i[2], str)), None)
     parts = [(now.title, TEXT, None)]
     if number:
-        parts.append((f"{number[1].label} {number[2] * 1000:.0f}", TEXT, ("card", number[0])))
+        parts.append((f"{number[1].label} {round(number[2] * 1000)}", TEXT, ("card", number[0])))
     parts.append(("Change", DIM, ("unfold",)))
     wide = sum(_width(text, size) + 18 * u for text, _c, _a in parts)
     x = max(s.left + 170 * u, min(place[0] + 14 * u, s.right - wide - 60 * u))
@@ -981,6 +1004,12 @@ def _draw_object(s: _Sheet, context) -> None:
         x0, y = _docked_place(s, broad, tall)
     elif now.clear:
         x0, y = _clear_place(s, context, now, place[:2], broad, tall)
+    if not docked and (numbers := values.boxes(context, u)):  # the distances one can type stay in sight
+        if any(b[0] < x0 + broad + 6 * u and b[2] > x0 - 6 * u and b[1] < y and b[3] > y - tall for b in numbers):
+            numbers += [b for obj in now.objects if (b := card.extent(context, obj))]
+            box = [f(b[i] for b in numbers) for i, f in enumerate((min, min, max, max))]
+            room = s.left + 14 * u, s.bottom + 165 * u, s.right - 60 * u, s.top - 50 * u
+            x0, y = beside(tuple(box), (broad, tall), room, (x0, y), 16 * u) or _docked_place(s, broad, tall)
     if beside_ := notes.box.get(s.region.as_pointer()):  # the tools of the drawing keep their place
         if x0 + broad + 6 * u > beside_[0] and y > beside_[1]:
             x0 = beside_[0] - broad - 14 * u
@@ -1007,9 +1036,9 @@ def _draw_object(s: _Sheet, context) -> None:
         _write(item.label, x0 + 8 * u, y0 + 8 * u, small, DIM)
         if open_:
             _card(middle - 6 * u, y0 + 1 * u, x0 + wide - 4 * u, y1 - 1 * u, HOT if card.wrong else LIGHT, 4 * u)
-        words = card.text + "|" if open_ else value if isinstance(value, str) else f"{value * 1000:.0f} mm"
+        words = card.text + "|" if open_ else value if isinstance(value, str) else f"{round(value * 1000)} mm"
         if open_ and not card.text:
-            words = f"| {value}" if isinstance(value, str) else f"| {value * 1000:.0f}"
+            words = f"| {value}" if isinstance(value, str) else f"| {round(value * 1000)}"
         _write(_short(words, size, end - 10 * u - middle), middle, y0 + 8 * u, size, DARK if open_ else TEXT)
         y -= high
     y -= 2 * u
@@ -1155,6 +1184,7 @@ class SimpleOverlay(bpy.types.Gizmo):
 
     def draw(self, context):
         now, key = modes.mode_of(context.workspace), context.region.as_pointer()
+        building = build_here.now(context)
         if not now or is_drawing(context):
             global _drew
             _drew = bool(now)
@@ -1186,10 +1216,17 @@ class SimpleOverlay(bpy.types.Gizmo):
                 log.part("storeys", _draw_ladder, s, context.scene, _rows(now))
                 if now == "MODEL" and context.mode == "OBJECT":
                     log.part("bar", _draw_bar, s, context)
-            if tool.Ifc.get() is not None and (bar == "DRAWINGS" or now == "DRAWINGS" and context.mode != "OBJECT"):
+            if tool.Ifc.get() is not None and (
+                bar == "DRAWINGS" or building or now == "DRAWINGS" and context.mode != "OBJECT"
+            ):
                 if not frame.is_open(context):
                     log.part("distances", values.draw, s, context)
-                    log.part("notes", notes.draw, s, context, *_under_the_axes(s, context))
+                    if not building:
+                        log.part("notes", notes.draw, s, context, *_under_the_axes(s, context))
+                    else:
+                        notes.box.clear()
+                        log.part("bar", _draw_bar, s, context)
+                        _draw_done(s, context)
             else:
                 notes.box.clear()
             if tool.Ifc.get() is not None and now in WITH_CARDS:
@@ -1199,6 +1236,8 @@ class SimpleOverlay(bpy.types.Gizmo):
                 log.part("issues", issues.draw, s, context, *_under_the_axes(s, context))
             if find.is_open(context.region):
                 _draw_found(s)
+            if tool.Ifc.get() is not None:
+                tab_through.draw(s, context)
             log.part("explanation", _draw_explanation, s, context)
         finally:
             _buttons[key] = s.buttons
@@ -1337,6 +1376,7 @@ class Press(bpy.types.Operator):
             "others": "Choose another of the tools that are not on the bar",
             "explore": "Look at the building. Esc puts Explore down",
             "tiles": "Show the others",
+            "built": "Back to the bar of Drawings",
         }.get(_hover[0] if _hover else "", "")
 
     @staticmethod
@@ -1429,6 +1469,8 @@ class Press(bpy.types.Operator):
             notes.press(context, rest[0], self)
         elif what == "issue":
             issues.press(context, rest[0], rest[1:], self)
+        elif what == "built":
+            build_here.stop()
         elif what == "dock":
             _swap_place(context)
         elif what == "scroll_files":

@@ -71,10 +71,12 @@ def module(mode: str):
 
 def mode(context) -> str:
     """The mode, when its bar can be used now."""
-    from . import modes
+    from . import build_here, modes
 
     now = modes.mode_of(context.workspace)
     ready = tool.Ifc.get() is not None and context.mode == "OBJECT" and context.area and context.area.type == "VIEW_3D"
+    if now == "DRAWINGS" and build_here.now(context):
+        return ""  # its place is taken by the bar with the tools
     if now == "SHEETS" and ready:
         from bonsai.bim.module.sheet_view import views
 
@@ -158,10 +160,10 @@ def _info(context) -> bool:
     """Is what the project says about an object shown?"""
     from bonsai.bim.module.project import hidden_list
 
-    from . import modes
+    from . import build_here
 
-    in_model = modes.mode_of(context.workspace) == "MODEL" and context.mode == "OBJECT"
-    return in_model and context.area is not None and bool(hidden_list.queried(context.scene))
+    building = build_here.can_build(context) and context.mode == "OBJECT"
+    return building and context.area is not None and bool(hidden_list.queried(context.scene))
 
 
 class Back(bpy.types.Operator):
@@ -174,12 +176,14 @@ class Back(bpy.types.Operator):
     def poll(cls, context):
         from bonsai.bim.module.painted_view import frame
 
-        from . import issues
+        from . import build_here, issues
 
         if frame.is_open(context) and mode(context) == "DRAWINGS":
             return True
         if mode(context) == "CLASHES" and issues.is_open:
             return True
+        if build_here.now(context):
+            return _something_in_hand(context) or bool(_info(context))  # only Done ends it: Esc is often pressed twice
         return bool(opened(mode(context))) or _something_in_hand(context) or _info(context)
 
     def execute(self, context):

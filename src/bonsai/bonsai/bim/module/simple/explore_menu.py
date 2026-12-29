@@ -93,18 +93,18 @@ MENU = (
 
 
 def is_open(context) -> bool:
-    from . import build, modes
+    from . import build, build_here
 
-    return level != CLOSED and modes.mode_of(context.workspace) == "MODEL" and build.is_chosen(context, "EXPLORE")
+    return level != CLOSED and build_here.can_build(context) and build.is_chosen(context, "EXPLORE")
 
 
 def close(context) -> bool:
     """Esc puts Explore down and closes its rows. False when something is left to do: to clear what was asked about."""
     from bonsai.bim.module.project import hidden_list
 
-    from . import build, modes
+    from . import build, build_here
 
-    if modes.mode_of(context.workspace) != "MODEL":
+    if not build_here.can_build(context):
         return False
     build.put_down()
     return not hidden_list.queried(context.scene) and not tool.Project.get_project_props().queried_obj

@@ -1662,6 +1662,10 @@ class Raycast(bonsai.core.tool.Raycast):
     def calculate_snap_threshold(cls, view_distance):
         snap_threshold = view_distance / 100
         area = tool.Blender.get_view3d_area()
+        from bonsai.bim.module.drawing import fork_cut_near
+
+        if (through_camera := fork_cut_near.reach(area)) is not None:  # fork: the view's distance says nothing there
+            return through_camera
         lens = area.spaces.active.lens
         xp = np.array([1, 10, 50])
         fp = np.array([50, 10, 1])

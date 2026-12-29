@@ -32,7 +32,6 @@ import gpu
 import ifcopenshell
 import ifcopenshell.geom
 import ifcopenshell.util.element
-import ifcopenshell.util.representation
 import ifcopenshell.util.unit
 import mathutils
 from bpy.types import SpaceView3D
@@ -42,7 +41,6 @@ from gpu_extras.batch import batch_for_shader
 from gpu_extras.presets import draw_circle_2d
 from mathutils import Matrix, Quaternion, Vector
 
-import bonsai.core.geometry
 import bonsai.tool as tool
 from bonsai.bim.decorator_cache import TokenCache
 from bonsai.bim.module.drawing.gizmos import (
@@ -1657,31 +1655,18 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
             container_obj = tool.Ifc.get_object(container)
             mouse_point.z = container_obj.location.z
 
-        obj_type = tool.Ifc.get_object(relating_type)
-
         subcontexts = tool.Drawing.get_active_drawing_subcontexts()
         if not subcontexts:
             subcontexts = [("Model", "Body", "MODEL_VIEW")]
 
-        active_context = tool.Geometry.get_active_representation_context(obj_type)
-        active_context_params = tool.Geometry.get_subcontext_parameters(active_context)
-        for subcontext in subcontexts:
-            if subcontext == active_context_params:
-                break
-
-            representation = ifcopenshell.util.representation.get_representation(relating_type, *subcontext)
-            if representation:
-                bonsai.core.geometry.switch_representation(
-                    tool.Ifc,
-                    tool.Geometry,
-                    obj_type,
-                    representation,
-                )
-                bpy.context.view_layer.update()
-                break
-
+        # fork: upstream gave the type another shape here, while the picture is drawn: that crashed Blender
         translate_mouse = Matrix.Translation(mouse_point)
         translate_rl = Matrix.Translation((0.0, 0.0, rl))
+        from bonsai.bim.module.drawing import fork_new_shape
+
+        if flat := fork_new_shape.lines(relating_type, subcontexts):  # fork: the door with its swing
+            combined_m = translate_mouse @ rot_mat @ translate_rl
+            return {"verts": [tuple(combined_m @ v) for v in flat["raw_verts"]], "edges": flat["edges"], "tris": []}
         combined_m = translate_mouse @ rot_mat @ translate_rl @ self.obj_matrix_i
         data["verts"] = [tuple(combined_m @ v) for v in data["raw_verts"]]
         return data
@@ -2390,6 +2375,10 @@ class DoorSwingReadonlyDecorator(tool.Blender.ViewportDecorator):
             return
         element = tool.Ifc.get_entity(obj)
         if element is None or not element.is_a("IfcDoor"):
+            return
+        from bonsai.bim.module.window_trim import karm_box  # fork
+
+        if karm_box.is_plan_symbol(obj):  # fork: an open plan shows the door with its own swing already
             return
         props = getattr(obj, "BIMDoorProperties", None)
         if props is not None and props.is_editing:

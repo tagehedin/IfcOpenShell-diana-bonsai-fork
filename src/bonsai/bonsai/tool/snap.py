@@ -163,8 +163,13 @@ def _get_cut_object_snaps(
     cut_snaps: list[dict[str, Any]] = []
     model_props = tool.Model.get_model_props()
 
-    for obj in [o for o in context.visible_objects if o.type == "MESH"]:
-        if not (element := tool.Ifc.get_entity(obj)):
+    # fork: only what is near the pointer (bim/module/drawing/fork_cut_near.py), not every object that is visible
+    from bonsai.bim.module.drawing import fork_cut_near
+
+    for element_id in fork_cut_near.near(context, event, DecoratorData.cut_cache, DecoratorData.fill_cache):
+        element = tool.Ifc.get_entity_by_id(element_id)
+        obj = tool.Ifc.get_object(element) if element else None
+        if obj is None or obj.type != "MESH" or not obj.visible_get():
             continue
 
         if model_props.show_cut_decorator and element.id() in DecoratorData.cut_cache:

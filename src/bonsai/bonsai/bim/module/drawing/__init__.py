@@ -22,7 +22,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import decoration, gizmos, handler, operator, prop, ui, view_framing, wall_dimension, workspace
+from . import decoration, fork_cut_fresh, gizmos, handler, operator, prop, ui, view_framing, wall_dimension, workspace
 
 classes = (
     operator.ActivateDrawing,
@@ -200,6 +200,7 @@ def menu_func(self, context):
 
 
 def register():
+    fork_cut_fresh.register()
     wall_dimension.register()  # diana-bonsai-fork: Dimension to Walls
     if not bpy.app.background:
         bpy.utils.register_tool(workspace.AnnotationTool, after={"bim.bim_tool"}, separator=True, group=False)
@@ -216,6 +217,7 @@ def register():
 
 
 def unregister():
+    fork_cut_fresh.unregister()
     wall_dimension.unregister()
     # Uninstall before deleting the properties they read - see project/__init__.py's
     # unregister() for the full rationale (Blender's Extensions "Update" can
