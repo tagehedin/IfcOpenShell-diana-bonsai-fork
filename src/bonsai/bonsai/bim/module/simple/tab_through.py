@@ -48,6 +48,15 @@ def _line_distance(points: np.ndarray, edges: np.ndarray, mouse: np.ndarray) -> 
     return float(np.linalg.norm(a + way * part[:, None] - mouse, axis=1).min())
 
 
+def is_inside(points: np.ndarray, edges: np.ndarray, mouse: np.ndarray) -> bool:
+    """Is the pointer within these closed outlines? In a hole of them it is not."""
+    a, b = points[edges[:, 0]], points[edges[:, 1]]
+    over = (a[:, 1] > mouse[1]) != (b[:, 1] > mouse[1])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        x = a[:, 0] + (mouse[1] - a[:, 1]) * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1])
+    return int((over & (x > mouse[0])).sum()) % 2 == 1
+
+
 def _seen(context, points: np.ndarray) -> np.ndarray | None:
     """Places in the world as pixels. None if one of them is behind the eye."""
     matrix = np.array(context.region_data.perspective_matrix)
@@ -117,11 +126,7 @@ def _cut(context, event, mouse: np.ndarray) -> list[bpy.types.Object]:
         if seen is None:
             continue
         lines = np.asarray(edges, dtype=int)
-        a, b = seen[lines[:, 0]], seen[lines[:, 1]]
-        over = (a[:, 1] > mouse[1]) != (b[:, 1] > mouse[1])
-        with np.errstate(divide="ignore", invalid="ignore"):
-            x = a[:, 0] + (mouse[1] - a[:, 1]) * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1])
-        inside = int((over & (x > mouse[0])).sum()) % 2 == 1
+        inside = is_inside(seen, lines, mouse)
         if inside or _line_distance(seen, lines, mouse) <= NEAR_PX:
             found.append(obj)
     return found

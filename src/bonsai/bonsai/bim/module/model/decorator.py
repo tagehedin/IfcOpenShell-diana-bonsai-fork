@@ -1655,6 +1655,12 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
             container_obj = tool.Ifc.get_object(container)
             mouse_point.z = container_obj.location.z
 
+        from bonsai.bim.module.model import fork_against_wall
+
+        if (aimed := fork_against_wall.aimed) is not None and fork_against_wall.is_for(relating_type):  # fork
+            rot_mat = aimed.to_quaternion().to_matrix().to_4x4()
+            mouse_point.xy = aimed.translation.xy
+
         subcontexts = tool.Drawing.get_active_drawing_subcontexts()
         if not subcontexts:
             subcontexts = [("Model", "Body", "MODEL_VIEW")]

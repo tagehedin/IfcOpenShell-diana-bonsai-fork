@@ -239,19 +239,27 @@ def forget() -> None:
     typing, text, wrong = "", "", False
 
 
-def change_tool(before: str, now: str) -> None:
-    """Bonsai has one level for walls and doors, and one height for walls, columns and beams. Here every tool has its
-    own: a door must not end up below the floor because the wall before it did."""
+def keep(thing: str) -> None:
+    """Remember what the tool that is put down stood on."""
     global _kept_for
     if _kept_for is not tool.Ifc.get():
         _kept.clear()
         _kept_for = tool.Ifc.get()
-    if before == now:
+    if not _kept_for or not thing:
         return
     props = tool.Model.get_model_props()
-    for value in of_thing(before):
+    for value in of_thing(thing):
         if not value.of:
-            _kept[before, value.prop] = getattr(props, value.prop)
+            _kept[thing, value.prop] = getattr(props, value.prop)
+
+
+def change_tool(before: str, now: str) -> None:
+    """Bonsai has one level for walls and doors, and one height for walls, columns and beams. Here every tool has its
+    own: a door must not end up below the floor because the wall before it did."""
+    if before == now:
+        return
+    keep(before)
+    props = tool.Model.get_model_props()
     for value in of_thing(now):
         if value.of:
             continue

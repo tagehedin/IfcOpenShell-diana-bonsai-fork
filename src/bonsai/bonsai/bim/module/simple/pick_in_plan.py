@@ -16,9 +16,15 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 """A click on a door or window in an open plan chooses it. Its symbol is a few thin lines, so a click between them went
-to the wall behind, and X then took the wall away with all its doors (fork)."""
+to the wall behind, and X then took the wall away with all its doors.
+
+What a drawing cuts is hollow for Blender: a click in the middle of a column chose the floor below it. Here it chooses
+what is drawn as cut there, in plans and in sections (fork)."""
+
+import time
 
 import bpy
+import numpy as np
 
 import bonsai.tool as tool
 
@@ -70,22 +76,68 @@ def glazed_filling_at(context, event) -> bpy.types.Object | None:
     return None
 
 
+def cut_at(context, event) -> bpy.types.Object | None:
+    """What the open drawing cuts where one points; the smallest if there are several. Lines and texts near the
+    pointer lie on top of it: then Blender's own click chooses."""
+    from bonsai.bim.module.drawing import fork_cut_near
+    from bonsai.bim.module.drawing.data import DecoratorData
+
+    from . import tab_through
+
+    mouse = np.array((event.mouse_region_x, event.mouse_region_y), dtype=float)
+    best = (float("inf"), None)
+    for element_id in fork_cut_near.near(context, event, DecoratorData.cut_cache, {}, 0.0):
+        verts, edges = DecoratorData.cut_cache.get(element_id, (False, False))
+        element = tool.Ifc.get_entity_by_id(element_id)
+        obj = tool.Ifc.get_object(element) if element and verts and edges else None
+        if obj is None or obj.library or obj.hide_select or not obj.visible_get():
+            continue
+        seen = tab_through._seen(context, np.asarray(verts, dtype=float))
+        if seen is None or not tab_through.is_inside(seen, np.asarray(edges, dtype=int), mouse):
+            continue
+        size = float(np.prod(np.ptp(seen, axis=0)))
+        if size < best[0]:
+            best = (size, obj)
+    return best[1] if best[1] is not None and not tab_through._thin(context, mouse) else None
+
+
+_added = 0.0  # when Shift added or took away one: a press is followed by a click
+
+
 class PickInPlan(bpy.types.Operator):
     bl_idname = "bim.fork_simple_pick_in_plan"
-    bl_label = "Select Door or Window"
-    bl_description = "In an open plan: select the door or window that is clicked, also between its lines"
+    bl_label = "Select What Is Cut"
+    bl_description = (
+        "In an open drawing: select the door or window that is clicked, also between its lines, or what is cut there"
+    )
     bl_options = {"INTERNAL", "UNDO"}
+
+    add: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"}, description="Add it, or take it away")
 
     @classmethod
     def poll(cls, context):
-        from bonsai.bim.module.model import plan_host
-
         if context.mode != "OBJECT" or context.region is None or context.region.type != "WINDOW":
             return False
-        return tool.Ifc.get() is not None and plan_host.is_open_plan(context)
+        view = context.region_data
+        return tool.Ifc.get() is not None and view is not None and view.view_perspective == "CAMERA"
 
     def invoke(self, context, event):
-        if (obj := filling_at(context, event) or glazed_filling_at(context, event)) is None:
+        global _added
+        from bonsai.bim.module.model import plan_host
+
+        obj = None
+        if plan_host.is_open_plan(context):
+            obj = filling_at(context, event) or glazed_filling_at(context, event)
+        obj = obj or cut_at(context, event)
+        if obj is None:
             return {"PASS_THROUGH"}
-        tool.Blender.select_and_activate_single_object(context, obj)
+        if not self.add:
+            tool.Blender.select_and_activate_single_object(context, obj)
+            return {"FINISHED"}
+        if event.value == "CLICK" and time.monotonic() - _added < 0.5:
+            return {"FINISHED"}
+        _added = time.monotonic()
+        obj.select_set(not obj.select_get())
+        if obj.select_get():
+            context.view_layer.objects.active = obj
         return {"FINISHED"}

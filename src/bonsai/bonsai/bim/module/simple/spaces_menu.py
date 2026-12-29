@@ -319,9 +319,16 @@ def _run(name: str, **settings):
         menus.show(MODE, "")
         look_again()
         getattr(bpy.ops.bim, name)("INVOKE_DEFAULT", True, **settings)
-        look_again()
+        show_new()
 
     return do
+
+
+def show_new() -> None:
+    """The first room of a project comes with a collection for rooms, which Bonsai keeps hidden."""
+    if _kept():
+        tool.Spatial.show_rooms(True)
+    look_again()
 
 
 def ready(context, key: str) -> bool:

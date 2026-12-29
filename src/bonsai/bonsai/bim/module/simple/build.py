@@ -68,6 +68,7 @@ OTHERS = {
 ALL = {**THINGS, **OTHERS}
 MANAGE = "MANAGE"
 CHIPS = 5
+ALL_CHIPS = 7  # so many are all shown: a button for the rest would only hide one or two
 ON_A_PAGE = 8
 page = 0  # of the bar
 current = ""  # the thing on the bar that was started last
@@ -116,6 +117,8 @@ def all_types(thing: str) -> list[tuple[int, str]]:
 def types(thing: str) -> list[tuple[int, str]]:
     """The types to offer above the bar. The row moves along, no further than needed, to keep the chosen one in it."""
     found = all_types(thing)
+    if len(found) <= ALL_CHIPS:
+        return found
     ids, chosen = [i for i, _name in found], chosen_type()
     first = _first.get(thing, 0)
     if chosen in ids:
@@ -160,12 +163,21 @@ def on_bar() -> list[str]:
     return pages()[page]
 
 
+def is_finish(element_type) -> bool:
+    """A floor finish, such as tiles, that gets its shape from a room: it has no thickness and no shape of its own."""
+    if ifcopenshell.util.element.get_predefined_type(element_type) != "FLOORING" or element_type.RepresentationMaps:
+        return False
+    material = ifcopenshell.util.element.get_material(element_type)
+    return material is None or not material.is_a("IfcMaterialLayerSet")
+
+
 def put_down() -> None:
     """Nothing in hand, and the usual things on the bar again."""
     global current, page
-    from . import explore_menu
+    from . import explore_menu, next_values
 
     explore_menu.show(explore_menu.CLOSED)
+    next_values.keep(current)  # taken again it stands where it stood
     current, page = "", 0
     bpy.ops.wm.tool_set_by_id(name="builtin.select_box")
 
@@ -242,7 +254,12 @@ class Build(bpy.types.Operator):
                 wanted = offered[0]
         if chosen_type() != wanted:
             props.relating_type_id = str(wanted)
-        if draw:
+        if draw and self.thing == "COVERING" and is_finish(tool.Ifc.get().by_id(wanted)):
+            if not bpy.ops.bim.fork_floor_area.poll():
+                self.report({"WARNING"}, "A floor finish lies in a room, and this storey has none yet. See Spaces")
+                return {"CANCELLED"}
+            bpy.ops.bim.fork_floor_area_draw("INVOKE_DEFAULT", finish=str(wanted))
+        elif draw:
             bpy.ops.bim.hotkey("INVOKE_DEFAULT", hotkey="S_A")
         return {"FINISHED"}
 

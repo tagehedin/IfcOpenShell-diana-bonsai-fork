@@ -552,9 +552,11 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
                 rc.write_room_data(ifc_file, space, geometry.room_data(space, outline, base))
         refresh_space_objects(created)
         tool.Spatial.import_spatial_decomposition()
-        hidden = (
-            "" if tool.Spatial.get_spatial_props().is_visible else " Rooms are hidden: click Show Rooms to see them."
-        )
+        from bonsai.bim.module.simple import modes
+
+        # Simple's Spaces shows them by itself
+        seen = tool.Spatial.get_spatial_props().is_visible or modes.mode_of(context.workspace) == "SPACES"
+        hidden = "" if seen else " Rooms are hidden: click Show Rooms to see them."
         self.report({"INFO"}, f"{len(created)} rooms placed on {storey.Name}.{hidden}{NOT_CLOSED_HINT}")
 
     def create_room(self, geometry: StoreyGeometry, region: shapely.Polygon, base_z: float):

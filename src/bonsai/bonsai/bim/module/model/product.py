@@ -50,7 +50,7 @@ from bonsai.bim.module.model.decorator import PolylineDecorator, ProductDecorato
 from bonsai.bim.module.model.fill_rehost import wall_frame
 from bonsai.bim.module.model.polyline import PolylineOperator
 
-from . import mep, profile, slab, wall
+from . import fork_against_wall, mep, profile, slab, wall
 
 
 class AddEmptyType(bpy.types.Operator, AddObjectHelper):
@@ -259,6 +259,19 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         near = min(ends, key=lambda end: abs(end - x))
         return near if abs(near - x) < self.FLUSH else min(max(x, ends[0]), ends[1])
 
+    # fork: a toilet or a cabinet turns its back to the wall one points at
+    def _aim_against_wall(self, context, event, typed: Vector | None = None) -> None:
+        fork_against_wall.aimed = None
+        points = tool.Model.get_polyline_props().snap_mouse_point
+        if not fork_against_wall.is_for(self.relating_type) or not (points or typed):
+            return
+        if getattr(self, "against", None) is None:
+            self.against = fork_against_wall.Aim()
+        point = typed or Vector((points[0].x, points[0].y, tool.Root.get_default_container_elevation()))
+        fork_against_wall.aimed = self.against.place(
+            context, self.relating_type, point, exact=typed is not None or event.ctrl
+        )
+
     def _wall_distances(self, wall_obj, local) -> tuple[str, ...]:
         """How far the door or window will stand from both ends of the wall, for the label at the mouse."""
         from bonsai.bim.module.model import curved_wall
@@ -280,6 +293,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
     def cleanup(self, context) -> None:
         PolylineDecorator.wall_text = ()
+        fork_against_wall.aimed = None
         super().cleanup(context)
 
     def _create_in_wall(self, context) -> None:
@@ -345,6 +359,9 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
         point = polyline_props.insertion_polyline[0].polyline_points[0]
         context.scene.cursor.location = Vector((point.x, point.y, point.z))
+        self._aim_against_wall(context, event, context.scene.cursor.location.copy() if typed else None)
+        if fork_against_wall.aimed is not None:
+            context.scene.cursor.location.xy = fork_against_wall.aimed.translation.xy
         tool.Polyline.clear_polyline()
 
         auto.given.clear()
@@ -361,6 +378,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         if self._handle_snap_timer(context, event):
             if event.type == "TIMER" and hasattr(self, "relating_type"):
                 self._aim_at_wall(context, event)  # the timer has just put the preview back on the floor plane
+                self._aim_against_wall(context, event)
             return {"RUNNING_MODAL"}
 
         # Ensure state of BIM tool props is valid
@@ -387,10 +405,18 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             self.handle_mouse_move(context, event)
             return {"PASS_THROUGH"}
 
-        self.handle_instructions(context)
+        turns = fork_against_wall.is_for(self.relating_type)
+        self.handle_instructions(context, {"Turn": {"icons": True, "keys": ["EVENT_R"]}} if turns else {})
         self.handle_mouse_move(context, event)
+        if turns and event.type == "R" and event.value == "PRESS" and not self.tool_state.is_input_on:
+            if getattr(self, "against", None) is None:
+                self.against = fork_against_wall.Aim()
+            self.against.quarters += -1 if event.shift else 1
+            self._aim_against_wall(context, event)
+            return {"RUNNING_MODAL"}
         if event.type == "MOUSEMOVE":
             self._aim_at_wall(context, event)
+            self._aim_against_wall(context, event)
         self.choose_axis(event)
         self.handle_snap_selection(context, event)
 
@@ -592,6 +618,7 @@ class AddOccurrence(bpy.types.Operator, tool.Ifc.Operator):
         obj = bpy.data.objects.new(tool.Model.generate_occurrence_name(relating_type, instance_class), mesh)
 
         obj.location = context.scene.cursor.location
+        fork_against_wall.turn_new(obj)
 
         element = bonsai.core.root.assign_class(
             tool.Ifc, tool.Collector, tool.Root, obj=obj, ifc_class=instance_class, should_add_representation=False
@@ -670,12 +697,18 @@ class AddOccurrence(bpy.types.Operator, tool.Ifc.Operator):
                     tool.Ifc, tool.Collector, tool.Spatial, container=self.container, objs=[obj]
                 )
                 if props.rl_mode == "BOTTOM":
-                    obj.location.z = self.container_obj.location.z - tool.Blender.get_object_bounding_box(obj)["min_z"]
+                    # fork: raised when a part of it is below its origin, but what hangs on a wall stays at its height.
+                    # The type is asked: in a plan the object itself shows a flat symbol
+                    shape = tool.Ifc.get_object(relating_type)
+                    shape = shape if shape is not None and shape.type == "MESH" and len(shape.data.vertices) else obj
+                    lowest = min(tool.Blender.get_object_bounding_box(shape)["min_z"], 0.0)
+                    obj.location.z = self.container_obj.location.z - lowest
                 elif props.rl_mode == "CONTAINER":
                     obj.location.z = self.container_obj.location.z
                 elif props.rl_mode == "CURSOR":
                     pass
 
+        context.view_layer.update()  # fork: or the height it just got is not written before the file is saved
         tool.Model.sync_object_ifc_position(obj)
 
         if instance_class in ("IfcWindow", "IfcDoor"):  # fork: the first one placed gives its type a type mark
