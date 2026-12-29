@@ -29,7 +29,13 @@ DENSE = ("FOREST_TREE", "CONIFER", "BUSH")  # thousands of leaves: worked out fr
 VIEWS = ("ELEVATION_VIEW", "SECTION_VIEW")
 BELOW_CUT = 0.002  # m
 CLOSES = 0.012  # m
-CLASSES = ("IfcFurnishingElement", "IfcGeographicElement", "IfcFlowTerminal", "IfcBuildingElementProxy")
+CLASSES = (
+    "IfcSolarDevice",
+    "IfcFurnishingElement",
+    "IfcGeographicElement",
+    "IfcFlowTerminal",
+    "IfcBuildingElementProxy",
+)
 Lines = list  # of (N, 2) arrays in millimetres, the first point repeated when closed
 
 

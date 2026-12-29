@@ -41,6 +41,7 @@ GROUPS = {
         ("Kitchen", ("HOB",)),
         ("Bathroom", ("WC", "BASIN", "BATH")),
         ("Light", ("PENDANT", "PAPER_LAMP", "FLOOR_LAMP")),
+        ("Roof", ("SOLAR_PANEL",)),
         ("Shops", ("MARKET_STALL",)),
         ("Rugs, Curtains, More", ("RUG", "CURTAIN", "MAILBOX", "LADDER")),
     ),

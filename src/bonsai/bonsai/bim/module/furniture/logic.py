@@ -12,6 +12,7 @@ from bonsai.bim.module.furniture import foliage, side_shapes
 # kind: name in the panel, name in the model, type class, class of each one, predefined type,
 #       (width, depth, height), {part: material}
 FURNITURE, SANITARY, LIGHT = "IfcFurniture", "IfcSanitaryTerminal", "IfcLightFixture"
+SOLAR = "IfcSolarDevice"  # neither of these two is in IFC2X3, see builder.type_class
 LANDSCAPE = "IfcGeographicElement"  # not in IFC2X3, see builder.type_class
 KINDS = {
     "SOFA": ("Sofa", "Soffa", FURNITURE, "SOFA", (2200, 850, 780), {"main": "Grå textil", "legs": "Svart stål"}),
@@ -47,6 +48,7 @@ KINDS = {
         {"main": "Ek", "legs": "Svart stål"},
     ),
     "HOB": ("Hob", "Häll", "IfcElectricAppliance", "ELECTRICCOOKER", (560, 510, 6), {"main": "Svart glas"}),
+    "SOLAR_PANEL": ("Solar Panel", "Solpanel", SOLAR, "SOLARPANEL", (1050, 2030, 487), {"main": "Solcell"}),
     "MAILBOX": ("Mailbox", "Brevlåda", FURNITURE, "MAILBOX", (420, 250, 1200), {"main": "Rostfritt stål"}),
     "MARKET_STALL": (
         "Market Stall",
@@ -305,6 +307,7 @@ def _solids(kind: str, w: float, d: float, h: float, cord: float = 0.0, pot: boo
         "LADDER": (200, 20, 250),
         "CURTAIN": (300, 40, 250),
         "HOB": (250, 250, 3),
+        "SOLAR_PANEL": (250, 250, 20),
     }.get(kind, (250, 250, 250))
     if w < least[0] or d < least[1] or h < least[2]:
         raise FurnitureError(f"Too small: at least {least[0]} x {least[1]} x {least[2]:.0f} mm.")

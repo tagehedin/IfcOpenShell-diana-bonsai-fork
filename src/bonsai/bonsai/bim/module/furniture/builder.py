@@ -164,13 +164,13 @@ class Maker(cabinets.Maker):
         return element
 
     def type_class(self, ifc_class: str) -> str:
-        return "IfcBuildingElementProxy" if self.ifc2x3 and ifc_class == logic.LANDSCAPE else ifc_class
+        return "IfcBuildingElementProxy" if self.ifc2x3 and ifc_class in (logic.LANDSCAPE, logic.SOLAR) else ifc_class
 
     def occurrence_class(self, kind: str, pot: bool = True) -> str:
         ifc_class = logic.class_of(kind, pot)
         if not self.ifc2x3:
             return ifc_class
-        if ifc_class == logic.LANDSCAPE:
+        if ifc_class in (logic.LANDSCAPE, logic.SOLAR):
             return self.type_class(ifc_class)
         return "IfcFurnishingElement" if ifc_class == logic.FURNITURE else "IfcFlowTerminal"
 

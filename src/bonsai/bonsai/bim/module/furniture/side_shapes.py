@@ -80,6 +80,8 @@ def solids(kind: str, w: float, d: float, h: float) -> list[tuple]:
         near = [(px, py - cloth / 2) for px, py in middle]
         far = [(px, py + cloth / 2) for px, py in middle]
         return [("main", near + far[::-1], 0.0, h, None)]
+    if kind == "SOLAR_PANEL":
+        return [("main", _leaning(d, h, min(40.0, h)), -x, x, SIDE)]
     pad = 90.0 if kind == "OTTOMAN" else 100.0
     if kind == "OTTOMAN":
         top = h - pad - thick / 2
@@ -105,6 +107,19 @@ def solids(kind: str, w: float, d: float, h: float) -> list[tuple]:
         area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(outline, outline[1:] + outline[:1]))
         out.append(("main", outline if area > 0 else outline[::-1], -x, x, SIDE))
     return out
+
+
+def _leaning(d: float, h: float, thick: float) -> list:
+    """A board with its high edge at the back that is d deep and h high as it stands there."""
+    low, high = 0.0, math.pi / 2  # its slope: d sin - h cos + thick cos 2a = 0
+    for _ in range(50):
+        a = (low + high) / 2
+        if d * math.sin(a) - h * math.cos(a) + thick * math.cos(2 * a) < 0:
+            low = a
+        else:
+            high = a
+    y, z = thick * math.sin(a), thick * math.cos(a)
+    return [(-d + y, 0.0), (0.0, h - z), (-y, h), (-d, z)]
 
 
 def _stall(w: float, d: float, h: float) -> list[tuple]:
@@ -157,4 +172,4 @@ def _box(x0, y0, x1, y1) -> list:
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
 
-KINDS = ("LOUNGE_CHAIR", "OTTOMAN", "BENCH", "CURTAIN", "MARKET_STALL")
+KINDS = ("SOLAR_PANEL", "LOUNGE_CHAIR", "OTTOMAN", "BENCH", "CURTAIN", "MARKET_STALL")

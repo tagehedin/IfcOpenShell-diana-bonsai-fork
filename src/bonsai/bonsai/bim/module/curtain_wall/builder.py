@@ -92,6 +92,7 @@ MATERIALS = {
     "Vit lucka": ((0.88, 0.87, 0.84), 0.0),  # cabinets (bim/module/cabinets)
     "Rostfritt stål": ((0.60, 0.60, 0.60), 0.0),
     "Svart glas": ((0.03, 0.03, 0.04), 0.0),
+    "Solcell": ((0.05, 0.07, 0.14), 0.0),
     "Grå textil": ((0.42, 0.42, 0.42), 0.0),  # furniture (bim/module/furniture)
     "Vit textil": ((0.85, 0.84, 0.80), 0.0),
     "Röd matta": ((0.45, 0.10, 0.09), 0.0),

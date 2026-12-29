@@ -67,6 +67,7 @@ GROUPS = (
 )  # fmt: skip
 TOOLS = {tool_[0]: tool_ for _name, tools in GROUPS for tool_ in tools}
 is_open = True
+WIDE = 310  # px that the window and what is right of it take of the view
 box: dict[int, tuple] = {}  # region: (x0, y0, x1, y1) of the window, which the card of a note stands clear of
 
 

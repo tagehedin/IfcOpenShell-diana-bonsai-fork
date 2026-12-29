@@ -27,7 +27,7 @@ import bonsai.core.drawing
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets import operator as cabinets
 
-from . import menus
+from . import menus, section_line
 from .menus import Tile
 
 SIDES = {"NORTH": ("North", "norr"), "EAST": ("East", "öster"), "SOUTH": ("South", "söder"), "WEST": ("West", "väster")}
@@ -126,6 +126,11 @@ class MakeViews(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
+def _looks(way: Vector) -> str:
+    """Square to the building."""
+    return max(LOOKS, key=lambda k: way.dot(Vector(LOOKS[k])))
+
+
 class DrawSection(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
     bl_idname = "bim.fork_simple_draw_section"
     bl_label = "New Section"
@@ -142,12 +147,24 @@ class DrawSection(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
         bpy.types.Operator.__init__(self, *args, **kwargs)
         cabinets.PolylineOperator.__init__(self)
 
+    def while_drawing(self, context, event) -> None:
+        points, mouse = self._points(), tool.Model.get_polyline_props().snap_mouse_point
+        if len(points) != 1 or not mouse:
+            section_line.hide()
+            return
+        way = Vector((mouse[0].x - points[0].x, mouse[0].y - points[0].y))
+        if way.length > 0.01:
+            section_line.show(context, points[0], Vector((*LOOKS[_looks(way)], 0.0)))
+
+    def stop_drawing(self) -> None:
+        section_line.hide()
+
     def build(self, context, cut, towards):
         way = Vector((towards.x - cut.x, towards.y - cut.y))
         if way.length < 0.01:
             self.report({"ERROR"}, "Click two different places: where it cuts, then the way it looks")
             return {"CANCELLED"}
-        looks = max(LOOKS, key=lambda k: way.dot(Vector(LOOKS[k])))  # square to the building
+        looks = _looks(way)
         cursor, before = context.scene.cursor, context.scene.cursor.location.copy()
         cursor.location = cut
         try:

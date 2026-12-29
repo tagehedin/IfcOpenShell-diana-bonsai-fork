@@ -123,15 +123,50 @@ def _again(context, operator, drawing) -> None:
 BARS = 125  # px at the top and at the bottom, where Simple's own bars and lines are
 
 
-def _clear_of_the_bars(region, view) -> None:
-    """Smaller, so that nothing of the drawing is behind the bars. Blender's zoom z shows it (√2 + z/50)² / 4 large."""
-    high = region.height - 2 * BARS * bpy.context.preferences.system.ui_scale
-    if high < region.height / 2:
-        return
+def _smaller(view, part: float) -> None:
+    """Blender's zoom z shows the frame (√2 + z/50)² / 4 large."""
     root = math.sqrt(2)
-    view.view_camera_zoom = max(
-        -30.0, ((root + view.view_camera_zoom / 50) * math.sqrt(high / region.height) - root) * 50
-    )
+    view.view_camera_zoom = max(-30.0, ((root + view.view_camera_zoom / 50) * math.sqrt(part) - root) * 50)
+
+
+def _clear_of_the_bars(region, view) -> None:
+    """Smaller, so that nothing of the drawing is behind the bars."""
+    high = region.height - 2 * BARS * bpy.context.preferences.system.ui_scale
+    if high >= region.height / 2:
+        _smaller(view, high / region.height)
+
+
+LEVELS = 60  # px beside the frame, where the levels are written
+
+
+def _sides(context, region, view) -> tuple[float, float]:
+    """Where the frame begins and ends across the view, in pixels."""
+    view.update()
+    camera = context.scene.camera
+    corners = [camera.matrix_world @ c for c in camera.data.view_frame(scene=context.scene)]
+    across = [view3d_utils.location_3d_to_region_2d(region, view, c).x for c in corners]
+    return min(across), max(across)
+
+
+def _clear_of_the_tools(context, region, view) -> None:
+    """The drawing to the left of the window with the tools for dimensions and notes, when it would reach in under it."""
+    from . import notes
+
+    unit = context.preferences.system.ui_scale
+    limit = region.width - notes.WIDE * unit
+    if not notes.is_open or context.scene.camera is None or limit < region.width / 2:
+        return
+    left, right = _sides(context, region, view)
+    if right + LEVELS * unit <= limit:
+        return
+    margin = 20 * unit
+    if (part := (limit - margin) / (right - left + LEVELS * unit)) < 1:
+        _smaller(view, part)
+        left, right = _sides(context, region, view)
+    view.view_camera_offset[0] = 0.05
+    moved = _sides(context, region, view)[0] - left  # pixels for that much
+    wanted = margin + (limit - margin - (right - left + LEVELS * unit)) / 2 - left
+    view.view_camera_offset[0] = 0.05 * wanted / moved if abs(moved) > 1e-3 else 0.0
 
 
 def see_all_of_it(context) -> None:
@@ -142,6 +177,7 @@ def see_all_of_it(context) -> None:
         with context.temp_override(area=area, region=region):
             bpy.ops.view3d.view_center_camera()
         _clear_of_the_bars(region, area.spaces.active.region_3d)
+        _clear_of_the_tools(context, region, area.spaces.active.region_3d)
 
 
 class _OnOpenDrawing(tool.Ifc.Operator):
@@ -360,6 +396,7 @@ class DeleteView(bpy.types.Operator, _OnOpenDrawing):
         )
         if nearest:  # Bonsai can't take away the camera it looks through
             bpy.ops.bim.activate_drawing("EXEC_DEFAULT", True, drawing=nearest[0])
+            see_all_of_it(context)
         else:
             tool.Drawing.get_document_props().active_drawing_id = 0
         for reference in tool.Drawing.get_sheet_references(drawing):

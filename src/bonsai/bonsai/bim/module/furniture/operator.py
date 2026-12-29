@@ -17,7 +17,7 @@ def _usual(self, context):
     _, _, _, _, (self.width, self.depth, self.height), materials = logic.KINDS[self.kind]
     self.main, self.legs = materials["main"], materials.get("legs", "")
     self.above_floor = logic.ABOVE_FLOOR.get(self.kind, 0)
-    self.spacing = self.width + 150
+    self.spacing = self.width + (20 if self.kind == "SOLAR_PANEL" else 150)
     self.pot = logic.usually_potted(self.kind)
 
 
@@ -67,7 +67,16 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
 
 AGAINST_WALL = 0.05  # metres: clicked this close to a wall, the back goes exactly on it
 SHORT_CORD = 0.1  # m
-LOOSE = (*logic.CENTRED, "HOB", "RUG", "STOOL", "LOUNGE_CHAIR", "OTTOMAN", "MARKET_STALL")  # never pulled to a wall
+LOOSE = (
+    *logic.CENTRED,
+    "HOB",
+    "SOLAR_PANEL",
+    "RUG",
+    "STOOL",
+    "LOUNGE_CHAIR",
+    "OTTOMAN",
+    "MARKET_STALL",
+)  # never pulled to a wall
 
 
 def walls_near(context, point: Vector) -> list[tuple[float, float, float]]:
