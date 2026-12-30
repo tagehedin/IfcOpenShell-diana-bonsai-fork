@@ -4439,7 +4439,8 @@ class RefreshClippingPlanes(bpy.types.Operator):
                 # once-per-drag), so this guard matters even more here than
                 # a once-per-drag version of this fix would need it to.
                 if not data.use_clip_planes:
-                    bpy.ops.view3d.clip_border()
+                    # fork: the whole view; without a size Blender's box is empty, and nothing can be picked in Edit Mode
+                    bpy.ops.view3d.clip_border(xmin=0, ymin=0, xmax=region.width, ymax=region.height)
 
                 clip_planes = []
                 for clipping_plane in tool.Project.get_project_props().clipping_planes:

@@ -165,18 +165,18 @@ def keep_cut(view) -> None:
 
 
 def _clip(view, planes) -> None:
+    from bonsai.tool import fork_clipping
+
     planes = planes + [(*normal, -normal.dot(point)) for point, normal in tool.Project.get_clipping_planes_normals()]
     if not planes:
-        if view.use_clip_planes:
-            view.use_clip_planes = False
+        fork_clipping.turn_off(view)
         return
     wanted = [planes[i % len(planes)] for i in range(6)]
     if view.use_clip_planes and all(
         abs(a - b) < 1e-3 for ours, its in zip(wanted, view.clip_planes) for a, b in zip(ours, its)
     ):
         return
-    view.clip_planes = wanted
-    view.use_clip_planes = True
+    fork_clipping.turn_on(view, wanted, is_drawing=True)
 
 
 def why_not_seen(target, context):

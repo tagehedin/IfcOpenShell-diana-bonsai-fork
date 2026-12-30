@@ -447,8 +447,15 @@ class Blender(bonsai.core.tool.Blender):
     @classmethod
     def set_viewport_position(cls, data: dict) -> None:
         region_3d = cls.get_viewport_context()["area"].spaces[0].region_3d
+        from bonsai.tool import fork_clipping
+
         for attr in VIEWPORT_ATTRIBUTES:
-            setattr(region_3d, attr, data[attr])
+            if attr not in ("use_clip_planes", "clip_planes"):
+                setattr(region_3d, attr, data[attr])
+        if data["use_clip_planes"]:  # fork: Blender crashes in Edit Mode when it is switched on without its box
+            fork_clipping.turn_on(region_3d, data["clip_planes"])
+        else:
+            fork_clipping.turn_off(region_3d)
 
     @classmethod
     def set_viewport_tool(cls, tool_name: str) -> None:

@@ -504,7 +504,7 @@ def _restore_clip_planes(context, view) -> None:
         data.use_clip_planes = False
     else:
         with context.temp_override(area=area, region=region):
-            bpy.ops.view3d.clip_border()
+            bpy.ops.view3d.clip_border(xmin=0, ymin=0, xmax=region.width, ymax=region.height)
             clip_planes = []
             for cp in proj_props.clipping_planes:
                 if not cp.obj:

@@ -298,15 +298,17 @@ class ClipBox:
         one that was taken away in one tab stayed in the others (diana-bonsai-fork 2026-12-27).
 
         ``planes``: the six planes, or None for no cut. ``but``: a RegionView3D that has been done already."""
+        from bonsai.tool import fork_clipping
+
         for screen in bpy.data.screens:
             for area in screen.areas:
                 region_3d = area.spaces.active.region_3d if area.type == "VIEW_3D" else None
                 if region_3d is None or region_3d == but:
                     continue
-                if planes:
-                    region_3d.clip_planes = planes
-                if region_3d.use_clip_planes != bool(planes):
-                    region_3d.use_clip_planes = bool(planes)
+                if planes:  # never use_clip_planes = True: Blender crashes in Edit Mode without its box
+                    fork_clipping.turn_on(region_3d, planes)
+                else:
+                    fork_clipping.turn_off(region_3d)
 
     @classmethod
     def clear_clip_planes(cls) -> None:

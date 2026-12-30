@@ -22,6 +22,7 @@ import bpy
 from bpy.app.handlers import persistent
 
 import bonsai.tool as tool
+from bonsai.tool import fork_clipping
 
 from . import face_quad, gizmos, operator, prop, ui
 
@@ -88,6 +89,7 @@ def register():
     bpy.types.Object.BIMClipBoxProperties = bpy.props.PointerProperty(type=prop.BIMClipBoxProperties)
     bpy.types.Scene.BIMSceneClipBoxProperties = bpy.props.PointerProperty(type=prop.BIMSceneClipBoxProperties)
     tool.ClipBox.reset_ownership()
+    fork_clipping.register()
     if _on_depsgraph_update not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph_update)
     if _on_load_pre not in bpy.app.handlers.load_pre:
@@ -104,6 +106,7 @@ def register():
 
 def unregister():
     global _draw_handler_pre, _draw_handler_post
+    fork_clipping.unregister()
     if _draw_handler_post is not None:
         try:
             bpy.types.SpaceView3D.draw_handler_remove(_draw_handler_post, "WINDOW")
