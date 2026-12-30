@@ -45,6 +45,7 @@ from . import (
     drawing_menu,
     explore_menu,
     find,
+    flat_view,
     issues,
     keys,
     links,
@@ -359,7 +360,7 @@ def _under_the_axes(s: _Sheet, context) -> tuple[float, float]:
     """The right and upper edge of a window in the corner: beside Blender's zoom, pan and camera buttons, below its
     axes and Do Anything. So it covers as little of the model as it can."""
     view, space = context.preferences.view, context.space_data
-    right, down = 14, 52
+    right, down = 14, 90  # below the button for 2D
     if space.show_gizmo and space.show_gizmo_navigate:
         if view.show_navigate_ui:
             right = 47
@@ -387,6 +388,8 @@ def _draw_find(s: _Sheet, context, least: float, y0: float, y1: float) -> None:
     if name:
         _write(name, x0 + 30 * u, y0 + 9 * u, size, TEXT)
         _write(key, x1 - 8 * u - _width(key, size), y0 + 9 * u, size, DIM)
+    if flat_view.offered(context):
+        flat_view.draw(s, context, x1, y0 - 9 * u)
 
 
 def _draw_found(s: _Sheet) -> None:
@@ -1366,6 +1369,8 @@ class Press(bpy.types.Operator):
             return "Type another distance: the selected object moves"
         if _hover and _hover[0] == "note":
             return notes.about(_hover)
+        if _hover and _hover[0] == "flat":
+            return flat_view.about(context)
         if _hover and _hover[0] == "tile":
             now = menus.mode(context)
             tell = getattr(menus.module(now), "about_tile", None)
@@ -1487,6 +1492,8 @@ class Press(bpy.types.Operator):
             else:
                 bpy.ops.bim.load_project("EXEC_DEFAULT", filepath=rest[1])
             return {"FINISHED"}
+        elif what == "flat":
+            flat_view.press(context)
         elif what == "find":
             bpy.ops.bim.fork_simple_find("INVOKE_DEFAULT")
         elif what == "lock":

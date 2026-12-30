@@ -27,7 +27,7 @@ from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
 
-from . import references
+from . import references, wall_length
 
 typing: tuple | None = None  # (annotation id, number of the part) whose number is open
 text = ""
@@ -160,7 +160,7 @@ class TypeDistance(bpy.types.Operator):
 class MoveToDistance(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_move_to_distance"
     bl_label = "Move to a Distance"
-    bl_description = "Move the selected element so that the dimension gets this length"
+    bl_description = "Move the selected element so that the dimension gets this length. Measured to the end of a wall: the wall gets longer or shorter"
     bl_options = {"REGISTER", "UNDO", "INTERNAL"}
 
     annotation: bpy.props.IntProperty(options={"HIDDEN"})
@@ -176,8 +176,13 @@ class MoveToDistance(bpy.types.Operator, tool.Ifc.Operator):
         element, way = chosen(context), b - a
         now = float(np.linalg.norm(way))
         step = way / now * (self.distance / 1000 - now) * (1 if far else -1)
-        if reason := move(context, element, Vector(step)):
-            self.report({"ERROR"}, reason)
+        point = references.of_drawing()[self.annotation][self.part + 1 if far else self.part]
+        if end := wall_length.end_of(element, point, Vector(way)):
+            reason = wall_length.set_end(element, end, Vector(step))
+        else:
+            reason = move(context, element, Vector(step))
+        if reason:
+            self.report({"WARNING"}, reason)  # an error would end the typing with a traceback
             return {"CANCELLED"}
         references.follow()
         if (after := references.line(self.annotation)) is not None and len(after[1]) > self.part + 1:

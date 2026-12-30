@@ -53,6 +53,7 @@ from . import (
     drawing_menu,
     explore_menu,
     find,
+    flat_view,
     issues,
     keys,
     links,
@@ -178,6 +179,7 @@ def unregister():
     modes.stop()
     spaces_menu.stop()
     overlay.forget()
+    flat_view.forget()
     next_values.forget()
     drawing_menu.unregister()
     new_profile.unregister()
