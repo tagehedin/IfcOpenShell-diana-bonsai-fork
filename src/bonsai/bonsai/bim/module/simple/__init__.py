@@ -82,6 +82,7 @@ from . import (
 )
 
 classes = (
+    flat_view.PanWhenLocked,
     welcome.NewProject,
     welcome.ProjectName,
     build.Build,

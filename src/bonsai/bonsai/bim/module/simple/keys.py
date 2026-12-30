@@ -103,6 +103,10 @@ def register() -> None:
     ):  # these select already at the press
         chosen = config.keymaps.new(name=f"3D View Tool: {name}", space_type="VIEW_3D", tool=True)
         _pick(chosen, "PRESS")
+    for orbits in ("MIDDLEMOUSE", "TRACKPADPAN"):  # before Blender's own, which would do nothing in a locked view
+        value = "PRESS" if orbits == "MIDDLEMOUSE" else "ANY"
+        item = keymap.keymap_items.new("bim.fork_simple_pan_when_locked", orbits, value, head=True)
+        _items.append((keymap, item))
     for wheel, step in (("WHEELUPMOUSE", -1), ("WHEELDOWNMOUSE", 1)):  # Ctrl: the types of the tool in hand
         item = keymap.keymap_items.new("bim.fork_simple_step_type", wheel, "PRESS", ctrl=True)
         item.properties.step = step

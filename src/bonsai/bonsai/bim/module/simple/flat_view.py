@@ -1,7 +1,8 @@
 """The button below Do Anything. In a flat view (a drawing, or a plan or side view of Blender's own) it locks the view to
-2D: panning and zooming go on, orbiting does nothing. After orbiting away it says 2D, and goes back to where one was
+2D: orbiting pans instead. After orbiting away it says 2D, and goes back to where one was
 (fork, Martin 2026-12-30). The lock is Blender's own, one for each 3D view."""
 
+import bpy
 from mathutils import Quaternion
 
 import bonsai.tool as tool
@@ -55,8 +56,8 @@ def offered(context) -> bool:
 
 def about(context) -> str:
     return {
-        "LOCKED": "The view is locked to 2D. Click to be able to orbit again",
-        "FLAT": "Lock the view to 2D: pan and zoom, but no orbiting",
+        "LOCKED": "The view is locked to 2D: the middle button pans. Click to be able to orbit again",
+        "FLAT": "Lock the view to 2D: the middle button pans instead of orbiting",
         "AWAY": "Go back to 2D",
     }[state(context)]
 
@@ -78,6 +79,23 @@ def press(context) -> None:
             view.view_location, view.view_distance = location, distance
     view.update()
     context.area.tag_redraw()
+
+
+class PanWhenLocked(bpy.types.Operator):
+    """Where the view is locked to 2D, what else orbits pans, as Shift and the middle button do (Martin 2026-12-30)."""
+
+    bl_idname = "bim.fork_simple_pan_when_locked"
+    bl_label = "Pan"
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):  # otherwise the press goes on to Blender's own orbiting
+        view, space = context.region_data, context.space_data
+        return bool(view and view.lock_rotation and space.type == "VIEW_3D" and not space.region_quadviews)
+
+    def invoke(self, context, event):
+        bpy.ops.view3d.move("INVOKE_DEFAULT")
+        return {"FINISHED"}
 
 
 def draw(s, context, x1: float, top: float) -> None:
