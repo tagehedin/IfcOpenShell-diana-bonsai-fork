@@ -32,7 +32,7 @@ from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
 import bonsai.tool as tool
-from bonsai.bim.module.draw_dimension import values
+from bonsai.bim.module.draw_dimension import lock_view, values
 from bonsai.bim.module.painted_view import frame
 from bonsai.bim.module.project import hidden_list
 from bonsai.bim.module.town import reach
@@ -1365,6 +1365,8 @@ class Press(bpy.types.Operator):
             return issues.about(_hover)
         if _hover and _hover[0] == "links":
             return links.about(_hover)
+        if _hover and _hover[0] in ("padlock", "lock_fit"):
+            return lock_view.about(_hover)
         if _hover and _hover[0] == "distance":
             return "Type another distance: the selected object moves"
         if _hover and _hover[0] == "note":
@@ -1505,6 +1507,8 @@ class Press(bpy.types.Operator):
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
         elif what == "links":
             links.press(context, rest[0], rest[1:], self.more, self)
+        elif what in ("padlock", "lock_fit"):
+            lock_view.press(context, (what, *rest), self)
         elif what == "distance":
             bpy.ops.bim.fork_type_distance("INVOKE_DEFAULT", annotation=rest[0], part=rest[1])
         elif what == "note":

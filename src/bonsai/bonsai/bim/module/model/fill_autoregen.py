@@ -622,7 +622,8 @@ class UpdateFillingsAfterTransform(bpy.types.Operator, tool.Ifc.Operator):
         self._fillings(context)
         from bonsai.bim.module.draw_dimension import references
 
-        references.after_move()  # dimensions follow what they measure, in the same undo step
+        if told := references.after_move():  # dimensions hold and follow what they measure, in the same undo step
+            self.report({told[0]}, told[1])
         return {"FINISHED"}
 
     def _fillings(self, context):

@@ -27,7 +27,7 @@ from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
 
-from . import references, wall_length
+from . import locks, references, wall_length
 
 typing: tuple | None = None  # (annotation id, number of the part) whose number is open
 text = ""
@@ -85,14 +85,18 @@ def draw(s, context) -> None:
     """In Simple: a button on each number that can be typed."""
     from bonsai.bim.module.simple import overlay as o
 
+    from . import lock_view
+
+    typed = {}
     u, size, found = s.u, 12 * s.u, _placed(context, s.u)
     if typing and typing not in [p[:2] for p in parts(context)]:
-        return
+        found = []
     for annotation_id, i, distance, _middle, at in found:
         open_ = typing == (annotation_id, i)
         shown = f"{distance * 1000:.0f}"
         words = (text or shown) if open_ else shown
         wide = max(o._width(words, size), 28 * u) + 14 * u
+        typed[annotation_id, i] = wide / 2
         box = (at.x - wide / 2, at.y - 11 * u, at.x + wide / 2, at.y + 11 * u)
         o._card(
             box[0] - 2 * u, box[1] - 2 * u, box[2] + 2 * u, box[3] + 2 * u, o.HOT if wrong and open_ else o.CARD, 6 * u
@@ -100,6 +104,7 @@ def draw(s, context) -> None:
         s.button(*box, ("distance", annotation_id, i), o.LIGHT if open_ else None)
         colour = (o.DARK if text else o.OFF) if open_ else o.TEXT
         o._write(words, at.x - o._width(words, size) / 2, at.y - 4 * u, size, colour)
+    lock_view.draw(s, context, typed)
 
 
 class TypeDistance(bpy.types.Operator):
@@ -168,6 +173,7 @@ class MoveToDistance(bpy.types.Operator, tool.Ifc.Operator):
     distance: bpy.props.FloatProperty(name="Distance", description="mm", min=1.0)
 
     def _execute(self, context):
+        references.follow()  # what was moved by another tool: the line can still be where it was
         found = next((p for p in parts(context) if p[:2] == (self.annotation, self.part)), None)
         if found is None:
             self.report({"WARNING"}, "Select what the dimension measures to first")
@@ -177,13 +183,31 @@ class MoveToDistance(bpy.types.Operator, tool.Ifc.Operator):
         now = float(np.linalg.norm(way))
         step = way / now * (self.distance / 1000 - now) * (1 if far else -1)
         point = references.of_drawing()[self.annotation][self.part + 1 if far else self.part]
-        if end := wall_length.end_of(element, point, Vector(way)):
+        end = wall_length.end_of(element, point, Vector(way))
+        given = {element.GlobalId: np.zeros(3) if end else np.array(step)}
+        ends = {}
+        if end:
+            along = locks.Thing(element).along if locks.of_file() else np.zeros(3)
+            ends[element.GlobalId, end] = float(step @ along)
+        held = locks.is_locked(self.annotation, self.part)
+        key = (self.annotation, self.part, self.part + 1)
+        try:  # what the locks make of it, before anything is moved
+            following = locks.plan(given, ends, {key: self.distance / 1000} if held else None)
+        except locks.Refused as no:
+            locks.show(str(no), no.those)
+            self.report({"WARNING"}, str(no))
+            return {"CANCELLED"}
+        if end:
             reason = wall_length.set_end(element, end, Vector(step))
         else:
             reason = move(context, element, Vector(step))
         if reason:
             self.report({"WARNING"}, reason)  # an error would end the typing with a traceback
             return {"CANCELLED"}
+        if held:
+            locks.set_distance(self.annotation, self.part, self.distance / 1000)
+        if count := locks.carry_out(following):
+            self.report({"INFO"}, f"Locked dimensions: {count} followed")
         references.follow()
         if (after := references.line(self.annotation)) is not None and len(after[1]) > self.part + 1:
             is_now = float(np.linalg.norm(after[1][self.part + 1] - after[1][self.part])) * 1000

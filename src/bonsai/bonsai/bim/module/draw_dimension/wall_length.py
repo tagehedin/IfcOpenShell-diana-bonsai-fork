@@ -43,16 +43,16 @@ def _is_joined(wall, end: str) -> bool:
     )
 
 
-def _holes(wall, frame) -> list[tuple[float, float]]:
-    """Where along the wall its doors, windows and holes are."""
+def _holes(wall, frame) -> list[tuple[float, float, str]]:
+    """Where along the wall its doors, windows and holes are, and their GlobalIds."""
     out = []
     for rel in wall.HasOpenings or ():
         opening = rel.RelatedOpeningElement
         things = [fills.RelatedBuildingElement for fills in opening.HasFillings or ()] or [opening]
-        for obj in filter(None, map(tool.Ifc.get_object, things)):
-            if obj.type == "MESH":
+        for thing in things:
+            if (obj := tool.Ifc.get_object(thing)) is not None and obj.type == "MESH":
                 xs = [(frame.inverse @ obj.matrix_world @ Vector(corner)).x for corner in obj.bound_box]
-                out.append((min(xs), max(xs)))
+                out.append((min(xs), max(xs), thing.GlobalId))
     return out
 
 
@@ -88,7 +88,7 @@ def set_end(wall, end: str, step: Vector) -> str | None:
     low, high = (frame.x0 + by, frame.x1) if end == "ATSTART" else (frame.x0, frame.x1 + by)
     if high - low < SHORTEST:
         return "The wall would have no length left"
-    if any(a < low - 1e-4 or b > high + 1e-4 for a, b in _holes(wall, frame)):
+    if any(a < low - 1e-4 or b > high + 1e-4 for a, b, _guid in _holes(wall, frame)):
         return "A door, a window or a hole is in the way"
     places = {}  # where the points on this wall are: its own axes can begin somewhere else afterwards
     for annotation_id, points in _measured(wall.GlobalId).items():

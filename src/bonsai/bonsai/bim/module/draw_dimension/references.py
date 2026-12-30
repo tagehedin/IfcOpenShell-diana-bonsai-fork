@@ -59,6 +59,9 @@ def write(annotation, points: list) -> None:
     )
     text = ifc_file.create_entity("IfcText", json.dumps(points, separators=(",", ":")))
     ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={NAME: text})
+    from . import locks
+
+    locks.read_again()
 
 
 def _state() -> tuple:
@@ -150,16 +153,27 @@ def follow() -> int:
     for annotation_id, points, measured, order in changed:
         draw_line(tool.Ifc.get_object_by_identifier(annotation_id), points)
         if order != sorted(order):
+            from . import locks
+
+            locks.reordered(tool.Ifc.get().by_id(annotation_id), order)
             write(tool.Ifc.get().by_id(annotation_id), measured)
     if changed:
         forget()
     return len(changed)
 
 
-def after_move() -> None:
-    """The last step of every move: the dimensions of the open drawing follow, in the same undo step."""
+def after_move() -> tuple[str, str] | None:
+    """The last step of every move: the locked dimensions hold, and those of the open drawing follow, in the same undo
+    step. Returns what to tell the user."""
+    from . import locks
+
+    told = None
     try:
+        if tool.Ifc.get() and (locks.of_file() or of_drawing()):
+            bpy.context.view_layer.update()  # where things are now: not known yet when the move was typed
+        told = locks.after_move()
         if tool.Ifc.get() and outdated():
             bpy.ops.bim.fork_dimensions_follow()
     except Exception as error:  # a move must never be stopped by a dimension
         print(f"Dimensions could not follow: {error!r}")
+    return told
