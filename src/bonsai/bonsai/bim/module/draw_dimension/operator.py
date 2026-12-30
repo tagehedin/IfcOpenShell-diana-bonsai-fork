@@ -214,7 +214,7 @@ class DrawDimension(bpy.types.Operator):
                     self.places.append(place)
             else:
                 self.make(context)
-        elif event.value == "PRESS" and event.type in {"ESC", "RIGHTMOUSE", "RET", "NUMPAD_ENTER"}:
+        elif event.value == "PRESS" and event.type in {"ESC", "RIGHTMOUSE", "RET", "NUMPAD_ENTER", "SPACE"}:
             if not self.places:
                 self.end(context)
                 return {"FINISHED"}

@@ -254,7 +254,7 @@ class DrawTerrain(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         two = self.what == "GROUND"
         steps = {"Click a Corner" if two else "Click a Point": {"icons": True, "keys": ["MOUSE_LMB"]}}
         if not two and len(points) >= least:
-            steps["Done"] = {"icons": True, "keys": ["EVENT_RETURN"]}
+            steps["Done"] = {"icons": True, "keys": ["EVENT_SPACEKEY", "EVENT_RETURN"]}
         self.handle_instructions(context, steps, [])
         self.handle_mouse_move(context, event, should_round=True)
         self.choose_axis(event)

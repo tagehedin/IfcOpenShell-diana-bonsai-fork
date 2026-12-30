@@ -46,6 +46,7 @@ from bonsai.bim.module.model import (
     fork_grid_snap,
     fork_snap_choice,
     fork_snap_switch,
+    fork_space_ends,
 )
 from bonsai.bim.module.model.decorator import PolylineDecorator
 
@@ -60,6 +61,7 @@ def _guard_modal(modal_step):
 
     @functools.wraps(modal_step)
     def guarded(self, context, event):
+        event = fork_space_ends.read(self, event)
         if event.type in ENDS:  # one that was pressed before the tool started, in a list or a menu, does not end it
             if event.value == "PRESS":
                 self._fork_ended_by = event.type
@@ -98,6 +100,10 @@ class ForkPolylineSnap:
         modal_step = cls.__dict__.get("_modal")
         if modal_step is not None and not getattr(modal_step, "_fork_guarded", False):
             cls._modal = _guard_modal(modal_step)
+        elif modal_step is None and (step := cls.__dict__.get("modal")) is not None:  # the measuring tools
+            cls.modal = functools.wraps(step)(
+                lambda self, context, event: step(self, context, fork_space_ends.read(self, event))
+            )
 
     def cancel(self, context: bpy.types.Context) -> None:
         # Blender calls cancel() when it ends a running modal itself (file load, window closed). Without
@@ -183,8 +189,8 @@ class ForkPolylineSnap:
         self._follow_shift(context, event)
         if event.type != "TIMER":
             return False
-        if self._keeps_choice(context, event):
-            return True
+        if self.tool_state.is_input_on or self._keeps_choice(context, event):
+            return True  # while a number is typed the point is where the number says, not at the pointer
         if self._wants_snap(event) and not self._is_navigating and not self._use_gpu_snapping():
             if not self._timer_may_look(context, event):
                 return True

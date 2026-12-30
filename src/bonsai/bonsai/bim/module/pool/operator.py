@@ -91,7 +91,7 @@ class DrawOutline(PolylineOperator):
             return {"PASS_THROUGH"}
         steps = {self.asks: {"icons": True, "keys": ["MOUSE_LMB"]}}
         if len(self._points()) >= 3:
-            steps["Done"] = {"icons": True, "keys": ["EVENT_RETURN"]}
+            steps["Done"] = {"icons": True, "keys": ["EVENT_SPACEKEY", "EVENT_RETURN"]}
         self.handle_instructions(context, steps, [])
         self.handle_mouse_move(context, event, should_round=self.rounds)
         self.choose_axis(event)

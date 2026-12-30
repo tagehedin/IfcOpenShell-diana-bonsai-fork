@@ -293,13 +293,13 @@ class DrawOnSheet(SheetModal, bpy.types.Operator):
                 return {"PASS_THROUGH"}
             self._follow(event)
             done = self._place(context, self.at)
-        elif event.type in {"RET", "NUMPAD_ENTER"} and self.typed:
+        elif event.type in {"RET", "NUMPAD_ENTER", "SPACE"} and self.typed:
             point = self._typed_point() if self.points else None
             if point is None:
                 self.typed = ""
             else:
                 done = self._place(context, point)
-        elif event.type in {"RIGHTMOUSE", "RET", "NUMPAD_ENTER"}:
+        elif event.type in {"RIGHTMOUSE", "RET", "NUMPAD_ENTER", "SPACE"}:
             if self.shape == "LINE" and len(self.points) > 1:
                 done = self._make(context, False)
             elif self.shape == "RECTANGLE" and self.points and event.type != "RIGHTMOUSE":
