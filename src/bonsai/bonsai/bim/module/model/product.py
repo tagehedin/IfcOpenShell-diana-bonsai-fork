@@ -203,7 +203,8 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
     # fork: a door or window goes into the wall under the mouse, without holding Ctrl. Before, the click went through
     # the wall to the floor plane behind it and left a loose door there, without a word.
     def _needs_wall(self) -> bool:
-        return bool(self.relating_type and self.relating_type.is_a() in DOORS_AND_WINDOWS)
+        relating_type = getattr(self, "relating_type", None)  # not known yet when the first event comes
+        return bool(relating_type and relating_type.is_a() in DOORS_AND_WINDOWS)
 
     # fork: a door or a window looks for a wall, not for points. Ctrl held places it loose, and is no switch then
     def _has_switch(self) -> bool:

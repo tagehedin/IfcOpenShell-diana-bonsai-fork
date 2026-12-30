@@ -4995,7 +4995,7 @@ class BMeasureTool(bpy.types.Operator, PolylineOperator):
             return True
         if event.type != "TIMER":
             return False
-        if self._wants_snap(event) and not self._is_navigating:
+        if self._wants_snap(event) and not self._is_navigating and self._timer_may_look(context, event):
             self._run_scene_ray_snap(context, event)
             snap_pt = self.snapping_points[0].get("point") if self.snapping_points else None
             # Ctrl-snap (vertex/edge precision) never carries pipe metadata — that's
@@ -5215,7 +5215,7 @@ class DIMTool(bpy.types.Operator, PolylineOperator):
             return True
         if event.type != "TIMER":
             return False
-        if self._wants_snap(event) and not self._is_navigating:
+        if self._wants_snap(event) and not self._is_navigating and self._timer_may_look(context, event):
             self._run_scene_ray_snap(context, event)
             snap_pt = self.snapping_points[0].get("point") if self.snapping_points else None
             preview_point = None
@@ -5354,7 +5354,7 @@ class XYZTool(bpy.types.Operator, PolylineOperator):
             return True
         if event.type != "TIMER":
             return False
-        if self._wants_snap(event) and not self._is_navigating:
+        if self._wants_snap(event) and not self._is_navigating and self._timer_may_look(context, event):
             self._run_scene_ray_snap(context, event)
             snap_pt = self.snapping_points[0].get("point") if self.snapping_points else None
             XYZDecorator.update(XYZDecorator.points, snap_pt)
@@ -5479,7 +5479,7 @@ class ZTool(bpy.types.Operator, PolylineOperator):
             return True
         if event.type != "TIMER":
             return False
-        if self._wants_snap(event) and not self._is_navigating:
+        if self._wants_snap(event) and not self._is_navigating and self._timer_may_look(context, event):
             self._run_scene_ray_snap(context, event)
             snap_pt = self.snapping_points[0].get("point") if self.snapping_points else None
             ZDecorator.update(ZDecorator.points, snap_pt)

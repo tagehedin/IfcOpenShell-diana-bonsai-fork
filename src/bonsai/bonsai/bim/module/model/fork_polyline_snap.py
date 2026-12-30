@@ -128,10 +128,13 @@ class ForkPolylineSnap:
     def _switch_keys(self, context: bpy.types.Context, event: bpy.types.Event) -> bool:
         """Ctrl switches snapping, W goes to the next point near the pointer. True when the key was for this."""
         if not self._has_switch():
+            fork_snap_switch.hide(context)
             return False
         if self.snaps_from_the_start and self._switch_before is None:
             self._switch_before, fork_snap_switch.on = fork_snap_switch.on, True
         fork_snap_switch.show(context)
+        if event.type not in {"TIMER", "MOUSEMOVE", "INBETWEEN_MOUSEMOVE"}:
+            self._key_since = True
         if self.tool_state.is_input_on:
             return False
         if fork_snap_switch.follow(event):
@@ -177,9 +180,9 @@ class ForkPolylineSnap:
         if self._keeps_choice(context, event):
             return True
         if self._wants_snap(event) and not self._is_navigating and not self._use_gpu_snapping():
+            if not self._timer_may_look(context, event):
+                return True
             aim = self._aim(context, event)
-            if getattr(self, "_ring_done_at", None) == aim and getattr(self, "_rays_are_slow", False):
-                return True  # everything has been looked at from here, and looking again costs too much
             self._snapped_with_ctrl = True
             self._snapped_at = aim  # so letting go of Ctrl before the click keeps this snap
             self._run_scene_ray_snap(context, event)
@@ -188,6 +191,21 @@ class ForkPolylineSnap:
             last = getattr(self, "_snapped_at", None)
             if last and last != self._aim(context, event):
                 self._do_snap(context, event)
+        return True
+
+    _rested_at = None  # where the pointer was at the last tick
+    _key_since = False  # a key or button since the timer looked: an axis may be locked, a point placed
+
+    def _timer_may_look(self, context: bpy.types.Context, event: bpy.types.Event) -> bool:
+        """Snapping stays on now, so the timer looks once when the pointer has come to rest, and not again until the
+        pointer, the view or a key does something. In a large project one look takes 150 to 300 ms."""
+        aim, before = self._aim(context, event), self._rested_at
+        self._rested_at = aim
+        if getattr(self, "_rays_are_slow", False) and aim != before:
+            return False  # still moving: the moves themselves show the marker
+        if getattr(self, "_ring_done_at", None) == aim and not self._key_since:
+            return False
+        self._key_since = False
         return True
 
     _locked_line = None  # fork_direction_lock.Line while Shift is held

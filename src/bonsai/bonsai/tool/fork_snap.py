@@ -206,6 +206,9 @@ class ForkSnapOverrides:
                     cls.update_snapping_point(point["point"], point["type"])
                     return ordered_snaps
 
+        from bonsai.bim.module.model import fork_outer_first  # a wall's corner before its layers'
+
+        ordered_snaps = fork_outer_first.prefer(context, ordered_snaps)
         cls.update_snapping_point(ordered_snaps[0]["point"], ordered_snaps[0]["type"], ordered_snaps[0]["object"])
         return ordered_snaps
 
