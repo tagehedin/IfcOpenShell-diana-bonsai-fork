@@ -4799,6 +4799,7 @@ class MeasureTool(bpy.types.Operator, PolylineOperator):
     bl_options = {"REGISTER", "UNDO"}
 
     measure_type: bpy.props.StringProperty()
+    measures_on_paper = True  # fork: see _onto_the_paper
 
     if TYPE_CHECKING:
         measure_type: str

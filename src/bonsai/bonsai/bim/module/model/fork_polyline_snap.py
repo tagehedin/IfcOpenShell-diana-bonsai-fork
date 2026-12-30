@@ -274,6 +274,7 @@ class ForkPolylineSnap:
         else:
             detected_snaps = [snap for snap in detected_snaps if snap["group"] not in {"Object", "Wireframe"}]
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
+        self._onto_the_paper(context)
         self._update_distance_and_angle(context, event)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
@@ -566,6 +567,7 @@ class ForkPolylineSnap:
         detected_snaps = fork_cut_snaps.best(context, event, detected_snaps, object_snap)
 
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
+        self._onto_the_paper(context)
         self._update_distance_and_angle(context, event)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
@@ -600,10 +602,27 @@ class ForkPolylineSnap:
             return True
         self.snapping_points = [dict(snap)]
         tool.Snap.update_snapping_point(snap["point"], snap["type"], snap["object"])
+        self._onto_the_paper(context)
         self._update_distance_and_angle(context, event)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
         return True
+
+    def _onto_the_paper(self, context: bpy.types.Context) -> None:
+        """For a tool that measures (measures_on_paper), in a drawing: the point as deep as the first one, or how much
+        deeper it lies would count in the length."""
+        if not getattr(self, "measures_on_paper", False) or not self.snapping_points:
+            return
+        view, lines = context.region_data, tool.Model.get_polyline_props().insertion_polyline
+        if view is None or view.view_perspective != "CAMERA" or not lines or not lines[0].polyline_points:
+            return
+        first, snap = lines[0].polyline_points[0], self.snapping_points[0]
+        look = view.view_matrix.inverted().col[2].to_3d().normalized()
+        deeper = (Vector((first.x, first.y, first.z)) - snap["point"]).dot(look)
+        if abs(deeper) < 1e-6:
+            return
+        self.snapping_points = [{**snap, "point": snap["point"] + look * deeper}, *self.snapping_points[1:]]
+        tool.Snap.update_snapping_point(self.snapping_points[0]["point"], snap["type"], snap.get("object"))
 
     @staticmethod
     def _aim(context: bpy.types.Context, event: bpy.types.Event) -> tuple:
