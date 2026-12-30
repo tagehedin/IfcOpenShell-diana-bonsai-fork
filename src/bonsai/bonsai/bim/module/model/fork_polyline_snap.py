@@ -21,7 +21,7 @@
 measure...), kept out of upstream's polyline.py so merges never conflict. PolylineOperator inherits
 these methods.
 
-Object snapping (CTRL) uses one clip-aware scene ray (tool.Raycast.visible_ray_cast) and checks the
+Object snapping (Ctrl switches it on and off, fork_snap_switch.py) uses one clip-aware scene ray (tool.Raycast.visible_ray_cast) and checks the
 hit face's vertices, midpoints, perpendicular feet and edges in screen space. When no corner is right under
 the pointer, a ring of rays around it finds corners of neighbouring objects and outlines just missed. Upstream's
 tool.Snap.detect_snapping_points is only asked for planes, axes, polylines and measure points (an
@@ -40,7 +40,7 @@ from mathutils import Vector
 
 import bonsai
 import bonsai.tool as tool
-from bonsai.bim.module.model import fork_direction_lock, fork_grid_snap
+from bonsai.bim.module.model import fork_direction_lock, fork_grid_snap, fork_snap_choice, fork_snap_switch
 from bonsai.bim.module.model.decorator import PolylineDecorator
 
 
@@ -111,7 +111,48 @@ class ForkPolylineSnap:
         if color := colors.get(state):
             bpy.context.window_manager.bonsai_snap_color = color
 
+    # A tool that needs corners from the start (Draw a Room) sets this. What the switch was before comes back after it.
+    snaps_from_the_start = False
+    _switch_before = None
+
+    def _has_switch(self) -> bool:
+        return not self._use_gpu_snapping()
+
+    def _wants_snap(self, event: bpy.types.Event) -> bool:
+        return fork_snap_switch.on
+
+    def _snapped_to_a_point(self) -> bool:
+        kind = self.snapping_points[0].get("type") if self.snapping_points else None
+        return kind not in {None, "Plane", "Axis", "Face"}
+
+    def _switch_keys(self, context: bpy.types.Context, event: bpy.types.Event) -> bool:
+        """Ctrl switches snapping, W goes to the next point near the pointer. True when the key was for this."""
+        if not self._has_switch():
+            return False
+        if self.snaps_from_the_start and self._switch_before is None:
+            self._switch_before, fork_snap_switch.on = fork_snap_switch.on, True
+        fork_snap_switch.show(context)
+        if self.tool_state.is_input_on:
+            return False
+        if fork_snap_switch.follow(event):
+            self._choice = None
+            self._do_snap(context, event)
+            fork_snap_switch.redraw(context)
+            return False
+        if self._choice is not None and event.type in {"TIMER", "MOUSEMOVE"} and self._choice.clicked:
+            self._choice = None  # the point is placed
+        if self._choice is not None and event.type == "LEFTMOUSE" and event.value == "RELEASE":
+            self._choice.clicked = True
+        if event.type in fork_snap_choice.KEYS and event.value == "PRESS" and self._wants_snap(event):
+            if self._next_point(context, event):
+                self._do_snap(context, event)  # the measuring tools show it their own way
+            return True
+        return False
+
     def _remove_snap_timer(self, context: bpy.types.Context) -> None:
+        fork_snap_switch.hide(context)
+        if self._switch_before is not None:
+            fork_snap_switch.on, self._switch_before = self._switch_before, None
         self._drop_direction()
         if self._snap_timer is not None:
             context.window_manager.event_timer_remove(self._snap_timer)
@@ -128,10 +169,14 @@ class ForkPolylineSnap:
         # growing with every long move). The next MOUSEMOVE carries the latest position anyway.
         if event.type == "INBETWEEN_MOUSEMOVE":
             return True
+        if self._switch_keys(context, event):
+            return True
         self._follow_shift(context, event)
         if event.type != "TIMER":
             return False
-        if event.ctrl and not self._is_navigating and not self._use_gpu_snapping():
+        if self._keeps_choice(context, event):
+            return True
+        if self._wants_snap(event) and not self._is_navigating and not self._use_gpu_snapping():
             aim = self._aim(context, event)
             if getattr(self, "_ring_done_at", None) == aim and getattr(self, "_rays_are_slow", False):
                 return True  # everything has been looked at from here, and looking again costs too much
@@ -199,6 +244,8 @@ class ForkPolylineSnap:
     # Plane + axis intersection only — no object raycasting.
     def _run_plane_snap(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
         detected_snaps = tool.Snap.detect_snapping_points(context, event, [], self.tool_state)
+        # in a drawing the outlines of what is cut come along, whatever objects one asks for
+        detected_snaps = [snap for snap in detected_snaps if snap["group"] not in {"Object", "Wireframe"}]
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
         self._update_distance_and_angle(context, event)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
@@ -260,6 +307,8 @@ class ForkPolylineSnap:
     # a background thread and per-frame bbox rebuilds.
     # Priority: vertex (30px) > midpoint (20px) > edge sliding (15px).
     def _run_scene_ray_snap(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
+        if self._keeps_choice(context, event):
+            return
         origin, _, direction = tool.Raycast.get_viewport_ray_data(context, (event.mouse_region_x, event.mouse_region_y))
         depsgraph = context.evaluated_depsgraph_get()
         started = time.perf_counter()
@@ -494,6 +543,41 @@ class ForkPolylineSnap:
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
         tool.Blender.update_viewport()
 
+    _choice = None  # fork_snap_choice.Choice: the point picked with W
+
+    def _keeps_choice(self, context: bpy.types.Context, event: bpy.types.Event) -> bool:
+        if self._choice is None:
+            return False
+        if fork_snap_choice.holds(self._choice, self._aim(context, event)):
+            return True
+        self._choice = None
+        return False
+
+    def _next_point(self, context: bpy.types.Context, event: bpy.types.Event) -> bool:
+        """W (or M): mark the next point near the pointer. False when there is none."""
+        snap = fork_snap_choice.following(self, context, event)
+        if snap is None:
+            return False
+        if self.tool_state.lock_axis or self.tool_state.axis_method in {"X", "Y", "Z"}:
+            self._finish_object_snap(
+                context,
+                event,
+                snap["object"],
+                snap["point"].copy(),
+                snap["type"],
+                0,
+                snap["face_index"],
+                snap["normal"],
+                snap.get("edge_verts"),
+            )
+            return True
+        self.snapping_points = [dict(snap)]
+        tool.Snap.update_snapping_point(snap["point"], snap["type"], snap["object"])
+        self._update_distance_and_angle(context, event)
+        PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
+        tool.Blender.update_viewport()
+        return True
+
     @staticmethod
     def _aim(context: bpy.types.Context, event: bpy.types.Event) -> tuple:
         """What a snap depends on: the pointer's place and the view."""
@@ -513,10 +597,12 @@ class ForkPolylineSnap:
             self._snap_picked = True
         if event.type != "LEFTMOUSE" and event.type not in STARTS_TYPING:
             return
+        if self._keeps_choice(context, event):
+            return
         now, last = self._aim(context, event), getattr(self, "_snapped_at", None)
         picked = getattr(self, "_snap_picked", False)
         # Ctrl pressed just before the click, too quick for the timer: snap to the object after all
-        ctrl_is_new = event.ctrl and not picked and not getattr(self, "_snapped_with_ctrl", False)
+        ctrl_is_new = self._wants_snap(event) and not picked and not getattr(self, "_snapped_with_ctrl", False)
         if now == last and not ctrl_is_new:
             return
         if last and picked and now[2] == last[2]:
@@ -531,6 +617,8 @@ class ForkPolylineSnap:
     # (_handle_snap_timer) covers the stationary-mouse case.
     def _do_snap(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
         """Snap where the pointer is now, unless the view is being turned."""
+        if self._keeps_choice(context, event):
+            return
         if self._is_navigating:
             current_vm = context.region_data.view_matrix.copy()
             if current_vm != self._last_navigating_vm:
@@ -539,13 +627,13 @@ class ForkPolylineSnap:
             self._is_navigating = False
 
         self._snapped_at = self._aim(context, event)
-        self._snapped_with_ctrl = event.ctrl
+        self._snapped_with_ctrl = self._wants_snap(event)
         self._snap_picked = False
         if self._use_gpu_snapping():
             self._run_gpu_snap(context, event)
             return
 
-        if not event.ctrl:
+        if not self._wants_snap(event):
             self._run_plane_snap(context, event)
             return
 

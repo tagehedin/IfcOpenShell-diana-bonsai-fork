@@ -35,7 +35,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.model import curved_wall
 from bonsai.bim.module.model.curved_wall import ArcAxis
 
-ROUND = 0.05  # radius steps for the mouse, metres; Ctrl (snapping) and typing are exact
+ROUND = 0.05  # radius steps for the mouse, metres; snapping to a point and typing are exact
 TANGENT_PULL = math.radians(4)  # a bend this close to running straight on from the last wall becomes tangent
 
 arcs: dict[int, ArcAxis] = {}  # segment number -> arc in world coordinates
@@ -169,7 +169,7 @@ def _handle(op, context, event) -> bool:
     mouse = tool.Model.get_polyline_props().snap_mouse_point
     arc, tangent = (None, False)
     if mouse:
-        arc, tangent = _bent_to(points, index, Vector((mouse[0].x, mouse[0].y, 0.0)), event.ctrl)
+        arc, tangent = _bent_to(points, index, Vector((mouse[0].x, mouse[0].y, 0.0)), op._snapped_to_a_point())
 
     if event.value == "PRESS" and event.type == "BACK_SPACE" and op.arc_typed:
         op.arc_typed = op.arc_typed[:-1]

@@ -109,7 +109,7 @@ class PlaceFurniture(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
     bl_label = "Place Furniture"
     bl_description = (
         "Click where the middle of the piece's back goes (plants and lamps: its middle), then the way it faces. Close to a wall it squares "
-        "itself and stands against the wall. Hold Ctrl to snap"
+        "itself and stands against the wall. Ctrl turns snapping on and off"
     )
     bl_options = {"REGISTER", "UNDO"}
 

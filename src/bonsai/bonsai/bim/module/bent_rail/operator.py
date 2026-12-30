@@ -142,7 +142,7 @@ class DrawBentRail(bpy.types.Operator, TwoClicks, tool.Ifc.Operator):
     prompts = ("Click the Start of the Rail", "Click the End of the Rail")
     bl_idname = "bim.fork_bent_rail_draw"
     bl_label = "Draw Bent Rail"
-    bl_description = "Click where the rail starts and ends. Hold Ctrl to snap, type the length with D"
+    bl_description = "Click where the rail starts and ends. Ctrl turns snapping on and off, type the length with D"
     bl_options = {"REGISTER", "UNDO"}
 
     def __init__(self, *args, **kwargs):

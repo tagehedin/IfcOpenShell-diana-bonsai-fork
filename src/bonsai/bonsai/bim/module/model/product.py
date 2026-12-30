@@ -205,6 +205,13 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
     def _needs_wall(self) -> bool:
         return bool(self.relating_type and self.relating_type.is_a() in DOORS_AND_WINDOWS)
 
+    # fork: a door or a window looks for a wall, not for points. Ctrl held places it loose, and is no switch then
+    def _has_switch(self) -> bool:
+        return not self._needs_wall() and super()._has_switch()
+
+    def _wants_snap(self, event) -> bool:
+        return event.ctrl if self._needs_wall() else super()._wants_snap(event)
+
     def _aim_at_wall(self, context, event) -> None:
         """Remember the wall under the mouse and let the preview stand in it."""
         self.wall_hit = None
@@ -269,7 +276,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             self.against = fork_against_wall.Aim()
         point = typed or Vector((points[0].x, points[0].y, tool.Root.get_default_container_elevation()))
         fork_against_wall.aimed = self.against.place(
-            context, self.relating_type, point, exact=typed is not None or event.ctrl
+            context, self.relating_type, point, exact=typed is not None or self._snapped_to_a_point()
         )
 
     def _wall_distances(self, wall_obj, local) -> tuple[str, ...]:

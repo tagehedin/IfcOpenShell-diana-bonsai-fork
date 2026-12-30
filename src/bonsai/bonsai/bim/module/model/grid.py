@@ -120,7 +120,7 @@ def add_object(self: "BIM_OT_add_object", context: bpy.types.Context) -> None:
 class BIM_OT_add_object(Operator, tool.Ifc.Operator):
     bl_idname = "bim.add_grid"
     bl_label = "Grid"
-    bl_description = "Add a grid. Ctrl snaps to where its axes cross while drawing"
+    bl_description = "Add a grid. With snapping on (Ctrl) one draws from where its axes cross"
     bl_options = {"REGISTER", "UNDO"}
 
     u_spacing: FloatProperty(name="U Spacing", default=10, subtype="DISTANCE")

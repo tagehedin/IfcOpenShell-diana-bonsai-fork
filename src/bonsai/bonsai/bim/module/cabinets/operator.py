@@ -272,7 +272,7 @@ class DrawCabinets(bpy.types.Operator, TwoClicks, tool.Ifc.Operator):
     bl_description = (
         "Click where the run starts and ends along the wall. It is filled with 600 modules, then 400, and what is left "
         "becomes a filler. The backs go against the wall, and the orange line shows where the fronts will be. F puts "
-        "them on the other side. Hold Ctrl to snap, type lengths with D"
+        "them on the other side. Ctrl turns snapping on and off, type lengths with D"
     )
     bl_options = {"REGISTER", "UNDO"}
 

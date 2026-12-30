@@ -203,7 +203,7 @@ class DrawTerrain(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
     HELP = {
         "GROUND": "Click two opposite corners of the ground",
-        "LINE": "Click along a line where the ground has the height above, then press Enter. Hold Ctrl to snap",
+        "LINE": "Click along a line where the ground has the height above, then press Enter. Ctrl turns snapping on and off",
         "AREA": "Click round a piece of level ground, such as a drive or a lawn, then press Enter",
         "STREAM": "Click along the middle of the water, downstream, then press Enter. A waterfall is a short stream "
         "with a much lower height at its end; the next one goes on from there",

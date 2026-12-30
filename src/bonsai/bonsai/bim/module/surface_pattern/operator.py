@@ -219,7 +219,7 @@ class PlaceSurfacePattern(TwoClicks, bpy.types.Operator):
     bl_idname = "bim.fork_surface_pattern_place"
     bl_label = "Move Pattern"
     bl_description = (
-        "Click where a tile's corner shall be, then the way the courses run. Hold Ctrl to snap. "
+        "Click where a tile's corner shall be, then the way the courses run. Ctrl turns snapping on and off. "
         "The drawings and the texture follow"
     )
     bl_options = {"REGISTER", "UNDO"}

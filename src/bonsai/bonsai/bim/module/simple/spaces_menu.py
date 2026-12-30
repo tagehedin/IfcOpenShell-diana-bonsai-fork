@@ -437,33 +437,20 @@ def press(context, key: str, operator) -> None:
 # --- a room without walls all round ----------------------------------------------------------------------------
 
 
-class _Catching:
-    """The mouse as the drawing tools see it, with Ctrl the other way round: corners of walls are caught without it."""
-
-    def __init__(self, event):
-        self._event = event
-        self.ctrl = not event.ctrl
-
-    def __getattr__(self, name):
-        return getattr(self._event, name)
-
-
 class DrawRoom(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_draw_room"
     bl_label = "Draw a Room"
     bl_description = (
         "Click round it, for a room that is open to the next one. Walls and other rooms are left out.\n"
-        "It catches corners by itself; hold Ctrl for a free point"
+        "Snapping is on from the start; Ctrl turns it off and on"
     )
+    snaps_from_the_start = True
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context):
         ready = tool.Ifc.get() is not None and context.space_data is not None and context.space_data.type == "VIEW_3D"
         return ready and storey() is not None
-
-    def _modal(self, context, event):
-        return super()._modal(context, _Catching(event))
 
     def build(self, context, points):
         at, ifc_file = storey(), tool.Ifc.get()

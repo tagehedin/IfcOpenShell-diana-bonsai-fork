@@ -4896,8 +4896,8 @@ class BMeasureTool(bpy.types.Operator, PolylineOperator):
     bl_idname = "bim.b_measure_tool"
     bl_label = "Measure XYZ"
     bl_description = (
-        "Click two points to measure X, Y, Z components and total distance. CTRL snaps to "
-        "vertices and edges. Measurements stay placed until deleted."
+        "Click two points to measure X, Y, Z components and total distance. Ctrl turns snapping to "
+        "corners and edges on and off. Measurements stay placed until deleted."
     )
     bl_options = {"REGISTER"}
 
@@ -4973,7 +4973,7 @@ class BMeasureTool(bpy.types.Operator, PolylineOperator):
         )
 
     def _do_snap(self, context, event):
-        if event.ctrl:
+        if self._wants_snap(event):
             self._run_scene_ray_snap(context, event)
         else:
             self._run_face_snap(context, event)
@@ -4991,9 +4991,11 @@ class BMeasureTool(bpy.types.Operator, PolylineOperator):
     def _handle_snap_timer(self, context, event):
         if event.type == "INBETWEEN_MOUSEMOVE":  # coalesce, see ForkPolylineSnap._handle_snap_timer
             return True
+        if self._switch_keys(context, event):
+            return True
         if event.type != "TIMER":
             return False
-        if event.ctrl and not self._is_navigating:
+        if self._wants_snap(event) and not self._is_navigating:
             self._run_scene_ray_snap(context, event)
             snap_pt = self.snapping_points[0].get("point") if self.snapping_points else None
             # Ctrl-snap (vertex/edge precision) never carries pipe metadata — that's
@@ -5160,7 +5162,7 @@ class DIMTool(bpy.types.Operator, PolylineOperator):
         """(point, plane_no) to intersect the fixed line against.
 
         Normally the hovered face's own plane (point = raycast hit,
-        plane_no = that face's normal). With CTRL held, snaps to a
+        plane_no = that face's normal). With snapping on, snaps to a
         vertex/edge instead and uses a plane parallel to the *starting*
         plane through that snapped point — i.e. plane_no is the line's own
         fixed direction, which projects the snapped point straight onto the
@@ -5170,7 +5172,7 @@ class DIMTool(bpy.types.Operator, PolylineOperator):
 
         `point` alone (regardless of plane_no) also drives the purely-visual
         cursor marker — see DIMDecorator's docstring."""
-        if event.ctrl:
+        if self._wants_snap(event):
             self._run_scene_ray_snap(context, event)
             snap = self.snapping_points[0] if self.snapping_points else {}
             return snap.get("point"), DIMDecorator.direction
@@ -5203,12 +5205,17 @@ class DIMTool(bpy.types.Operator, PolylineOperator):
             )
         DIMDecorator.update(DIMDecorator.anchor, DIMDecorator.direction, DIMDecorator.points, preview_point, point)
 
+    def _do_snap(self, context, event):
+        self._update_preview(context, event)
+
     def _handle_snap_timer(self, context, event):
         if event.type == "INBETWEEN_MOUSEMOVE":  # coalesce, see ForkPolylineSnap._handle_snap_timer
             return True
+        if self._switch_keys(context, event):
+            return True
         if event.type != "TIMER":
             return False
-        if event.ctrl and not self._is_navigating:
+        if self._wants_snap(event) and not self._is_navigating:
             self._run_scene_ray_snap(context, event)
             snap_pt = self.snapping_points[0].get("point") if self.snapping_points else None
             preview_point = None
@@ -5303,7 +5310,7 @@ class XYZTool(bpy.types.Operator, PolylineOperator):
     bl_label = "XYZ Point"
     bl_description = (
         "Click to place a point and read its true X, Y, Z coordinates in metres "
-        "(false-origin corrected). CTRL snaps to vertices and edges. Points stay "
+        "(false-origin corrected). Ctrl turns snapping to corners and edges on and off. Points stay "
         "placed until cleared."
     )
     bl_options = {"REGISTER"}
@@ -5333,7 +5340,7 @@ class XYZTool(bpy.types.Operator, PolylineOperator):
         self.snapping_points = [{"point": Vector(location)}]
 
     def _do_snap(self, context, event):
-        if event.ctrl:
+        if self._wants_snap(event):
             self._run_scene_ray_snap(context, event)
         else:
             self._run_face_snap(context, event)
@@ -5343,9 +5350,11 @@ class XYZTool(bpy.types.Operator, PolylineOperator):
     def _handle_snap_timer(self, context, event):
         if event.type == "INBETWEEN_MOUSEMOVE":  # coalesce, see ForkPolylineSnap._handle_snap_timer
             return True
+        if self._switch_keys(context, event):
+            return True
         if event.type != "TIMER":
             return False
-        if event.ctrl and not self._is_navigating:
+        if self._wants_snap(event) and not self._is_navigating:
             self._run_scene_ray_snap(context, event)
             snap_pt = self.snapping_points[0].get("point") if self.snapping_points else None
             XYZDecorator.update(XYZDecorator.points, snap_pt)
@@ -5426,7 +5435,7 @@ class ZTool(bpy.types.Operator, PolylineOperator):
     bl_label = "Elevation"
     bl_description = (
         "Click to place a point and read its true Z elevation in metres "
-        "(false-origin corrected). CTRL snaps to vertices and edges. Points stay "
+        "(false-origin corrected). Ctrl turns snapping to corners and edges on and off. Points stay "
         "placed until cleared."
     )
     bl_options = {"REGISTER"}
@@ -5456,7 +5465,7 @@ class ZTool(bpy.types.Operator, PolylineOperator):
         self.snapping_points = [{"point": Vector(location)}]
 
     def _do_snap(self, context, event):
-        if event.ctrl:
+        if self._wants_snap(event):
             self._run_scene_ray_snap(context, event)
         else:
             self._run_face_snap(context, event)
@@ -5466,9 +5475,11 @@ class ZTool(bpy.types.Operator, PolylineOperator):
     def _handle_snap_timer(self, context, event):
         if event.type == "INBETWEEN_MOUSEMOVE":  # coalesce, see ForkPolylineSnap._handle_snap_timer
             return True
+        if self._switch_keys(context, event):
+            return True
         if event.type != "TIMER":
             return False
-        if event.ctrl and not self._is_navigating:
+        if self._wants_snap(event) and not self._is_navigating:
             self._run_scene_ray_snap(context, event)
             snap_pt = self.snapping_points[0].get("point") if self.snapping_points else None
             ZDecorator.update(ZDecorator.points, snap_pt)

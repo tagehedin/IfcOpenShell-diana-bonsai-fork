@@ -255,7 +255,7 @@ class DrawStair(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
     bl_label = "Draw Stair"
     bl_description = (
         "Click where the first step begins and where the last step ends, both in the middle of the stair. The tread "
-        "depth and the turn are worked out from the number of steps. Hold Ctrl to snap, type lengths with D"
+        "depth and the turn are worked out from the number of steps. Ctrl turns snapping on and off, type lengths with D"
     )
     bl_options = {"REGISTER", "UNDO"}
 

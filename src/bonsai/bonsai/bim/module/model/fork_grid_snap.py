@@ -17,7 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 # This file was generated with the assistance of an AI coding tool.
-"""Ctrl snaps to the grid (diana-bonsai-fork, 2026-12-24): first where two axes cross, then along an axis. The axes
+"""With snapping on, points go to the grid (diana-bonsai-fork, 2026-12-24): first where two axes cross, then along an axis. The axes
 count at every level, so the point lands on the storey being drawn on (or level with the last point)."""
 
 from __future__ import annotations

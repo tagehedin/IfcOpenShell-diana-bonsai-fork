@@ -30,6 +30,7 @@ import numpy as np
 
 import bonsai.tool as tool
 from bonsai.bim.module.drawing import view_framing
+from bonsai.bim.module.model import fork_snap_switch
 
 from . import display, draw_on_sheet, placement, session, up_to_date
 
@@ -271,17 +272,18 @@ class CropView(draw_on_sheet.SheetModal, bpy.types.Operator, tool.Ifc.Operator):
             text = (
                 f"Click the opposite corner    {abs(at[0] - self.first[0]):.0f} x {abs(at[1] - self.first[1]):.0f} mm"
             )
-        context.workspace.status_text_set(f"{text}    Ctrl: snap    Esc: cancel")
+        context.workspace.status_text_set(f"{text}    Ctrl: snap on/off    Esc: cancel")
 
     def modal(self, context, event):
         if session.sheet() is None or event.type in {"ESC", "RIGHTMOUSE"}:
             self.finish(context)
             return {"CANCELLED"}
+        self.switch(context, event)
         if event.type in draw_on_sheet._PASS or not self.over_view(event):
             return {"PASS_THROUGH"}
         x, y = self.mouse(event)
         reach = draw_on_sheet.SNAP_PIXELS * draw_on_sheet.mm_per_pixel(self.region, self.space.region_3d)
-        snap = draw_on_sheet.snapped(x, y, reach) if event.ctrl else None
+        snap = draw_on_sheet.snapped(x, y, reach) if fork_snap_switch.on else None
         at = snap or (x, y)
         if event.type == "LEFTMOUSE" and event.value == "PRESS":
             if self.first is None:

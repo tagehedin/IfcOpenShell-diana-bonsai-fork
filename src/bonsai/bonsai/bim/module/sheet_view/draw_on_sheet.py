@@ -26,6 +26,8 @@ import bpy
 from bpy_extras.view3d_utils import region_2d_to_location_3d
 from mathutils import Vector
 
+from bonsai.bim.module.model import fork_snap_switch
+
 from . import display, marks, session
 
 SNAP_PIXELS = 12
@@ -152,13 +154,21 @@ class SheetModal:
         r3d = self.space.region_3d
         return paper_point(self.region, r3d, event.mouse_x - self.region.x, event.mouse_y - self.region.y)
 
+    def switch(self, context, event) -> None:
+        """Ctrl turns snapping on and off, as when drawing in the model."""
+        fork_snap_switch.show(context)
+        if fork_snap_switch.follow(event):
+            self.area.tag_redraw()
+
     def finish(self, context) -> None:
+        fork_snap_switch.hide(context)
         _overlay.clear()
         context.workspace.status_text_set(None)
         context.window.cursor_modal_restore()
         self.area.tag_redraw()
 
     def cancel(self, context):
+        fork_snap_switch.hide(context)
         _overlay.clear()
         context.workspace.status_text_set(None)
 
@@ -167,7 +177,7 @@ class DrawOnSheet(SheetModal, bpy.types.Operator):
     bl_idname = "bim.fork_sheet_draw"
     bl_label = "Draw on Sheet"
     bl_description = (
-        "Click the points. Hold Ctrl to snap to corners and line ends, type a length in mm and press Enter. "
+        "Click the points. Ctrl turns snapping to corners and line ends on and off. Type a length in mm and press Enter. "
         "Right-click or Enter ends the line, a click on its first point closes it"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -199,12 +209,12 @@ class DrawOnSheet(SheetModal, bpy.types.Operator):
                 if self.typed
                 else "    Right-click or Enter: done    Backspace: undo"
             )
-        context.workspace.status_text_set(f"{text}    Ctrl: snap    Esc: cancel")
+        context.workspace.status_text_set(f"{text}    Ctrl: snap on/off    Esc: cancel")
 
     def _follow(self, event) -> None:
         x, y = self.mouse(event)
         reach = SNAP_PIXELS * mm_per_pixel(self.region, self.space.region_3d)
-        snap = snapped(x, y, reach, self.points) if event.ctrl else None
+        snap = snapped(x, y, reach, self.points) if fork_snap_switch.on else None
         first = self.points[0] if self.shape == "LINE" and len(self.points) > 2 else None
         if snap is None and first and max(abs(first[0] - x), abs(first[1] - y)) <= reach:
             snap = first
@@ -266,6 +276,7 @@ class DrawOnSheet(SheetModal, bpy.types.Operator):
         if session.sheet() is None:
             self.finish(context)
             return {"CANCELLED"}
+        self.switch(context, event)
         if event.type in _PASS:
             return {"PASS_THROUGH"}
         if event.type in {"MOUSEMOVE", "LEFT_CTRL", "RIGHT_CTRL"}:
@@ -386,6 +397,10 @@ class WriteOnSheet(SheetModal, bpy.types.Operator):
         if session.sheet() is None:
             self.finish(context)
             return {"CANCELLED"}
+        if self.obj is None:
+            self.switch(context, event)
+        else:
+            fork_snap_switch.hide(context)  # the words are being typed
         if event.type in _PASS - {"HOME"} or event.type == "MOUSEMOVE":
             return {"PASS_THROUGH"}
         if event.type == "LEFTMOUSE" and event.value == "RELEASE" and self.pressed and self.obj is not None:
@@ -402,7 +417,7 @@ class WriteOnSheet(SheetModal, bpy.types.Operator):
                     return {"PASS_THROUGH"}
                 x, y = self.mouse(event)
                 reach = SNAP_PIXELS * mm_per_pixel(self.region, self.space.region_3d)
-                at = (snapped(x, y, reach) if event.ctrl else None) or (float(round(x)), float(round(y)))
+                at = (snapped(x, y, reach) if fork_snap_switch.on else None) or (float(round(x)), float(round(y)))
                 height, self.pressed = round(settings().height, 2), at
                 self._take(context, marks.add_text(at[0], at[1], "", height))
                 self._tell(context)
