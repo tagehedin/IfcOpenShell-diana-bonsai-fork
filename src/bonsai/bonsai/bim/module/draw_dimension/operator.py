@@ -83,29 +83,34 @@ def laid_out(places: list[Place], mouse, others=(), near: float = 0.0) -> tuple[
     return kept, np.array(points).reshape(-1, 2)
 
 
+def add_dimension(context, camera, world, measures: list | None) -> bpy.types.Object:
+    """A dimension through these places in the building. Must run inside an IFC operator."""
+    obj = bonsai.core.drawing.add_annotation(
+        tool.Ifc,
+        tool.Collector,
+        tool.Drawing,
+        drawing=tool.Ifc.get_entity(camera),
+        object_type="DIMENSION",
+        relating_type=None,
+        enable_editing=False,
+    )
+    context.view_layer.update()
+    inverse = camera.matrix_world.inverted()
+    depth = (inverse @ obj.matrix_world.translation).z  # where Bonsai lays annotations: in front of the building
+    references.draw_line(obj, [camera.matrix_world @ Vector((*(inverse @ p).xy, depth)) for p in world])
+    if measures is not None:
+        references.write(tool.Ifc.get_entity(obj), measures)
+    references.forget()
+    return obj
+
+
 class MakeDimension(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_make_dimension"
     bl_label = "Dimension"
     bl_options = {"REGISTER", "UNDO", "INTERNAL"}
 
     def _execute(self, context):
-        camera = references.active_camera()
-        obj = bonsai.core.drawing.add_annotation(
-            tool.Ifc,
-            tool.Collector,
-            tool.Drawing,
-            drawing=tool.Ifc.get_entity(camera),
-            object_type="DIMENSION",
-            relating_type=None,
-            enable_editing=False,
-        )
-        context.view_layer.update()
-        inverse = camera.matrix_world.inverted()
-        depth = (inverse @ obj.matrix_world.translation).z  # where Bonsai lays annotations: in front of the building
-        points = [camera.matrix_world @ Vector((*(inverse @ p).xy, depth)) for p in _job["points"]]
-        references.draw_line(obj, points)
-        references.write(tool.Ifc.get_entity(obj), _job["measures"])
-        references.forget()
+        obj = add_dimension(context, references.active_camera(), _job["points"], _job["measures"])
         _job["made"] = obj.name
 
 

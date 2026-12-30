@@ -24,9 +24,9 @@ dimension follows what is moved, and with one of the elements selected its numbe
 (values.py). Elements in linked files are measured, but they are not followed and cannot be moved from here.
 """
 
-from . import operator, values
+from . import grid_lines, operator, values
 
-classes = (operator.MakeDimension, operator.DrawDimension, operator.FollowMoved, values.MoveToDistance, values.TypeDistance)  # fmt: skip
+classes = (operator.MakeDimension, operator.DrawDimension, operator.FollowMoved, grid_lines.DimensionGrid, values.MoveToDistance, values.TypeDistance)  # fmt: skip
 
 
 def register():
