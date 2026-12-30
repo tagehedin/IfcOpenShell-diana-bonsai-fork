@@ -183,11 +183,17 @@ class Back(bpy.types.Operator):
         if mode(context) == "CLASHES" and issues.is_open:
             return True
         if build_here.now(context):
-            return _something_in_hand(context) or bool(_info(context))  # only Done ends it: Esc is often pressed twice
+            return (
+                build_here.is_list_open or _something_in_hand(context) or bool(_info(context))
+            )  # only Done ends it: Esc is often pressed twice
         return bool(opened(mode(context))) or _something_in_hand(context) or _info(context)
 
     def execute(self, context):
-        if opened(mode(context)):
+        from . import build_here
+
+        if build_here.is_list_open:
+            build_here.is_list_open = False
+        elif opened(mode(context)):
             show(mode(context), "")
         elif mode(context) == "CLASHES":
             from . import issues

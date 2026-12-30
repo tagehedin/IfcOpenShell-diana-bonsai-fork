@@ -19,11 +19,14 @@
 keys, while the drawing stays open. What is drawn stands on the drawing's storey. Esc with nothing in hand, or Done,
 gives the bar of Drawings back (fork)."""
 
+import bpy
+
 import bonsai.tool as tool
 
 from . import modes
 
 is_on = False
+is_list_open = False  # the other drawings, below the name of this one
 
 
 def drawing():
@@ -69,10 +72,31 @@ def start(context) -> None:
         tool.Spatial.set_default_container(storey)
 
 
+def go_to(context, operator, drawing_id: int) -> None:
+    """Build on in another drawing, with the same tool and type in hand."""
+    global is_list_open
+    from . import build, drawing_menu
+
+    is_list_open = False
+    if (element := drawing()) and element.id() == drawing_id:
+        return
+    thing, wanted = build.current, build.chosen_type()
+    in_hand = bool(thing) and build.is_chosen(context, thing)
+    drawing_menu.open_drawing(context, drawing_id)
+    if not (element := drawing()) or element.id() != drawing_id:
+        operator.report({"WARNING"}, "That drawing could not be opened")
+        return
+    start(context)
+    if in_hand and not build.is_chosen(context, thing):
+        bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=thing, again=False)
+    if in_hand and wanted and wanted in [i for i, _name in build.all_types(thing)] and build.chosen_type() != wanted:
+        tool.Model.get_model_props().relating_type_id = str(wanted)
+
+
 def stop() -> None:
-    global is_on
+    global is_on, is_list_open
     from . import build
 
     if is_on:
         build.put_down()
-    is_on = False
+    is_on = is_list_open = False

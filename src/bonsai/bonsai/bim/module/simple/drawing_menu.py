@@ -145,18 +145,22 @@ def _show_place(context, before: tuple | None, fitted: bool) -> None:
         view.view_camera_zoom, view.view_camera_offset = _places[now]
 
 
+def open_drawing(context, drawing_id: int) -> None:
+    before = _way(context) or _last_way  # Blender keeps the zoom of the drawing while one looks in 3D
+    if before and (view := getattr(context.space_data, "region_3d", None)):
+        _places[before] = view.view_camera_zoom, tuple(view.view_camera_offset)
+    bpy.ops.bim.activate_drawing("INVOKE_DEFAULT", True, drawing=drawing_id)
+    fitted = view_framing.outgrown(tool.Ifc.get().by_id(drawing_id))
+    if fitted:
+        bpy.ops.bim.fork_simple_fit_view("EXEC_DEFAULT", True, draw_again=False)
+    _show_place(context, before, fitted)
+
+
 def _open(drawing_id: int):
     def do(context, operator):
         menus.show(MODE, "")
         build_here.stop()
-        before = _way(context) or _last_way  # Blender keeps the zoom of the drawing while one looks in 3D
-        if before and (view := getattr(context.space_data, "region_3d", None)):
-            _places[before] = view.view_camera_zoom, tuple(view.view_camera_offset)
-        bpy.ops.bim.activate_drawing("INVOKE_DEFAULT", True, drawing=drawing_id)
-        fitted = view_framing.outgrown(tool.Ifc.get().by_id(drawing_id))
-        if fitted:
-            bpy.ops.bim.fork_simple_fit_view("EXEC_DEFAULT", True, draw_again=False)
-        _show_place(context, before, fitted)
+        open_drawing(context, drawing_id)
 
     return do
 

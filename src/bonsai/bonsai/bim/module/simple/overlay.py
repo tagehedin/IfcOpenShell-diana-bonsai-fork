@@ -42,6 +42,7 @@ from . import (
     build_here,
     card,
     clash_menu,
+    drawing_menu,
     explore_menu,
     find,
     issues,
@@ -623,19 +624,49 @@ def _draw_done(s: _Sheet, context) -> None:
     """In which drawing one builds, dimensions, and the way back. Below the modes, out of the way of the tools."""
     u, size, element = s.u, 11 * s.u, build_here.drawing()
     name = f"Building in {element.Name or 'Unnamed'}" if element else "Building"
-    offered = (("Dimension", ("note", "DIMENSION")), ("Done", ("built",)))
-    wide = [_width(t, size) + 24 * u for t in (name, *(label for label, _action in offered))]
+    offered = ((name, ("built_in",)), ("Dimension", ("note", "DIMENSION")), ("Done", ("built",)))
+    wide = [_width(label, size) + (40 if action == ("built_in",) else 24) * u for label, action in offered]
     x = context.window.width / 2 - s.region.x - sum(wide) / 2
     y0 = s.top - 78 * u
     _card(x - 3 * u, y0 - 3 * u, x + sum(wide) + 3 * u, y0 + 29 * u, CARD, 8 * u)
-    _write(name, x + 12 * u, y0 + 9 * u, size, DIM)
-    x += wide[0]
-    for (label, action), width in zip(offered, wide[1:]):
+    left = x
+    for (label, action), width in zip(offered, wide):
         s.button(x, y0, x + width, y0 + 26 * u, action)
         if _hover == action:
             _card(x + 1 * u, y0 + 1 * u, x + width - 1 * u, y0 + 25 * u, HOVER, 6 * u)
         _write(label, x + 12 * u, y0 + 9 * u, size, TEXT)
+        if action == ("built_in",):
+            arrow = [(6, 14), (12, 8), (18, 14)] if build_here.is_list_open else [(6, 9), (12, 15), (18, 9)]
+            _icon([arrow], x + width - 24 * u, y0 + 21 * u, 16 * u, TEXT)
         x += width
+    if build_here.is_list_open:
+        _draw_other_drawings(s, left, y0 - 9 * u, element)
+
+
+def _draw_other_drawings(s: _Sheet, left: float, top: float, element) -> None:
+    """Every drawing one can build on in: a column each for plans, sections and elevations, more when they are many."""
+    u, size, row = s.u, 11 * s.u, 24 * s.u
+    longest = max(int((top - 190 * u) / row) - 1, 4)  # not down over the bar
+    columns = []
+    for group, title in (("PLANS", "Plans"), ("SECTIONS", "Sections"), ("ELEVATIONS", "Elevations")):
+        found = [(name, ("built_go", i)) for i, _view, name in drawing_menu.drawings(group)]
+        columns += [(title if n == 0 else "", found[n : n + longest]) for n in range(0, len(found), longest)]
+    if not columns:
+        return
+    wide = [
+        min(max(_width(t, size) for t in (title, *(n for n, _a in rows))) + 24 * u, 220 * u) for title, rows in columns
+    ]
+    left = max(min(left, s.region.width - sum(wide) - 12 * u), 12 * u)
+    low = top - (max(len(rows) for _title, rows in columns) + 1) * row
+    _card(left - 3 * u, low - 5 * u, left + sum(wide) + 3 * u, top + 2 * u, CARD, 8 * u)
+    s.buttons.append((left, low, left + sum(wide), top, ("nothing",)))  # between the names: not the wall behind them
+    for (title, rows), width in zip(columns, wide):
+        _write(title, left + 12 * u, top - row + 8 * u, size, DIM)
+        for n, (name, action) in enumerate(rows, 2):
+            on, y = element is not None and action[1] == element.id(), top - n * row
+            s.button(left, y, left + width, y + row - 2 * u, action, HOT if on else None)
+            _write(_short(name, size, width - 20 * u), left + 12 * u, y + 7 * u, size, DARK if on else TEXT)
+        left += width
 
 
 def _draw_axes(s: _Sheet, context) -> None:
@@ -1379,6 +1410,8 @@ class Press(bpy.types.Operator):
             "explore": "Look at the building. Esc puts Explore down",
             "tiles": "Show the others",
             "built": "Back to the bar of Drawings",
+            "built_in": "Build on in another drawing, with the same tool in hand",
+            "built_go": "Build on in this drawing",
         }.get(_hover[0] if _hover else "", "")
 
     @staticmethod
@@ -1473,6 +1506,10 @@ class Press(bpy.types.Operator):
             issues.press(context, rest[0], rest[1:], self)
         elif what == "built":
             build_here.stop()
+        elif what == "built_in":
+            build_here.is_list_open = not build_here.is_list_open
+        elif what == "built_go":
+            build_here.go_to(context, self, rest[0])
         elif what == "dock":
             _swap_place(context)
         elif what == "scroll_files":
