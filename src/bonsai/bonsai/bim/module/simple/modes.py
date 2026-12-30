@@ -340,6 +340,9 @@ class SwitchMode(bpy.types.Operator):
     def execute(self, context):
         if _making is not None:
             return {"CANCELLED"}
+        from . import palette
+
+        palette.close()
         window, now = context.window, mode_of(context.window.workspace)
         global _look, _free
         _look = _looking(window) if now not in ("", "SHEETS", self.mode) else None

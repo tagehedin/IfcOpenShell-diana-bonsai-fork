@@ -35,9 +35,9 @@ THINGS = {
     "WINDOW": ("Window", "bim.window_tool", "IfcWindowType", "", "", [[(4, 4), (20, 4), (20, 20), (4, 20), (4, 4)], [(12, 4), (12, 20)], [(4, 12), (20, 12)]]),
     "FURNITURE": ("Furniture", "builtin.select_box", None, "fork_furniture_place", "BIM_PT_fork_furniture", [[(5, 11), (5, 5), (19, 5), (19, 11)], [(2, 10), (5, 10), (5, 14), (19, 14), (19, 10), (22, 10), (22, 19), (2, 19), (2, 10)], [(4, 19), (4, 21)], [(20, 19), (20, 21)]]),
     "STAIR": ("Stair", "builtin.select_box", None, "fork_turning_stair_draw", "BIM_PT_fork_turning_stair", [[(3, 20), (3, 16), (8, 16), (8, 12), (13, 12), (13, 8), (18, 8), (18, 4), (22, 4), (22, 20), (3, 20)]]),
-    "OTHER": ("More", "", None, "", "", [[(4, 12), (20, 12)], [(14, 6), (20, 12), (14, 18)]]),
+    "OTHER": ("More", "", None, "", "", [[(x, y), (x + 4, y), (x + 4, y + 4), (x, y + 4), (x, y)] for y in (4, 10, 16) for x in (4, 10, 16)]),
 }  # fmt: skip
-# what the last one turns to, eight at a time, in the order they are used. To add a tool, add a line
+# what the last one shows as well, eight in a row, in the order they are used. To add a tool, add a line
 OTHERS = {
     "GLASS": ("Curtain Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
     "GRID": ("Grid", "builtin.select_box", None, "fork_grid_draw", "", [[(7, 3), (7, 21)], [(16, 3), (16, 21)], [(3, 8), (21, 8)], [(3, 17), (21, 17)]]),
@@ -154,14 +154,21 @@ def keep_types_listed(thing: str) -> None:
 
 
 def pages() -> list[list[str]]:
-    """Eight things at a time: the usual ones first, then the others in the order they are used."""
+    """The rows the bar can show, eight things at most in each: one's own first, then the usual ones and the others."""
+    from . import palette
+
+    return [*(row for row in palette.own if row), *usual_pages()]
+
+
+def usual_pages() -> list[list[str]]:
     usual, others = [t for t in THINGS if t != "OTHER"], list(OTHERS)
     return [usual, *(others[i : i + ON_A_PAGE] for i in range(0, len(others), ON_A_PAGE))]
 
 
 def on_bar() -> list[str]:
     """What the keys 1 to 8 mean now."""
-    return pages()[page]
+    found = pages()
+    return found[page] if page < len(found) else found[0]
 
 
 def is_finish(element_type) -> bool:
@@ -204,11 +211,15 @@ class Build(bpy.types.Operator):
 
     def invoke(self, context, event):
         global current, page
+        from . import palette
+
         if self.thing == "OTHER":  # what is in hand stays there
-            page = (page + 1) % len(pages())
+            palette.toggle()
             context.area.tag_redraw()
             return {"FINISHED"}
-        page = next(i for i, things in enumerate(pages()) if self.thing in things)
+        palette.close()
+        if self.thing not in on_bar():  # a tool can be in several rows: the one that is shown stays
+            page = next(i for i, things in enumerate(pages()) if self.thing in things)
         name, tool_id, of_class, operator, _panel, _icon = ALL[self.thing]
         for obj in context.selected_objects:
             obj.select_set(False)

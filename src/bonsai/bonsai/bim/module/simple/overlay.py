@@ -58,6 +58,7 @@ from . import (
     new_type,
     next_values,
     notes,
+    palette,
     pieces,
     storey_edit,
     storeys,
@@ -591,21 +592,27 @@ def _rows(mode: str) -> list[tuple]:
     return spaces_menu.rows() if mode == "SPACES" else storeys.rows()
 
 
-def _draw_bar(s: _Sheet, context) -> None:
-    u, size, small = s.u, 11 * s.u, 9.5 * s.u
+def bar_place(s: _Sheet) -> tuple[float, float, float, float]:
+    """(left, width of a tool, bottom, top)"""
+    u, size = s.u, 11 * s.u
     names = [v[0] for v in build.ALL.values()]  # as wide on every page, so that 9 is where it was
     w = max(_width(n, size) for n in names) + 14 * u
     w = min(w, (s.right - s.left - 24 * u) / 9)
-    x = (s.left + s.right - w * 9) / 2
     y0 = s.bottom + 14 * u
-    y1 = y0 + 58 * u
+    return (s.left + s.right - w * 9) / 2, w, y0, y0 + 58 * u
+
+
+def _draw_bar(s: _Sheet, context) -> None:
+    u, size, small = s.u, 11 * s.u, 9.5 * s.u
+    x, w, y0, y1 = bar_place(s)
+    s.buttons.append((x, y0, x + w * 9, y1, ("nothing",)))  # a row that is not full is still a wall
     _card(x - 4 * u, y0 - 4 * u, x + w * 9 + 4 * u, y1 + 4 * u, CARD, 9 * u)
     things = [*build.on_bar(), *[""] * build.ON_A_PAGE][: build.ON_A_PAGE]
     for place, thing in zip(build.THINGS, [*things, "OTHER"]):
         if not thing:  # the last page is not full
             x += w
             continue
-        name = build.ALL[thing][0] if thing != "OTHER" else f"More {build.page + 1}/{len(build.pages())}"
+        name = "Close" if thing == "OTHER" and palette.is_open else build.ALL[thing][0]
         on = build.is_chosen(context, thing)
         s.button(x, y0, x + w, y1, ("build", thing, 0), HOT if on else None)
         colour, middle = DARK if on else TEXT, x + w / 2
@@ -620,7 +627,8 @@ def _draw_bar(s: _Sheet, context) -> None:
     if build.is_chosen(context, build.current):
         if build_here.now(context):
             build.keep_types_listed(build.current)
-        _draw_chips(s, y1 + 14 * u)
+        if not palette.is_open:
+            _draw_chips(s, y1 + 14 * u)
 
 
 def _draw_done(s: _Sheet, context) -> None:
@@ -1164,7 +1172,7 @@ def _says_enough(action: tuple | None) -> bool:
     """The name on the button is all there is to say."""
     if action and action[0] == "issue" and (issues.typing or action[1] in ("edit", "choose", "look", "pick")):
         return True
-    if action and action[:2] == ("links", "choose"):
+    if action and action[:2] in (("links", "choose"), ("palette", "take")):
         return True
     return bool(action) and (action[0] in ("mode", "bar") or action[0] == "build" and not action[2])
 
@@ -1274,6 +1282,8 @@ class SimpleOverlay(bpy.types.Gizmo):
                 _draw_found(s)
             if tool.Ifc.get() is not None:
                 tab_through.draw(s, context)
+                if now == "MODEL" and context.mode == "OBJECT" or building:
+                    log.part("palette", palette.draw, s, context)  # over all that is there
             log.part("explanation", _draw_explanation, s, context)
         finally:
             _buttons[key] = s.buttons
@@ -1363,6 +1373,8 @@ class Press(bpy.types.Operator):
             return card.ITEMS[_hover[1]].about
         if _hover and _hover[0] == "issue":
             return issues.about(_hover)
+        if _hover and _hover[0] == "palette":
+            return palette.about(_hover)
         if _hover and _hover[0] == "links":
             return links.about(_hover)
         if _hover and _hover[0] in ("padlock", "lock_fit"):
@@ -1435,6 +1447,12 @@ class Press(bpy.types.Operator):
             if event.value == "PRESS":
                 bpy.ops.bim.fork_simple_issue_scroll("INVOKE_DEFAULT", part=_hover[2])
             return {"FINISHED"}
+        if _hover[:2] in (("palette", "hold"), ("palette", "bar")):  # so are these
+            if event.value == "PRESS" and _hover[1] == "hold":
+                bpy.ops.bim.fork_palette_drag("INVOKE_DEFAULT")
+            elif event.value == "PRESS":
+                bpy.ops.bim.fork_palette_scroll("INVOKE_DEFAULT")
+            return {"FINISHED"}
         self.action, self.more = _hover, event.shift
         before, _pressed = _pressed, (_hover, time.monotonic())
         within = context.preferences.inputs.mouse_double_click_time / 1000
@@ -1505,6 +1523,8 @@ class Press(bpy.types.Operator):
         elif what == "scroll":
             key = id(tool.Ifc.get())
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
+        elif what == "palette":
+            palette.press(rest[0], rest[1:], self)
         elif what == "links":
             links.press(context, rest[0], rest[1:], self.more, self)
         elif what in ("padlock", "lock_fit"):

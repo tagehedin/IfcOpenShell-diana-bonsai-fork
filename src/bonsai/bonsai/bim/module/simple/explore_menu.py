@@ -149,10 +149,15 @@ class Key(bpy.types.Operator):
         return build.Build.poll(context) or bool(menus.mode(context))
 
     def invoke(self, context, event):
-        from . import build
+        from . import build, palette
 
         if menus.mode(context):
             menus.press_number(context, self.number, self)
+        elif palette.is_open:  # the number of a row, which comes to the bar; 9 closes as it opened
+            if self.number == 9:
+                palette.close()
+            elif not palette.editing:
+                palette.show_row(self.number - 1)
         elif is_open(context):
             press(self.number, self)
         else:

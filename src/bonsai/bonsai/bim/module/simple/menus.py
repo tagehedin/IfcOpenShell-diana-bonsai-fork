@@ -149,11 +149,11 @@ def press_number(context, number: int, operator) -> None:
 
 def _something_in_hand(context) -> bool:
     """A tool of the bar, or another page of it than the first."""
-    from . import build, card
+    from . import build, card, palette
 
     if not build.Build.poll(context):
         return False
-    return bool(card.in_hand(context)) or build.page > 0
+    return palette.is_open or bool(card.in_hand(context)) or build.page > 0
 
 
 def _info(context) -> bool:
@@ -189,7 +189,7 @@ class Back(bpy.types.Operator):
         return bool(opened(mode(context))) or _something_in_hand(context) or _info(context)
 
     def execute(self, context):
-        from . import build_here
+        from . import build_here, palette
 
         if build_here.is_list_open:
             build_here.is_list_open = False
@@ -203,6 +203,8 @@ class Back(bpy.types.Operator):
             from . import picture_menu
 
             picture_menu.stop()
+        elif palette.is_open:
+            palette.back()
         else:
             from . import build
 

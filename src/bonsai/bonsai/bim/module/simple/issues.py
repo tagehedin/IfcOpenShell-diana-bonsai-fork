@@ -880,13 +880,16 @@ class WheelOverIssues(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        from . import links
+        from . import links, palette
 
-        return (is_open and bool(_window) or bool(links._window)) and context.region is not None
+        return (is_open and bool(_window) or bool(links._window) or palette.is_open) and context.region is not None
 
     def invoke(self, context, event):
-        from . import links
+        from . import links, palette
 
+        if palette.wheel(context.region, event.mouse_region_x, event.mouse_region_y, self.step):
+            context.region.tag_redraw()
+            return {"FINISHED"}
         if links.wheel(context.region, event.mouse_region_x, event.mouse_region_y, self.step):
             context.region.tag_redraw()
             return {"FINISHED"}

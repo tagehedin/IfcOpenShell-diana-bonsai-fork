@@ -18,6 +18,7 @@
 
 """Simple (diana-bonsai-fork): a calm workspace where the model fills the window.
 
+palette.py  all tools at once above the bar, and rows of one's own
 overlay.py  the ladder of storeys, the bar of things to build and the switch between modes, drawn over the 3D view
 build.py    the things on the bar: first press takes the tool, the next draws
 explore_menu.py  the rows that Explore opens: groups, and the tools in a group
@@ -66,6 +67,7 @@ from . import (
     new_view,
     next_values,
     overlay,
+    palette,
     pick_in_plan,
     picture_menu,
     pieces,
@@ -112,6 +114,8 @@ classes = (
     issues.TypeInIssue,
     issues.ScrollIssues,
     issues.WheelOverIssues,
+    palette.DragTool,
+    palette.PullRows,
     sheet_menu.Caption,
     sheet_menu.TextSize,
     sheet_menu.DeleteSheet,
@@ -165,6 +169,7 @@ def register():
     new_type.register()
     new_profile.register()
     drawing_menu.register()
+    palette.read()
     keys.register()
     log.register()
     bpy.app.handlers.load_post.append(modes.opened)
@@ -177,6 +182,7 @@ def unregister():
         bpy.app.handlers.load_post.remove(modes.opened)
     keys.unregister()
     find.stop()
+    palette.close()
     modes.stop()
     spaces_menu.stop()
     overlay.forget()
