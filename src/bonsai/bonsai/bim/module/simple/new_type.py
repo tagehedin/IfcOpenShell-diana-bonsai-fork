@@ -378,13 +378,14 @@ class EditLayers(bpy.types.Operator):
     bl_label = "Edit Layers"
     bl_options = {"INTERNAL"}
 
-    what: bpy.props.EnumProperty(items=[(k, k, "") for k in ("ADD", "REMOVE", "UP", "DOWN")])
+    what: bpy.props.EnumProperty(items=[(k, k, "") for k in ("ADD", "DUPLICATE", "REMOVE", "UP", "DOWN")])
     index: bpy.props.IntProperty()
 
     @classmethod
     def description(cls, context, properties):
         return {
             "ADD": "Add a layer below",
+            "DUPLICATE": "Duplicate the layer: one more like it, below",
             "REMOVE": "Remove the layer",
             "UP": "Move the layer up",
             "DOWN": "Move the layer down",
@@ -396,7 +397,14 @@ class EditLayers(bpy.types.Operator):
             layers.add().thickness = 10
             layers.move(len(layers) - 1, min(self.index + 1, len(layers) - 1))
         elif 0 <= self.index < len(layers):
-            if self.what == "REMOVE":
+            if self.what == "DUPLICATE":
+                new = layers.add()
+                old = layers[self.index]  # after adding: the rows can have moved in memory
+                new.thickness, new.material = old.thickness, old.material
+                for name in ("look", "shown", "colour_was", "colour", "how", "source"):  # what choosing a material sets
+                    setattr(new, name, getattr(old, name))
+                layers.move(len(layers) - 1, self.index + 1)  # without layer_id: in the file it is a layer of its own
+            elif self.what == "REMOVE":
                 layers.remove(self.index)
             else:
                 to = self.index + (1 if self.what == "DOWN" else -1)
@@ -671,6 +679,7 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
                 ("UP", "TRIA_UP", i > 0),
                 ("DOWN", "TRIA_DOWN", i < len(p.layers) - 1),
                 ("ADD", "ADD", True),
+                ("DUPLICATE", "DUPLICATE", True),
                 ("REMOVE", "X", len(p.layers) > 1),
             ):
                 cell = row.row(align=True)
