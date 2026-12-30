@@ -40,7 +40,13 @@ from mathutils import Vector
 
 import bonsai
 import bonsai.tool as tool
-from bonsai.bim.module.model import fork_direction_lock, fork_grid_snap, fork_snap_choice, fork_snap_switch
+from bonsai.bim.module.model import (
+    fork_cut_snaps,
+    fork_direction_lock,
+    fork_grid_snap,
+    fork_snap_choice,
+    fork_snap_switch,
+)
 from bonsai.bim.module.model.decorator import PolylineDecorator
 
 
@@ -263,7 +269,10 @@ class ForkPolylineSnap:
     def _run_plane_snap(self, context: bpy.types.Context, event: bpy.types.Event) -> None:
         detected_snaps = tool.Snap.detect_snapping_points(context, event, [], self.tool_state)
         # in a drawing the outlines of what is cut come along, whatever objects one asks for
-        detected_snaps = [snap for snap in detected_snaps if snap["group"] not in {"Object", "Wireframe"}]
+        if self._wants_snap(event):
+            detected_snaps = fork_cut_snaps.best(context, event, detected_snaps, None)
+        else:
+            detected_snaps = [snap for snap in detected_snaps if snap["group"] not in {"Object", "Wireframe"}]
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
         self._update_distance_and_angle(context, event)
         PolylineDecorator.update(event, self.tool_state, self.input_ui, self.snapping_points[0])
@@ -554,7 +563,7 @@ class ForkPolylineSnap:
             object_snap["edge_verts"] = edge_verts
 
         detected_snaps = tool.Snap.detect_snapping_points(context, event, [], self.tool_state)
-        detected_snaps.append(object_snap)
+        detected_snaps = fork_cut_snaps.best(context, event, detected_snaps, object_snap)
 
         self.snapping_points = tool.Snap.select_snapping_points(context, event, self.tool_state, detected_snaps)
         self._update_distance_and_angle(context, event)
