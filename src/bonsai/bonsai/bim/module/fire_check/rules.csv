@@ -1,0 +1,50 @@
+Kod;Värde;Enhet;Gäller;Källa;Äldre BBR;Äldre källa
+br0_above;20;plan;Fler plan ovan mark än så ger byggnadsklass 0;BFS 2024:7 2 kap. 5 §;16;BBR 5:22 (allmänt råd)
+br0_below;2;plan;Fler plan under mark än så ger byggnadsklass 0;BFS 2024:7 2 kap. 5 §;;
+br1_from;3;plan;Från så många plan ovan mark byggnadsklass 1;BFS 2024:7 2 kap. 6 § (lydelse BFS 2025:10);3;BBR 5:22 (allmänt råd)
+br3_area;200;m2;Två plan ovan mark med större byggnadsarea ger byggnadsklass 2;BFS 2024:7 2 kap. 7-8 §§ (lydelse BFS 2025:10);200;BBR 5:22 (allmänt råd)
+ei_br1;60;EI;Brandcellsgräns i byggnadsklass 1, brandbelastning högst 800 MJ/m2;BFS 2024:7 5 kap. 28 §;60;BBR 5:531 tabell 5:531
+ei_br1_1600;120;EI;Brandcellsgräns i byggnadsklass 1, brandbelastning 800-1600 MJ/m2;BFS 2024:7 5 kap. 28 §;120;BBR 5:531 tabell 5:531
+ei_br1_over;180;EI;Brandcellsgräns i byggnadsklass 1, brandbelastning över 1600 MJ/m2;BFS 2024:7 5 kap. 28 §;240;BBR 5:531 tabell 5:531
+ei_br23;30;EI;Brandcellsgräns i byggnadsklass 2 och 3;BFS 2024:7 5 kap. 29 §;30;BBR 5:532
+ei_sleeping;60;EI;Bostad i 3A och 3C, grupp i 3B, gästrum i 4, bostad i 5B, oavsett byggnadsklass;BFS 2024:7 5 kap. 30 §;;
+ei_house_garage;30;EI;Mellan bostad och dess eget garage i småhus, byggnadsklass 2 och 3;Boverket PBL kunskapsbanken, sidan Brandcellsgränser, rubriken Garage i småhus (vägledning);30;BBR 5:532
+door_least;30;EI2/E;Dörr mot tillträdesväg får ha halva tiden, dock minst så;BFS 2024:7 5 kap. 44 §;30;BBR 5:534 (EI 30-Sa mot utrymningsväg)
+cell_storeys;2;plan;En brandcell omfattar högst så många plan (inte 3A, trapphus, schakt, öppna garage);BFS 2024:7 5 kap. 24 §;2;BBR 5:53 (allmänt råd)
+cell_area;1250;m2;Största brandcell vid 250-800 MJ/m2 utan brandsektion;BFS 2024:7 5 kap. 27 §;;
+facade_vertical;1.2;m;Mellan ovanförliggande oklassade ytor i skilda brandceller;BFS 2024:7 5 kap. 32 §;1.2;BBR 5:553 (allmänt råd)
+facade_facing;5.0;m;Mellan oklassade ytor i skilda brandceller, vinkel under 60 grader;BFS 2024:7 5 kap. 32 §;;
+facade_corner;2.0;m;Mellan oklassade ytor i skilda brandceller, vinkel 60-135 grader;BFS 2024:7 5 kap. 32 §;;
+between;8;m;Skyddsavstånd mellan byggnader;BFS 2024:7 6 kap. 5 §;8;BBR 5:61 (allmänt råd)
+between_small;15;m2;Komplementbyggnad till en- eller tvåbostadshus utan krav på skydd;BFS 2024:7 6 kap. 10 § (lydelse BFS 2025:10);;
+independent;5;m;Minsta avstånd mellan oberoende utrymningsdörrar;BFS 2024:7 7 kap. 9 §;5;BBR 5:321 (allmänt råd)
+doors_3;600;personer;Fler personer än så kräver tre utrymningsdörrar;BFS 2024:7 7 kap. 9 §;600;BBR 5:334 (allmänt råd, 2B och 2C)
+doors_4;1000;personer;Fler personer än så kräver fyra utrymningsdörrar;BFS 2024:7 7 kap. 9 §;1000;BBR 5:334 (allmänt råd, 2B och 2C)
+one_door_sleeping;50;personer;En enda dörr direkt ut i 1, 3A, 3B, 3C;BFS 2024:7 7 kap. 11 §;50;BBR 5:322 (Vk 1; Vk 3: 30 st)
+one_door_other;30;personer;En enda dörr direkt ut i 2A, 4, 5A, 5B, 5C;BFS 2024:7 7 kap. 11 §;30;BBR 5:322
+window_w;0.50;m;Fri bredd i fönster för utrymning;BFS 2024:7 2 kap. 26 §;0.50;BBR 5:323 (allmänt råd)
+window_h;0.60;m;Fri höjd i fönster för utrymning;BFS 2024:7 2 kap. 26 §;0.60;BBR 5:323 (allmänt råd)
+window_sum;1.50;m;Fri bredd plus fri höjd;BFS 2024:7 2 kap. 26 §;1.50;BBR 5:323 (allmänt råd)
+window_sill;1.20;m;Underkant över golv eller plattform, högst;BFS 2024:7 2 kap. 26 §;1.20;BBR 5:323 (allmänt råd)
+ground_any;2.0;m;Underkant över mark, högst, i 1, 3A, 3B, 3C;BFS 2024:7 7 kap. 13 §;2.0;BBR 5:323
+ground_house;5.0;m;Underkant över mark, högst, i 3A i byggnadsklass 2 och 3;BFS 2024:7 7 kap. 14 §;5.0;BBR 5:353 (allmänt råd)
+ground_ladder;8.0;m;Som ovan, med fast stege;BFS 2024:7 7 kap. 14 §;;
+ground_rescue;23;m;Med räddningstjänstens hjälp i byggnadsklass 1;BFS 2024:7 7 kap. 15 §;23;BBR 5:323 (allmänt råd)
+rescue_area;200;m2;Största brandcell för räddningstjänstassisterad utrymning;BFS 2024:7 7 kap. 15 §;200;BBR 5:323 (allmänt råd, bara Vk 1)
+same_storey;25;m2;Större plan än så ska ha utrymningsdörr eller utrymningsfönster i samma plan;BFS 2024:7 7 kap. 16 §;25;BBR 5:321 (allmänt råd, entresol)
+to_window;15;m;Längsta väg om den mäts till ett utrymningsfönster;BFS 2024:7 7 kap. 19 §;15;BBR 5:331 (en tredjedel av 45 m)
+stair_factor;4;gånger;Avdrag per meter nivåskillnad;BFS 2024:7 7 kap. 22 §;4;BBR 5:331 (allmänt råd)
+sprinkler;1.33333333;gånger;Längre väg med vattensprinkler för personskydd eller boendesprinkler (2C: 2 gånger);BFS 2024:7 7 kap. 21 §;1.33333333;BBR 5:331 (allmänt råd)
+in_stairwell;10;m;Väg i trapphus till trapplopp;BFS 2024:7 7 kap. 23 §;10;BBR 5:332 tabell 5:332
+passage_two;30;m;Väg i utrymningspassage där man kan gå åt två håll;BFS 2024:7 7 kap. 24-25 §§;30;BBR 5:332
+passage_one;10;m;Väg i invändig utrymningspassage som bara leder åt ett håll;BFS 2024:7 7 kap. 25 §;10;BBR 5:332 tabell 5:332
+gallery_one;15;m;Väg i utvändig utrymningspassage (loftgång) som bara leder åt ett håll;BFS 2024:7 7 kap. 25 §;15;BBR 5:332 tabell 5:332
+door_w;0.80;m;Fri bredd i utrymningsdörr, högst 150 personer;BFS 2024:7 7 kap. 27 §;0.80;BBR 5:334 (allmänt råd)
+door_w_many;1.15;m;Fri bredd i utrymningsdörr, fler än 150 personer;BFS 2024:7 7 kap. 27 §;1.15;BBR 5:334 (1.20 m, dörrblad får inkräkta 0.05 m)
+passage_w;0.90;m;Fri bredd i utrymningspassage, högst 150 personer;BFS 2024:7 7 kap. 28 §;0.90;BBR 5:334 (allmänt råd)
+passage_w_many;1.20;m;Fri bredd i utrymningspassage, fler än 150 personer;BFS 2024:7 7 kap. 28 §;1.20;BBR 5:334 (allmänt råd)
+many;150;personer;Gräns för bredare dörrar och passager;BFS 2024:7 7 kap. 27-29 §§;150;BBR 5:334 (allmänt råd)
+tr2_above;8;plan;Utrymmen högre upp än så ska ha tillgång till trapphus Tr2;BFS 2024:7 5 kap. 40 §;8;BBR 5:321
+tr1_above;16;plan;Utrymmen högre upp än så ska ha tillgång till trapphus Tr1;BFS 2024:7 5 kap. 40 §;16;BBR 5:321
+alarm_area;60;m2;En brandvarnare täcker högst;BFS 2024:7 2 kap. 35 §;60;BBR 5:355 (allmänt råd)
+frame_side;0.075;m;Karm och båge på var sida om fri öppning;ANTAGANDE utan källa: mät på vald produkt;;

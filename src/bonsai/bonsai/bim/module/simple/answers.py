@@ -199,7 +199,11 @@ def _laid_out(o, u: float, now, kind: str, wide: float) -> list[tuple]:
         if row.group != group and row.group:
             out.append((24 * u, "head", row.group))
         group = row.group
-        said = _wrapped(o, row.note, small, wide - 30 * u, 3) if row.state in ("BAD", "CLOSE", "MISSING") else []
+        said = (
+            _wrapped(o, row.note, small, wide - 30 * u, 3)
+            if row.state in ("BAD", "CLOSE", "MISSING") or not row.value
+            else []
+        )
         out.append((23 * u + 13 * u * len(said), "row", ("rows", i, said)))
     for part, entries in (("RESTS", now.rests_on), ("LEFT", now.left_out)):
         if not entries:

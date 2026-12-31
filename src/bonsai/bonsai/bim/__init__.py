@@ -128,6 +128,7 @@ modules = {
     "frame": None,  # fork: frames of timber or concrete, worked out and priced; after railing (bim/module/frame)
     "analysis": None,  # fork: what a calculation tells, for the tabs Analysis and Cost Estimation (bim/module/analysis)
     "cost_estimate": None,  # fork: what the house costs, early: building parts, mark-ups, per m2; after frame (bim/module/cost_estimate)
+    "fire_check": None,  # fork: compartments, ways out and escape windows against BFS 2024:7 (bim/module/fire_check)
     "bent_rail": None,  # fork: handrails bent from one steel rod (bim/module/bent_rail)
     "cabinets": None,  # fork: kitchens and wardrobes in 600/400 modules (bim/module/cabinets)
     "surface_pattern": None,  # fork: tiles and boards of materials in every view, texture and lines as one (bim/module/surface_pattern)
