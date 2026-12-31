@@ -31,11 +31,11 @@ import numpy as np
 import bonsai.bim.handler
 import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall.builder import MATERIALS
-from bonsai.bim.module.railing import builder, logic, picture
+from bonsai.bim.module.railing import builder, logic, picture, rules
 
 SHAPES = [(key, name, "") for key, name in logic.SHAPES.items()]
 SIZE = 256  # pixels of a picture
-ROWS = 14  # in a tab, at least
+ROWS = 13  # in a tab, at least
 PAPER = (0.80, 0.81, 0.82)  # black steel and glass are both seen against it
 MATERIAL = "Material in the project. A new name makes a new one, coloured after its name"
 
@@ -65,6 +65,7 @@ FIELDS = {
                 ("NONE", "Straight Down", ""),
                 ("PLATE", "Plate on the Floor", ""),
                 ("SIDE", "On the Floor's Edge", "Fixed to the side of the floor or the stair"),
+                ("ARM", "Turned In, on the Edge", "The post turns in to a plate on the edge, or on the profile there"),
             ],
         ),
         "drop": ("Below the Floor", 0, 2000),
@@ -92,6 +93,9 @@ FIELDS = {
         "depth": ("Across", 1, 500),
         "gap": ("Opening at Most", 1, 2000, "Between two bars. They are equally far apart"),
         "group": ("Bars in a Group", int, 1, 10),
+        "coil": ("Coils", 20, 500, "Height of the coil at both ends. Never wider than the bars are apart"),
+        "turns": ("Turns", 0.5, 4),
+        "lean": ("Leans", int, -3, 3, "How many openings its upper end stands to the side of its lower one"),
         "group_gap": ("Between Them", 1, 500),
         "thickness": ("Thickness", 0.5, 200),
         "panel": ("At Most Wide", 100, 10000),
@@ -119,6 +123,26 @@ FIELDS = {
         "offset": ("Beside the Line", -1000, 1000),
         "material": ("Material", str),
     },
+    "edge": {
+        "on": ("Steel Profile along the Edge", bool),
+        "shape": (
+            "Shape",
+            [("CHANNEL", "Channel", ""), ("ANGLE", "Angle", ""), ("FLAT", "Flat", ""), ("BOX", "Tube", "")],
+        ),
+        "size": ("Size", [(k, k, "") for k in logic.UPE] + [("OWN", "Own Measures", "")]),
+        "height": ("Height", 5, 2000),
+        "width": ("Width", 2, 1000),
+        "web": ("Web", 1, 100),
+        "flange": ("Flange", 1, 100),
+        "opens": (
+            "Flanges Point",
+            [("OUT", "Out", "Away from the floor, towards the railing"), ("IN", "In", "Towards the floor")],
+        ),
+        "gap": ("From the Edge", -500, 1000, "Between the edge of the floor and the profile"),
+        "below": ("Under the Floor", -1000, 2000, "From the floor down to its upper side"),
+        "longer": ("Longer at the Ends", -1000, 5000),
+        "material": ("Material", str),
+    },
     "handrails": {
         "top": ("Upper Side at", 100, 3000, "Height above the floor"),
         "shape": ("Shape", SHAPES),
@@ -138,7 +162,13 @@ FIELDS = {
         "material": ("Material", str),
     },
 }
-DEFAULTS = {"posts": logic.POSTS, "rails": logic.RAIL, "infill": logic.INFILL, "handrails": logic.HANDRAIL}
+DEFAULTS = {
+    "edge": logic.EDGE,
+    "posts": logic.POSTS,
+    "rails": logic.RAIL,
+    "infill": logic.INFILL,
+    "handrails": logic.HANDRAIL,
+}
 _pictures = None
 _filling = False  # the window is being filled in: no picture for every value
 
@@ -168,7 +198,8 @@ def _group(name: str) -> type:
                 **dict(common, description=MATERIAL), search=_material_names, search_options={"SORT"}
             )
         elif first is int:
-            out[key] = bpy.props.IntProperty(**common, min=rest[1], max=rest[2])
+            about = rest[3] if len(rest) > 3 else ""
+            out[key] = bpy.props.IntProperty(**dict(common, description=about), min=rest[1], max=rest[2])
         elif isinstance(first, list):
             out[key] = bpy.props.EnumProperty(**common, items=first)
         else:
@@ -176,7 +207,7 @@ def _group(name: str) -> type:
     return type(f"ForkRailing{name.capitalize()}", (bpy.types.PropertyGroup,), {"__annotations__": out})
 
 
-Posts, Rail, Infill, Handrail = (_group(name) for name in ("posts", "rails", "infill", "handrails"))
+Posts, Rail, Infill, Handrail, Edge = (_group(name) for name in ("posts", "rails", "infill", "handrails", "edge"))
 
 
 def _preset_items(self, context):
@@ -225,6 +256,7 @@ class ForkRailingForm(bpy.types.PropertyGroup):
             ("RAILS", "Rails", "Along the top, along the bottom, or anywhere between"),
             ("INFILL", "Filling", "What is between the posts and the rails"),
             ("HANDRAILS", "Handrails", "To hold on to, beside the railing or on a wall"),
+            ("EDGE", "Edge", "A steel profile on the edge of the floor or the balcony"),
         ]
     )
     height: bpy.props.FloatProperty(
@@ -240,10 +272,18 @@ class ForkRailingForm(bpy.types.PropertyGroup):
         description="The whole railing. Below 0: outside the edge of the floor",
         update=_changed,
     )
+    children: bpy.props.BoolProperty(
+        name="Where Children May Be",
+        default=True,
+        description="Homes, stairwells, schools, hotels, shops: the building rules ask for more there",
+        update=_changed,
+    )
+    faults: bpy.props.StringProperty()
     as_new: bpy.props.BoolProperty(name="Save as a New Type", description="The type that was opened stays as it is")
     posts: bpy.props.PointerProperty(type=Posts)
     rails: bpy.props.CollectionProperty(type=Rail)
     infill: bpy.props.PointerProperty(type=Infill)
+    edge: bpy.props.PointerProperty(type=Edge)
     handrails: bpy.props.CollectionProperty(type=Handrail)
     wrong: bpy.props.StringProperty()
 
@@ -260,8 +300,8 @@ def fill_in(design: dict, keep_base: bool = True) -> None:
         design = logic.complete(design)
         p.base = json.dumps(design) if keep_base else ""
         p.height = p.height_was = design["height"]
-        p.offset = design["offset"]
-        for name in ("posts", "infill"):
+        p.offset, p.children = design["offset"], design["children"]
+        for name in ("posts", "infill", "edge"):
             _set(getattr(p, name), design[name], name)
         for name in ("rails", "handrails"):
             rows = getattr(p, name)
@@ -289,7 +329,8 @@ def design_now() -> dict:
     p = form()
     base = json.loads(p.base) if p.base else {}
     out = dict(base, version=logic.VERSION, height=round(p.height, 2), offset=round(p.offset, 2))
-    for name in ("posts", "infill"):
+    out["children"] = p.children
+    for name in ("posts", "infill", "edge"):
         out[name] = {**base.get(name, {}), **_get(getattr(p, name), name)}
     for name in ("rails", "handrails"):
         out[name] = [_get(row, name) for row in getattr(p, name)]
@@ -311,8 +352,10 @@ SAMPLE = {"path": [[0.0, 0.0], [1700.0, 0.0], [1700.0, 1300.0]]}
 def show_picture() -> None:
     p = form()
     try:
-        _paint("now", design_now(), SIZE)
+        design = design_now()
+        _paint("now", design, SIZE)
         p.wrong = ""
+        p.faults = json.dumps([list(f) for f in rules.check(design)])
     except logic.RailingError as error:
         p.wrong = str(error)
 
@@ -409,6 +452,13 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
             left.template_icon(icon_value=_pictures["now"].icon_id, scale=12)
         left.label(text="Click for a ready-made look:" if not p.type_id else "Start again from a ready-made look:")
         left.template_icon_view(p, "preset", show_labels=True, scale=4.5, scale_popup=5.5)
+        if p.faults and not p.wrong:
+            from bonsai.bim.module.railing.operator import draw_faults
+
+            faults = [rules.Fault(*f) for f in json.loads(p.faults)]
+            draw_faults(left, faults[:3], width=40, sources=False)
+            if not faults:
+                left.label(text="Building rules: nothing wrong", icon="CHECKMARK")
         self.draw_type(right, p)
         right.row(align=True).prop(p, "tab", expand=True)
         box = right.box().column()
@@ -427,7 +477,9 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
             return 1 + 4 * len(p.rails)
         if p.tab == "HANDRAILS":
             return 1 + 7 * len(p.handrails)
-        return {"NONE": 1, "BALUSTERS": 8, "BARS": 7}.get(p.infill.kind, 9)
+        if p.tab == "EDGE":
+            return 7 if p.edge.on else 1
+        return {"NONE": 1, "BALUSTERS": 8, "BARS": 7, "SCROLLS": 9}.get(p.infill.kind, 9)
 
     @staticmethod
     def draw_type(layout, p) -> None:
@@ -436,6 +488,7 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
         row = layout.row(align=True)
         row.prop(p, "height")
         row.prop(p, "offset")
+        layout.prop(p, "children")
         if p.type_id:
             count = len(builder.railings_of(tool.Ifc.get().by_id(p.type_id)))
             row = layout.row()
@@ -494,9 +547,11 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
         if g.kind == "NONE":
             return
         layout.prop(g, "material")
-        if g.kind in ("BALUSTERS", "BARS"):
+        if g.kind in ("BALUSTERS", "BARS", "SCROLLS"):
             size = ("width",) if g.shape == "ROUND" else ("width", "depth")
             self._rows(layout, g, ("shape",), size, ("gap",))
+            if g.kind == "SCROLLS":
+                self._rows(layout, g, ("coil", "turns"), ("lean",))
             if g.kind == "BALUSTERS":
                 self._rows(layout, g, ("group", *(("group_gap",) if g.group > 1 else ())))
         else:
@@ -507,6 +562,23 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
             if g.fixing != "NONE":
                 self._rows(layout, g, ("fixing_size", "fixing_material"))
         self._rows(layout, g, ("up_to", *(("height",) if g.up_to == "FREE" else ())), ("bottom", "offset"))
+
+    def draw_edge(self, layout, p) -> None:
+        g = p.edge
+        layout.prop(g, "on")
+        if not g.on:
+            return
+        self._rows(layout, g, ("shape",))
+        own = g.shape != "CHANNEL" or g.size == "OWN"
+        if g.shape == "CHANNEL":
+            self._rows(layout, g, ("size",))
+        if own:
+            self._rows(layout, g, ("height", "width"))
+        if g.shape in ("CHANNEL", "ANGLE"):
+            if own:
+                self._rows(layout, g, ("web", "flange"))
+            self._rows(layout, g, ("opens",))
+        self._rows(layout, g, ("gap", "below"), ("longer",), ("material",))
 
     def _execute(self, context):
         p, ifc_file = form(), tool.Ifc.get()
@@ -543,7 +615,7 @@ def choose(element_type) -> None:
     tool.Blender.update_viewport()
 
 
-classes = (Posts, Rail, Infill, Handrail, ForkRailingForm, RailRow, RailingType)
+classes = (Posts, Rail, Infill, Handrail, Edge, ForkRailingForm, RailRow, RailingType)
 
 
 def register() -> None:

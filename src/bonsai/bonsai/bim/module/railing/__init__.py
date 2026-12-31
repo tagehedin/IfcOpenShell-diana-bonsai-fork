@@ -17,7 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 """Railings of any kind: posts, rails, bars, glass, panels, mesh and handrails (fork, 2026-12-31).
 
-logic.py: the shape, without Blender. builder.py: IFC. edges.py: the edges of floors and stairs. form.py: the window for
+logic.py: the shape, without Blender. rules.py: the Swedish building rules. builder.py: IFC. edges.py: the edges of floors and stairs. form.py: the window for
 types. operator.py: drawing and changing. picture.py: the small pictures."""
 
 import bpy
@@ -45,9 +45,16 @@ class BIM_PT_fork_railing(bpy.types.Panel):
             element_type = builder.type_of(railing)
             layout.label(text=element_type.Name or "Railing", icon="MOD_BUILD")
             layout.operator("bim.fork_railing_type", text="Edit Type", icon="GREASEPENCIL").type_id = element_type.id()
+            layout.operator("bim.fork_railing_rules", text=f"Building Rules: {operator.rules_words(railing)}")
             layout.operator("bim.fork_railing_edit")
+            layout.operator("bim.fork_railing_stretch")
+            layout.operator("bim.fork_handrail_extend")
             layout.operator("bim.fork_railing_draw", text="Redraw Its Line").again = True
             layout.operator("bim.fork_railing_flip")
+            return
+        if operator.active_extension(context) is not None:
+            layout.operator("bim.fork_handrail_extension")
+            layout.operator("bim.fork_railing_draw", text="Draw Its Line").extension = True
             return
         props = operator.settings()
         row = layout.row(align=True)

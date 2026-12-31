@@ -46,6 +46,7 @@ from bonsai.bim.module.railing import logic
 
 PSET = "AS_Räcke"
 LINE_PSET = "AS_RäckeLinje"
+EXTENSION_PSET = "AS_LedstångFörlängning"
 _LISTENER = "fork.railing"
 _working = False  # our own type changes are not to be answered
 
@@ -123,7 +124,7 @@ class _Solids:
 
     def profile(self, section):
         if section not in self.profiles:
-            shape, width, height = section
+            shape, width, height = (*section, 0.0)[:3]
             if shape == "ROUND":
                 made = self.file.createIfcCircleProfileDef("AREA", None, self._flat(), width / 2 * self.mm)
             elif shape == "RECT":
@@ -168,34 +169,46 @@ def _flat_parts(points, face) -> list:
 
 def rebuild(railing, line: dict | None = None, design: dict | None = None, geometry=None) -> logic.Railing:
     """Make its shape from its type and its line. RailingError comes before anything is touched."""
-    ifc_file, body = tool.Ifc.get(), _body()
+    ifc_file = tool.Ifc.get()
     line = logic.complete_line(line or line_of(railing) or {})
+    before = _attached(railing)
+    line["bare"] = sorted(data["key"] for _extension, data in before)
     if geometry is None:
         geometry = logic.Railing(design or design_of(type_of(railing)) or {}, line)
     obj = tool.Ifc.get_object(railing)
     if obj is None:
         raise logic.RailingError("This railing is not loaded in Blender. Load the whole model first.")
+    shapes = _put_shape(railing, obj, geometry.pieces)
+    shared._set_pset(ifc_file, railing, LINE_PSET, {"Data": ifc_file.createIfcText(json.dumps(line))})
+    height = round(geometry.d["height"] * shapes.mm, 6)
+    shared._set_pset(ifc_file, railing, "Pset_RailingCommon", {"Height": height})
+    amounts = {"Length": round(geometry.length() * shapes.mm, 6)}
+    shared._set_pset(ifc_file, railing, "Qto_RailingBaseQuantities", amounts, qto=True)
+    tips = {tip["key"]: tip for tip in geometry.tips()}
+    for extension, data in before:
+        if tip := tips.get(data["key"]):
+            _put_extension(extension, data, railing, tip)
+    return geometry
+
+
+def _put_shape(element, obj, pieces):
+    ifc_file, body = tool.Ifc.get(), _body()
     materials = shared.Materials(ifc_file, body)
     shapes = shared.Shapes(ifc_file, materials, body)
     solids, items = _Solids(ifc_file, shapes), []
-    for piece in geometry.pieces:
+    for piece in pieces:
         item = solids.solid(piece)
         style = materials.get(piece.material.strip() or "Stål")[1]
         ifcopenshell.api.style.assign_item_style(ifc_file, item=item, style=style)
         items.append(item)
     if tool.Ifc.is_moved(obj):
         bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
-    shared.own_shape(railing)
+    shared.own_shape(element)
     kinds = {i.is_a() for i in items}
     kind = {("IfcExtrudedAreaSolid",): "SweptSolid", ("IfcFacetedBrep",): "Brep"}.get(tuple(kinds), "SolidModel")
     representation = shapes.builder.get_representation(body, items, kind)
     tool.Model.replace_object_ifc_representation(body, obj, representation)
-    shared._set_pset(ifc_file, railing, LINE_PSET, {"Data": ifc_file.createIfcText(json.dumps(line))})
-    height = round(geometry.d["height"] * shapes.mm, 6)
-    shared._set_pset(ifc_file, railing, "Pset_RailingCommon", {"Height": height})
-    amounts = {"Length": round(geometry.length() * shapes.mm, 6)}
-    shared._set_pset(ifc_file, railing, "Qto_RailingBaseQuantities", amounts, qto=True)
-    return geometry
+    return shapes
 
 
 # ---------------------------------------------------------------- types
@@ -232,7 +245,11 @@ def save_type(element_type, design: dict) -> int:
     """Change the design and every railing that has it. Returns how many."""
     design = logic.complete(design)
     logic.Railing(design, {"path": [[0, 0], [3000, 0]]})
-    made = [(r, logic.Railing(design, line_of(r))) for r in railings_of(element_type) if tool.Ifc.get_object(r)]
+    made = []
+    for r in railings_of(element_type):
+        if tool.Ifc.get_object(r):
+            bare = sorted(data["key"] for _extension, data in _attached(r))
+            made.append((r, logic.Railing(design, dict(line_of(r), bare=bare))))
     _write(element_type, design)
     for railing, geometry in made:
         rebuild(railing, geometry=geometry)
@@ -293,7 +310,7 @@ def create(element_type, points: list, closed: bool = False, steps: list | None 
 def redraw(railing, points: list, closed: bool, steps: list | None = None) -> None:
     """Another line for the same railing. Its place becomes the start of the new line."""
     matrix, path = frame_of(points)
-    line = dict(line_of(railing), path=path, closed=closed, steps=steps or [])
+    line = dict(line_of(railing), path=path, closed=closed, steps=steps or [], start=0.0, end=0.0)
     geometry = logic.Railing(design_of(type_of(railing)), line)
     obj = tool.Ifc.get_object(railing)
     obj.matrix_world = matrix
@@ -305,6 +322,98 @@ def mirrored(line: dict) -> dict:
     """The line seen in a mirror (its frame's Y turned)."""
     path = [[p[0], -p[1], *p[2:]] for p in line["path"]]
     return dict(line, path=path, flip=not line["flip"], offset=-line["offset"])
+
+
+# ---------------------------------------------------------------- extensions of handrails
+
+
+def extension_of(element) -> dict | None:
+    """What an extension of a handrail is made of, else None. It is an IfcRailing (HANDRAIL) of its own."""
+    if element is None or not element.is_a("IfcRailing"):
+        return None
+    found = _read(element, EXTENSION_PSET, "shape")
+    return {**logic.EXTENSION, **found} if found else None
+
+
+def _numbers(matrix) -> list:
+    return [round(c, 5) for row in matrix for c in row]
+
+
+def _is_near(a, b) -> bool:
+    return bool(a) and bool(b) and len(a) == len(b) and max(abs(p - q) for p, q in zip(a, b)) < 0.002
+
+
+def _attached(railing) -> list:
+    """(extension, its data) of those that still are where they were made: one that was moved away is left alone."""
+    obj, out = tool.Ifc.get_object(railing), []
+    if obj is None or not getattr(railing, "GlobalId", None):
+        return out
+    taken = set()
+    for element in tool.Ifc.get().by_type("IfcRailing"):
+        data = extension_of(element)
+        if not data or data.get("railing") != railing.GlobalId or data["key"] in taken:
+            continue
+        own = tool.Ifc.get_object(element)
+        if own is None:
+            continue
+        beside = _numbers(obj.matrix_world.inverted() @ own.matrix_world)
+        if _is_near(beside, data.get("beside")) or _is_near(_numbers(own.matrix_world), data.get("place")):
+            taken.add(data["key"])
+            out.append((element, data))
+    return out
+
+
+def _put_extension(element, data: dict, railing=None, tip: dict | None = None) -> float:
+    """Build it, at the tip of the handrail when that is given. Returns its length in mm."""
+    ifc_file, obj = tool.Ifc.get(), tool.Ifc.get_object(element)
+    if tip:
+        data = dict(data, **{k: tip[k] for k in ("key", "slope", "wall", "section", "material")})
+        data["railing"] = railing.GlobalId
+    pieces, length = logic.extension(data)
+    if tip:
+        x, y, _z = tip["out"]
+        place = Matrix.Translation(Vector(tip["point"]) / 1000) @ Matrix.Rotation(math.atan2(y, x), 4, "Z")
+        obj.matrix_world = tool.Ifc.get_object(railing).matrix_world @ place
+        data["beside"], data["place"] = _numbers(place), _numbers(obj.matrix_world)
+        bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+    before = extension_of(element)
+    shapes = _put_shape(element, obj, pieces)
+    if before is None or before["material"] != data["material"]:
+        shared.assign_materials(ifc_file, shapes, [data["material"]], element)
+    shared._set_pset(ifc_file, element, EXTENSION_PSET, {"Data": ifc_file.createIfcText(json.dumps(data))})
+    amounts = {"Length": round(length * shapes.mm, 6)}
+    shared._set_pset(ifc_file, element, "Qto_RailingBaseQuantities", amounts, qto=True)
+    return length
+
+
+def tips_of(railing) -> list[dict]:
+    """The ends of its handrails that nothing goes on from yet."""
+    line = line_of(railing)
+    taken = {data["key"] for _extension, data in _attached(railing)}
+    return [t for t in logic.Railing(design_of(type_of(railing)), line).tips() if t["key"] not in taken]
+
+
+def extend(railing, tip: dict, **values):
+    """A piece of its own that goes on from the end of a handrail."""
+    ifc_file = tool.Ifc.get()
+    logic.extension({**values, "section": tip["section"]})  # raises before anything is made
+    element = ifcopenshell.api.root.create_entity(
+        ifc_file, ifc_class="IfcRailing", predefined_type="HANDRAIL", name="Ledstång, förlängning"
+    )
+    obj = bpy.data.objects.new("IfcRailing", bpy.data.meshes.new("IfcRailing"))
+    tool.Ifc.link(element, obj)
+    tool.Root.set_object_name(obj, element)
+    container = ifcopenshell.util.element.get_container(railing)
+    if container is not None:
+        ifcopenshell.api.spatial.assign_container(ifc_file, products=[element], relating_structure=container)
+    _put_extension(element, {**logic.EXTENSION, **values}, railing, tip)
+    tool.Collector.assign(obj, should_clean_users_collection=True)
+    rebuild(railing)  # its own end there gives way
+    return element
+
+
+def change_extension(element, **values) -> float:
+    return _put_extension(element, {**extension_of(element), **values})
 
 
 # ---------------------------------------------------------------- another type

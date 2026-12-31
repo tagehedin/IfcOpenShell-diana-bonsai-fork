@@ -77,6 +77,7 @@ class Edges:
         # equal places are one point: some meshes have loose faces
         spots, one = np.unique(np.round(points, 4), axis=0, return_inverse=True)
         one = one.reshape(-1)
+        mine &= ~self._strips(spots, one[corner], face_of, up, faces)[face_of]
         start = np.cumsum(total) - total
         after = np.arange(corners) + 1
         after[start + total - 1] = start
@@ -87,9 +88,37 @@ class Edges:
         # a face seen from above goes round against the clock, so it lies to the left of its edges
         self.a, self.b = spots[v0[rim]], spots[v1[rim]]
         flat = np.linalg.norm((self.b - self.a)[:, :2], axis=1)
-        keep = flat > 0.02
+        keep = flat > 0.005
         self.a, self.b = self.a[keep], self.b[keep]
         self._drop_hidden()
+
+    @staticmethod
+    def _strips(spots, corner, face_of, up, faces) -> np.ndarray:
+        """Faces that nobody stands on: the upper sides of thin plates, such as those that close the front of a step."""
+        mine = up[face_of]
+        faces_of, corners = face_of[mine], corner[mine]
+        label = np.arange(len(spots))
+        for _ in range(60):  # faces that touch are one surface
+            low = np.full(faces, len(spots))
+            np.minimum.at(low, faces_of, label[corners])
+            after = label.copy()
+            np.minimum.at(after, corners, low[faces_of])
+            if (after == label).all():
+                break
+            label = after
+        surface = np.full(faces, len(spots))
+        np.minimum.at(surface, faces_of, label[corners])
+        start = np.flatnonzero(np.append(True, face_of[1:] != face_of[:-1]))
+        after = np.arange(len(face_of)) + 1
+        after[np.append(start[1:], len(face_of)) - 1] = start
+        p, q = spots[corner], spots[corner[after]]
+        area = np.abs(np.bincount(face_of, p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1], minlength=faces)) / 2
+        whole = np.bincount(surface, area * up, minlength=len(spots) + 1)
+        least, most = np.full((len(spots) + 1, 2), np.inf), np.full((len(spots) + 1, 2), -np.inf)
+        np.minimum.at(least, surface[faces_of], spots[corners][:, :2])
+        np.maximum.at(most, surface[faces_of], spots[corners][:, :2])
+        long = np.linalg.norm(np.where(np.isfinite(most), most - least, 1.0), axis=1)
+        return (whole / np.maximum(long, 1e-9) < 0.05)[surface] & up
 
     def _drop_hidden(self) -> None:
         """Layers of a floor have edges too, just below the ones that are wanted."""
@@ -207,6 +236,178 @@ class Edges:
         step = [riser * 1000, going * 1000]
         return Side(low, high, step) if rise > 0 else Side(high, low, step)
 
+    # ------------------------------------------------------------ a stair, all the way
+
+    def stair(self, i: int) -> list[Side]:
+        """The front edges of the steps, all the way: through landings and turns, on the side of the stair where this
+        edge is. Empty when it is no stair."""
+        if not (ways := [w for w in (self._climb(i, up) for up in (True, False)) if len(w) > 2]):
+            return []
+        treads = max(ways, key=len)
+        rising = treads[0][0][2] < treads[-1][0][2]
+        if not rising:  # always from the lowest step, and turned back at the end
+            treads = [t[::-1] for t in treads[::-1]]
+        # each tread: its outer edge from its front corner to its back
+        sides: list[Side] = []
+        lift = 0.0  # where two flights meet in a point the line climbs one riser more on the next step
+        for k, tread in enumerate(treads):
+            z = tread[0][2]
+            if k + 1 < len(treads):
+                after = treads[k + 1][0]
+                riser = after[2] - z
+                if _length(tread) < 0.001:
+                    lift += riser
+                    continue
+                points = self._up_to(tread, after)
+            elif len(treads) > 1:  # to the floor above, as deep as the step before
+                riser = z - treads[k - 1][0][2]
+                deep = float(np.linalg.norm(np.array(sides[-1].b[:2]) - sides[-1].a[:2])) if len(sides) else 0.25
+                going = min(deep, _length(tread))
+                points = _part(tread, going) if _length(tread) <= going * 1.5 else [tuple(tread[0])]
+            if len(points) < 2:
+                continue
+            whole = _length(points)
+            slopes = min(whole, self._going(treads, k))  # a landing: level, until one step before the next one
+            level, rest = _part(points, whole - slopes), _part(points, whole - slopes, True)
+            if whole - slopes > 0.1:
+                sides += [Side((*p[:2], z), (*q[:2], z)) for p, q in zip(level, level[1:])]
+            else:
+                rest, slopes = points, whole
+            at = 0.0
+            for p, q in zip(rest, rest[1:]):
+                more = math.dist(p[:2], q[:2])
+                low, high = (z - lift + (riser + lift) * along / slopes for along in (at, at + more))
+                step = [(riser + lift) * 1000, slopes * 1000, (low - z) * 1000, 0.0]
+                sides.append(Side((*p[:2], low), (*q[:2], high), step))
+                at += more
+            lift = 0.0
+        sides = _straightened(sides)
+        return sides if rising else [turned(s) for s in sides[::-1]]
+
+    @staticmethod
+    def _going(treads: list, k: int) -> float:
+        lengths = sorted(_length(t) for t in treads)
+        usual = lengths[len(lengths) // 2]
+        return usual if _length(treads[k]) > usual * 1.8 else math.inf
+
+    @staticmethod
+    def _up_to(tread: list, after) -> list:
+        """The tread's edge as far as the front of the next step, which stands a little over it."""
+        best, at, far = math.inf, 0.0, 0.0
+        for p, q in zip(tread, tread[1:]):
+            way, long = np.array(q[:2]) - p[:2], math.dist(p[:2], q[:2])
+            t = float(np.clip((np.array(after[:2]) - p[:2]) @ way / max(long * long, 1e-9), 0, 1))
+            off = float(np.linalg.norm(np.array(p[:2]) + way * t - after[:2]))
+            if off < best - 1e-4:
+                best, far = off, at + long * t
+            at += long
+        return [*_part(tread, far)[:-1], tuple(after)]
+
+    def _climb(self, i: int, up: bool) -> list[list]:
+        """Outer edges of the treads one comes to from this edge, each as a list of points in the direction of the
+        edges (what one stands on to the left)."""
+        first = self._tread(i, up)
+        if first is None:
+            return []
+        out, seen = [first], {i}
+        for ahead in (True, False):
+            while len(out) < 200:
+                found = self._next(out[-1] if ahead else out[0], up == ahead, ahead)
+                if found is None:
+                    break
+                out.insert(len(out) if ahead else 0, found)
+        del seen
+        return out
+
+    def _tread(self, i: int, up: bool) -> list | None:
+        return self._edge_chain(i, up)
+
+    def _edge_chain(self, i: int, up: bool) -> list:
+        """The points of this edge and those before and after it, until another step begins. `up`: do the steps rise in
+        the direction of the edges?"""
+        back = [tuple(self.a[i]), tuple(self.b[i])]
+        for forward in (True, False):  # both ways round the tread, but never across the stair
+            for _ in range(24):
+                tip = back[-1] if forward else back[0]
+                if self._step_at(tip, back, forward, up == forward) is not None:
+                    break
+                ends = self.a if forward else self.b
+                gaps = np.linalg.norm(ends - tip, axis=1)
+                n = int(np.argmin(gaps))
+                if gaps[n] > SAME:
+                    break
+                point = tuple(self.b[n] if forward else self.a[n])
+                if point in back or self._crosses(back, point, forward, up == forward):
+                    break
+                back.insert(len(back) if forward else 0, point)
+        return back
+
+    def _crosses(self, chain, point, forward, higher) -> bool:
+        """Does the tread turn across the stair here? Its next edge then leads to no further step."""
+        a, b = (chain[-2], chain[-1]) if forward else (chain[1], chain[0])
+        u, v = np.array(b[:2]) - a[:2], np.array(point[:2]) - b[:2]
+        turn = math.acos(float(np.clip(u @ v / max(np.linalg.norm(u) * np.linalg.norm(v), 1e-9), -1, 1)))
+        if turn < math.radians(50):
+            return False
+        # a landing turns too: it goes on when there is a step along the new side
+        trial = [b, point] if forward else [point, b]
+        return self._step_at(point, trial, forward, higher) is None and self._step_near_side(b, point) is None
+
+    def _step_near_side(self, b, point):
+        """A step that begins somewhere along this side of a landing."""
+        way = np.array(point[:2]) - b[:2]
+        long = float(np.linalg.norm(way))
+        if long < 0.05:
+            return None
+        way = way / long
+        for ends, others in ((self.a, self.b), (self.b, self.a)):
+            rel = ends[:, :2] - b[:2]
+            off, along = np.abs(rel @ (-way[1], way[0])), rel @ way
+            rise = np.abs(ends[:, 2] - b[2])
+            same_way = np.abs((others - ends)[:, :2] @ (-way[1], way[0])) < 0.02
+            hit = np.flatnonzero(
+                (off < 0.03) & (along > 0.05) & (along < long + 0.09) & (rise > 0.08) & (rise < 0.26) & same_way
+            )
+            if len(hit):
+                return int(hit[0])
+        return None
+
+    def _step_at(self, tip, chain, forward, higher=None):
+        """The edge of the next step, one riser up or down, that begins (or ends) at this point."""
+        ends = self.a if forward else self.b
+        rise = np.abs(ends[:, 2] - tip[2])
+        near = np.linalg.norm(ends[:, :2] - tip[:2], axis=1)
+        fits = (near < 0.09) & (rise > 0.08) & (rise < 0.26)
+        if higher is not None:
+            fits &= (ends[:, 2] > tip[2]) == higher
+        hit = np.flatnonzero(fits)
+        if not len(hit):
+            return None
+        a, b = (chain[-2], chain[-1]) if forward else (chain[1], chain[0])
+        u = np.array(b[:2]) - a[:2]
+        u = u / max(float(np.linalg.norm(u)), 1e-9)
+        others = self.b if forward else self.a
+        ways = (others[hit] - ends[hit])[:, :2]
+        ways = ways / np.maximum(np.linalg.norm(ways, axis=1, keepdims=True), 1e-9)
+        good = hit[(ways @ u) > math.cos(math.radians(100))]
+        if not len(good):
+            return None
+        # the plate of a riser lies just under its tread: the higher one is what one steps on
+        return int(min(good, key=lambda n: (-round(float(self.a[n, 2]), 2), near[n])))
+
+    def _next(self, tread: list, higher: bool, ahead: bool):
+        """The tread after this one, higher or lower."""
+        tip = tread[-1] if ahead else tread[0]
+        n = self._step_at(tip, tread, ahead, higher)
+        if n is None:
+            return None
+        found = self._edge_chain(n, higher == ahead)
+        if _length(found) > 0.5:  # a landing: on the inner side of a turn the next flight begins where this one ends
+            corner = found[0] if ahead else found[-1]
+            if self._step_at(corner, tread, ahead, higher) is not None:
+                return [corner, corner]
+        return found
+
     def around(self, i: int) -> list[Side]:
         """Every side of the outline this edge belongs to."""
         first = self.side(i)
@@ -219,6 +420,60 @@ class Edges:
             out.append(after)
             seen.add(after.key)
         return out
+
+
+def _length(points) -> float:
+    return sum(math.dist(a[:2], b[:2]) for a, b in zip(points, points[1:]))
+
+
+def _part(points: list, far: float, rest: bool = False) -> list:
+    """The line up to a distance along it, or what comes after."""
+    out, at = [tuple(points[0])], 0.0
+    for k, (p, q) in enumerate(zip(points, points[1:])):
+        long = math.dist(p[:2], q[:2])
+        if at + long >= far - 1e-6:
+            t = min(max((far - at) / max(long, 1e-9), 0.0), 1.0)
+            cut = tuple(a + (b - a) * t for a, b in zip(p, q))
+            after = [cut, *(tuple(x) for x in points[k + 1 :])]
+            if rest:
+                return after[1:] if len(after) > 2 and math.dist(after[0][:2], after[1][:2]) < 1e-3 else after
+            return [*out, cut] if math.dist(cut[:2], out[-1][:2]) > 1e-3 else out
+        out.append(tuple(q))
+        at += long
+    return [out[-1]] if rest else out
+
+
+def turned(side: Side) -> Side:
+    """The same side walked the other way."""
+    step = side.step
+    if step:
+        riser, going, sink, phase = step
+        long = math.dist(side.a[:2], side.b[:2]) * 1000
+        n = round(long / going)
+        step = (
+            [riser, going, 0.0, 0.0]
+            if n >= 1 and abs(long - n * going) < 5 and abs(sink) < 1
+            else [riser, going, sink + riser * long / going - riser, 0.0]
+        )
+    return Side(side.b, side.a, step)
+
+
+def _straightened(sides: list[Side]) -> list[Side]:
+    """Equal steps in a row on one straight line are one side."""
+    out: list[Side] = []
+    for side in sides:
+        if out:
+            a, b = np.array(out[-1].b) - out[-1].a, np.array(side.b) - side.a
+            straight = float(a @ b) / max(float(np.linalg.norm(a) * np.linalg.norm(b)), 1e-9) > 1 - 2e-6
+            s, t = out[-1].step, side.step
+            alike = (s is None and t is None) or (
+                s and t and abs(s[0] - t[0]) < 2 and abs(s[1] - t[1]) < 2 and max(s[2], t[2]) < 1
+            )
+            if straight and alike:
+                out[-1] = Side(out[-1].a, side.b, s)
+                continue
+        out.append(side)
+    return out
 
 
 def _on(side: Side, point) -> bool:
