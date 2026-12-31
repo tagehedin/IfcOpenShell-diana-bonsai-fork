@@ -25,6 +25,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 
 import bonsai.tool as tool
+from bonsai.bim.fork_halo import halo
 
 
 def create_bounding_box(objs):
@@ -210,7 +211,7 @@ class AggregateModeDecorator(tool.Blender.ViewportDecorator):
         font_size = tool.Blender.scale_font_size(12)
         blf.size(self.font_id, font_size)
         blf.enable(self.font_id, blf.SHADOW)
-        blf.shadow(self.font_id, 6, 0, 0, 0, 1)
+        blf.shadow(self.font_id, 6, *halo())  # fork: light behind dark letters
         color = self.addon_prefs.decorator_color_selected
         if aggregate_obj in context.selected_objects:
             color = self.addon_prefs.decorator_color_selected

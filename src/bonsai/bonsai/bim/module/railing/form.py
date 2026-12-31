@@ -167,6 +167,11 @@ FIELDS = {
         "material": ("Material", str),
     },
 }
+STANDS = [
+    ("LINE", "In Line", "In one plane with the filling, which is cut at every post"),
+    ("OUTSIDE", "Outside", "The filling and the rails pass inside the posts, in one length"),
+    ("INSIDE", "Inside", "The filling and the rails pass outside the posts, in one length"),
+]
 DEFAULTS = {
     "edge": logic.EDGE,
     "posts": logic.POSTS,
@@ -185,8 +190,32 @@ def _material_names(self, context, text):
 
 
 def _changed(self, context) -> None:
-    if not _filling:
-        show_picture()
+    if _filling:
+        return
+    p = form()
+    if self == p.infill and p.infill.kind == "SCROLLS" and p.posts.on and p.stands == "LINE":
+        p.stands = "OUTSIDE"  # in one plane with the posts it could be climbed
+        return
+    show_picture()
+
+
+def _room_beside(p) -> float:
+    """From the middle of the posts to the middle of the filling when they stand clear of each other."""
+    f = p.infill
+    deep = 0.0 if f.kind == "NONE" else f.thickness if f.kind in logic.PANELS else f.depth
+    return (p.posts.depth + max([deep, *(row.width for row in p.rails)])) / 2
+
+
+def _where_posts_stand(p) -> int:
+    f, beside = p.infill, p.posts.offset - p.infill.offset
+    deep = f.thickness if f.kind in logic.PANELS else f.depth
+    if abs(beside) < (p.posts.depth + deep) / 2 - 0.5:
+        return 0
+    return 1 if beside < 0 else 2
+
+
+def _stand_posts(p, value: int) -> None:
+    p.posts.offset = p.infill.offset + _room_beside(p) * (0, -1, 1)[value]  # shows the picture too
 
 
 def _group(name: str) -> type:
@@ -282,6 +311,13 @@ class ForkRailingForm(bpy.types.PropertyGroup):
         default=True,
         description="Homes, stairwells, schools, hotels, shops: the building rules ask for more there",
         update=_changed,
+    )
+    stands: bpy.props.EnumProperty(
+        name="Posts Stand",
+        items=STANDS,
+        description="Where the posts are, seen from the floor: moves them beside the filling",
+        get=_where_posts_stand,
+        set=_stand_posts,
     )
     faults: bpy.props.StringProperty()
     as_new: bpy.props.BoolProperty(name="Save as a New Type", description="The type that was opened stays as it is")
@@ -477,14 +513,14 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
     def _used(p) -> int:
         """About how many rows the open tab has."""
         if p.tab == "POSTS":
-            return 8 if p.posts.on else 1
+            return 9 if p.posts.on else 1
         if p.tab == "RAILS":
             return 1 + 4 * len(p.rails)
         if p.tab == "HANDRAILS":
             return 1 + 7 * len(p.handrails)
         if p.tab == "EDGE":
             return 7 if p.edge.on else 1
-        return {"NONE": 1, "BALUSTERS": 8, "BARS": 7, "SCROLLS": 10}.get(p.infill.kind, 9)
+        return {"NONE": 1, "BALUSTERS": 9, "BARS": 8, "SCROLLS": 11}.get(p.infill.kind, 10)
 
     @staticmethod
     def draw_type(layout, p) -> None:
@@ -509,11 +545,22 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
             for name in names:
                 row.prop(group, name)
 
+    @staticmethod
+    def _stands(layout, p) -> None:
+        row = layout.row(align=True)
+        row.label(text="Posts Stand:")
+        for value, words, _about in STANDS:
+            part = row.row(align=True)
+            part.enabled = value != "LINE" or p.infill.kind != "SCROLLS"  # it could be climbed
+            part.prop_enum(p, "stands", value, text=words)
+
     def draw_posts(self, layout, p) -> None:
         g = p.posts
         layout.prop(g, "on")
         if not g.on:
             return
+        if p.infill.kind != "NONE":
+            self._stands(layout, p)
         size = ("width",) if g.shape == "ROUND" else ("width", "depth")
         self._rows(layout, g, ("shape", "material"), size, ("spacing", "twin"))
         self._rows(layout, g, ("corner", "corner_gap") if g.corner == "TWO" else ("corner",))
@@ -551,6 +598,8 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
         layout.prop(g, "kind")
         if g.kind == "NONE":
             return
+        if p.posts.on:
+            self._stands(layout, p)
         layout.prop(g, "material")
         if g.kind in ("BALUSTERS", "BARS", "SCROLLS"):
             size = ("width",) if g.shape == "ROUND" else ("width", "depth")

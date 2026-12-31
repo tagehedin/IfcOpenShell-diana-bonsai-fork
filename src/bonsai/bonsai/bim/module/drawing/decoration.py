@@ -41,6 +41,7 @@ from mathutils import Matrix, Vector
 
 import bonsai.bim.module.drawing.helper as helper
 import bonsai.tool as tool
+from bonsai.bim.fork_halo import halo
 from bonsai.bim.module.drawing import cut_decorator_batches  # fork: cached CutDecorator batches
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
 from bonsai.bim.module.drawing.helper import format_distance
@@ -498,7 +499,7 @@ class BaseDecorator:
         blf.rotation(font_id, ang)
         blf.color(font_id, *color)
         blf.enable(font_id, blf.SHADOW)
-        blf.shadow(font_id, 6, 0, 0, 0, 1)
+        blf.shadow(font_id, 6, *halo())  # fork: light behind dark letters
         blf.draw(font_id, text)
         blf.disable(font_id, blf.ROTATION)
         blf.disable(font_id, blf.SHADOW)

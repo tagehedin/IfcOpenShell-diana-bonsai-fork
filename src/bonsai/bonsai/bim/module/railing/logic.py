@@ -1474,14 +1474,14 @@ PRESETS = {
         "rails": [_flat(1100, width=50, height=10), _flat(60, width=40, height=10, run="BETWEEN")],
         "infill": {"kind": "BALUSTERS", "shape": "ROUND", "width": 12, "depth": 12, "gap": 98},
     }),
-    "SCROLLS": ("Scrolled Bars", "Smidesräcke med voluter, lika järn", {
+    "SCROLLS": ("Scrolled Bars", "Voluträcke lika järn", {
         "offset": -102,
         "posts": {"width": 12, "depth": 40, "spacing": 1200, "foot": "ARM", "drop": 140, "plate": 100, "corner": "TWO", "corner_gap": 60},
         "rails": [_flat(1100, width=40, height=10, offset=40), _flat(-10, width=40, height=10, offset=40)],
         "infill": {"kind": "SCROLLS", "offset": 40, "shape": "RECT", "width": 8, "depth": 20, "gap": 92, "coil": 100, "same": True},
         "edge": {"on": True, "size": "UPE 200", "below": 20},
     }),
-    "SCROLLS_SLOPED": ("Scrolled Bars, Sloped", "Smidesräcke med voluter, lutande järn", {
+    "SCROLLS_SLOPED": ("Scrolled Bars, Sloped", "Voluträcke lutande järn", {
         "offset": -102,
         "posts": {"width": 12, "depth": 40, "spacing": 1200, "foot": "ARM", "drop": 140, "plate": 100, "corner": "TWO", "corner_gap": 60},
         "rails": [_flat(1100, width=40, height=10, offset=40), _flat(-10, width=40, height=10, offset=40)],

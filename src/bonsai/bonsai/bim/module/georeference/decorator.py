@@ -26,6 +26,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
+from bonsai.bim.fork_halo import halo
 from bonsai.bim.module.georeference.data import GeoreferenceData
 
 
@@ -69,7 +70,7 @@ class GeoreferenceDecorator(tool.Blender.ViewportDecorator):
         color = self.addon_prefs.decorations_colour
         blf.color(self.font_id, *color)
         blf.enable(self.font_id, blf.SHADOW)
-        blf.shadow(self.font_id, 6, 0, 0, 0, 1)
+        blf.shadow(self.font_id, 6, *halo())  # fork: light behind dark letters
 
         if props.has_blender_offset:
             text = "Blender Origin"

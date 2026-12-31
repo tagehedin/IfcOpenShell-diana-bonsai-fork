@@ -34,6 +34,7 @@ links.py    Links: the list of linked models; links_menu.py what can be done wit
 notes.py    the window with dimensions, texts and lines in Drawings
 issues.py   the window with the BCF issues in Clashes: the list, and everything in the chosen one
 find.py     Do Anything (Ctrl F): a search over all of the above
+look.py     the light view: white, with the grid; every file gets it once
 storeys.py  one click: draw on this storey, and hide what is above it
 to_storey.py  Storey on the card: move what is selected to another storey
 storey_edit.py  the plus, the padlock and typing in the ladder
@@ -59,6 +60,7 @@ from . import (
     keys,
     links,
     log,
+    look,
     menus,
     modes,
     new_opening,
@@ -152,6 +154,7 @@ classes = (
     storey_edit.StoreyText,
     storey_edit.LockStoreys,
     modes.SwitchMode,
+    look.LightView,
     overlay.Press,
     overlay.ChooseMore,
     overlay.SimpleOverlay,
@@ -172,11 +175,13 @@ def register():
     palette.read()
     keys.register()
     log.register()
+    look.register()
     bpy.app.handlers.load_post.append(modes.opened)
     visibility_why.register_checker("spaces", spaces_menu.why_not_seen)
 
 
 def unregister():
+    look.unregister()
     log.unregister()
     if modes.opened in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(modes.opened)

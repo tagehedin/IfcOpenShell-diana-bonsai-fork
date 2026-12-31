@@ -112,6 +112,7 @@ from mathutils.kdtree import KDTree
 
 import bonsai.tool as tool
 from bonsai.bim.fast_selection import selected_count  # fork: perf rank 3, cheap selection count for polls
+from bonsai.bim.fork_halo import halo
 from bonsai.bim.module.drawing.shaders import ExtrusionGuidesShader
 
 if TYPE_CHECKING:
@@ -550,7 +551,7 @@ class DimensionTextRenderer:
         font_size = tool.Blender.scale_font_size(self.VALUE_FONT_SIZE)
         blf.size(font_id, font_size)
         blf.enable(font_id, blf.SHADOW)
-        blf.shadow(font_id, 6, 0, 0, 0, 1)
+        blf.shadow(font_id, 6, *halo())  # fork: light behind dark letters
 
         text_width, text_height = blf.dimensions(font_id, text)
         offset_distance = (text_height + 4) * offset_sign
@@ -590,7 +591,7 @@ class DimensionTextRenderer:
         font_size = tool.Blender.scale_font_size(self.TOOLTIP_FONT_SIZE)
         blf.size(font_id, font_size)
         blf.enable(font_id, blf.SHADOW)
-        blf.shadow(font_id, 6, 0, 0, 0, 1)
+        blf.shadow(font_id, 6, *halo())  # fork: light behind dark letters
 
         text_width, text_height = blf.dimensions(font_id, prop_display)
 
@@ -3181,7 +3182,7 @@ class GizmoMovable(bpy.types.Gizmo):
         font_size = tool.Blender.scale_font_size(10)
         blf.size(font_id, font_size)
         blf.enable(font_id, blf.SHADOW)
-        blf.shadow(font_id, 6, 0, 0, 0, 1)
+        blf.shadow(font_id, 6, *halo())  # fork: light behind dark letters
 
         text_width, text_height = blf.dimensions(font_id, prop_display)
 

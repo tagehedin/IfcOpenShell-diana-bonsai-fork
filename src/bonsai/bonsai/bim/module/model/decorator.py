@@ -43,6 +43,7 @@ from mathutils import Matrix, Quaternion, Vector
 
 import bonsai.tool as tool
 from bonsai.bim.decorator_cache import TokenCache
+from bonsai.bim.fork_halo import halo
 from bonsai.bim.module.drawing.gizmos import (
     ARC_SEGMENTS,
     DOOR_SWING_ANGLE_MAX,
@@ -514,7 +515,7 @@ class PolylineDecorator(tool.Blender.ViewportDecorator):
         line_height = tool.Blender.scale_font_size() * 1.25
         blf.size(self.font_id, font_size)
         blf.enable(self.font_id, blf.SHADOW)
-        blf.shadow(self.font_id, 6, 0, 0, 0, 1)
+        blf.shadow(self.font_id, 6, *halo())  # fork: light behind dark letters
         color = self.addon_prefs.decorations_colour
         color_highlight = self.addon_prefs.decorator_color_special
         new_line = 0

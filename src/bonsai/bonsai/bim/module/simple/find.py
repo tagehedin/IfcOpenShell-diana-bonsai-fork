@@ -85,6 +85,7 @@ PROJECT = (
         "",
         "webcam camera head face kamera ansikte huvud djup",
     ),
+    Entry("Light View", "View", _call("fork_light_view"), "", "", "dark white background grid ljus mörk vit bakgrund"),
     Entry("Parallax Settings", "View", _call("fork_parallax_settings"), "", "", "strength styrka kamera"),
     Entry("New Storey", "Project", _call("fork_simple_add_storey"), "MODEL", "", "level floor våning plan"),
 )
