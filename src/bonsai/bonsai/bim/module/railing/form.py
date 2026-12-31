@@ -99,7 +99,7 @@ FIELDS = {
         "same": (
             "Same Bar on Stairs",
             bool,
-            "Every bar is the same product, moved up from step to step. Off: the bars are bent to follow the slope",
+            "Every bar is the same product, and stands closer to the next one on a stair, so that the coils touch. Off: the bars are bent to follow the slope",
         ),
         "group_gap": ("Between Them", 1, 500),
         "thickness": ("Thickness", 0.5, 200),

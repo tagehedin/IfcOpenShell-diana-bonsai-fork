@@ -171,6 +171,9 @@ LINE = {
 }
 
 
+END_BAR = 10.0  # upright at the ends of a row of scrolled bars
+
+
 class RailingError(Exception):
     """Something the user can correct. The text is shown as it is."""
 
@@ -404,6 +407,35 @@ def sweep(role: str, material: str, section: tuple, points: list, closed: bool =
         if across == (0.0, 0.0, 0.0):
             across = (1.0, 0.0, 0.0)
         return [Piece(role, material, section, points[0], along, across, math.dist(*points))]
+    twisted = []
+    if role == "EDGE":  # a rail is so thin that it follows by a twist nobody sees, and its corner stays smooth
+        twisted = [i for i in range(0 if closed else 1, len(points) - (not closed)) if _turns_in_slope(points, i)]
+    if twisted:  # a part for each side of such a corner: they are cut by the same plane, but do not have the same end
+        if closed:
+            points = points[twisted[0] :] + points[: twisted[0]]
+            points.append(points[0])
+            twisted = [i - twisted[0] for i in twisted[1:]]
+        marks, out = [0, *twisted, len(points) - 1], []
+        for a, b in zip(marks, marks[1:]):
+            before = points[a - 1] if a else points[-2] if closed else None
+            after = points[b + 1] if b < len(points) - 1 else points[1] if closed else None
+            out.append(_mitred(role, material, section, points[a : b + 1], False, before, after))
+        return out
+    return [_mitred(role, material, section, points, closed)]
+
+
+def _turns_in_slope(points: list, i: int) -> bool:
+    """Whether it turns at this point, seen from above, and is not level on both sides of it."""
+    n = len(points)
+    u, v = _unit(_sub(points[i], points[i - 1])), _unit(_sub(points[(i + 1) % n], points[i]))
+    a, b = _unit((u[0], u[1], 0.0)), _unit((v[0], v[1], 0.0))
+    if (0.0, 0.0, 0.0) in (a, b) or (abs(u[2]) < 0.02 and abs(v[2]) < 0.02):
+        return False
+    return _dot(a, b) < 0.9995
+
+
+def _mitred(role, material, section, points: list, closed: bool, before_it=None, after_it=None) -> Piece:
+    """`before_it`, `after_it`: the points that the line comes from and goes on to, when this is a part of it."""
     n, ring = len(points), outline(*section)
     sides = [_unit(_sub(points[(i + 1) % n], points[i])) for i in range(n if closed else n - 1)]
     lefts = []
@@ -416,7 +448,9 @@ def sweep(role: str, material: str, section: tuple, points: list, closed: bool =
         before = (i - 1) % n if closed or i > 0 else 0
         side, left = sides[after], lefts[after]
         up = _cross(side, left)
-        normal = _unit(_add(sides[before], side))
+        come = _unit(_sub(p, before_it)) if i == 0 and before_it else sides[before]
+        go = _unit(_sub(after_it, p)) if i == n - 1 and after_it else side
+        normal = _unit(_add(come, go))
         lean = _dot(side, normal)
         for x, y in ring:
             q = _add(_add((0.0, 0.0, 0.0), left, x), up, y)
@@ -429,7 +463,7 @@ def sweep(role: str, material: str, section: tuple, points: list, closed: bool =
         faces += [(a + k, a + (k + 1) % m, b + (k + 1) % m, b + k) for k in range(m)]
     if not closed:
         faces += [tuple(reversed(range(m))), tuple(range((n - 1) * m, n * m))]
-    return [Piece(role, material, points=out, faces=faces)]
+    return Piece(role, material, points=out, faces=faces)
 
 
 def sheet(role: str, material: str, spots: list, thickness: float) -> list[Piece]:
@@ -559,6 +593,7 @@ class Railing:
         self._check()
         self.rails = sorted(self.d["rails"], key=lambda r: -r["top"])
         self.pieces: list[Piece] = []
+        self._made_rows: list | None = None
         self._stations()
         self._posts()
         self._rails()
@@ -774,8 +809,7 @@ class Railing:
             section = (r["shape"], r["width"], height)
             middle = r["top"] - height / 2
             if r is self._lower_rail():  # the bars are what they are: this rail goes to where they end
-                for a, b, *posts in self.bays:
-                    self._between_posts(r["material"], section, self._off(r["offset"]), middle, (a, b, *posts))
+                self._rail_under_bars(r, section)
                 continue
             self._bar("RAIL", r["material"], section, self._off(r["offset"]), middle, r["run"], r["bend"])
 
@@ -784,42 +818,88 @@ class Railing:
         f = self.d["infill"]
         if f["kind"] != "SCROLLS" or not f["same"] or max(map(abs, self.line.slopes)) < 0.02:
             return None
-        if not self.stations:
-            raise RailingError("The same bar on a stair needs posts: the lower rail changes its height there.")
         low = [r for r in self.rails if r["top"] < self.d["height"] * 0.5]
         return low[-1] if low else None
 
-    def _between_posts(self, material, section, off, middle, bay) -> None:
-        a, b, *posts = bay
-        slope, thick = self._true_side(a, b)[1], section[2] / 2
-        stretch = math.hypot(1, slope) - 1
-        middle += self._equal_bar(slope)[3] - (self._span()[0] + thick * stretch)
-        self._room(1)
-        into = min(thick * abs(slope), self.d["posts"]["width"] * 0.45)
-        part = self.line.part(max(a - into * posts[0], 0.0), min(b + into * posts[1], self.line.length), off)
-        self.pieces += sweep("RAIL", material, section, [self._z(p, middle) for p in part])
+    def _rail_under_bars(self, rail: dict, section: tuple) -> None:
+        """For each side at the height of its bars; upright pieces join the ends where two heights meet."""
+        line, off, thick, sides = self.line, self._off(rail["offset"]), section[2], self._rows()
+        path = line.beside(off)
+        ends = []
+        for i, side in enumerate(sides):
+            a, b = path[i], path[(i + 1) % len(path)]
+            middle = side["rail"] - thick / 2 * math.hypot(1, side["slope"])
+            along = _unit(_sub(b, a))
+            past = [section[1] / 2 if self._turns(k) else 0.0 for k in (i, i + 1)]  # round the corner
+            points = [self._z(_add(a, along, -past[0]), middle), self._z(_add(b, along, past[1]), middle)]
+            self.pieces += sweep("RAIL", rail["material"], section, points)
+            ends.append(middle)
+        for i in range(0 if line.closed else 1, line.n):
+            low, high = sorted((ends[i - 1], ends[i]))
+            if high - low > 1:
+                self._upright(path[i], line.sides[i - 1], thick, section[1], low, high, rail["material"])
 
-    def _true_side(self, a: float, b: float) -> tuple[float, float]:
-        """(how much longer this part is where the filling stands, its slope there): beside the line a side is longer
-        or shorter than the line itself."""
-        off = self._off(self.d["infill"]["offset"])
-        p, q = self.line.spot(a, off), self.line.spot(b, off, before=True)
-        flat = math.dist(p[:2], q[:2])
-        return (flat / (b - a), (q[2] - p[2]) / flat) if flat > 1 else (1.0, 0.0)
+    def _turns(self, i: int) -> bool:
+        """Whether the line turns, seen from above, at this point."""
+        line = self.line
+        if not line.closed and i in (0, line.n):
+            return False
+        return _dot(line.sides[i - 1], line.sides[i % line.n]) < 0.999
 
-    def _equal_bar(self, slope: float) -> tuple[float, float, float, float]:
-        """(coil, how far its head stands to the side, height of its foot, height of the rail under it) of a bar that
-        is the same everywhere. Heights are above the line, below the middle of its upper coil. It leans up the slope."""
-        f, (bottom, top) = self.d["infill"], self._span()
-        module = f["gap"] + f["width"]
-        coil, aside = min(f["coil"], module - 2), f["lean"] * module
-        if abs(slope) > 0.02:
-            aside = math.copysign(aside, slope)
-        q, r = math.hypot(1, slope), coil / 2
+    def _upright(self, at, side, thick, deep, low, high, material) -> None:
+        origin = self._z(at, low)
+        self.pieces.append(Piece("RAIL", material, ("RECT", thick, deep), origin, (0.0, 0.0, 1.0), side, high - low))
+
+    def _rows(self) -> list[dict]:
+        """How the scrolled bars stand on each side of the line, measured where they are. One unbroken row a side, inside
+        the posts: coils touch each other and the bars at both ends. Their size is the same everywhere; it is a little
+        below the wanted one, whatever leaves least over on all sides. Heights are above the line:
+        `head`, `foot`: middle of the coils, `rail`: upper side of what they stand on, `under`: lower side of the upper rail.
+        """
+        if self._made_rows is not None:
+            return self._made_rows
+        f, (bottom, top), line = self.d["infill"], self._span(), self.line
+        deep = f["width"] if f["shape"] == "ROUND" else f["depth"]
+        path, sides, start = line.beside(self._off(f["offset"])), [], 0.0
         rail = next((x for x in self.rails if x["top"] - self._size(x) == top), None)
-        under = top - (self._size(rail) / 2 * (q - 1) if rail else 0.0)  # lower side of the upper rail
-        foot = under - r * q + r - (top - bottom)
-        return coil, aside, foot, foot + r + slope * aside - r * q
+        ups = {math.copysign(1, v) for v in line.slopes if abs(v) > 0.02}
+        for i in range(line.n):
+            a, b = path[i], path[(i + 1) % len(path)]
+            long = math.dist(a[:2], b[:2])
+            slope = (b[2] - a[2]) / long if long > 1 else 0.0
+            # they lean up a slope; where nothing speaks against it on the level the same way
+            way = math.copysign(1, slope) if abs(slope) > 0.02 else next(iter(ups)) if len(ups) == 1 else 1.0
+            free = [END_BAR if not line.closed and k in (0, line.n) else deep / 2 * self._turns(k) for k in (i, i + 1)]
+            q = math.hypot(1, slope)
+            under = top - (self._size(rail) / 2 * (q - 1) if rail else 0.0)
+            side = {"a": a, "start": start, "long": long, "slope": slope, "q": q if f["same"] else 1.0, "under": under}
+            sides.append(side | {"free": free, "wide": long - sum(free), "way": way * (1 if f["lean"] >= 0 else -1)})
+            start += long
+        most, best = min(f["coil"], f["gap"] + f["width"]), None
+        for k in range(81):
+            coil = most * (1 - k * 0.001)
+            left = 0.0
+            for side in sides:
+                apart = coil / side["q"]
+                n = max(1, math.floor((side["wide"] - coil + apart) / apart + 1e-4))
+                left = max(left, (side["wide"] - coil + apart) / n - apart)
+            if best is None or left < best[0] - 0.05:
+                best = left, coil
+        coil, lean, r = best[1], abs(int(f["lean"])), best[1] / 2
+        size = math.hypot(lean * coil, top - bottom - coil)  # of a bar, from coil to coil: always the same
+        for side in sides:
+            apart, q = coil / side["q"], side["q"]
+            side["n"] = n = max(1, math.floor((side["wide"] - coil + apart) / apart + 1e-4))
+            side["apart"] = apart = (side["wide"] - coil) / (n - 1) if n > 1 else apart
+            side["coil"], side["head"] = coil, side["under"] - r * q if f["same"] else top - r
+            tall = math.sqrt(max(size**2 - (lean * apart) ** 2, 1.0)) if f["same"] else top - bottom - coil
+            side["tall"] = tall
+            side["foot"] = side["head"] + (
+                abs(side["slope"]) * lean * apart * (1 if f["lean"] >= 0 else -1) - tall if f["same"] else -tall
+            )
+            side["rail"] = side["foot"] - r * q
+        self._made_rows = sides
+        return sides
 
     @staticmethod
     def _size(rail: dict) -> float:
@@ -891,100 +971,126 @@ class Railing:
                     )
 
     def _fill_scrolls(self) -> None:
-        """Bars with a coil at both ends. A bar fills one opening at its foot and another one, `lean` further on, at its
-        head; those that would pass the end of a bay are cut there and fixed to the post."""
-        f, line = self.d["infill"], self.line
-        bottom, top = self._span()
-        thick, lean = f["width"], int(f["lean"])
+        """Bars with a coil at both ends. The head of a bar is above the foot of another one, `lean` further on. One that
+        passes a corner bends round it; at the ends of the line they are cut, and fixed to an upright there."""
+        f, line, posts = self.d["infill"], self.line, self.d["posts"]
+        thick, lean, same = f["width"], abs(int(f["lean"])), f["same"]
         deep = thick if f["shape"] == "ROUND" else f["depth"]
-        off, ring = self._off(f["offset"]), outline(f["shape"], thick, deep)
-        if f["shape"] == "ROUND":
-            ring = ring[::2]  # many turns: ten sides are enough
-        for a, b, *_posts in self.bays:
-            marks = [a, *[c for c in self.corners if a + 1 < c < b - 1], b]
-            for c, d in zip(marks, marks[1:]):
-                n = max(1, math.ceil((d - c) / (f["gap"] + thick) - 1e-6))
-                apart = (d - c) / n
-                coil, first, slope, k_side = min(f["coil"], apart - 2), c, 0.0, 1.0
-                if f["same"]:  # always as far apart; what is left over is shared between the ends
-                    k_side, slope = self._true_side(c, d)
-                    coil, aside, foot, _rail = self._equal_bar(slope)
-                    apart = (f["gap"] + thick) / k_side
-                    n = max(1, math.floor((d - c) / apart + 1e-6))
-                    first, lean = (c + d - n * apart) / 2, int(math.copysign(f["lean"], aside)) if f["lean"] else 0
-                if coil < thick * 3 or top - bottom < 2.2 * coil:
-                    raise RailingError("There is no room for the coils: make them smaller, or the openings larger.")
-                if (coil / 2 - thick) / max(f["turns"] - 0.5, 0.2) < thick * 1.5:
-                    raise RailingError("The coils are too tight: fewer turns, thinner bars or larger coils.")
-                shape = _scroll(coil, thick, f["turns"], aside if f["same"] else lean * apart, top - bottom)
-                self._room(n + abs(lean))
-                for k in range(-max(lean, 0), n - min(lean, 0)):
-                    at, rigid = first + k * apart + (apart - coil / k_side) / 2, None
-                    if f["same"]:
-                        head = coil / 2 + aside
-                        path = [(at + x / k_side, foot + z + slope * (head - x)) for x, z in shape]
-                        path = _between(path, c, d)
-                        left = min((p[0] for p in path), default=at)
-                        rigid = foot + slope * (head - (left - at) * k_side), k_side, slope
-                    else:
-                        path = _between([(at + x, bottom + z) for x, z in shape], c, d)
-                    if len(path) > 1 and f["shape"] == "RECT":
-                        self.pieces.append(self._flat_bar(f["material"], path, thick, deep, off, line, rigid))
-                    elif len(path) > 1:
-                        self.pieces.append(self._ribbon(f["material"], path, ring, off, line, rigid))
+        if self.stations and abs(f["offset"] - posts["offset"]) < (posts["depth"] + deep) / 2 - 0.5:
+            raise RailingError(
+                "Scrolled bars and posts cannot stand in the same plane: it could be climbed. Move the filling inside the posts."
+            )
+        (bottom, top), rows = self._span(), self._rows()
+        coil = rows[0]["coil"]
+        r = coil / 2
+        if coil < thick * 3 or top - bottom < 2.2 * coil:
+            raise RailingError("There is no room for the coils: make them smaller, or the openings larger.")
+        if (r - thick) / max(f["turns"] - 0.5, 0.2) < thick * 1.5:
+            raise RailingError("The coils are too tight: fewer turns, thinner bars or larger coils.")
+        self._room(sum(side["n"] for side in rows) + 2 * lean * len(rows))
+        total = sum(side["long"] for side in rows)
+        whole = _scroll(coil, thick, f["turns"], lean * coil, top - bottom)
+        angle = math.atan2(top - bottom - coil, lean * coil)
 
-    @staticmethod
-    def _flat_bar(material, path: list, thick: float, deep: float, off: float, line, rigid=None) -> Piece:
-        """A flat bar along (distance, height) points: its outline from the side, as thick as the bar is deep. Bars that
-        are alike get equal outlines, so they share one profile in IFC. `rigid`: of a bar that
-        keeps its shape on a slope the height of its foot, how much longer the side is there, and its slope."""
-        s0, s1 = (max(0.0, min(f(p[0] for p in path), line.length)) for f in (min, max))
-        a, b = line.spot(s0, off + deep / 2), line.spot(s1, off + deep / 2, before=True)
-        flat = math.dist(a[:2], b[:2])
-        if flat < 1:
-            s1 = min(s0 + 1, line.length)
-            s0 = s1 - 1
-            a, b = line.spot(s0, off + deep / 2), line.spot(s1, off + deep / 2, before=True)
-            flat = math.dist(a[:2], b[:2])
-        along, slope, fit = ((b[0] - a[0]) / flat, (b[1] - a[1]) / flat, 0.0), (b[2] - a[2]) / flat, flat / (s1 - s0)
-        foot = 0.0
-        if rigid is not None:
-            foot, fit, slope = rigid
-        left, right = [], []
-        for i, (s, z) in enumerate(path):
-            before, after = path[max(i - 1, 0)], path[min(i + 1, len(path) - 1)]
-            ds, dz = after[0] - before[0], after[1] - before[1]
-            if rigid is not None:
-                ds, dz = ds * fit, dz + slope * ds * fit
-            size = math.hypot(ds, dz) or 1.0
-            for side, k in ((left, -0.5), (right, 0.5)):
-                x = (s - s0) * fit + k * thick * dz / size * (fit if rigid is None else 1.0)
-                up = slope * ((s - s0) * fit if rigid is not None else x)
-                side.append((round(x, 1), round(z - k * thick * ds / size + up - foot, 1)))
-        ring, a = tuple(right + left[::-1]), _add(a, (0.0, 0.0, 1.0), foot)
-        return Piece("INFILL", material, ("OUTLINE", ring), a, tuple(-c for c in _left(along)), along, deep)
+        def spot(side, k):  # middle of coil k
+            return side["start"] + side["free"][0] + r + k * side["apart"]
 
-    def _ribbon(self, material, path: list, ring: list, off: float, line, rigid=None) -> Piece:
-        """A bar along (distance, height) points in the face of the railing."""
-        points, n, m = [], len(path), len(ring)
-        for i, (s, z) in enumerate(path):
+        def ground(side, u):
+            return side["a"][2] + (u - side["start"]) * side["slope"]
+
+        def shape(aside, tall, way, rigid):
+            """From the middle of its lower coil."""
+            points = whole if rigid else _scroll(coil, thick, f["turns"], abs(aside), tall + coil)
+            turn = math.atan2(tall, abs(aside)) - angle if rigid else 0.0
+            c, d = math.cos(turn), math.sin(turn)
+            return [(way * ((x - r) * c - (z - r) * d), (x - r) * d + (z - r) * c) for x, z in points]
+
+        def put(i, path):
+            if len(path) > 1:
+                self.pieces.append(self._scrolled(rows[i], line.sides[i], path, thick, deep))
+
+        for i, side in enumerate(rows):
+            way, n = int(side["way"]), side["n"]
+            first, last = side["start"], side["start"] + side["long"]
+            for k in range(-lean, n + lean):  # the foot is at k, the head at k + lean, in the direction it leans
+                foot, head = k, k + way * lean
+                inside = [0 <= foot < n, 0 <= head < n]
+                if not any(inside):
+                    continue
+                u0, u1 = spot(side, foot), spot(side, head)
+                if all(inside):
+                    path = [(u0 + x, z) for x, z in shape(u1 - u0, side["tall"], way, same)]
+                    lift = (
+                        [ground(side, u0) + side["foot"]] * len(path)
+                        if same
+                        else [ground(side, u) + side["foot"] for u, _z in path]
+                    )
+                    put(i, [(u, z + up) for (u, z), up in zip(path, lift)])
+                    continue
+                out = head if inside[0] else foot  # what is past the end
+                j, round_ = i + 1 if out >= n else i - 1, 0.0
+                if line.closed and not 0 <= j < len(rows):
+                    j, round_ = j % len(rows), total if out >= n else -total
+                onto = rows[j] if 0 <= j < len(rows) and (len(rows) > 1 or line.closed) else None
+                there = (out - n if out >= n else onto["n"] + out) if onto else 0
+                if onto and onto["way"] == side["way"] and 0 <= there < onto["n"]:
+                    if not inside[0]:
+                        continue  # made from the side of its foot
+                    u1 = spot(onto, there) + round_
+                    z0 = ground(side, u0) + side["foot"]
+                    z1 = ground(onto, u1 - round_) + onto["head"]
+                else:
+                    onto, extra = None, side["free"][out >= n] * 2 + coil - side["apart"]
+                    u0, u1 = (u0, u1 + way * extra) if inside[0] else (u0 - way * extra, u1)
+                    z0, z1 = ground(side, u0) + side["foot"], ground(side, u1) + side["head"]
+                path = [(u0 + x, z0 + z) for x, z in shape(u1 - u0, z1 - z0, way, False)]
+                past = deep / 2 if onto and self._turns(i + 1 if out >= n else i) else -END_BAR / 2 if not onto else 0.0
+                put(i, _between(path, first - past, last + past))
+                if onto:
+                    path = [(u - round_, z) for u, z in path]
+                    put(j, _between(path, onto["start"] - past, onto["start"] + onto["long"] + past))
+        if not line.closed:
+            material = f["material"]
+            for i, side, back in ((0, rows[0], 0), (len(rows) - 1, rows[-1], 1)):
+                u = side["start"] + (side["long"] - END_BAR / 2 if back else END_BAR / 2)
+                z = ground(side, u)
+                at = _add(side["a"], line.sides[i], u - side["start"])[:2]
+                q = math.hypot(1, side["slope"])
+                self._upright(
+                    (*at, z), line.sides[i], END_BAR, deep, side["rail"] - 2 * q, side["under"] + 2 * q, material
+                )
+
+    def _scrolled(self, side: dict, along: tuple, path: list, thick: float, deep: float) -> Piece:
+        """A bar along (distance, height) points in the face of the railing. A flat one is its outline from the side, as
+        thick as the bar is deep; equal bars get equal outlines, so they share one profile in IFC."""
+        f, n, across = self.d["infill"], len(path), _left(along)
+        u0, z0 = min(u for u, _z in path), min(z for _u, z in path)
+        origin = _add(side["a"], along, u0 - side["start"])[:2]
+        square = []
+        for i in range(n):
             before, after = path[max(i - 1, 0)], path[min(i + 1, n - 1)]
-            ds, dz = after[0] - before[0], after[1] - before[1]
-            slope = line.slopes[line.side(s)]
-            dz += slope * ds if rigid is not None else 0.0
-            size = math.hypot(ds, dz) or 1.0
-            for x, y in ring:
-                x0, y0, z0 = line.spot(min(max(s, 0.0), line.length), off - y)
-                side = line.sides[line.side(s)]
-                move = x * dz / size  # square to the bar, in the face
-                rise = z0 + z - x * ds / size + (slope * move if rigid is None else 0.0)
-                points.append((x0 + side[0] * move, y0 + side[1] * move, rise))
-        faces = []
+            du, dz = after[0] - before[0], after[1] - before[1]
+            size = math.hypot(du, dz) or 1.0
+            square.append((dz / size, -du / size))
+        spots = [(u - u0, z - z0) for u, z in path]
+        if f["shape"] == "RECT":
+            edge = lambda k: [
+                (round(x + k * thick * a, 1), round(z + k * thick * b, 1)) for (x, z), (a, b) in zip(spots, square)
+            ]
+            at = _add((*origin, z0), across, deep / 2)
+            ring = tuple(edge(0.5) + edge(-0.5)[::-1])
+            return Piece("INFILL", f["material"], ("OUTLINE", ring), at, tuple(-c for c in across), along, deep)
+        ring = outline(f["shape"], thick, deep)[::2]  # many turns: ten sides are enough
+        m, points, faces = len(ring), [], []
+        for (x, z), (a, b) in zip(spots, square):
+            for v, w in ring:
+                spot = _add(_add((*origin, z0 + z + v * b), along, x + v * a), across, -w)
+                points.append(spot)
         for i in range(n - 1):
             a, b = i * m, (i + 1) * m
             faces += [(b + k, b + (k + 1) % m, a + (k + 1) % m, a + k) for k in range(m)]
         faces += [tuple(range(m)), tuple(reversed(range((n - 1) * m, n * m)))]
-        return Piece("INFILL", material, points=points, faces=faces)
+        return Piece("INFILL", f["material"], points=points, faces=faces)
 
     def _fill_bars(self) -> None:
         f = self.d["infill"]
@@ -1204,10 +1310,13 @@ def _scroll(coil: float, thick: float, turns: float, aside: float, height: float
     half a turn round the middle."""
     r, small, half = (coil - thick) / 2, max(thick * 0.6, coil * 0.08), []
     whole = max(turns, 0.5) * math.tau
-    steps = math.ceil(whole / math.radians(30))
-    for k in range(steps + 1):
-        left = whole * (1 - k / steps)  # angle that is left until the bar goes straight up
-        inward = max(0.0, left - math.pi) / max(whole - math.pi, 1e-9)  # the outer half turn is round
+    # the outer part is a circle, a little more than half of it: there it touches the next one, also in a slope
+    circle = math.pi + min(math.radians(50), (whole - math.pi) / 2)
+    inner = math.ceil((whole - circle) / math.radians(30))
+    outer = math.ceil(circle / math.radians(16))
+    angles = [whole - (whole - circle) * k / inner for k in range(inner)]
+    for left in [*angles, *(circle * (1 - k / outer) for k in range(outer + 1))]:  # until the bar goes straight up
+        inward = max(0.0, left - circle) / max(whole - circle, 1e-9)
         radius = r + (small - r) * inward
         half.append((coil / 2 + radius * math.cos(math.pi + left), coil / 2 + radius * math.sin(math.pi + left)))
     if aside < 0:  # it leans the other way: seen from behind
@@ -1366,17 +1475,17 @@ PRESETS = {
         "infill": {"kind": "BALUSTERS", "shape": "ROUND", "width": 12, "depth": 12, "gap": 98},
     }),
     "SCROLLS": ("Scrolled Bars", "Smidesräcke med voluter, lika järn", {
-        "offset": -95,
-        "posts": {"width": 12, "depth": 40, "spacing": 1200, "foot": "ARM", "drop": 140, "plate": 100},
-        "rails": [_flat(1100, width=40, height=10), _flat(-10, width=40, height=10, run="BETWEEN")],
-        "infill": {"kind": "SCROLLS", "shape": "RECT", "width": 8, "depth": 20, "gap": 92, "coil": 100, "same": True},
+        "offset": -102,
+        "posts": {"width": 12, "depth": 40, "spacing": 1200, "foot": "ARM", "drop": 140, "plate": 100, "corner": "TWO", "corner_gap": 60},
+        "rails": [_flat(1100, width=40, height=10, offset=40), _flat(-10, width=40, height=10, offset=40)],
+        "infill": {"kind": "SCROLLS", "offset": 40, "shape": "RECT", "width": 8, "depth": 20, "gap": 92, "coil": 100, "same": True},
         "edge": {"on": True, "size": "UPE 200", "below": 20},
     }),
     "SCROLLS_SLOPED": ("Scrolled Bars, Sloped", "Smidesräcke med voluter, lutande järn", {
-        "offset": -95,
-        "posts": {"width": 12, "depth": 40, "spacing": 1200, "foot": "ARM", "drop": 140, "plate": 100},
-        "rails": [_flat(1100, width=40, height=10), _flat(15, width=40, height=10, run="BETWEEN")],
-        "infill": {"kind": "SCROLLS", "shape": "RECT", "width": 8, "depth": 20, "gap": 92, "coil": 100},
+        "offset": -102,
+        "posts": {"width": 12, "depth": 40, "spacing": 1200, "foot": "ARM", "drop": 140, "plate": 100, "corner": "TWO", "corner_gap": 60},
+        "rails": [_flat(1100, width=40, height=10, offset=40), _flat(-10, width=40, height=10, offset=40)],
+        "infill": {"kind": "SCROLLS", "offset": 40, "shape": "RECT", "width": 8, "depth": 20, "gap": 92, "coil": 100},
         "edge": {"on": True, "size": "UPE 200", "below": 20},
     }),
     "FLAT_BARS": ("Flat Bars", "Plattjärnsräcke", {
