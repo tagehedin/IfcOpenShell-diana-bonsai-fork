@@ -59,11 +59,13 @@ def set_active_camera_resolution(scene: bpy.types.Scene) -> None:
     if props.update_props and (drawing := tool.Ifc.get_entity(camera_obj)):
         tool.Drawing.sync_perspective_camera_shifts(drawing, camera)
 
-    ortho_scale, aspect_ratio = props.get_scale_and_aspect_ratio()
+    # fork: whole pixels never have exactly the proportions of the drawing, so the camera and the scene were written
+    # at every update of anything
+    ortho_scale, *wanted = props.wanted_resolution()
     scene_render = scene.render
-    if (camera.ortho_scale != ortho_scale) or not tool.Cad.is_x(
-        scene_render.resolution_x / scene_render.resolution_y, aspect_ratio
-    ):
+    if camera.ortho_scale != ortho_scale or [scene_render.resolution_x, scene_render.resolution_y] != [
+        min(max(v, 4), 65536) for v in wanted
+    ]:
         raster_x, raster_y = props.update_camera_resolution()
         scene_render.resolution_x = raster_x
         scene_render.resolution_y = raster_y

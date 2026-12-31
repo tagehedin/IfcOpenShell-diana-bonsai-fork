@@ -103,6 +103,13 @@ classes = (
 addon_keymaps: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
 
 
+def _set_scale(obj: bpy.types.Object, value: float) -> None:
+    # fork: `obj.scale != (1, 1, 1)` is always true, a Vector never equals a tuple. The scale of the active object was
+    # written at every update of anything, inside Blender's own update: needless work, and a crash was seen there.
+    if any(abs(v - value) > 1e-6 for v in obj.scale):
+        obj.scale = (value, value, value)
+
+
 @persistent
 def block_scale(scene: bpy.types.Scene) -> None:
     import bonsai.tool as tool
@@ -110,17 +117,15 @@ def block_scale(scene: bpy.types.Scene) -> None:
     if obj := (getattr(bpy.context, "active_object", None) or bpy.context.view_layer.objects.active):
         if isinstance(obj, bpy.types.Object) and tool.Blender.get_ifc_definition_id(obj):
             if obj.type == "CAMERA":
+                if all(abs(v + 1) <= 1e-6 for v in obj.scale):
+                    return  # fork: right already, no need to ask the IFC at every update
                 camera = tool.Ifc.get_entity(obj)
                 if ifcopenshell.util.element.get_pset(camera, "EPset_Drawing", "TargetView") == "REFLECTED_PLAN_VIEW":
-                    # Only update if scale isn't already (-1, -1, -1)
-                    if obj.scale != (-1, -1, -1):
-                        obj.scale = (-1, -1, -1)
+                    _set_scale(obj, -1)
             else:
-                if obj.scale != (1, 1, 1):
-                    obj.scale = (1, 1, 1)
+                _set_scale(obj, 1)
         elif isinstance(obj, bpy.types.Mesh) and tool.Geometry.get_mesh_props(obj).ifc_definition_id:
-            if obj.scale != (1, 1, 1):
-                obj.scale = (1, 1, 1)
+            _set_scale(obj, 1)
 
 
 def register():

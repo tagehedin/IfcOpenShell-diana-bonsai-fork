@@ -951,10 +951,15 @@ class BIMCameraProperties(PropertyGroup):
         :return: tuple[resolution_x, resolution_y]
         """
         assert isinstance(camera := self.id_data, bpy.types.Camera)
-        ortho_scale, aspect_ratio = self.get_scale_and_aspect_ratio()
-        aspect_ratio = self.width / self.height
-
+        ortho_scale, raster_x, raster_y = self.wanted_resolution()
         camera.ortho_scale = ortho_scale
+        self.raster_x, self.raster_y = raster_x, raster_y
+        return raster_x, raster_y
+
+    def wanted_resolution(self) -> tuple[float, int, int]:
+        """fork: ``camera.ortho_scale``, ``raster_x`` and ``raster_y`` as they should be. Changes nothing."""
+        assert isinstance(camera := self.id_data, bpy.types.Camera)
+        ortho_scale, aspect_ratio = self.get_scale_and_aspect_ratio()
         diagram_scale = tool.Drawing.get_diagram_scale(camera)
         scale_ratio = tool.Drawing.get_scale_ratio(diagram_scale["Scale"])
 
@@ -967,9 +972,7 @@ class BIMCameraProperties(PropertyGroup):
             raster_x = ortho_scale * aspect_ratio * scale_ratio * self.dpi / 0.0254
             raster_y = ortho_scale * scale_ratio * self.dpi / 0.0254
 
-        raster_x, raster_y = int(raster_x), int(raster_y)
-        self.raster_x, self.raster_y = raster_x, raster_y
-        return raster_x, raster_y
+        return ortho_scale, int(raster_x), int(raster_y)
 
     def get_scale_and_aspect_ratio(self) -> tuple[float, float]:
         """
