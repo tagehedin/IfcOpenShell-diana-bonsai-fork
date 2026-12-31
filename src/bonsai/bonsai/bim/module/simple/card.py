@@ -1112,10 +1112,11 @@ def shown(context) -> Card | None:
         from . import sheet_menu
 
         return sheet_menu.shown(context)
-    if modes.mode_of(context.workspace) == "SPACES":
+    if (now := modes.mode_of(context.workspace)) in ("SPACES", "ANALYSIS", "COSTS"):
         from . import spaces_menu
 
-        return spaces_menu.shown(context)
+        if (room := spaces_menu.shown(context)) or now == "SPACES":
+            return room
     if not (found := subjects(context)):
         return None
     if len(found) == 1 and (picking := panes(found[0][1])):

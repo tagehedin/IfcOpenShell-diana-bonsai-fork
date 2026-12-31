@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-KINDS = ("DAYLIGHT", "ENERGY", "FIRE", "COST")
+KINDS = ("DAYLIGHT", "ENERGY", "FIRE", "FRAME", "COST")
 STATES = ("OK", "CLOSE", "BAD", "MISSING", "FACT")
 """OK holds. CLOSE holds, but with little to spare or on a guess. BAD does not hold. MISSING could not be worked out. FACT is only a number."""
 
@@ -79,6 +79,10 @@ def current(kind: str) -> Answer | None:
 def stale(kind: str, stamp: object) -> bool:
     """True when the model has changed since the answer was worked out."""
     return kind in _kept and _kept[kind].stamp != stamp
+
+
+def drop(kind: str) -> None:
+    _kept.pop(kind, None)
 
 
 def forget() -> None:

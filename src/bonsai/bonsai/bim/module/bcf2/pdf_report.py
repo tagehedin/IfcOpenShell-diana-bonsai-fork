@@ -315,7 +315,7 @@ def build_pdf(props, bcfxml, bcf_file: str) -> tuple[bytes, int, int]:
     return write_pdf(lay, title), len(topics), images
 
 
-def write_pdf(lay: Layout, title: str) -> bytes:
+def write_pdf(lay: Layout, title: str, what: str = " - BCF report") -> bytes:
     objects: list[bytes | None] = []
 
     def reserve() -> int:
@@ -359,7 +359,7 @@ def write_pdf(lay: Layout, title: str) -> bytes:
     kids = " ".join(f"{p} 0 R" for p in page_ids)
     objects[pages_id - 1] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode()
     objects[catalog - 1] = f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode()
-    info = add(f"<< /Title ({_pdf_string(title + ' - BCF report')}) /Producer (Bonsai BCF Project 2) >>".encode())
+    info = add(f"<< /Title ({_pdf_string(title + what)}) /Producer (Bonsai) >>".encode())
 
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = []

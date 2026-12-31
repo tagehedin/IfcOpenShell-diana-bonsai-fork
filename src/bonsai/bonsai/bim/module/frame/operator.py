@@ -355,6 +355,9 @@ class MakeFrame(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"WARNING"}, text)
         if len(faults) < len(elements):
             self.report({"INFO"}, f"Frame of {len(elements) - len(faults)} for {kronor(total)}. It lies inside the walls and floors: Show Frames")  # fmt: skip
+        from bonsai.bim.module.frame import tell
+
+        tell.keep()
         _house = None
         return {"FINISHED"}
 
@@ -454,6 +457,9 @@ class RemoveFrames(bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
         for assembly in found:
             builder.remove(assembly)
+        from bonsai.bim.module.frame import tell
+
+        tell.again()
         self.report({"INFO"}, f"{len(found)} frame{'s' * (len(found) > 1)} removed")
 
 

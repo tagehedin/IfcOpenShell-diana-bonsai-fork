@@ -40,6 +40,8 @@ from bonsai.bim.module.railing import builder as railings
 from bonsai.bim.module.town import reach
 
 from . import (
+    analysis_menu,
+    answers,
     build,
     build_here,
     card,
@@ -101,6 +103,7 @@ def forget() -> None:
     issues.forget()
     links.forget()
     notes.forget()
+    answers.forget()
 
 
 def over(region, x: float, y: float) -> bool:
@@ -604,7 +607,7 @@ def _draw_ladder(s: _Sheet, scene, rows) -> None:
 def _rows(mode: str) -> list[tuple]:
     from . import spaces_menu
 
-    return spaces_menu.rows() if mode == "SPACES" else storeys.rows()
+    return spaces_menu.rows() if mode == "SPACES" or spaces_menu.is_on() else storeys.rows()
 
 
 def bar_place(s: _Sheet) -> tuple[float, float, float, float]:
@@ -817,7 +820,13 @@ def _draw_menu(s: _Sheet, context, now: str) -> None:
     _card(x - 4 * u, y0 - 4 * u, x + w * len(module.BAR) + 4 * u, y1 + 4 * u, CARD, 9 * u)
     for number, (key, name, icon) in enumerate(module.BAR, 1):
         window = (
-            key == "ISSUES" and issues.is_open or key == "ANNOTATE" and notes.is_open and module.ready(context, key)
+            key == "ISSUES"
+            and issues.is_open
+            or key == "ANNOTATE"
+            and notes.is_open
+            and module.ready(context, key)
+            or hasattr(module, "shows")
+            and module.shows(context, key)
         )
         on = key == live or window
         s.button(x, y0, x + w, y1, ("bar", key), HOT if on else None)
@@ -892,7 +901,7 @@ def _draw_tiles(s: _Sheet, y0: float, now: str, tiles: list) -> None:
                 _write(text, x, y0 + 6 * u, small, TEXT)
 
 
-WITH_CARDS = ("MODEL", "SPACES", "DRAWINGS", "SHEETS")
+WITH_CARDS = ("MODEL", "SPACES", "DRAWINGS", "SHEETS", "ANALYSIS", "COSTS")
 DOCK = [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(14, 5), (14, 19)], [(16, 9), (19, 9)], [(16, 12), (19, 12)]]
 
 
@@ -1071,7 +1080,7 @@ def _draw_object(s: _Sheet, context) -> None:
             box = [f(b[i] for b in numbers) for i, f in enumerate((min, min, max, max))]
             room = s.left + 14 * u, s.bottom + 165 * u, s.right - 60 * u, s.top - 50 * u
             x0, y = beside(tuple(box), (broad, tall), room, (x0, y), 16 * u) or _docked_place(s, broad, tall)
-    if beside_ := notes.box.get(s.region.as_pointer()):  # the tools of the drawing keep their place
+    if beside_ := notes.box.get(s.region.as_pointer()) or answers.box(s.region):  # what stands there keeps its place
         if x0 + broad + 6 * u > beside_[0] and y > beside_[1]:
             x0 = beside_[0] - broad - 14 * u
     _card(x0 - 6 * u, y - tall - 2 * u, x0 + broad + 6 * u, y + 4 * u, CARD, 9 * u)
@@ -1157,8 +1166,10 @@ def _draw_more(s: _Sheet, x0: float, y: float, wide: float, broad: float, below:
 
 
 def _draw_rooms(s: _Sheet, context) -> None:
-    """In Spaces every room says what it is, where it lies."""
+    """In Spaces every room says what it is, where it lies, and in Analysis what was worked out about it."""
     from . import spaces_menu
+
+    analysis = modes.mode_of(context.workspace) == "ANALYSIS"
 
     u, size, small = s.u, 12 * s.u, 11 * s.u
     for label in spaces_menu.labels():
@@ -1171,15 +1182,18 @@ def _draw_rooms(s: _Sheet, context) -> None:
             return
         if at is None:
             continue
-        wide = max(_width(label.name, size), _width(label.note, small)) + 16 * u
-        tall = (36 if label.note else 22) * u
+        note, ink = label.note, DIM
+        if analysis:
+            note, state = analysis_menu.said_of(label.guid) or ("", "")
+            ink = answers.COLOURS.get(state, DIM)
+        wide = max(_width(label.name, size), _width(note, small)) + 16 * u
+        tall = (36 if note else 22) * u
         x0, y0, action = at.x - wide / 2, at.y - tall / 2, ("room", label.id)
         chosen = label.obj.select_get()
         s.button(x0, y0, x0 + wide, y0 + tall, action, HOT if chosen else HOVER if _hover == action else CARD)
         _write(label.name, at.x - _width(label.name, size) / 2, y0 + tall - 15 * u, size, TEXT)
-        if label.note:
-            ink = TEXT if chosen else DIM
-            _write(label.note, at.x - _width(label.note, small) / 2, y0 + 7 * u, small, ink)
+        if note:
+            _write(note, at.x - _width(note, small) / 2, y0 + 7 * u, small, TEXT if chosen else ink)
 
 
 # --- Blender's side --------------------------------------------------------------------------------------------
@@ -1189,7 +1203,7 @@ def _says_enough(action: tuple | None) -> bool:
     """The name on the button is all there is to say."""
     if action and action[0] == "issue" and (issues.typing or action[1] in ("edit", "choose", "look", "pick")):
         return True
-    if action and action[:2] in (("links", "choose"), ("palette", "take")):
+    if action and action[:2] in (("links", "choose"), ("palette", "take"), ("answer", "fold")):
         return True
     return bool(action) and (action[0] in ("mode", "bar") or action[0] == "build" and not action[2])
 
@@ -1251,7 +1265,10 @@ class SimpleOverlay(bpy.types.Gizmo):
             _drew = bool(now)
             _buttons[key] = []
             return
-        if now == "SPACES" and tool.Ifc.get() is not None:
+        new = answers.notice(now) if now in answers.OF_MODE and tool.Ifc.get() is not None else ""
+        if new and now == "ANALYSIS" and not bpy.app.timers.is_registered(analysis_menu.arrived):
+            bpy.app.timers.register(analysis_menu.arrived, first_interval=0.01)
+        if now in ("SPACES", "ANALYSIS") and tool.Ifc.get() is not None:
             from . import spaces_menu
 
             spaces_menu.keep_cut(context.region_data)
@@ -1269,9 +1286,9 @@ class SimpleOverlay(bpy.types.Gizmo):
                 log.part("menu", _draw_menu, s, context, bar)
             if tool.Ifc.get() is None:
                 _draw_welcome(s)
-            if tool.Ifc.get() is not None and now == "SPACES":
+            if tool.Ifc.get() is not None and (now == "SPACES" or now == "ANALYSIS" and analysis_menu.has_rooms()):
                 log.part("rooms", _draw_rooms, s, context)
-            if tool.Ifc.get() is not None and now in ("MODEL", "SPACES", "CLASHES"):
+            if tool.Ifc.get() is not None and now in ("MODEL", "SPACES", "CLASHES", "ANALYSIS", "COSTS"):
                 if now == "CLASHES":
                     log.part("clash files", _draw_clash_files, s)
                 log.part("storeys", _draw_ladder, s, context.scene, _rows(now))
@@ -1290,6 +1307,8 @@ class SimpleOverlay(bpy.types.Gizmo):
                         _draw_done(s, context)
             else:
                 notes.box.clear()
+            if tool.Ifc.get() is not None and now in answers.OF_MODE:
+                log.part("answer", answers.draw, s, context, *_under_the_axes(s, context), now)
             if tool.Ifc.get() is not None and now in WITH_CARDS:
                 log.part("dock", _draw_dock, s)
                 log.part("card", _draw_object, s, context)
@@ -1394,6 +1413,8 @@ class Press(bpy.types.Operator):
             return palette.about(_hover)
         if _hover and _hover[0] == "links":
             return links.about(_hover)
+        if _hover and _hover[0] == "answer":
+            return answers.about(context, _hover)
         if _hover and _hover[0] in ("padlock", "lock_fit"):
             return lock_view.about(_hover)
         if _hover and _hover[0] == "distance":
@@ -1512,11 +1533,11 @@ class Press(bpy.types.Operator):
         if what == "mode":
             bpy.ops.bim.fork_simple_mode(mode=rest[0])
         elif what == "storey":
-            in_spaces = modes.mode_of(context.workspace) == "SPACES"
+            from . import spaces_menu
+
+            in_spaces = modes.mode_of(context.workspace) == "SPACES" or spaces_menu.is_on()
             show = "ONLY" if in_spaces and rest[1] == "HERE" else rest[1]  # one plan at a time
             if in_spaces:
-                from . import spaces_menu
-
                 spaces_menu.go(context, rest[0], show)
             else:
                 bpy.ops.bim.fork_simple_storey("EXEC_DEFAULT", True, storey=rest[0], show=show)
@@ -1547,6 +1568,8 @@ class Press(bpy.types.Operator):
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]
         elif what == "palette":
             palette.press(rest[0], rest[1:], self)
+        elif what == "answer":
+            answers.press(context, rest[0], rest[1:], self)
         elif what == "links":
             links.press(context, rest[0], rest[1:], self.more, self)
         elif what in ("padlock", "lock_fit"):

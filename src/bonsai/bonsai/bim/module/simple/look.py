@@ -115,6 +115,9 @@ def _ink(window) -> None:
     if not views or (prefs := tool.Blender.get_addon_preferences()) is None:
         return
     light = is_light(max(views, key=lambda a: a.width * a.height).spaces.active)
+    border = bpy.context.preferences.themes[0].view_3d.clipping_border_3d
+    if light and border[3] > 0:  # a view that is cut, as in Spaces, was painted dark grey all over
+        border[3] = 0.0
     old, new = (WHITE, INK) if light else (INK, WHITE)
     fork_halo.light = light and sum(prefs.decorations_colour[:3]) < 1.5
     for name in ("decorations_colour", "decorator_color_unselected"):

@@ -56,6 +56,8 @@ ALSO = {
     "Dimension": "måttsätt mått", "Dimension Chain": "måttkedja mått", "Text": "skriv", "New View": "drawing ritning vy",
     "Title Block": "namnruta stämpel", "Publish": "pdf print skriv ut", "Save": "spara", "Link IFC": "länka",
     "Picture from Here": "image render perspective bild foto perspektiv", "Exploded View": "axonometry sprängskiss",
+    "Daylight": "dagsljus ljus fönster df", "Energy": "energi u-värde u-value primärenergi klimatskal", "Fire": "brand utrymning brandcell",
+    "Frame": "stomme trä betong dimensionering timber", "Work Out": "kostnad kalkyl pris cost", "Price List": "prislista",
     "Arrange": "layout lägg ut ordna plansch", "Add Picture": "image bild foto",
 }  # fmt: skip
 
@@ -95,6 +97,8 @@ WITH_ROWS = {
     "SHEETS": ("SHEETS", "WRITE", "NEW"),
     "LINKS": (),
     "CLASHES": ("SETS", "ISSUES"),
+    "ANALYSIS": (),
+    "COSTS": (),
 }
 
 text = ""
@@ -194,6 +198,8 @@ def _places() -> list[Entry]:
         "SHEETS": "blad ritningsblad",
         "LINKS": "länkar länkade modeller",
         "CLASHES": "kollisioner bcf",
+        "ANALYSIS": "analys dagsljus energi brand stomme",
+        "COSTS": "kostnad kalkyl pris",
         "MODEL": "modell 3d",
     }
     entries += [Entry(name, "Mode", lambda c, o: None, mode, "", names[mode]) for mode, name in modes.MODES.items()]

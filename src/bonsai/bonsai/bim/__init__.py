@@ -126,6 +126,7 @@ modules = {
     "ramp": None,  # fork: ramps with landing and guards as IfcRamp (bim/module/ramp)
     "railing": None,  # fork: railings of any kind, by type, along floors and stairs (bim/module/railing)
     "frame": None,  # fork: frames of timber or concrete, worked out and priced; after railing (bim/module/frame)
+    "analysis": None,  # fork: what a calculation tells, for the tabs Analysis and Cost Estimation (bim/module/analysis)
     "bent_rail": None,  # fork: handrails bent from one steel rod (bim/module/bent_rail)
     "cabinets": None,  # fork: kitchens and wardrobes in 600/400 modules (bim/module/cabinets)
     "surface_pattern": None,  # fork: tiles and boards of materials in every view, texture and lines as one (bim/module/surface_pattern)

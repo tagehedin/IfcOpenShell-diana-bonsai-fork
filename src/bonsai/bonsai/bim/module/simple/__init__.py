@@ -32,13 +32,14 @@ more.py     More and All IFC Data on that card
 welcome.py  New Project and Open IFC, while there is none
 links.py    Links: the list of linked models; links_menu.py what can be done with them, on the bar
 notes.py    the window with dimensions, texts and lines in Drawings
+answers.py  Analysis and Cost Estimation: the window with what a calculation says; analysis_menu.py and costs_menu.py their bars
 issues.py   the window with the BCF issues in Clashes: the list, and everything in the chosen one
 find.py     Do Anything (Ctrl F): a search over all of the above
 look.py     the light view: white, with the grid; every file gets it once
 storeys.py  one click: draw on this storey, and hide what is above it
 to_storey.py  Storey on the card: move what is selected to another storey
 storey_edit.py  the plus, the padlock and typing in the ladder
-modes.py    Model, Spaces, Drawings, Sheets, Links, Clashes: each a workspace, made when it is missing
+modes.py    Model, Spaces, Drawings, Sheets, Links, Clashes, Analysis, Cost Estimation: each a workspace, made when it is missing
 log.py      what is done and how long it takes, in the console
 keys.py     1 to 9 in Simple only; left alone where another add-on or the user has them
 """
@@ -48,6 +49,7 @@ import bpy
 from bonsai.bim.module.project import visibility_why
 
 from . import (
+    answers,
     build,
     cabinet_card,
     card,
@@ -131,6 +133,7 @@ classes = (
     *picture_menu.CLASSES,
     *view_card.CLASSES,
     *spaces_menu.CLASSES,
+    *answers.CLASSES,
     sheet_set.ViewsOnSheets,
     drawing_menu.UpdateDrawings,
     drawing_menu.DrawingRow,

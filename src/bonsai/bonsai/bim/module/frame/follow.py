@@ -82,6 +82,9 @@ def follow() -> list[str]:
             continue
         if abs(new["price"] - data["price"]) >= 1:
             told.append(f"The frame of {builder.label(host)} was worked out again: {operator.kronor(data['price'])} became {operator.kronor(new['price'])}")  # fmt: skip
+    from bonsai.bim.module.frame import tell
+
+    tell.again()
     return told
 
 

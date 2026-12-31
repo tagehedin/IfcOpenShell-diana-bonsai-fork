@@ -469,7 +469,7 @@ def draw(s, context, right: float, top: float) -> None:
     if not is_open:
         _window.pop(s.region.as_pointer(), None)
         return
-    u, size, small = s.u, 11 * s.u, 10 * s.u
+    u, size = s.u, 11 * s.u
     wide = max(260 * u, min(360 * u, (s.right - s.left) * 0.42))
     x1, x0 = right, right - wide
     low = max(s.bottom + 14 * u, hidden_list.tops.get(s.region.as_pointer(), 0.0) + 10 * u)
@@ -880,17 +880,19 @@ class WheelOverIssues(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        from . import links, palette
+        from . import answers, links, palette
 
-        return (is_open and bool(_window) or bool(links._window) or palette.is_open) and context.region is not None
+        windows = is_open and bool(_window) or bool(links._window) or bool(answers._window) or palette.is_open
+        return windows and context.region is not None
 
     def invoke(self, context, event):
-        from . import links, palette
+        from . import answers, links, palette
 
         if palette.wheel(context.region, event.mouse_region_x, event.mouse_region_y, self.step):
             context.region.tag_redraw()
             return {"FINISHED"}
-        if links.wheel(context.region, event.mouse_region_x, event.mouse_region_y, self.step):
+        at = context.region, event.mouse_region_x, event.mouse_region_y, self.step
+        if links.wheel(*at) or answers.wheel(*at):
             context.region.tag_redraw()
             return {"FINISHED"}
         part = over(context.region, event.mouse_region_x, event.mouse_region_y)

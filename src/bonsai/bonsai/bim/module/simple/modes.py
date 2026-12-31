@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Model, Spaces, Drawings, Sheets, Links and Clashes as one switch. Each is an ordinary Blender workspace, so everything that is
+"""Model, Spaces, Drawings, Sheets, Links, Clashes, Analysis and Cost Estimation as one switch. Each is an ordinary Blender workspace, so everything that is
 set up in one stays as it was. A missing one is made. One that was there already, with Bonsai's panels, is cleared the
 first time it is reached through the switch: only the view and the floating parts are left. Panels brings them back."""
 
@@ -37,6 +37,8 @@ MODES = {
     "SHEETS": "Sheets",
     "LINKS": "Links",
     "CLASHES": "Clashes",
+    "ANALYSIS": "Analysis",
+    "COSTS": "Cost Estimation",
 }
 NAMES = {**MODES, "MODEL": "Simple"}  # of the workspaces
 TABS = {
@@ -44,6 +46,8 @@ TABS = {
     "DRAWINGS": "DRAWINGS",
     "SHEETS": "DRAWINGS",
     "CLASHES": "QUALITY",
+    "ANALYSIS": "PROJECT",
+    "COSTS": "SCHEDULING",
 }  # Bonsai's tab in the properties
 MARK = "fork_simple_mode"
 CLEAN = "fork_simple_clean"
@@ -258,7 +262,7 @@ def _prepare(window, mode: str):
     if view.type != "VIEW_3D" or region is None:
         return
     with bpy.context.temp_override(window=window, screen=window.screen, area=view, region=region):
-        if mode in ("MODEL", "SPACES", "LINKS", "CLASHES"):
+        if mode not in ("DRAWINGS", "SHEETS"):
             if props.active_drawing_id:
                 _drawing = tool.Ifc.get().by_id(props.active_drawing_id).GlobalId
                 with log.timed("the drawing is left"):
@@ -315,7 +319,15 @@ def opened(*args) -> None:
 def _leave_drawing() -> None:
     """Saved with a drawing open, the file came back in Model with flat symbols and without what is above the cut."""
     window = bpy.context.window_manager.windows[0]
-    if _making is None and tool.Ifc.get() is not None and mode_of(window.workspace) in ("MODEL", "LINKS", "CLASHES"):
+    if (
+        _making is None
+        and tool.Ifc.get() is not None
+        and mode_of(window.workspace) in ("MODEL", "LINKS", "CLASHES", "ANALYSIS", "COSTS")
+    ):
+        from . import spaces_menu
+
+        if mode_of(window.workspace) == "ANALYSIS":  # the answer that the storey was shown for is not kept in the file
+            spaces_menu.leave()
         if tool.Drawing.get_document_props().active_drawing_id:
             _start(_prepare(window, mode_of(window.workspace)))
 
@@ -331,7 +343,8 @@ class SwitchMode(bpy.types.Operator):
     bl_idname = "bim.fork_simple_mode"
     bl_label = "Switch Mode"
     bl_description = (
-        "Go to the model, its rooms, the drawings, the sheets, the links or the clashes. Nothing in the project changes"
+        "Go to the model, its rooms, the drawings, the sheets, the links, the clashes, or what is worked out about the "
+        "building and its cost. Nothing in the project changes"
     )
     bl_options = {"INTERNAL"}
 

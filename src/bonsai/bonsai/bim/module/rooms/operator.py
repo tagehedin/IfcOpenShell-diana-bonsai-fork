@@ -555,7 +555,7 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
         from bonsai.bim.module.simple import modes
 
         # Simple's Spaces shows them by itself
-        seen = tool.Spatial.get_spatial_props().is_visible or modes.mode_of(context.workspace) == "SPACES"
+        seen = tool.Spatial.get_spatial_props().is_visible or modes.mode_of(context.workspace) in ("SPACES", "ANALYSIS")
         hidden = "" if seen else " Rooms are hidden: click Show Rooms to see them."
         self.report({"INFO"}, f"{len(created)} rooms placed on {storey.Name}.{hidden}{NOT_CLOSED_HINT}")
 

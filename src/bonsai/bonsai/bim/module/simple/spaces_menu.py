@@ -39,6 +39,7 @@ from . import card, menus, storeys
 from .menus import Tile
 
 MODE = "SPACES"
+FROM_ABOVE = (MODE, "ANALYSIS")  # where a storey can be seen so
 KEPT = "fork_simple_spaces"  # on the scene, so that a file that was saved here is put back as it was
 SEEN = "fork_simple_spaces_seen"  # on the workspace: it has been turned to the plan once
 CUT = 1.2  # m above the floor, as in a plan
@@ -61,7 +62,7 @@ class Label:
     """What a room says in the view."""
 
     def __init__(self, space, obj, area_scale: float):
-        self.id, self.obj = space.id(), obj
+        self.id, self.guid, self.obj = space.id(), space.GlobalId, obj
         self.name = " ".join(x for x in (space.Name, space.LongName) if x) or "Room"
         area = ifcopenshell.util.element.get_pset(space, rc.QTO, "NetFloorArea")
         self.area = float(area) * area_scale if area else 0.0
@@ -226,8 +227,13 @@ def _show_it() -> None:
     tool.Spatial.show_rooms(True)
 
 
-def enter(context) -> None:
-    """Called with the 3D view as context."""
+def is_on() -> bool:
+    """Is a storey seen from above now?"""
+    return bool(_kept())
+
+
+def enter(context, always: bool = False) -> None:
+    """Called with the 3D view as context. always: turn the view to the plan, also when that was done once before."""
     if storeys.active_id() == 0 or storey() is None:
         rows = storeys.rows()
         if not rows:
@@ -237,7 +243,7 @@ def enter(context) -> None:
     _show_it()
     look_again()
     keep_cut(context.region_data)
-    if not context.workspace.get(SEEN):
+    if always or not context.workspace.get(SEEN):
         context.workspace[SEEN] = True
         context.view_layer.update()  # which walls are seen is known after this
         _from_above(context)
@@ -275,7 +281,7 @@ def leave() -> None:
         return
     _forget_kept()
     ForkRaycast.view_planes = []
-    for screen in {s for w in bpy.data.workspaces if modes.mode_of(w) == MODE for s in w.screens}:
+    for screen in {s for w in bpy.data.workspaces if modes.mode_of(w) in FROM_ABOVE for s in w.screens}:
         for area in screen.areas:
             if area.type == "VIEW_3D":
                 _clip(area.spaces.active.region_3d, [])
@@ -298,7 +304,7 @@ def _watch():
     if tool.Ifc.get() is None or not _kept():
         return None
     if modes._making is None and not any(
-        modes.mode_of(w.workspace) == MODE for w in bpy.context.window_manager.windows
+        modes.mode_of(w.workspace) in FROM_ABOVE for w in bpy.context.window_manager.windows
     ):
         leave()
         return None
