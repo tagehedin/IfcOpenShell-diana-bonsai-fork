@@ -31,6 +31,7 @@ PARTS = {  # key: (in the window, in the price list, other words that a price li
     "SCREEN": ("Screens", "Screen", ("beklädnad",)),
     "INNER_WALL": ("Inner walls", "Inner wall", ("innervägg", "internal wall", "interior wall")),
     "FLOOR": ("Floors", "Floor", ("bjälklag",)),
+    "BALCONY": ("Balconies", "Balcony", ("balkong",)),
     "ROOF": ("Roofs", "Roof", ("tak",)),
     "FRAME": ("Frames", "Frame", ("stomme",)),
     "COLUMN": ("Columns", "Column", ("pelare",)),
@@ -41,6 +42,7 @@ PARTS = {  # key: (in the window, in the price list, other words that a price li
     "INNER_DOOR": ("Inner doors", "Inner door", ("innerdörr", "internal door", "interior door")),
     "STAIR": ("Stairs", "Stair", ("trappa",)),
     "RAMP": ("Ramps", "Ramp", ()),
+    "LIFT": ("Lifts", "Lift", ("hiss", "elevator")),
     "RAILING": ("Railings", "Railing", ("räcke",)),
     "DECKING": ("Decks", "Decking", ("altan",)),
     "KITCHEN": ("Kitchens", "Kitchen", ("kök",)),
@@ -55,11 +57,20 @@ ORDER = tuple(PARTS)
 UNITS = {"m²": ("m2",), "m": (), "m³": ("m3",), "pcs": ("st", "pc"), "m² floor": ("m² bta", "m2 bta", "m² gfa", "m2 gfa", "m2 floor")}  # fmt: skip
 """unit: other ways to write it. "m² floor" is the gross floor area of the whole building."""
 
+KINDS = {
+    "HOUSE": ("house", "one-family house", "villa", "småhus"),
+    "FLATS": ("flats", "multi-family house", "flerbostadshus"),
+}
+"""The kinds of houses a price can be meant for. Empty: for both."""
+
 SAME = (  # one of them in the price list stands for all of them in the model
     ("betong", "concrete"),
     ("tegel", "brick"),
-    ("regel", "stud"),
-    ("kl-trä", "klt", "clt", "cross-laminated", "cross laminated", "korslimmat"),
+    ("regel", "stud", "bjälke", "joist"),
+    ("kl-trä", "klt", "clt", "cross-laminated", "cross laminated", "korslimmat", "massivträ"),
+    ("lättbetong", "gasbetong", "lightweight concrete", "aerated concrete"),
+    ("håldäck", "hålbjälklag", "hollow core", "hollow-core"),
+    ("lägenhetsskiljande", "party wall", "wall between flats", "separating wall"),
     ("gips", "plasterboard", "gypsum", "drywall"),
     ("isolering", "insulation"),
     ("mineralull", "mineral wool"),
@@ -83,6 +94,65 @@ def alike(word: str) -> tuple:
     return _same.get(word, (word,))
 
 
+# ---------------------------------------------------------------- what a layer is made of
+
+UNINSULATED = re.compile(r"oisoler\w*|\b(un|non-?)insulat\w*|\bwithout insulation|\butan isolering", re.I)
+INSULATION = re.compile(r"isol|insul|mineralull|stenull|glasull|cellplast|cellulosa|träfiber|polystyr|\b(eps|xps|pir)\b|rock ?wool|(mineral|stone|glass) wool|cellulose|wood fib", re.I)  # fmt: skip
+TILES = re.compile(r"pann(a|or)\b|takpann|taktegel|\broof(ing)? tile|\b(concrete|clay) (roof(ing)? )?tile", re.I)
+COVERING = re.compile(r"sedum|\bgräs|\bjord|grus|singel|papp\b|tätskikt|\bplåt|puts\b|parkett|klinker|kakel|\b(soil|gravel|grass|felt|render|parquet)\b|sheet metal|metal sheet", re.I)  # fmt: skip
+_AERATED = re.compile(
+    r"(lätt|gas|por|cell)betong|(aerated|light-?weight|cellular) concrete|aircrete|siporex|ytong", re.I
+)
+_HOLLOW = re.compile(r"håldäck|hålbjälk|hollow.?core|\bhd/?f?[- ]?(platt|element|bjälk|\d{3})|\bhd/f", re.I)
+_CLT = re.compile(r"\bkl[- ]?(trä|vägg|skiva|platt|bjälk)|\bklt\b|\bclt\b|cross[- ]laminated|korslimm|massivträ", re.I)
+_CONCRETE = re.compile(r"(?<!glas)(?<!trä)betong|concrete", re.I)
+_STEEL_BEAM = re.compile(r"stålbalk|steel beam|\b(hea|heb|ipe|vkr)\b", re.I)
+_TIMBER = re.compile(r"regel|reglar|\bstud|bjälk(?!lag)|träbjälklag|\bjoist|\brafter|\btruss|takstol|\bsparr|balk(?!ong)|\bbeam|timber frame|trästomme|limträ|glulam", re.I)  # fmt: skip
+SOLID = (
+    80.0  # mm: concrete and cross-laminated timber from here on carry, also beside thicker studs. A topping is thinner
+)
+
+
+def structure(name: str) -> frozenset:
+    """What a layer could carry with: CONCRETE, HOLLOW (concrete too), AERATED, CLT, STUD (studs and joists, also steel studs)."""
+    if TILES.search(name) or AIR.search(name):
+        return frozenset()
+    for pattern, found in ((_AERATED, ("AERATED",)), (_HOLLOW, ("HOLLOW", "CONCRETE")), (_CLT, ("CLT",)), (_CONCRETE, ("CONCRETE",)), (_STEEL_BEAM, ()), (_TIMBER, ("STUD",))):  # fmt: skip
+        if pattern.search(name):
+            return frozenset(found)
+    return frozenset()
+
+
+_structural = {w: k for k, one in (("CONCRETE", "betong"), ("STUD", "regel"), ("CLT", "kl-trä"), ("AERATED", "lättbetong"), ("HOLLOW", "håldäck")) for w in alike(one)}  # fmt: skip
+
+
+def bears(word: str) -> str:
+    """The kind of structure that a word in the price list asks for, or nothing."""
+    return _structural.get(word, "")
+
+
+def is_in(word: str, layer: str) -> bool:
+    """Is a layer made of what the price list says? "betong" is not in "Betongpannor"."""
+    if kind := bears(word):
+        return kind in structure(layer)
+    if word in _same.get("tegel", ()) and TILES.search(layer) or word in _same.get("kakel", ()) and TILES.search(layer):
+        return False
+    layer = UNINSULATED.sub(" ", layer)
+    if word in _same.get("trä", ()):
+        layer = re.sub(r"träull\w*|träfiber\w*|wood[- ]?(wool|fib\w*)", " ", layer, flags=re.I)
+    return any(w in layer.lower() for w in alike(word))
+
+
+def carrier(layers) -> str | None:
+    """The layer that carries, of [(name, mm)]. None: thicknesses are not known, so nobody can tell. "": none of them does."""
+    if not any(mm > 0 for _name, mm in layers):
+        return None
+    could = [(mm, name) for name, mm in layers if structure(name)]
+    solid = [(mm, name) for mm, name in could if mm >= SOLID and "STUD" not in structure(name)]
+    rest = [(mm, name) for name, mm in layers if not (AIR.search(name) or TILES.search(name) or COVERING.search(name) or INSULATION.search(UNINSULATED.sub("", name)))]  # fmt: skip
+    return max(solid or could or rest, default=(0, ""), key=lambda l: l[0])[1]
+
+
 def _key(text: str) -> str:
     return " ".join(text.lower().replace("_", " ").split())
 
@@ -97,6 +167,27 @@ def part_of(text: str) -> str | None:
 
 def unit_of(text: str) -> str | None:
     return _units.get(_key(text))
+
+
+def kind_of(text: str) -> str | None:
+    """HOUSE, FLATS, "" for both, or None when it is something else."""
+    text = _key(text)
+    return "" if not text else next((k for k, names in KINDS.items() if text == k.lower() or text in names), None)
+
+
+MONTHS = ("jan", "feb", "mar", "apr", "ma[jy]", "jun", "jul", "aug", "sep", "o[kc]t", "nov", "dec")
+
+
+def month_of(text: str) -> str | None:
+    """2026-12, 2026 or 2026-12-31, and what Excel makes of it: dec-26. None: no date."""
+    text = text.strip().lower()
+    if not text or re.fullmatch(r"\d{4}(-(0[1-9]|1[0-2])(-\d\d)?)?", text):
+        return text
+    if found := re.fullmatch(r"([a-z]{3})[a-z]*\.?[- ](?:20)?(\d\d)", text):
+        for n, month in enumerate(MONTHS, 1):
+            if re.fullmatch(month, found[1]):
+                return f"20{found[2]}-{n:02d}"
+    return None
 
 
 def shown(part: str) -> str:
@@ -115,7 +206,10 @@ SURFACE = re.compile(r"ytskikt|surface finish", re.I)
 OUTSIDE = re.compile(r"markplatt|gräs|\bjord|asfalt|\bmark\b(?! betong)|terräng|grus|plantering|paving|\bgrass|\blawn|\bsoil|asphalt|terrain|gravel|planting", re.I)  # fmt: skip
 ON_GROUND = re.compile(r"på mark|bottenplatta|grundplatta|\bon (the )?(ground|grade)|\bground slab|\bbase slab", re.I)
 OUTER = re.compile(r"yttervägg|takkant|\bfasad|\b(outer|external|exterior) wall|\bparapet|\bfa[cç]ade", re.I)
-INNER = re.compile(r"innervägg|mellanvägg|lägenhetsskiljande|\b(inner|internal|interior|party) wall|\bpartition", re.I)
+INNER = re.compile(
+    r"innervägg|mellanvägg|lägenhetsskiljande|\bwall between flats|\b(inner|internal|interior|party|separating) wall|\bpartition",
+    re.I,
+)
 OUTER_LITTERA = re.compile(r"YV|(EW|OW)\W?\d")
 INNER_LITTERA = re.compile(r"IV|IW\W?\d")
 CEILING = re.compile(r"undertak|innertak|^\s*UT[\dx]|\bceiling", re.I)
@@ -123,6 +217,8 @@ ROOF = re.compile(r"tak\b|\btak|taket\b|sedum|\broof", re.I)
 FLOOR = re.compile(
     r"bjälklag|\bfloor (slab|structure|construction|deck)", re.I
 )  # "Floor" alone is what programs call any slab
+BALCONY = re.compile(r"balkong|\bbalcon", re.I)
+LIFT = re.compile(r"\bhiss|\blift|\belevator", re.I)
 DECKING = re.compile(r"trall|altan|\b(wood|wooden|timber) deck", re.I)
 OUTER_DOOR = re.compile(r"ytterdörr|\b(outer|external|exterior|front) door|^(yd|yg|(fd|fö)(?![a-zåäö]))", re.I)
 OUTER_DOOR_LITTERA = re.compile(r"yd|yg|fd|fö", re.I)

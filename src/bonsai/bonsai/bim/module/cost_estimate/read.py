@@ -50,7 +50,7 @@ from bonsai.bim.module.littera.logic import littera_of
 from bonsai.bim.module.status import quantities as status
 from bonsai.bim.module.uppstallning import linked
 
-CLASSES = "IFCWALL|IFCWALLSTANDARDCASE|IFCSLAB|IFCROOF|IFCWINDOW|IFCDOOR|IFCCURTAINWALL|IFCSTAIR|IFCSTAIRFLIGHT|IFCRAILING|IFCCOLUMN|IFCBEAM|IFCFOOTING|IFCSPACE|IFCFURNITURE|IFCFURNISHINGELEMENT"  # fmt: skip
+CLASSES = "IFCWALL|IFCWALLSTANDARDCASE|IFCSLAB|IFCROOF|IFCWINDOW|IFCDOOR|IFCCURTAINWALL|IFCSTAIR|IFCSTAIRFLIGHT|IFCRAILING|IFCCOLUMN|IFCBEAM|IFCFOOTING|IFCTRANSPORTELEMENT|IFCSPACE|IFCFURNITURE|IFCFURNISHINGELEMENT"  # fmt: skip
 CUT = 1.0  # as in areor: what reaches this height above a storey's floor belongs to the storey
 STOREY = 3.0  # m, a stair is priced per storey
 SURFACE = 0.045  # m: a thinner wall or floor is only a surface
@@ -66,6 +66,7 @@ class Building:
     gross: float = 0.0  # m²
     inner: float = 0.0  # usable, inside the outer walls
     homes: float = 0.0  # inside the marked apartments
+    heated: float = 0.0  # usable, on the storeys that are heated
     apartments: int = 0
 
 
@@ -134,7 +135,7 @@ def sources(with_links: bool) -> tuple[list, list[str]]:
 
 
 def _kind(element) -> str:
-    return (ue.get_predefined_type(element) or getattr(element, "ShapeType", None) or "").upper()
+    return (ue.get_predefined_type(element) or getattr(element, "ShapeType", None) or getattr(element, "OperationType", None) or "").upper()  # fmt: skip
 
 
 def _name(element, element_type) -> str:
@@ -146,6 +147,26 @@ def _layers(element, scale: float) -> tuple:
     if material is None or not material.is_a("IfcMaterialLayerSet"):
         return ()
     return tuple(((l.Material.Name if l.Material else None) or getattr(l, "Name", None) or "-", float(l.LayerThickness or 0) * scale * 1000) for l in material.MaterialLayers if l.LayerThickness)  # fmt: skip
+
+
+def _carries(element) -> str:
+    """The layer that is marked as load-bearing. IFC2X3 has no such mark."""
+    material = ue.get_material(element, should_skip_usage=True)
+    if material is None or not material.is_a("IfcMaterialLayerSet"):
+        return ""
+    marked = [l for l in material.MaterialLayers if (getattr(l, "Category", None) or "").replace(" ", "").replace("-", "").lower() == "loadbearing"]  # fmt: skip
+    best = max(marked, key=lambda l: l.LayerThickness or 0, default=None)
+    return ((best.Material.Name if best.Material else None) or best.Name or "") if best is not None else ""
+
+
+def _timber(assembly) -> float:
+    """m³ of timber in a drawn frame."""
+    total = 0.0
+    for part in ue.get_decomposition(assembly):
+        if "limträ" in (names := " ".join(_materials(part)).lower()) or "konstruktionsvirke" in names:
+            sets = ue.get_psets(part, qtos_only=True).values()
+            total += next((float(q["NetVolume"]) for q in sets if q.get("NetVolume")), 0.0)
+    return total
 
 
 def _materials(element) -> tuple:
@@ -189,6 +210,8 @@ def _slab_part(name: str, element, thick: float) -> tuple[str, str]:
         return "", "A ceiling. It is in the price of the floor above"
     if words.OUTSIDE.search(name) and not words.ON_GROUND.search(name):
         return "", "Ground outside the house"
+    if words.BALCONY.search(name) and thick >= SURFACE:
+        return "BALCONY", ""
     if words.DECKING.search(name):
         return "DECKING", ""
     if element.is_a("IfcRoof") or kind == "ROOF" or (words.ROOF.search(name) and not words.FLOOR.search(name)):
@@ -229,6 +252,7 @@ class _Reader:
         self.wet: list[tuple] = []  # (is it a bath, where, GlobalId)
         self.cabinets: list[_Part] = []
         self.frame_of: dict[str, tuple] = {}
+        self.timber_of: dict[str, float] = {}
 
     def leave(self, what: str, why: str, element) -> None:
         self.out.left_out[what, why].append(element.GlobalId)
@@ -239,7 +263,10 @@ class _Reader:
         for e in gone:
             self.leave("Demolished parts", "They are taken down", e)
         for e in counted:
-            if self.frame_vat is not None and e.is_a("IfcElementAssembly") and (data := frames.data_of(e)):
+            if e.is_a("IfcElementAssembly") and (data := frames.data_of(e)):
+                self.timber_of[data["host"]] = _timber(e)
+                if self.frame_vat is None:
+                    continue
                 self.frame_of[data["host"]] = tuple(data[k] / (1 + self.frame_vat / 100) for k in ("price", "guessed"))
         wanted, rest = [], []
         for e in counted:
@@ -271,6 +298,8 @@ class _Reader:
     def _told(self, e) -> dict:
         """Sizes that need no shape: doors and windows, wardrobes, and cabinets with their width in the name."""
         t = ue.get_type(e)
+        if e.is_a("IfcTransportElement"):
+            return {"pcs": 1}
         if e.is_a("IfcWindow") or e.is_a("IfcDoor"):
             w, h = (float(getattr(e, a) or getattr(t, a, None) or 0) * self.scale for a in ("OverallWidth", "OverallHeight"))  # fmt: skip
             return {"pcs": 1, "m²": w * h} if w and h else {}
@@ -289,6 +318,8 @@ class _Reader:
         t = ue.get_type(e)
         name = _name(e, t)
         if any(e.is_a(c) for c in ("IfcWall", "IfcSlab", "IfcRoof", "IfcWindow", "IfcDoor", "IfcCurtainWall", "IfcStair", "IfcStairFlight", "IfcRailing", "IfcColumn", "IfcBeam", "IfcFooting", "IfcRamp")):  # fmt: skip
+            return False
+        if e.is_a("IfcTransportElement") and (_kind(e) == "ELEVATOR" or words.LIFT.search(name)):
             return False
         if e.is_a("IfcElementAssembly"):
             if frames.data_of(e) is None:
@@ -382,6 +413,8 @@ class _Reader:
             sizes = {"m": max(long, high), "m³": measure.volume(p.verts, p.faces)}
         elif e.is_a("IfcFooting"):
             part, sizes = "FOUNDATION", {"m³": measure.volume(p.verts, p.faces), "m": long}
+        elif e.is_a("IfcTransportElement"):
+            part, sizes = "LIFT", told
         else:  # a cabinet
             sizes = told or {"m": long}
             part = "WARDROBE" if "pcs" in sizes else "KITCHEN"
@@ -393,7 +426,7 @@ class _Reader:
             return
         type_name = getattr(t, "Name", None) or e.Name or ""
         frame = self.frame_of.get(e.GlobalId)
-        p.item = Item(e.GlobalId, part, sizes, (type_name, littera, *more), _codes(e, t), layers, () if layers else _materials(e), self.name, frame[0] if frame else None, frame[1] if frame else 0.0, unsure)  # fmt: skip
+        p.item = Item(e.GlobalId, part, sizes, (type_name, littera, *more), _codes(e, t), layers, () if layers else _materials(e), self.name, frame[0] if frame else None, frame[1] if frame else 0.0, self.timber_of.get(e.GlobalId, 0.0), _carries(e), unsure)  # fmt: skip
         self.parts.append(p)
 
 
@@ -448,13 +481,16 @@ def _model(reader) -> str:
 
 def _areas(out: Building, readers) -> list:
     """The three floor areas over all files, with areor's own rules. Returns [(height of the cut, edge of the storey)]."""
-    heights = []
+    heights, cold = [], []
     for r in readers:
         if not r.parts and not r.rooms:
             continue
         for storey in r.file.by_type("IfcBuildingStorey"):
             local = ifcopenshell.util.placement.get_local_placement(storey.ObjectPlacement)[:3, 3] * r.scale if storey.ObjectPlacement else (0, 0, (storey.Elevation or 0) * r.scale)  # fmt: skip
-            heights.append(float((r.matrix @ np.array([*local, 1.0]))[2]))
+            z = float((r.matrix @ np.array([*local, 1.0]))[2])
+            heights.append(z)
+            if (ue.get_pset(storey, "AS_Areor") or {}).get("Uppvarmd") is False:  # set in Areor, as its A_temp has it
+                cold.append(z)
     levels: list[float] = []
     for z in sorted(heights):
         if not levels or z - levels[-1] > 0.5:  # the same storey in two files
@@ -486,6 +522,8 @@ def _areas(out: Building, readers) -> list:
         areas = areor.without(areas, holes)
         out.gross += areor.area(areas["BTA"])
         out.inner += areor.area(areas["BRA"])
+        if not any(abs(z - c) <= 0.5 for c in cold):
+            out.heated += areor.area(areas["BRA"])
         out.homes += areor.area(areas["BOA"])
         if edge:
             edges.append((cut, shapely.union_all(edge).boundary.buffer(areor.TOUCH)))

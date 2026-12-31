@@ -28,10 +28,10 @@ Building parts and installations                       A
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from bonsai.bim.module.cost_estimate import words
-from bonsai.bim.module.cost_estimate.prices import Climate, Index, Prices
+from bonsai.bim.module.cost_estimate.prices import Climate, Index, Own, Prices
 
 
 @dataclass
@@ -48,6 +48,8 @@ class Item:
     file: str = ""
     frame: float | None = None  # its price without VAT, when its frame is drawn and priced
     frame_guess: float = 0.0
+    timber: float = 0.0  # m³ in its frame, when that is drawn
+    carries: str = ""  # the layer that the model says is load-bearing
     uncertain: str = ""  # why its size or its part is a guess
 
 
@@ -64,8 +66,13 @@ class Line:
     guess: float  # how much of the cost is a guess
     source: str
     price_is_guess: bool = False  # and not its size
+    own: bool = False  # a price of the user's own
     co2: float | None = None
     co2_guess: bool = False
+
+
+SURE, UNSURE = 0.10, 0.25
+"""How far off a price with a source, and a guessed one, may be. Our own judgement: nobody has measured it."""
 
 
 @dataclass
@@ -86,6 +93,7 @@ class Estimate:
     gross: float = 0.0  # m², gross floor area
     homes: float = 0.0  # m² of home, or the usable area when no homes are marked
     homes_marked: bool = True
+    heated: float = 0.0  # m² inside the outer walls on heated storeys
     kind: str = "HOUSE"  # or FLATS
     no_climate: dict = field(default_factory=dict)  # name of a layer or part -> how many elements
 
@@ -126,6 +134,19 @@ class Estimate:
         return self.before_vat + self.vat
 
     @property
+    def spread(self) -> float:
+        """Share of the total that it may be off, up or down. As if all prices were too low, or too high, together."""
+        return SURE + (UNSURE - SURE) * self.guessed / self.parts if self.parts else 0.0
+
+    @property
+    def low(self) -> float:
+        return self.total * (1 - self.spread)
+
+    @property
+    def high(self) -> float:
+        return self.total * (1 + self.spread)
+
+    @property
     def co2(self) -> float:
         return sum(l.co2 or 0.0 for l in self.lines)
 
@@ -145,25 +166,25 @@ class Estimate:
             found[line.item.part].append(line)
         return sorted(found.items(), key=lambda g: words.ORDER.index(g[0]) if g[0] in words.ORDER else len(words.ORDER))
 
-    def worth_pricing(self, most: int = 3) -> tuple[list[str], float]:
-        """(the building parts where the most money rests on a guessed price, how much of the sum they are in %)"""
-        found: dict[str, float] = defaultdict(float)
+    def ask_for(self, most: int = 3) -> list[tuple[str, str, float, list]]:
+        """The guessed prices that the most money rests on: [(building part, its price row, cost, its lines)]"""
+        found = defaultdict(list)
         for line in self.lines:
             if line.price_is_guess:
-                found[line.item.part] += line.cost
-        parts = sorted(found, key=found.get, reverse=True)[:most]
-        return parts, sum(found[p] for p in parts) / self.parts * 100 if parts else 0.0
+                found[line.item.part, line.name].append(line)
+        rows = [(part, name, sum(l.cost for l in lines), lines) for (part, name), lines in found.items()]
+        return sorted(rows, key=lambda r: -r[2])[:most]
 
 
 CLIMATE_OF = {"WINDOW": "#window", "OUTER_DOOR": "#outer_door", "INNER_DOOR": "#inner_door", "GLAZED_FACADE": "#glazed_facade"}  # fmt: skip
 THIN = 15.0  # mm without climate data that a wall may have and still be counted: tiles, a finish. It is said
-LAYERED = ("OUTER_WALL", "SCREEN", "INNER_WALL", "FLOOR", "ROOF", "GROUND_SLAB", "DECKING")
+LAYERED = ("OUTER_WALL", "SCREEN", "INNER_WALL", "FLOOR", "ROOF", "GROUND_SLAB", "DECKING", "BALCONY")
 
 
-def price(item: Item, prices: Prices, index: Index, kind: str) -> Line | None:
+def price(item: Item, prices: Prices | Own, index: Index, kind: str) -> Line | None:
     """None when the list has no price for it."""
     units = [u for u, much in item.sizes.items() if much > 0]
-    row = prices.find(item.part, units, item.names, item.codes, [n for n, _mm in item.layers] or item.materials)
+    row = prices.find(item.part, units, item.names, item.codes, item.layers or item.materials, kind, item.carries)
     if row is None:
         return None
     factor = index.factor(row.month, kind)
@@ -173,12 +194,15 @@ def price(item: Item, prices: Prices, index: Index, kind: str) -> Line | None:
         each -= row.frame * (factor or 1.0)
     cost = each * amount
     unsure = row.guess or factor is None or bool(item.uncertain)
-    return Line(item, row.name, row.unit, amount, each, cost, cost if unsure else 0.0, row.source, row.guess)
+    return Line(item, row.name, row.unit, amount, each, cost, cost if unsure else 0.0, row.source, row.guess, row.own)
 
 
-def estimate(items, prices: Prices, index: Index, climate: Climate | None, settings: Settings, gross: float, homes: float, homes_marked: bool = True, kind: str = "HOUSE") -> Estimate:  # fmt: skip
+def estimate(items, prices: Prices | Own, index: Index, climate: Climate | None, settings: Settings, gross: float, homes: float, homes_marked: bool = True, kind: str = "HOUSE") -> Estimate:  # fmt: skip
     out = Estimate(settings=settings, gross=gross, homes=homes, homes_marked=homes_marked, kind=kind)
+    lifts = sum(i.part == "LIFT" for i in items)
     for item in items:
+        if item.part == "LIFT" and gross > 0:  # published as a price per m² of the whole house
+            item = replace(item, sizes={**item.sizes, "m² floor": gross / lifts})
         line = price(item, prices, index, kind)
         if line is None:
             out.unpriced.append(item)
@@ -202,7 +226,7 @@ def _climate(item: Item, line: Line, climate: Climate, missing: dict) -> None:
         found = climate.material(CLIMATE_OF[item.part])
         line.co2, line.co2_guess = sum(m.co2 * m.density for m in found) * area, True
     elif item.part in LAYERED and item.layers and area:
-        each, line.co2_guess, unknown = climate.per_m2(item.layers)
+        each, line.co2_guess, unknown = climate.per_m2(item.layers, item.timber / area)
         for name in set(unknown):
             missing[name] = missing.get(name, 0) + 1
         if sum(mm for name, mm in item.layers if name in unknown) <= THIN:  # half a wall would look like a good wall

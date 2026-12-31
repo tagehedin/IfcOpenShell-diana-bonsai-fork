@@ -12,10 +12,15 @@ kl-trä, clt, cross-laminated, cross laminated;6000000167;Cross-laminated timber
 klt;6000000167;Cross-laminated timber, softwood, 12 % moisture;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, climate database version 02.07.000
 korslimmat;6000000167;Cross-laminated timber, softwood, 12 % moisture;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, climate database version 02.07.000
 limträ, glulam, glued laminated;6000000168;Glued laminated timber, spruce, 12 % moisture;1;434;kg/m³;0,133;0,045;0,00888;;Boverket, climate database version 02.07.000
-betongpann, concrete tile, concrete roof tile;6000000079;Concrete roof tiles;1;2400;kg/m³;0,225;0,0629;0,0144;;Boverket, climate database version 02.07.000
-takpann, roof tile, clay tile;6000000081;Clay roof tiles;1;1800;kg/m³;0,27;0,0629;0,0166;;Boverket, climate database version 02.07.000
+betongpann, betongtakpann, pannor av betong, pannor betong, pannor i betong, concrete tile, concrete roof;6000000079;Concrete roof tiles;1;36;kg/m²;0,225;0,0629;0,0144;;"Boverket, climate database version 02.07.000; weight per m² from Benders' catalogue: Palema about 36, Tvilling about 44 kg/m² (media.hornbach.se/hb/installationmanual/as.51554062.pdf)"
+tegelpann, tegeltakpann, taktegel, lertegel, clay tile, clay roof;6000000081;Clay roof tiles;1;44;kg/m²;0,27;0,0629;0,0166;;"Boverket, climate database version 02.07.000; weight per m² from Benders' catalogue: Palema about 36, Tvilling about 44 kg/m² (media.hornbach.se/hb/installationmanual/as.51554062.pdf)"
+takpann, roof tile, roofing tile;6000000081;Clay roof tiles;1;44;kg/m²;0,27;0,0629;0,0166;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed; weight per m² from Benders' catalogue: Palema about 36, Tvilling about 44 kg/m² (media.hornbach.se/hb/installationmanual/as.51554062.pdf)"
+träull, wood wool, wood-wool, heradesign, troldtekt;6000000222;Cement-bonded wood-wool board;1;450;kg/m³;0,715;0,144;0,0601;;Boverket, climate database version 02.07.000
+håldäck, hålbjälk, hollow core, hollow-core, hd/f;6000000059;Hollow-core slab, HD/F, with its reinforcement;1;1350;kg/m³;0,188;0,0539;0;;Boverket, climate database version 02.07.000
 betong, concrete;6000000029;Ready-mixed concrete for buildings, C25/30;1;2350;kg/m³;0,129;0,00472;0,004;;Boverket, climate database version 02.07.000
 betong, concrete;6000000154;Reinforcing steel, 100 % from scrap without the alloys;0,0127;7850;kg/m³;0,745;0,0989;0,076;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+bjälk, takstol, träbalk, golvbalk, takbalk, timber beam, wood beam, truss, sparr;6000000192;Planed softwood, 16 % moisture;0,1;455;kg/m³;0,0919;0,0225;0,0114;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+bjälk, takstol, träbalk, golvbalk, takbalk, timber beam, wood beam, truss, sparr;6000000001;Glass wool, boards and rolls;0,9;18,7;kg/m³;1,11;0,045;0,081;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
 fasadtegel, facing brick, facade brick;6000000083;Bricks, frost resistant, hard fired;1;1800;kg/m³;0,544;0,0629;0,0303;;Boverket, climate database version 02.07.000
 tegel, brick;6000000082;Bricks;1;1800;kg/m³;0,314;0,0629;0,0188;;Boverket, climate database version 02.07.000
 kalksand, sand-lime, calcium silicate;6000000084;Sand-lime bricks;1;1800;kg/m³;0,158;0,0809;0,0119;;Boverket, climate database version 02.07.000
@@ -51,6 +56,7 @@ papp, building paper, underlay felt;6000000140;Underlay felt;1;4;kg/m²;0,85;0,0
 kl vägg;6000000167;Cross-laminated timber, softwood, 12 % moisture;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, climate database version 02.07.000
 protect f;6000000016;Plasterboard, for fire protection;1;830;kg/m³;0,32;0,0315;0,0422;;Boverket, climate database version 02.07.000
 trall, decking;6000000192;Planed softwood, 16 % moisture;0,9;455;kg/m³;0,0919;0,0225;0,0114;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+glespanel, gles, sparse;6000000192;Planed softwood, 16 % moisture;0,25;455;kg/m³;0,0919;0,0225;0,0114;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
 träpanel, timber cladding, wood cladding, timber panel, wood panel;6000000192;Planed softwood, 16 % moisture;1;455;kg/m³;0,0919;0,0225;0,0114;;Boverket, climate database version 02.07.000
 panel, cladding;6000000192;Planed softwood, 16 % moisture;1;455;kg/m³;0,0919;0,0225;0,0114;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
 råspont;6000000192;Planed softwood, 16 % moisture;1;455;kg/m³;0,0919;0,0225;0,0114;;Boverket, climate database version 02.07.000

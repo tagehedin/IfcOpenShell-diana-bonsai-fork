@@ -1,46 +1,61 @@
-﻿Building part;Type or littera;Code;Layers;Description;Unit;Price kr;Of which frame material kr;Guess;Source;Date
-Outer wall;;;concrete;Concrete outer wall, insulated, with finishes;m²;3600;700;yes;Own judgement, not a published price;2026-12
-Outer wall;;;brick;Outer wall with brick facade, insulated, with finishes;m²;4200;350;yes;Own judgement, not a published price;2026-12
-Outer wall;;;stud;Timber frame outer wall, insulated, with finishes;m²;2900;300;yes;Own judgement, not a published price;2026-12
-Outer wall;;;clt;CLT outer wall, insulated, with finishes;m²;3800;1000;yes;Own judgement, not a published price;2026-12
-Outer wall;;;;Outer wall, layers not known;m²;3200;300;yes;Own judgement, not a published price;2026-12
-Screen;;;;Free-standing boarding or screen;m²;1200;;yes;Own judgement, not a published price;2026-12
-Inner wall;;;concrete;Concrete inner wall, painted;m²;2000;600;yes;Own judgement, not a published price;2026-12
-Inner wall;;;plasterboard;Inner wall of plasterboard on studs, painted;m²;1050;90;yes;Own judgement, not a published price;2026-12
-Inner wall;;;gyproc;Inner wall of plasterboard on studs, painted;m²;1050;90;yes;Own judgement, not a published price;2026-12
-Inner wall;;;;Inner wall, layers not known;m²;1150;90;yes;Own judgement, not a published price;2026-12
-Floor;;;concrete;Concrete floor with flooring and painted ceiling;m²;2700;750;yes;Own judgement, not a published price;2026-12
-Floor;;;stud;Timber floor with flooring and ceiling;m²;2300;400;yes;Own judgement, not a published price;2026-12
-Floor;;;;Floor, layers not known, with flooring and ceiling;m²;2600;500;yes;Own judgement, not a published price;2026-12
-Roof;;;sedum, concrete;Sedum roof on concrete, insulated;m²;3900;750;yes;Own judgement, not a published price;2026-12
-Roof;;;concrete;Concrete roof, insulated, with waterproofing;m²;3400;750;yes;Own judgement, not a published price;2026-12
-Roof;;;stud;Timber roof, insulated, with roofing;m²;2900;400;yes;Own judgement, not a published price;2026-12
-Roof;;;;Roof, layers not known, insulated, with roofing;m²;2900;400;yes;Own judgement, not a published price;2026-12
-Ground slab;;;;Slab on ground, insulated, with groundwork;m²;2000;;;Offerta guide price, slab on ground per m² 1 500–4 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/tomt-och-markarbeten/vad-kostar-en-grundgjutning);2026-12
-Foundation;;;;Concrete footing or ground beam;m³;5500;;yes;Own judgement, not a published price;2026-12
-Decking;;;;Decking on joists;m²;1500;;yes;Own judgement, not a published price;2026-12
-Window;;;;Window, triple glazed, fitted;m²;7000;;yes;Own judgement, not a published price;2026-12
-Glazed facade;*grating*;;;Screen of metal grating, fitted;m²;3500;;yes;Own judgement, not a published price;2026-12
-Glazed facade;*glass block*;;;Wall of glass blocks;m²;7000;;yes;Own judgement, not a published price;2026-12
-Glazed facade;;;;Glazed facade, fitted;m²;8000;;yes;Own judgement, not a published price;2026-12
-Outer door;*glazed screen*;;;Glazed screen with door, outside;m²;8500;;yes;Own judgement, not a published price;2026-12
-Outer door;;;;Outer door, standard type, fitted;pcs;10900;;;Offerta guide price, outer door with fitting 8 000–22 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/bygg-och-renovering/vad-kostar-det-att-byta-ytterdorr);2026-12
-Inner door;*glazed screen*;;;Glazed screen with door, inside;m²;5500;;yes;Own judgement, not a published price;2026-12
-Inner door;*apartment door*;;;Apartment door, fire and sound rated;pcs;14000;;yes;Own judgement, not a published price;2026-12
-Inner door;*hatch*;;;Hatch;pcs;3500;;yes;Own judgement, not a published price;2026-12
-Inner door;;;;Inner door with frame and trim, fitted;pcs;5000;;yes;Own judgement, not a published price;2026-12
-Stair;;;concrete;Concrete stair, one storey;pcs;60000;;yes;Own judgement, not a published price;2026-12
-Stair;*straight*;;;Straight timber stair, one storey;pcs;23600;;;Offerta guide price, straight timber stair 15 000–50 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/bygg-och-renovering/vad-kostar-trappor);2026-12
-Stair;;;;L or U shaped timber stair with railing, one storey;pcs;40000;;;Offerta guide price, L or U shaped stair 30 000–80 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/bygg-och-renovering/vad-kostar-trappor);2026-12
-Ramp;;;;Ramp;m²;2500;;yes;Own judgement, not a published price;2026-12
-Railing;*glass*;;;Glass railing, fitted;m;6000;;yes;Own judgement, not a published price;2026-12
-Railing;;;;Railing, fitted;m;3500;;yes;Own judgement, not a published price;2026-12
-Kitchen;;;;Kitchen per metre of base and tall cabinets, with wall cabinets, worktop and appliances;m;20000;;yes;Own judgement, not a published price;2026-12
-Kitchen;;;;Kitchen, when no cabinets are drawn;pcs;118600;;;"Kalkylio Hantverksbarometern 2026-10-02: new kitchen 12 m², standard, 163 125 kr before the ROT tax deduction, /1.25 VAT /1.10 fee; taking out the old is included (kalkylio.se)";2026-12
-Wardrobe;;;;Wardrobe, fitted;pcs;3500;;yes;Own judgement, not a published price;2026-12
-Bathroom;;;;Bathroom: waterproofing, tiles, sanitary ware and pipes;pcs;87300;;;"Offerta guide price, bathroom of normal size, about 5 m², 80 000–160 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/bygg-och-renovering/vad-kostar-det-att-renovera-badrummet); taking out the old is included";2026-12
-Toilet;;;;Toilet room: finishes, sanitary ware and pipes;pcs;40000;;yes;Own judgement, not a published price;2026-12
-Laundry;;;;Laundry: waterproofing, pipes and machines;pcs;45000;;yes;Own judgement, not a published price;2026-12
-Column;;;;Column;m;1800;;yes;Own judgement, not a published price;2026-12
-Beam;;;;Beam;m;1800;;yes;Own judgement, not a published price;2026-12
-Installations;;;;Heating, water, drains, ventilation and electricity, beyond bathrooms and kitchens;m² BTA;3800;;yes;Own judgement, not a published price;2026-12
+﻿Building part;Type or littera;Code;Layers;Description;Unit;Price kr;Of which frame material kr;Guess;Source;Date;Kind of house
+Outer wall;;;brick, concrete;Concrete outer wall with brick facade, insulated, with finishes;m²;4900;700;yes;Own judgement, not a published price: the same wall without brick, and what the brick facade adds to a timber wall;2026-12;
+Outer wall;;;brick, clt;CLT outer wall with brick facade, insulated, with finishes;m²;5100;1000;yes;Own judgement, not a published price: the same wall without brick, and what the brick facade adds to a timber wall;2026-12;
+Outer wall;;;brick, stud;Timber frame outer wall with brick facade, insulated, with finishes;m²;4200;300;yes;Own judgement, not a published price;2026-12;
+Outer wall;;;concrete;Concrete outer wall, insulated, with finishes;m²;3600;700;yes;Own judgement, not a published price;2026-12;
+Outer wall;;;brick;Outer wall with brick facade, insulated, with finishes;m²;4200;350;yes;Own judgement, not a published price;2026-12;
+Outer wall;;;stud;Timber frame outer wall, insulated, with finishes;m²;2900;300;yes;Own judgement, not a published price;2026-12;
+Outer wall;;;clt;CLT outer wall, insulated, with finishes;m²;3800;1000;yes;Own judgement, not a published price;2026-12;
+Outer wall;;;lightweight concrete;Outer wall of lightweight concrete, with finishes;m²;3200;300;yes;Own judgement, not a published price;2026-12;
+Outer wall;;;;Outer wall, layers not known;m²;3200;300;yes;Own judgement, not a published price;2026-12;
+Screen;;;;Free-standing boarding or screen;m²;1200;;yes;Own judgement, not a published price;2026-12;
+Inner wall;*party wall*;;concrete;Concrete wall between flats, painted;m²;2000;600;yes;Own judgement, not a published price;2026-12;
+Inner wall;*party wall*;;;Wall between flats: two rows of studs, insulated, painted;m²;1800;180;yes;Own judgement, not a published price;2026-12;
+Inner wall;;;concrete;Concrete inner wall, painted;m²;2000;600;yes;Own judgement, not a published price;2026-12;
+Inner wall;;;clt;CLT inner wall, with finishes;m²;2200;900;yes;Own judgement, not a published price;2026-12;
+Inner wall;;;plasterboard;Inner wall of plasterboard on studs, painted;m²;1050;90;yes;Own judgement, not a published price;2026-12;
+Inner wall;;;gyproc;Inner wall of plasterboard on studs, painted;m²;1050;90;yes;Own judgement, not a published price;2026-12;
+Inner wall;;;;Inner wall, layers not known;m²;1150;90;yes;Own judgement, not a published price;2026-12;
+Floor;;;concrete;Concrete floor with flooring and painted ceiling;m²;2700;750;yes;Own judgement, not a published price;2026-12;
+Floor;;;stud;Timber floor with flooring and ceiling;m²;2300;400;yes;Own judgement, not a published price;2026-12;
+Floor;;;clt;CLT floor with flooring and ceiling;m²;2900;1050;yes;Own judgement, not a published price;2026-12;
+Floor;;;;Floor, layers not known, with flooring and ceiling;m²;2600;500;yes;Own judgement, not a published price;2026-12;
+Balcony;;;;Balcony slab, fitted, without railing;m²;11800;;yes;Own judgement, not a published price. Offerta has guide prices per balcony, not per m²: 90 000–170 000 kr with VAT in multi-family houses, middle /1.25 VAT /1.10 fee = 94 500 kr. 8 m² each is assumed (offerta.se/guider/bygg-och-renovering/vad-kostar-det-att-bygga-balkong);2026-12;
+Roof;;;sedum, concrete;Sedum roof on concrete, insulated;m²;3900;750;yes;Own judgement, not a published price;2026-12;
+Roof;;;sedum, clt;Sedum roof on CLT, insulated;m²;4100;1050;yes;Own judgement, not a published price;2026-12;
+Roof;;;sedum, stud;Sedum roof on timber, insulated;m²;3400;400;yes;Own judgement, not a published price;2026-12;
+Roof;;;concrete;Concrete roof, insulated, with waterproofing;m²;3400;750;yes;Own judgement, not a published price;2026-12;
+Roof;;;stud;Timber roof, insulated, with roofing;m²;2900;400;yes;Own judgement, not a published price;2026-12;
+Roof;;;clt;CLT roof, insulated, with waterproofing;m²;3600;1050;yes;Own judgement, not a published price;2026-12;
+Roof;;;;Roof, layers not known, insulated, with roofing;m²;2900;400;yes;Own judgement, not a published price;2026-12;
+Ground slab;;;;Slab on ground, insulated, with groundwork;m²;2000;;;Offerta guide price, slab on ground per m² 1 500–4 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/tomt-och-markarbeten/vad-kostar-en-grundgjutning);2026-12;
+Foundation;;;;Concrete footing or ground beam;m³;5500;;yes;Own judgement, not a published price;2026-12;
+Decking;;;;Decking on joists;m²;1500;;yes;Own judgement, not a published price;2026-12;
+Window;;;;Window, alu-clad timber, triple glazed, fitted;m²;7270;;;BeBo (Energimyndigheten), Vägledning lönsamhet och kostnader 2024-01-31, example cost of changing to alu-clad timber windows: 8 000 kr/m² window, /1.10 fee. It does not say if VAT is in it, and builds partly on Repab or similar lists (bebostad.se/media/6643);2024-01;
+Glazed facade;*grating*;;;Screen of metal grating, fitted;m²;3500;;yes;Own judgement, not a published price;2026-12;
+Glazed facade;*glass block*;;;Wall of glass blocks;m²;7000;;yes;Own judgement, not a published price;2026-12;
+Glazed facade;;;;Glazed facade, fitted;m²;8000;;yes;Own judgement, not a published price;2026-12;
+Outer door;*glazed screen*;;;Glazed screen with door, outside;m²;8500;;yes;Own judgement, not a published price;2026-12;
+Outer door;;;;Outer door, standard type, fitted;pcs;10900;;;Offerta guide price, outer door with fitting 8 000–22 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/bygg-och-renovering/vad-kostar-det-att-byta-ytterdorr);2026-12;
+Inner door;*glazed screen*;;;Glazed screen with door, inside;m²;5500;;yes;Own judgement, not a published price;2026-12;
+Inner door;*apartment door*;;;Apartment door, fire and sound rated;pcs;14000;;yes;Own judgement, not a published price;2026-12;
+Inner door;*hatch*;;;Hatch;pcs;3500;;yes;Own judgement, not a published price;2026-12;
+Inner door;;;;Inner door with frame and trim, fitted;pcs;5000;;yes;Own judgement, not a published price;2026-12;
+Stair;;;concrete;Concrete stair, one storey;pcs;60000;;yes;Own judgement, not a published price;2026-12;
+Stair;*straight*;;;Straight timber stair, one storey;pcs;23600;;;Offerta guide price, straight timber stair 15 000–50 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/bygg-och-renovering/vad-kostar-trappor);2026-12;
+Stair;;;;L or U shaped timber stair with railing, one storey;pcs;40000;;;Offerta guide price, L or U shaped stair 30 000–80 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/bygg-och-renovering/vad-kostar-trappor);2026-12;
+Ramp;;;;Ramp;m²;2500;;yes;Own judgement, not a published price;2026-12;
+Lift;;;;Lift and lock systems, per m² of the whole house;m² BTA;405;;;SBUF 13855 (final report, table 3.2 and 3.3), mean of six multi-family projects: 2.5 % of 16 200 kr/m² BTA in January 2019;2019-01;Flats
+Lift;;;;Lift;pcs;400000;;yes;Own judgement, not a published price;2026-12;
+Railing;*glass*;;;Glass railing, fitted;m;6000;;yes;Own judgement, not a published price;2026-12;
+Railing;;;;Railing, fitted;m;3500;;yes;Own judgement, not a published price;2026-12;
+Kitchen;;;;Kitchen per metre of base and tall cabinets, with wall cabinets, worktop and appliances;m;20000;;yes;Own judgement, not a published price;2026-12;
+Kitchen;;;;Kitchen, when no cabinets are drawn;pcs;118600;;;"Kalkylio Hantverksbarometern 2026-10-02: new kitchen 12 m², standard, 163 125 kr before the ROT tax deduction, /1.25 VAT /1.10 fee; taking out the old is included (kalkylio.se)";2026-12;
+Wardrobe;;;;Wardrobe, fitted;pcs;3500;;yes;Own judgement, not a published price;2026-12;
+Bathroom;;;;Bathroom: waterproofing, tiles, sanitary ware and pipes;pcs;87300;;;"Offerta guide price, bathroom of normal size, about 5 m², 80 000–160 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/bygg-och-renovering/vad-kostar-det-att-renovera-badrummet); taking out the old is included";2026-12;
+Toilet;;;;Toilet room: finishes, sanitary ware and pipes;pcs;40000;;yes;Own judgement, not a published price;2026-12;
+Laundry;;;;Laundry: waterproofing, pipes and machines;pcs;45000;;yes;Own judgement, not a published price;2026-12;
+Column;;;;Column;m;1800;;yes;Own judgement, not a published price;2026-12;
+Beam;;;;Beam;m;1800;;yes;Own judgement, not a published price;2026-12;
+Installations;;;;Heating, water, drains, ventilation and electricity. Some pipes are also in the price of the bathrooms;m² BTA;2608;;;SBUF 13855 (final report, table 3.2 and 3.3), mean of six multi-family projects: 18.6 % less 2.5 % for lift and locks, of 16 200 kr/m² BTA in January 2019;2019-01;Flats
+Installations;;;;Heating, water, drains, ventilation and electricity, beyond bathrooms and kitchens;m² BTA;3800;;yes;Own judgement, not a published price;2026-12;

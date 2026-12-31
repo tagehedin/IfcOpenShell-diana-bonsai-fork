@@ -32,10 +32,11 @@ import ifcopenshell.util.element as ue
 import bonsai.tool as tool
 from bonsai.bim.module.analysis import answer
 from bonsai.bim.module.analysis.answer import Answer, Row
+from bonsai.bim.module.apartment import core as apartments
 from bonsai.bim.module.cost_estimate import estimate as sums
 from bonsai.bim.module.cost_estimate import read, words
 from bonsai.bim.module.cost_estimate import rules as rule_sets
-from bonsai.bim.module.cost_estimate.prices import HEADER, BadPrices, Climate, Index, Prices, statistics
+from bonsai.bim.module.cost_estimate.prices import HEADER, BadPrices, Climate, Index, Own, Prices, statistics
 from bonsai.bim.module.cost_estimate.rules import RuleSet
 from bonsai.bim.module.curtain_wall.builder import _set_pset
 
@@ -72,11 +73,23 @@ def price_path(chosen: RuleSet) -> Path:
     return Path(bpy.utils.user_resource("CONFIG", path="bonsai", create=True)) / name
 
 
-def prices(chosen: RuleSet) -> Prices:
+def prices(chosen: RuleSet) -> Prices | Own:
+    """The user's own list first, ours for the rest."""
     own = price_path(chosen)
     if not own.exists() and chosen.prices is None:
         raise BadPrices(f"There are no prices for {chosen.name}. Press Open Price List and write them")
-    return Prices(own if own.exists() else chosen.prices)
+    ours = Prices(chosen.prices) if chosen.prices is not None else None
+    if not own.exists():
+        return ours
+    return Own(Prices(own), ours, Prices(chosen.prices_before) if chosen.prices_before else None)
+
+
+def _older(table: Prices | Own) -> str:
+    """What to say when a copy of our list holds prices that we have changed since."""
+    if not isinstance(table, Own) or not table.old:
+        return ""
+    names = ", ".join(dict.fromkeys(words.shown(r.part) for r in table.old))
+    return f"{len(table.old)} row{'s' * (len(table.old) > 1)} in your copy of the price list still {'have' if len(table.old) > 1 else 'has'} our old price ({names}). Our new one is used. To keep the old price, write your own source beside it"  # fmt: skip
 
 
 _looked = (0.0, 0)  # when, and how old the price list was then
@@ -114,6 +127,19 @@ def _keep(e: sums.Estimate | None, chosen: RuleSet, headline: str, state: str, *
 # ---------------------------------------------------------------- the answer
 
 
+def _headline(e: sums.Estimate, chosen: RuleSet) -> str:
+    """ "3.8 to 4.7 million kr with VAT, about 4.2. 25 300 kr per m² BTA" """
+    if e.total >= 1e6:
+        n = 1 if e.total < 1e8 else 0
+        low, high, about = (plain(v / 1e6, n) for v in (e.low, e.high, e.total))
+        unit = f"million {chosen.currency}".strip()
+    else:
+        low, high, about = (plain(round(v, -3 if e.total >= 1e4 else 0)) for v in (e.low, e.high, e.total))
+        unit = chosen.currency
+    out = f"{low} to {high} {unit} {_with_vat(e.settings, chosen)}, about {about}"
+    return out + (f". {chosen.money(e.total / e.gross)} per m² {chosen.gross[0]}" if e.gross > 0 else "")
+
+
 def _with_vat(s: sums.Settings, chosen: RuleSet) -> str:
     return f"with {chosen.vat_name}" if s.vat else f"without {chosen.vat_name}"
 
@@ -134,6 +160,17 @@ def _unit(unit: str, chosen: RuleSet) -> str:
 
 def _rows(e: sums.Estimate, chosen: RuleSet, index: Index, region: str) -> list[Row]:
     out, money, taxed = [], chosen.money, _with_vat(e.settings, chosen)
+    sure = "How sure it is"
+    why = f"Our own judgement: a price with a source may be {sums.SURE * 100:.0f} % off, a guessed one {sums.UNSURE * 100:.0f} %"  # fmt: skip
+    out.append(Row("Lowest", money(e.low), "FACT", f"{why}. The sum is {taxed}", [], sure))  # fmt: skip
+    out.append(Row("Highest", money(e.high), "FACT", why, [], sure))
+    share = e.guessed / e.parts
+    out.append(Row("Rests on guessed prices", f"{share * 100:.0f} %", "CLOSE" if share > 0.2 else "FACT", "Write your own prices in the price list. One row is enough, and ours are used for the rest", [], sure))  # fmt: skip
+    for _part, name, cost, lines in e.ask_for():
+        amount = sum(l.amount for l in lines)
+        note = f"{plain(amount, 0 if lines[0].unit == 'pcs' else 1)} {_unit(lines[0].unit, chosen)}, guessed at {money(cost / amount)} " + ("each" if lines[0].unit == "pcs" else f"per {_unit(lines[0].unit, chosen)}") + ". Ask a builder what it costs, finished"  # fmt: skip
+        out.append(Row(name, money(cost), "FACT", note, list(dict.fromkeys(l.item.gid for l in lines if l.item.gid)), "Ask a builder for these prices first"))  # fmt: skip
+    out.append(Row("Paid for beside the contract", "", "FACT", "Land, design, permits, connections, interest, garden, and ground works beyond the slab, such as piling", [], "Not in the sum"))  # fmt: skip
     for part, lines in e.groups():
         cost = sum(l.cost for l in lines)
         amounts = defaultdict(float)
@@ -160,25 +197,36 @@ def _rows(e: sums.Estimate, chosen: RuleSet, index: Index, region: str) -> list[
     add(f"Total {taxed}", money(e.total), "Without land, design, permits, connections, interest and garden")
     if e.gross > 0:
         note = e.doubt() or f"{plain(e.gross, 1)} m² {chosen.gross[0]}, {taxed}"
-        add(f"Per m² {chosen.gross[0]}", money(e.total / e.gross), note, "Per m²", "CLOSE" if e.doubt() else "FACT")
+        add(
+            f"Per m² {_meaning(chosen.gross)}",
+            money(e.total / e.gross),
+            note,
+            "Per m²",
+            "CLOSE" if e.doubt() else "FACT",
+        )
     if e.homes > 0:
         area = chosen.homes if e.homes_marked else chosen.inner
         note = f"{plain(e.homes, 1)} m², {taxed}"
         if not e.homes_marked:
             note += f". No apartments are marked, so this is {area[0]} and not {_meaning(chosen.homes)}"
         add(f"Per m² {_meaning(area)}", money(e.total / e.homes), note, "Per m²")
-    if c := sums.compared(e, statistics(chosen.statistics), index, region, chosen.contractor):
+    if c := sums.compared(
+        e, statistics(chosen.statistics), index, region, contractor := chosen.usual("contractor", e.kind)
+    ):
         far = "OK" if 0.7 <= c["ratio"] <= 1.4 else "CLOSE"
-        parts = f", of which {chosen.contractor * 100:.0f} % for the contractor" if chosen.contractor < 1 else ""
+        parts = f", of which {contractor * 100:.1f} % for the contractor" if contractor < 1 else ""
         moved = f", moved to {index.last} with the cost index" if index.last else ""
         add(f"{chosen.statistics_name} {c['year']}, {chosen.kinds[e.kind]}", f"{money(c['now'])} per m²", f"This house is at {c['ratio'] * 100:.0f} % of it. {chosen.statistics_name}: {money(c['published'])} per m² {chosen.statistics_means} ({region}, {c['projects']} projects){parts}{moved}", "Compared with", far)  # fmt: skip
     if e.co2 > 0 and e.gross > 0:
         have = [l for l in e.lines if l.co2 is not None]
-        value, most = e.co2 / e.gross, chosen.limit(e.kind, e.homes)
+        value, most = e.co2 / e.gross, chosen.limit(e.kind, e.heated)
         note = f"Only {len(have)} of {len(e.lines)} parts are in it"
-        if most is not None:
-            note += ". " + chosen.climate_says.format(limit=most)
-        add("Climate, at least", f"{value:.0f} kg CO2e per m² {chosen.gross[0]}", note, "Climate", "BAD" if most is not None and value > most else "FACT")  # fmt: skip
+        per = f"kg CO2e per m² {chosen.gross[0]}"
+        add("Climate, at least", f"{value:.0f} {per}", note, "Climate")
+        if usual := chosen.climate_usual.get(e.kind):
+            add("What others declare", f"{usual:g} {per}", chosen.climate_usual_says, "Climate")
+        if most is not None:  # nothing is broken by going over a proposal, so there is no verdict
+            add("Proposed limit from 2030", f"{most:g} {per}", chosen.climate_says, "Climate")
         for part, lines in e.groups():
             own = [l for l in lines if l.co2 is not None]
             if own:
@@ -186,26 +234,41 @@ def _rows(e: sums.Estimate, chosen: RuleSet, index: Index, region: str) -> list[
     return out
 
 
-def _rests_on(e: sums.Estimate, building: read.Building, index: Index, chosen: RuleSet) -> list[str]:
+def _rests_on(e: sums.Estimate, building: read.Building, index: Index, chosen: RuleSet, table: Prices | Own, assumed: bool) -> list[str]:  # fmt: skip
     out = []
-    parts, share = e.worth_pricing()
-    if parts:
-        names = [words.shown(p).lower() for p in parts]
-        listed = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
-        out.append(f"Write your own prices in the price list: {listed[0].upper()}{listed[1:]} are {share:.0f} % of the sum")  # fmt: skip
     if e.doubt():
         out.append(e.doubt())
     out.append(f"{e.guessed / e.parts * 100:.0f} % of the building parts rests on guessed prices or sizes")
-    own = price_path(chosen).exists()
-    out.append("The price list is your own copy" if own else "The price list is the one that came with the program. What is not a guess in it has its source there")  # fmt: skip
+    out.append(f"The lowest and the highest sum: {sums.SURE * 100:.0f} % off for prices with a source and {sums.UNSURE * 100:.0f} % for guessed ones, all in the same direction. That is our own judgement")  # fmt: skip
+    ours = "The price list is the one that came with the program. What is not a guess in it has its source there"
+    if isinstance(table, Own) and table.mine:
+        used = {l.name for l in e.lines if l.own}
+        idle = [r.name or words.shown(r.part) for r in table.mine if r.name not in used]
+        out.append(f"Your own price list goes first: {len(table.mine) - len(idle)} of its {len(table.mine)} own rows are used, and our prices for the rest")  # fmt: skip
+        if idle:
+            out.append(f"Nothing in the model took these rows of yours: {', '.join(idle[:6])}")
+    else:
+        out.append(ours)
+    if older := _older(table):
+        out.append(older)
+    if assumed and e.kind == "HOUSE" and (e.gross > 400 or any(l.item.part == "LIFT" for l in e.lines)):
+        out.append("Counted as a one-family house, because no more than two apartments are marked. If it is a multi-family house, say so in the settings: other prices are used then")  # fmt: skip
     if index.last:
         out.append(f"Prices are moved to {index.last} with {chosen.index_name}")
-    s = e.settings
-    usual = [(s.site, chosen.site, "site"), (s.fee, chosen.fee, "fee"), (s.unforeseen, chosen.unforeseen, "unforeseen")]
+    s, site = e.settings, chosen.usual("site", e.kind)
+    usual = [
+        (s.site, chosen.site if site == chosen.site else 0, "site"),
+        (s.fee, chosen.fee, "fee"),
+        (s.unforeseen, chosen.unforeseen, "unforeseen"),
+    ]
     if guessed := [name for value, usually, name in usual if value and abs(value - usually) < 1e-4]:
         out.append(
             f"The percentages for {' and '.join(guessed)} are the program's guesses. Change them in the settings"
         )
+    if abs(s.site - site) > 1e-4 and any(abs(s.site - chosen.usual("site", k)) < 1e-4 for k in chosen.kinds):
+        out.append(f"The building site is counted at {s.site:g} %, but {site:g} % is usual for {chosen.kinds[e.kind]}. Change it in the settings")  # fmt: skip
+    if e.kind == "FLATS" and e.gross and not any(l.item.part == "LIFT" for l in e.lines):
+        out.append("No lift is drawn, so none is in the sum")
     if any(l.item.part == "INSTALLATIONS" for l in e.lines):
         out.append(f"Installations are a price per m² {chosen.gross[0]}: the model does not hold them")
     out.append(f"{chosen.gross[0][0].upper()}{chosen.gross[0][1:]} is measured from the outlines of the storeys. Courtyards count, and low rooms under a sloping roof too")  # fmt: skip
@@ -272,6 +335,22 @@ def _rules(self, context):
     return _lists.setdefault(tuple(items), items)
 
 
+def _kind_now(self) -> str:
+    """HOUSE or FLATS, before the model is read. Quick: only the open file is asked."""
+    if self.kind != "AUTO":
+        return self.kind
+    ifc_file = tool.Ifc.get()
+    homes = [z for z in apartments.apartments(ifc_file) if not apartments.is_premises(z)] if ifc_file else ()
+    return "FLATS" if len(homes) > 2 else "HOUSE"
+
+
+def _new_kind(self, context):
+    """The percentage of the other kind of house becomes that of this one. One that somebody has typed stays."""
+    chosen = rule_sets.get(self.rules)
+    if any(abs(self.site - chosen.usual("site", k)) < 1e-4 for k in chosen.kinds):
+        self.site = chosen.usual("site", _kind_now(self))
+
+
 def _regions(self, context, edit_text):
     return list(rule_sets.get(self.rules).regions)
 
@@ -279,7 +358,7 @@ def _regions(self, context, edit_text):
 def _new_rules(self, context):
     chosen = rule_sets.get(self.rules)
     for key in OF_RULES:
-        setattr(self, key, getattr(chosen, key))
+        setattr(self, key, chosen.usual(key, _kind_now(self)))
     self.region = next(iter(chosen.regions), "")
 
 
@@ -296,12 +375,13 @@ class CostEstimate(bpy.types.Operator, tool.Ifc.Operator):
     vat: bpy.props.FloatProperty(name="VAT %", min=0, max=50, precision=1)
     kind: bpy.props.EnumProperty(
         name="Kind of House",
-        description="Which statistics and which cost index it is held against",
+        description="Prices, cost index and statistics are not the same for them",
         items=(
             ("AUTO", "From the Model", "More than two apartments is a multi-family house"),
             ("HOUSE", "One-Family House", ""),
             ("FLATS", "Multi-Family House", ""),
         ),
+        update=_new_kind,
     )
     region: bpy.props.StringProperty(name="Region", description="For the comparison with statistics only. Your prices stay as they are", search=_regions, search_options=set())  # fmt: skip
     links: bpy.props.BoolProperty(name="Count Linked Files", description="Walls and windows may lie in other files. What is drawn in two files is counted once", default=True)  # fmt: skip
@@ -319,7 +399,7 @@ class CostEstimate(bpy.types.Operator, tool.Ifc.Operator):
             self.rules = rule_sets.get().key
         same = stored.get("Rules") == self.rules  # percentages of another country say nothing here
         _new_rules(self, None)
-        for key, name in SETTINGS.items():
+        for key, name in sorted(SETTINGS.items(), key=lambda s: s[0] != "kind"):  # it changes the usual percentages
             value = given.get(key, stored.get(name) if same or key in ("kind", "links") else None)
             if key != "rules" and value is not None:
                 try:
@@ -353,6 +433,7 @@ class CostEstimate(bpy.types.Operator, tool.Ifc.Operator):
         layout.label(text="An early estimate, not a tender.", icon="INFO")
 
     def _execute(self, context):
+        site_given = self.properties.is_property_set("site")
         self._fill({})
         # to set an operator's property marks the active object as changed. Let that pass now, or the answer looks old at once
         context.view_layer.update()
@@ -364,13 +445,16 @@ class CostEstimate(bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
         building = read.building(self.links, chosen.frame_vat)
         kind = self.kind if self.kind != "AUTO" else "FLATS" if building.apartments > 2 else "HOUSE"
+        if not site_given:  # a linked file may hold the apartments
+            self.site = chosen.usual("site", kind)
         index = Index(chosen.index)
         climate = Climate(chosen.climate) if chosen.climate else None
         homes, marked = (building.homes, True) if building.homes > 0 else (building.inner, False)
         settings = sums.Settings(self.site, self.fee, self.unforeseen, self.vat)
         e = sums.estimate(building.items, table, index, climate, settings, building.gross, homes, marked, kind)
+        e.heated = building.heated
         _write(e, chosen)
-        amounts = {"BuildingParts": e.parts, "TotalWithoutVat": e.before_vat, "TotalWithVat": e.total, "GuessedPrices": e.guessed}  # fmt: skip
+        amounts = {"LowestTotalWithVat": e.low, "HighestTotalWithVat": e.high, "BuildingParts": e.parts, "TotalWithoutVat": e.before_vat, "TotalWithVat": e.total, "GuessedPrices": e.guessed}  # fmt: skip
         areas = {_named(chosen.gross): e.gross, _named(chosen.homes if marked else chosen.inner): e.homes}
         _put(_project(), PROJECT_PSET, {
             **{name: getattr(self, key) for key, name in SETTINGS.items()},
@@ -383,13 +467,10 @@ class CostEstimate(bpy.types.Operator, tool.Ifc.Operator):
             _keep(None, chosen, "Nothing to put a price on", "MISSING", left_out=_left_out(e, building), files=building.files)  # fmt: skip
             self.report({"WARNING"}, "There is nothing in the model to put a price on")
             return {"FINISHED"}
-        total = f"{plain(e.total / 1e6, 1)} million {chosen.currency}".strip() if e.total >= 1e6 else chosen.money(e.total)  # fmt: skip
-        headline = f"About {total} {_with_vat(settings, chosen)}"
-        if e.gross > 0:
-            headline += f", {chosen.money(e.total / e.gross)} per m² {_meaning(chosen.gross)}"
+        headline = _headline(e, chosen)
         share = e.guessed / e.parts
         state = "CLOSE" if share > 0.2 or e.unpriced or e.doubt() else "FACT"
-        _keep(e, chosen, headline, state, rows=_rows(e, chosen, index, self.region), rests_on=_rests_on(e, building, index, chosen), left_out=_left_out(e, building), files=building.files)  # fmt: skip
+        _keep(e, chosen, headline, state, rows=_rows(e, chosen, index, self.region), rests_on=_rests_on(e, building, index, chosen, table, self.kind == "AUTO"), left_out=_left_out(e, building), files=building.files)  # fmt: skip
         self.report({"INFO"}, f"{headline}. {share * 100:.0f} % of it rests on guesses")
         return {"FINISHED"}
 
@@ -410,7 +491,11 @@ class OpenPrices(bpy.types.Operator):
             path.write_text(";".join(HEADER) + "\n", encoding="utf-8-sig")
         if not bpy.app.background:
             bpy.ops.wm.path_open(filepath=str(path))
-        self.report({"INFO"}, f"Change the prices and save: {path}")
+        try:
+            older = _older(prices(chosen))
+        except BadPrices as error:
+            older = str(error)
+        self.report({"WARNING" if older else "INFO"}, f"Change the prices and save: {path}" + (f". {older}" if older else ""))  # fmt: skip
         return {"FINISHED"}
 
 
@@ -441,7 +526,9 @@ def table(e: sums.Estimate, chosen: RuleSet) -> tuple[list[str], list[list[str]]
     total("Contractor's fee", e.fee, f"{s.fee:g} %")
     total("Unforeseen", e.unforeseen, f"{s.unforeseen:g} %")
     total(chosen.vat_name, e.vat, f"{s.vat:g} %")
-    total(f"Total {_with_vat(s, chosen)}", e.total, "without land, design, permits and interest")
+    total(f"Total {_with_vat(s, chosen)}", e.total, "without land, design, permits, connections, interest and garden")
+    total("Lowest", e.low, "our own judgement")
+    total("Highest", e.high, "our own judgement")
     if e.gross:
         total(f"Per m² {_meaning(chosen.gross)}", e.total / e.gross, f"{n(e.gross, 1)} m²")
     if e.homes:

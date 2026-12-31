@@ -18,6 +18,7 @@
 """Sweden (fork, 2026-12-31). Every source was opened on that day.
 
 sweden_prices.csv is written for this add-on: nothing in it comes from Wikells or Bidcon.
+sweden_prices_before.csv: rows that were in it once and have been changed. Never take a row away from there.
 sweden_index.csv: SCB, Byggkostnadsindex excluding wage drift and VAT, 2015 = 100, the contractor's costs (table TAB4410, CC0).
 sweden_statistics.csv: SCB, Priser för nyproducerade bostäder (tables TAB1626 and TAB5383, CC0).
 sweden_climate.csv: a selection of Boverket's klimatdatabas, version 02.07.000 (free to use when Boverket is named as the source).
@@ -37,13 +38,14 @@ SWEDEN = RuleSet(
     name="Sweden",
     currency="kr",
     vat=25.0,  # mervärdesskattelagen (2023:200) 9 kap. 2 §, in its wording until 2028
-    site=12.0,  # a guess
+    site=12.0,  # a guess for one-family houses. Multi-family houses: by_kind
     fee=10.0,  # a guess
     unforeseen=10.0,  # a guess
     gross=("BTA", "gross floor area"),
     inner=("BRA", "usable floor area"),
     homes=("BOA", "living area"),
     prices=HERE / "sweden_prices.csv",
+    prices_before=HERE / "sweden_prices_before.csv",
     own_prices="Building part prices.csv",
     frame_vat=25.0,
     index=HERE / "sweden_index.csv",
@@ -52,16 +54,24 @@ SWEDEN = RuleSet(
     statistics_name="SCB",
     # SCB's "byggnadspris": what the client pays for the building without the land, with VAT and with the client's own costs
     statistics_means="with VAT, without land",
-    # The contractor's weight in SCB's index for multi-family houses; the client's is 0.18. Using it here is ours, not SCB's
-    contractor=0.82,
+    # contractor: all weights but "6. Byggherrekostnader" in SCB's index, 8 210 and 8 060 of 10 000 (SCB, PR0502 2026-02-16,
+    # appendix 4: 1790 and 1940 for the client). Using them on a price is ours, not SCB's.
+    # site: SBUF 13855, table 3.3, the mean of six multi-family projects: 9.3 % for the site and 5.9 % for its staff, of 83.2 %
+    # that is not shared costs, which makes 18.3 %
+    by_kind={"HOUSE": {"contractor": 0.806}, "FLATS": {"contractor": 0.821, "site": 18.0}},
     kinds={"HOUSE": "one-family houses built in groups", "FLATS": "multi-family houses"},
     regions=("All of Sweden", "Greater Stockholm", "Greater Gothenburg", "Greater Malmö", "Northern Sweden", "Central Sweden", "Southern Sweden"),
     climate=HERE / "sweden_climate.csv",
     climate_name="the climate database of Boverket (the national board of housing), version 02.07.000: conservative values, A1 to A3, transport and waste",
-    # Boverket's report 2026:16, table 3: a PROPOSAL, A1-A5, from 1 January 2030. The act in force (2021:787) has no limit
+    # Boverket's report 2026:16, table 3: a PROPOSAL, A1-A5, from 1 January 2030. The act in force (2021:787) has no limit.
+    # "Användbar golvarea" of 130 m² is A_temp, says the report itself
     climate_limits={"HOUSE": ((0, 150), (130, 130)), "FLATS": ((0, 235),)},
-    climate_says="Boverket (the national board of housing) has proposed at most {limit:g} from 2030; it is not decided, and more parts belong in it",
+    climate_says="A proposal by Boverket (the national board of housing), not decided. More parts belong in it than are counted here",
+    climate_usual={"HOUSE": 163, "FLATS": 234},  # boverket.se/sv/klimatdeklaration/om-klimatdeklaration/statistik
+    climate_usual_says="Median of the climate declarations made in 2025, in Boverket's register",
 )  # fmt: skip
 
-NO_RULES = replace(SWEDEN, key="NONE", name="No rules: the sum only", statistics=None, regions=(), climate_limits={})
+NO_RULES = replace(
+    SWEDEN, key="NONE", name="No rules: the sum only", statistics=None, regions=(), climate_limits={}, climate_usual={}
+)
 """Swedish prices and VAT, but held against nothing."""

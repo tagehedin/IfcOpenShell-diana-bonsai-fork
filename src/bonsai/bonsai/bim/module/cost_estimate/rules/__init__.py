@@ -45,6 +45,7 @@ class RuleSet:
     homes: tuple = ("living area", "")
 
     prices: Path | None = None  # the list that comes with the program
+    prices_before: Path | None = None  # rows it had once. When a row in it is changed, the old one goes here
     own_prices: str = ""  # the name of the user's own copy
     frame_vat: float | None = None
     """% of VAT in the prices of bim/module/frame, whose list is in Swedish kronor. None: they do not fit this currency."""
@@ -62,11 +63,19 @@ class RuleSet:
     climate: Path | None = None
     climate_name: str = ""
     climate_limits: dict = field(default_factory=dict)
-    """HOUSE or FLATS -> ((from this many m² of home, kg CO2e per m² of gross floor area), ...), the smallest first."""
-    climate_says: str = ""  # who asks for it and from when, with {limit} in it
+    """HOUSE or FLATS -> ((from this many m² of heated area, kg CO2e per m² of gross floor area), ...), the smallest first."""
+    climate_says: str = ""  # who asks for it and from when
+    climate_usual: dict = field(default_factory=dict)  # HOUSE or FLATS -> kg CO2e per m², what others have declared
+    climate_usual_says: str = ""  # who has counted, and what
 
-    def limit(self, kind: str, homes: float) -> float | None:
-        fits = [value for least, value in self.climate_limits.get(kind, ()) if homes >= least]
+    by_kind: dict = field(default_factory=dict)
+    """HOUSE or FLATS -> what is not the same for them: {"FLATS": {"site": 18.0}}."""
+
+    def usual(self, name: str, kind: str):
+        return self.by_kind.get(kind, {}).get(name, getattr(self, name))
+
+    def limit(self, kind: str, heated: float) -> float | None:
+        fits = [value for least, value in self.climate_limits.get(kind, ()) if heated >= least]
         return fits[-1] if fits else None
 
     def named(self, name: str) -> str:

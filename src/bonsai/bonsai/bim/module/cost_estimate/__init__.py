@@ -60,6 +60,10 @@ class BIM_PT_fork_cost_estimate(bpy.types.Panel):
             if r.group != group:
                 group, box = r.group, layout.box().column(align=True)
                 box.label(text=group)
+            if not r.value:  # its note is what it says
+                for line in textwrap.wrap(r.note, 48):
+                    box.label(text=line)
+                continue
             row = box.split(factor=0.47)
             row.label(text=r.name)
             row.label(text=r.value)
