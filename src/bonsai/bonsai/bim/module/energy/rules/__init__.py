@@ -79,6 +79,18 @@ class Demand:
     cooling: float = 0.0  # electricity
 
 
+@dataclass(frozen=True)
+class Summer:
+    """How much of the sun's heat a room can take."""
+
+    one: float  # W/m² on an upright window on a sunny day, glass to one side
+    two: float  # and to two sides at the same time
+    most: float  # W/m² of floor that a room can take
+    good: float
+    source: str
+    law: str  # what the building rules themselves say
+
+
 class RuleSet:
     """The questions every rule set answers. This one has no country: plain figures and no limits."""
 
@@ -125,6 +137,9 @@ class RuleSet:
         return (room + water + circulation) / factor
 
     def power_limit(self, category: str, area: float, place: str) -> Limit | None:
+        return None
+
+    def summer(self, category: str) -> Summer | None:
         return None
 
     power_note = "No official formula yet"

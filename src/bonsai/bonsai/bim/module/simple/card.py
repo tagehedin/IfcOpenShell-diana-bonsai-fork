@@ -842,6 +842,15 @@ MEASURING = {
     for i, (name, _do) in enumerate(explore_menu.MENU[explore_menu.MEASURE][2])
 }
 ITEMS.update(MEASURING)
+WORKED_OUT = {"DAYLIGHT": "Daylight", "ENERGY": "Energy", "FIRE": "Fire", "COST": "Price"}  # see answers.on_card
+ITEMS.update({f"OUT_{kind}": Item(name, FACT, None) for kind, name in WORKED_OUT.items()})
+ITEMS["OUT_WINDOW"] = Item(
+    "U / g / LT",
+    CHOICE,
+    None,
+    _run("fork_window_values"),
+    "What it lets through: heat, the sun's heat and light. Press to type them for the whole type",
+)
 PANES = {
     f"PANE_{kind}": Item(name, BUTTON, None, _pane("fork_curtain_wall_panel", kind=kind), about)
     for kind, name, about in sorted(glass.KIND_ITEMS, key=lambda i: PANE_ORDER.index(i[0]))
@@ -1107,7 +1116,19 @@ class Card(NamedTuple):
 
 
 def shown(context) -> Card | None:
-    """The card for what is selected now."""
+    """The card for what is selected now. In Analysis and Cost Estimation it begins with what was worked out for it."""
+    now = _shown(context)
+    if now is None or len(now.objects) != 1 or modes.mode_of(context.workspace) not in ("ANALYSIS", "COSTS"):
+        return now
+    from . import answers
+
+    if (element := tool.Ifc.get_entity(now.objects[0])) is None:
+        return now
+    found = answers.on_card(modes.mode_of(context.workspace), element)
+    return now._replace(items=[(k, ITEMS[k], text) for k, text in found] + now.items) if found else now
+
+
+def _shown(context) -> Card | None:
     if modes.mode_of(context.workspace) == "SHEETS":
         from . import sheet_menu
 

@@ -22,11 +22,12 @@ estimate for the one who draws."""
 
 from __future__ import annotations
 
+import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from . import constructions, thermal
+from . import constructions, glass, thermal
 from .envelope import Envelope
 from .rules import CARRIERS, HEATING, PUMPS, Demand, RuleSet
 
@@ -121,6 +122,7 @@ class Thing:
     frame: constructions.Studs | None = None
     g: float | None = None
     glazed: float | None = None
+    light: float | None = None  # the least LT that Daylight has found for it
     thick: float = 0.3
     plan: float = 0.0  # m² of a floor
 
@@ -167,6 +169,7 @@ class Outcome:
     rests_on: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     storeys: int = 1
+    windows: glass.Needs | None = None
 
 
 def _unique(items) -> list:
@@ -329,8 +332,6 @@ def _bridges(out: Outcome, env: Envelope, settings: Settings, kinds: dict, heavy
 
 
 def _energy(out: Outcome, things: dict, rules: RuleSet, use, north: float, flats: int, capacity: float, exempt: bool, rooms=(), at=None) -> None:  # fmt: skip
-    import math
-
     s, env, floor = out.settings, out.env, out.env.floor
     out.counted = floor
     away = _rooms(out, rules, rooms, floor)
@@ -354,15 +355,15 @@ def _energy(out: Outcome, things: dict, rules: RuleSet, use, north: float, flats
     recovered = 0.0 if exhaust else s.recovery
     out.losses.ventilation = thermal.ventilation(use.air, floor, recovered)
     out.losses.leakage = thermal.leakage(TIGHT[s.tight], env.area, use.air * floor if exhaust else 0.0)
-    glass, plain = [], False
+    panes, plain = [], False
     for p in env.parts:
         t = things[p.key]
         if p.kind == "DOOR" and t.glazed is None or p.kind not in ("WINDOW", "CURTAIN", "DOOR"):
             continue
         plain = plain or t.g is None
         through = (t.g or G) * ANGLE * (t.glazed if t.glazed is not None else GLAZED[p.kind]) * SHADE
-        glass.append(thermal.Glass(p.area, math.degrees(north - p.azimuth) % 360, through, p.tilt))
-    y = thermal.year(out.losses.total, floor, use.inside, climate.temperatures, climate.sun, climate.latitude, use.inner, glass, capacity)  # fmt: skip
+        panes.append(thermal.Glass(p.area, math.degrees(north - p.azimuth) % 360, through, p.tilt))
+    y = thermal.year(out.losses.total, floor, use.inside, climate.temperatures, climate.sun, climate.latitude, use.inner, panes, capacity)  # fmt: skip
     out.year = y
     home = s.category in ("HOUSE", "FLATS")
     pump = s.heating in PUMPS
@@ -434,6 +435,40 @@ def _rooms(out: Outcome, rules: RuleSet, rooms, floor: float) -> float:
 # ---------------------------------------------------------------- telling it
 
 
+def windows(out: Outcome, things: dict, solids, rooms, rules: RuleSet, north: float, again) -> glass.Needs | None:
+    """What the windows have to be. again(things): the Outcome of the same building with other windows."""
+    parts = [p for p in out.env.parts if p.kind in glass.GLAZED and p.area > 1e-6]
+    if not parts:
+        return None
+    keys = list(dict.fromkeys(p.key for p in parts))
+    area = sum(p.area for p in parts)
+    found = glass.Needs(area, ids=[things[k].guid for k in keys], sun=rules.summer(out.settings.category))
+    found.known = all(things[k].declared for k in keys)
+    found.g_known = all(things[k].g for k in keys)
+    stand_in = lambda p: l.value if (l := rules.part_u(LIKE.get(p.kind, p.kind))) else STAND_IN[LIKE.get(p.kind, p.kind)]  # fmt: skip
+    found.now = sum((things[p.key].declared or stand_in(p)) * p.area for p in parts) / area
+    glass_of = lambda p: (things[p.key].glazed if things[p.key].glazed is not None else GLAZED[p.kind], things[p.key].g or G)  # fmt: skip
+    of_glass = sum(p.area * glass_of(p)[0] for p in parts)
+    found.g_now = sum(p.area * math.prod(glass_of(p)) for p in parts) / max(of_glass, 1e-9)
+    close = rules.close(out.settings.category)
+    for name, value, limit in (("Um", "mean_u", out.mean_limit), (rules.energy_name.split(" (")[-1].rstrip(")"), "energy", out.energy_limit)):  # fmt: skip
+        if limit is not None and getattr(out, value) is not None:
+            at = lambda u, value=value: getattr(again(glass.with_glass(things, keys, u=u)), value)
+            found.u[name] = glass.highest_u(at, limit.value * (1 - close), found.now)
+    if out.energy is not None:
+        year = lambda **new: again(glass.with_glass(things, keys, **new)).year.total / out.env.floor
+        found.g_saves = year(g=found.g_now) - year(g=found.g_now + 0.1)
+        found.u_saves = year(u=found.now) - year(u=max(found.now - 0.1, 0.1))
+    if found.sun:
+        by_key = {s.key: s for s in solids}
+        places = [(r.guid, r.name, by_key[k]) for r in rooms if not (r.cold or r.garage) and (k := next((k for k in by_key if by_key[k].kind == "ROOM" and k.endswith(r.guid)), None))]  # fmt: skip
+        found.rooms, found.roomless = glass.sunny_rooms(parts, by_key, places, north, glass_of, found.sun)
+    for key in keys:
+        if (least := things[key].light) is not None:
+            found.light[things[key].name] = max(least, found.light.get(things[key].name, 0.0))
+    return found
+
+
 def judge(value: float, limit, known: float = 1.0, at_best: str = "OK", close: float = CLOSE) -> tuple[str, str]:
     """(state, words). The values as they were worked out, never rounded. close: this near below the limit is not good enough."""
     if limit is None:
@@ -478,7 +513,7 @@ def _gathered(lines: list[str]) -> list[str]:
     return out
 
 
-def tell(out: Outcome, rules: RuleSet, guessed=()):
+def tell(out: Outcome, rules: RuleSet, guessed=(), things=None):
     """The Answer for the window. guessed: what the user has not chosen, in words. Nothing holds on a guess."""
     from bonsai.bim.module.analysis.answer import Answer, Row
 
@@ -529,11 +564,17 @@ def tell(out: Outcome, rules: RuleSet, guessed=()):
             continue
         names = _unique(g.name for g in some)
         named = ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
-        note = f"Type what they let through (ThermalTransmittance): {named}. Until then a common value is used"
+        note = f"Select one and press U / g / LT on its card: {named}. Until then a common value is used"
         rows.append(Row(f"{KIND_WORDS[kind]}s without a U-value", f"{sum(g.area for g in some):.0f} m²", "MISSING", note, [i for g in some for i in g.ids], group))  # fmt: skip
     for name, area in env.gaps.items():
         if area > 0.5:
             rows.append(Row(f"No {name}", f"{area:.0f} m²", "MISSING", "Nothing was found here. Is it in a file that is not linked?", group=group))  # fmt: skip
+
+    rows += (
+        _windows(out.windows, rules, things, out.known >= 0.98 and not guessed and not out.held_back)
+        if out.windows
+        else []
+    )
 
     group = "What loses the most heat"
     total = losses.total
@@ -586,6 +627,12 @@ def tell(out: Outcome, rules: RuleSet, guessed=()):
         rests.append(
             "Walls and floors around a cellar are reckoned as if the ground were not there: the real loss is smaller"
         )
+    if out.windows and out.windows.rooms:
+        sun = out.windows.sun
+        rests.append(f"Summer: {sun.one:.0f} W/m² on the glass, or {sun.two:.0f} on two sides at the same time, over the floor of the room. No shading from roof edges, houses or trees is counted. {sun.source}")  # fmt: skip
+        rests.append(f"{sun.law}. The other number is voluntary")
+        if out.windows.roomless > 0.5:
+            rests.append(f"{out.windows.roomless:.0f} m² of sunny glass has no room behind it: place rooms there to have their summer worked out")  # fmt: skip
     if guessed:
         rests.append(f"Nothing is said to hold until you choose {' and '.join(guessed)}")
     rests.append("Not applied: the 1.90 m rule under sloping ceilings, and shafts. An early estimate, not proof for a permit. " + CAREFUL)  # fmt: skip
@@ -594,6 +641,62 @@ def tell(out: Outcome, rules: RuleSet, guessed=()):
     if out.known < 0.98 and worst in ("CLOSE", "OK"):
         worst = "MISSING"
     return Answer("ENERGY", _headline(head) + unknown, worst, rows, rests + _unique(out.rests_on))
+
+
+ROOMS_TOLD = 4
+
+
+def _windows(need: glass.Needs, rules: RuleSet, things: dict, sure: bool) -> list:
+    """What to ask for when the windows are ordered. sure: the rest of the building is known, so that something may be said to hold."""
+    from bonsai.bim.module.analysis.answer import Row
+    from bonsai.bim.module.daylight.rules import kinds_of_glass
+
+    group, rows = "What the windows have to be", []
+    if need.u:
+        impossible = [name for name, u in need.u.items() if u is None]
+        told = "given in the model" if need.known else "a common value, for those that have none"
+        if impossible:
+            rows.append(Row("U-value of the windows", f"under {glass.LEAST_U:.1f} W/m²K", "BAD", f"Better windows are not enough for {' and '.join(impossible)}: walls, roof or floor have to be better too. Now {need.now:.2f} ({told})", need.ids, group))  # fmt: skip
+        else:
+            name, most = min(need.u.items(), key=lambda i: i[1])
+            state = "MISSING" if not need.known else "OK" if sure and need.now <= most + 0.005 else "CLOSE"
+            value = "3.0 W/m²K or more" if most >= 3 else f"at most {need.highest:.2f} W/m²K"
+            rows.append(Row("U-value of the windows", value, state, f"With frame. {name} decides, with {rules.close('HOUSE') * 100:.0f} % to spare, if the rest of the building stays as it is. Now {need.now:.2f} ({told})", need.ids, group))  # fmt: skip
+    if need.g_saves is not None:
+        told = "" if need.g_known else ", assumed where the model says nothing"
+        rows.append(Row("g, the sun's heat in winter", f"0.1 more saves {need.g_saves:.1f} kWh/m²", "FACT", f"What the heating saves in a year when g is 0.1 higher. Now {need.g_now:.2f}{told}. A U-value that is 0.1 lower saves {need.u_saves:.1f}", need.ids, group))  # fmt: skip
+    sun, lowest = need.sun, None
+    for room in need.rooms[:ROOMS_TOLD]:
+        load, g = room.load(sun), room.highest_g(sun)
+        lowest = g if lowest is None else min(lowest, g)
+        sides = " and ".join({"E": "east", "S": "south", "W": "west"}[k] for k in "ESW" if room.glass.get(k))
+        ids = [room.guid] + [things[k].guid for k in sorted(room.keys)]
+        text = f"{sum(room.glass.values()):.1f} m² of glass to the {sides} for {room.floor:.0f} m² of floor: {load:.0f} W/m² on a sunny day, and {sun.most:.0f} is what a room can take ({sun.good:.0f} is good)"  # fmt: skip
+        if load <= sun.most:
+            rows.append(Row(f"Summer in {room.name}", f"{load:.0f} W/m²", "OK" if load <= sun.good and need.g_known else "CLOSE", f"{text}. No shading is needed", ids, group))  # fmt: skip
+        else:
+            rows.append(Row(f"Summer in {room.name}", f"g at most {g:.2f} with shading", "CLOSE", f"{text}. Shading has to stop {(1 - sun.most / load) * 100:.0f} % of it: an awning, blinds outside or between the panes, a roof edge or a tree. Or less glass, or glass with a lower g", ids, group))  # fmt: skip
+    if len(need.rooms) > ROOMS_TOLD:
+        rows.append(Row(f"{len(need.rooms) - ROOMS_TOLD} more rooms with sun", "", "FACT", "Each of them gets less than the ones above", [r.guid for r in need.rooms[ROOMS_TOLD:]], group))  # fmt: skip
+    if need.light:
+        least = max(need.light.values())
+        each = ", ".join(f"{name} {lt:.2f}" for name, lt in sorted(need.light.items(), key=lambda i: -i[1])[:4])
+        rows.append(Row("LT, daylight", f"at least {least:.2f}", "FACT", f"From Daylight: {each}. Daylight sets the lowest LT; energy and summer heat steer U and g", need.ids, group))  # fmt: skip
+    else:
+        least = None
+        rows.append(Row("LT, daylight", "not worked out", "MISSING", "Work out Daylight, and the lowest LT of every window type is told here", need.ids, group))  # fmt: skip
+    first, cool = glass.best(kinds_of_glass(), need, least, lowest, GLAZED["WINDOW"])
+    text = lambda k: f"LT {k.lt:.2f}, g {k.g:.2f}, U {k.ug:.1f} in the middle of the glass (the frame makes the whole window worse)"  # fmt: skip
+    if first is None:
+        rows.append(Row("Glass to ask for", "none in the table", "BAD", f"No kind of glass here lets {least:.2f} of the light through: the windows have to be larger", need.ids, group))  # fmt: skip
+    else:
+        shade = "" if first is cool else ". It needs the shading above in summer"
+        rows.append(Row("Glass to ask for", first.name, "FACT", f"For example: {text(first)}. It saves the most heat{shade}", need.ids, group))  # fmt: skip
+        if cool is None:
+            rows.append(Row("Glass that needs no shading", "none in the table", "FACT", "None of them lets in enough light and stops enough of the sun", need.ids, group))  # fmt: skip
+        elif cool is not first:
+            rows.append(Row("Glass that needs no shading", cool.name, "FACT", f"For example: {text(cool)}. The rooms are cool enough without shading, but the sun gives less heat in winter", need.ids, group))  # fmt: skip
+    return rows
 
 
 def _sentence(*parts) -> str:

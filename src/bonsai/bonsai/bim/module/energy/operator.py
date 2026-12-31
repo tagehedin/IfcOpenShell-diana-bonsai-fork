@@ -160,11 +160,15 @@ class Energy(bpy.types.Operator, tool.Ifc.Operator):
         rooms = [r for r, z in found.rooms if near(z, warm) < 1.0 and near(z, warm) <= near(z, cold)]
         words = {"place": "the municipality", "category": "the kind of building"}
         try:
-            out = work.work_out(env, found.things, settings, chosen, north, read.flats(), rooms, read.where())
+            again = lambda things: work.work_out(
+                env, things, settings, chosen, north, read.flats(), rooms, read.where()
+            )
+            out = again(found.things)
+            out.windows = work.windows(out, found.things, found.solids, rooms, chosen, north, again)
         except ValueError as error:
             told = answer.Answer("ENERGY", str(error), "MISSING", files=found.files)
         else:
-            told = work.tell(out, chosen, [words[k] for k in guesses])
+            told = work.tell(out, chosen, [words[k] for k in guesses], found.things)
             if "category" in guesses:
                 told.rests_on.insert(1, f"The kind of building is not chosen: {chosen.categories[settings.category].lower()} is used")  # fmt: skip
             if "place" in guesses:
@@ -236,6 +240,8 @@ def _write(out: work.Outcome, chosen, told, guesses: list[str]) -> None:
         "EnergyNumberLimit": limit(out.energy_limit),
         "ElectricPower": None if out.power is None else round(out.power, 1),
         "ElectricPowerLimit": limit(out.power_limit),
+        "WindowUValueAtMost": out.windows.highest if out.windows else None,
+        "SunHeatAtMostWithShading": out.windows.coolest if out.windows else None,
         "CalculatedOn": datetime.date.today().isoformat(),
         "Assumptions": file.createIfcText("\n".join(told.rests_on)),
     }

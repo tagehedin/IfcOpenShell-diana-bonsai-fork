@@ -28,13 +28,22 @@ import functools
 import math
 from pathlib import Path
 
-from . import Climate, Limit, RuleSet, Use
+from . import Climate, Limit, RuleSet, Summer, Use
 
 HERE = Path(__file__).parent
 BFS = "https://rinfo.boverket.se/BFS2026-9/pdf/BFS2026-9.pdf"
 BBR = "https://rinfo.boverket.se/BFS2011-6/pdf/BFS2020-4.pdf"
 BEN = "https://rinfo.boverket.se/BFS2016-12/pdf/BFS2017-6.pdf"
 DWELLINGS = ("HOUSE", "FLATS")
+# W/m² on an upright window on a sunny day from March to September, anywhere in the country, and what a room can take: Brons and
+# Silver in Miljöbyggnad 4.0, indicator 2 (the same in 3.1). A voluntary system: the building rules have no number of their own
+SUMMER = {True: (800.0, 560.0, 38.0, 29.0), False: (800.0, 560.0, 40.0, 32.0)}
+SUMMER_SOURCE = (
+    "Miljöbyggnad 4.0, indicator 2, Brons (Silver is good), https://www.sgbc.se/app/uploads/2022/12/Manual_MB_4.0_1.pdf"
+)
+SUMMER_LAW = (
+    "The building rules ask for a comfortable temperature (BFS 2024:8, 6 kap. 1 §) but give no number for the sun"
+)
 
 
 def _number(text: str) -> float:
@@ -89,6 +98,9 @@ class _Sweden(RuleSet):
     def nearest(self, latitude: float, longitude: float) -> str:
         wide = math.cos(math.radians(latitude))
         return min(_places().values(), key=lambda r: math.hypot(_number(r["lat"]) - latitude, (_number(r["lon"]) - longitude) * wide))["municipality"]  # fmt: skip
+
+    def summer(self, category: str) -> Summer | None:
+        return Summer(*SUMMER[category in DWELLINGS], SUMMER_SOURCE, SUMMER_LAW)
 
     def row(self, place: str) -> dict:
         return _places().get(place) or _places()[self.default_place]
@@ -246,6 +258,7 @@ class NoRules(_Sweden):
 
     key, name = "NONE", "No rules: figures only"
     link = ""
+    summer = RuleSet.summer
     energy_name, power_name = "Bought energy", "Electric power"
     categories = {"HOUSE": "One- or two-family house", "FLATS": "Apartment building", "OFFICE": "Office"}
 

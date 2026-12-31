@@ -19,7 +19,9 @@
 
 No bpy: the files come as Source, each with the matrix that puts it where it stands in the 3D view.
 Glass is what the geometry itself says is glass (a transparent style, or a material with "glas" in its name), so frame
-and bars are left out without any guess. A window without glass counts with its hole times Reading.hole_share."""
+and bars are left out without any guess. A window without glass counts with its hole less a frame of FRAME all round.
+
+A renovation can be read as it is after (without what is demolished) and as it was before (without what is new)."""
 
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ import shapely
 
 from bonsai.bim.module.rooms import rooms_core as rc
 from bonsai.bim.module.status import quantities
+from bonsai.bim.module.status import status as st
 from bonsai.bim.module.uppstallning.gather import _is_glass
 
 from . import factor
@@ -45,6 +48,9 @@ SKIPPED = ("IfcFurnishingElement", "IfcDistributionElement", "IfcVirtualElement"
 PLANT = re.compile(r"\b(träd|buske?|häck|växt|planta|tree|shrub|bush|hedge|plant|person|människ|people|bil|car)", re.I)
 OUTDOORS = re.compile(r"balkong|loggia|uteplats|terrass|altan|innergård|\bbalcony|\bterrace|\bpatio", re.I)
 GLAZED_DOOR = re.compile(r"glas|altan|fönsterdörr|balkong|fransk", re.I)
+FIXED = re.compile(r"skåp(?!s?säng)|garderob|diskbänk|bänkskiva|passbit|köksö|kyl|\bfrys|\bspis\b|\bugn|diskmaskin|cabinet|cupboard|wardrobe|worktop|countertop|kitchen unit|fridge|\bcooker|\boven|dishwasher", re.I)  # fmt: skip
+FIXED_BELOW = 1.0  # m above the floor: what hangs higher does not take up floor
+FRAME = 0.10  # m of frame and sash on each side, where a window has no glass: a judgment (notes/daylight_check.md)
 PROXY_LEAST = 2.0  # m each way: smaller unnamed objects are signs, people and the like
 SAME_WAY, SAME_PLANE = 0.98, 0.35  # panes are one window plane when they face alike and lie within 0.35 m
 SMALLEST = 0.06  # m: narrower glass is the edge of a pane
@@ -60,6 +66,7 @@ class Source:
     matrix: np.ndarray = field(default_factory=lambda: np.eye(4))
     stamp: object = None  # changes when the file does
     shown: str = ""  # its name as it is told
+    moves: object = None  # changes when anything in the 3D view does: its shapes are kept while it stands still
 
 
 @dataclass
@@ -74,6 +81,9 @@ class Space:
     borrowed: float = 0.0  # m2 of glass towards other rooms
     doors: list = field(default_factory=list)
     windows: set = field(default_factory=set)  # GlobalIds
+    glazed: list = field(default_factory=list)  # the elements that its own glass sits in
+    furnished: float = 0.0  # m2 under fixed furnishing, of what would else have been measured
+    rebuilt: bool = False  # a wall that is new or demolished stands at it: no room to compare with
 
 
 @dataclass
@@ -94,13 +104,16 @@ class Reading:
     demolished: int = 0
     skipped: int = 0  # small unnamed objects and plants
     broken: list = field(default_factory=list)  # parts whose shape could not be made
+    changed: int = 0  # parts that are new or demolished
 
 
+_made: dict = {}  # name of the file -> (file, Source.moves and the looks, {id: (what it is made of, shape)})
 _shapes: dict = {}  # (name of the file, what was asked) -> (stamp, shapes)
 
 
 def forget() -> None:
     _shapes.clear()
+    _made.clear()
 
 
 def _is_skipped(element) -> bool:
@@ -118,29 +131,90 @@ def _is(element, name: str) -> bool:
         return False
 
 
-def _shapes_of(source: Source) -> tuple[dict, dict, list, int, int]:
-    """({id: (points, triangles, which are glass)}, room shapes, parts without a shape, demolished, left out), kept
-    until the file changes."""
+@dataclass
+class _Shapes:
+    """What one file holds, kept until the file changes."""
+
+    found: dict  # id -> (points, triangles, which are glass)
+    rooms: dict
+    broken: list
+    left: int  # plants and small unnamed objects
+    fixed: list  # [(outline in plan, underside)] of kitchen units and built-in wardrobes
+    gone: set  # ids of what is demolished
+    new: set
+    uncounted: int  # demolished, and left out
+
+
+def _shapes_of(source: Source) -> _Shapes:
     if source.stamp is not None and (kept := _shapes.get(source.name)) and kept[0] == source.stamp:
         return kept[1]
     file = source.file
     wanted = [e for e in file.by_type("IfcElement") if e.Representation and not _is_skipped(e)]
     left = sum(e.is_a("IfcBuildingElementProxy") and _is_skipped(e) for e in file.by_type("IfcElement"))
-    wanted, gone = quantities.split_counted(file, wanted)
+    fixed = [e for e in file.by_type("IfcElement") if e.Representation and _is_fixed(e)]
+    statuses = st.effective_statuses(file, [*wanted, *fixed])
+    gone = {key for key, status in statuses.items() if status == "DEMOLISH"}
+    if quantities.include_demolished(file):
+        gone = set()
+    new = {key for key, status in statuses.items() if status == "NEW"}
     wanted += [e for e in file.by_type("IfcSite") if e.Representation]
-    found = _make(file, wanted)
-    broken = [e for e in wanted if e.id() not in found and _has_body(e)]
+    found = _kept_shapes(source, wanted)
+    broken = [e for e in wanted if e.id() not in found and e.id() not in gone and _has_body(e)]
     for element in wanted:
         if element.is_a("IfcBuildingElementProxy") and element.id() in found:
             points = found[element.id()][0]
             if (points.max(0) - points.min(0)).min() < PROXY_LEAST:
                 del found[element.id()]
                 left += 1
+    stands = [(shapely.MultiPoint(p[:, :2]).convex_hull, p[:, 2].min()) for p, _f, _g in _make(file, [e for e in fixed if e.id() not in gone]).values()]  # fmt: skip
     rooms = rc.build_shapes(file, file.by_type("IfcSpace"))
-    out = found, rooms, broken, len(gone), left
+    out = _Shapes(found, rooms, broken, left, stands, gone, new, sum(e.id() in gone for e in wanted))
     if source.stamp is not None:
         _shapes[source.name] = source.stamp, out
     return out
+
+
+def _is_fixed(element) -> bool:
+    """Kitchen units with their appliances, and wardrobes: by their name, or drawn with Cabinets."""
+    if not any(_is(element, name) for name in ("IfcFurnishingElement", "IfcElectricAppliance")):
+        return False
+    return bool(FIXED.search(_names(element)) or ue.get_pset(element, "AS_Skap"))
+
+
+def _looks(file) -> tuple:
+    """What decides which parts are glass: styles and materials, and where they are used."""
+    shades = [(s.id(), s.Transparency) for s in file.by_type("IfcSurfaceStyleRendering")]
+    if file.schema != "IFC2X3":
+        shades += [(s.id(), s.Transparency) for s in file.by_type("IfcSurfaceStyleShading")]
+    items = [(i.id(), tuple(s.id() for s in i.Styles)) for i in file.by_type("IfcStyledItem")]
+    names = [(m.id(), m.Name) for m in file.by_type("IfcMaterial")]
+    styles = [(s.id(), s.Name, tuple(x.id() for x in s.Styles)) for s in file.by_type("IfcSurfaceStyle")]
+    used = [(r.id(), r.RelatingMaterial.id(), len(r.RelatedObjects)) for r in file.by_type("IfcRelAssociatesMaterial")]
+    return tuple(shades), tuple(items), tuple(names), tuple(styles), tuple(used)
+
+
+def _made_of(element) -> tuple:
+    holes = [r.RelatedOpeningElement for r in getattr(element, "HasOpenings", None) or ()]
+    parts = [r.id() for e in (element, *holes) if e.Representation for r in e.Representation.Representations]
+    return tuple(parts), *(_placement(e).tobytes() for e in (element, *holes))
+
+
+def _kept_shapes(source: Source, elements: list) -> dict:
+    """The shapes of the open file are made once, and again only for what is new or changed: a second try with other
+    settings then takes no time to read."""
+    if source.moves is None:
+        return _make(source.file, elements)
+    now = source.moves, _looks(source.file)
+    kept = _made.get(source.name)
+    old = kept[2] if kept and kept[0] is source.file and kept[1] == now else {}
+    marks = {e.id(): _made_of(e) for e in elements}
+    missing = [e for e in elements if e.id() not in old or old[e.id()][0] != marks[e.id()]]
+    new = _make(source.file, missing)
+    all_ = {e.id(): (marks[e.id()], new.get(e.id())) for e in missing}
+    all_ = {key: all_.get(key) or old[key] for key in marks}
+    _made.clear()  # only one file is open
+    _made[source.name] = source.file, now, all_
+    return {key: shape for key, (_mark, shape) in all_.items() if shape is not None}
 
 
 def _has_body(element) -> bool:
@@ -194,15 +268,23 @@ def planes(tris: np.ndarray) -> list[tuple[object, np.ndarray, np.ndarray, np.nd
             flat = np.stack((chosen[part] @ side, chosen[part] @ up), 2)
             polygons = shapely.polygons(flat)
             polygons = polygons[shapely.area(polygons) > 1e-7]
+            # the front and the back of a pane are the same seen straight on: once is enough
+            seen = np.column_stack((shapely.bounds(polygons), shapely.area(polygons), shapely.get_coordinates(shapely.centroid(polygons))))  # fmt: skip
+            polygons = polygons[np.unique(seen.round(5), axis=0, return_index=True)[1]]
             if not len(polygons):
                 continue
             whole = shapely.union_all(shapely.buffer(polygons, 1e-4, join_style="mitre"))
             whole = shapely.buffer(whole, -1e-4, join_style="mitre")
-            wide = [p for p in shapely.get_parts(whole) if p.area > 1e-3 and not p.buffer(-SMALLEST / 2).is_empty]
+            wide = [p for p in shapely.get_parts(whole) if p.area > 1e-3 and _is_wide(p)]
             if wide:
                 middle = (deep[part].min() + deep[part].max()) / 2
                 out.append((shapely.MultiPolygon(wide), middle * n, side, up, n))
     return out
+
+
+def _is_wide(polygon) -> bool:
+    """A circle of SMALLEST across fits in it. One with the radius area / outline always does: quick for most."""
+    return polygon.area >= polygon.length * SMALLEST / 2 or not polygon.buffer(-SMALLEST / 2).is_empty
 
 
 def _sheets(found: list) -> list[np.ndarray]:
@@ -217,22 +299,32 @@ def _sheets(found: list) -> list[np.ndarray]:
 
 
 def _hole(points: np.ndarray, matrix: np.ndarray) -> list:
-    """The outline of a window without glass, in its own upright plane."""
+    """The glass of a window that is drawn without any: its outline less a frame, in its own upright plane."""
     side = np.array((*(matrix[:2, 0]), 0.0))
     if np.linalg.norm(side) < 0.1:
         return []
     side /= np.linalg.norm(side)
     n = np.cross(side, (0.0, 0.0, 1.0))
     x, z, y = points @ side, points[:, 2], points @ n
-    return [(shapely.MultiPolygon([shapely.box(x.min(), z.min(), x.max(), z.max())]), (y.min() + y.max()) / 2 * n, side, np.array((0.0, 0, 1)), n)]  # fmt: skip
+    dx, dz = (min(FRAME, (v.max() - v.min()) / 4) for v in (x, z))
+    pane = shapely.box(x.min() + dx, z.min() + dz, x.max() - dx, z.max() - dz)
+    return [(shapely.MultiPolygon([pane]), (y.min() + y.max()) / 2 * n, side, np.array((0.0, 0, 1)), n)]
 
 
-def _light_through(element) -> float | None:
+LIGHT_THROUGH = ("VisibleLightTransmittance", "Translucency")
+"""Of Pset_DoorWindowGlazingType. IFC2X3 has only Translucency: "Fraction of the visible light that passes the glazing at
+normal incidence" (Pset_IFC2X3.ifc). Its BeamRadiationTransmittance is about the sun's heat, and is never used."""
+
+
+def light_through(element) -> float | None:
+    """What the model says that the glass lets through (LT)."""
     for source in (element, ue.get_type(element)):
         if source is None:
             continue
-        for pset, name in (("Pset_DoorWindowGlazingType", "VisibleLightTransmittance"),):
-            value = ue.get_pset(source, pset, name)
+        for name in LIGHT_THROUGH:
+            value = ue.get_pset(source, "Pset_DoorWindowGlazingType", name)
+            if isinstance(value, (int, float)) and 1 < value <= 100:  # typed as percent
+                value = value / 100
             if isinstance(value, (int, float)) and 0 < value <= 1:
                 return float(value)
     return None
@@ -255,18 +347,23 @@ def is_outdoors(space) -> bool:
     return bool(OUTDOORS.search(f"{space.LongName or ''} {ue.get_pset(space, rc.PSET_ROOM, 'Rumsfunktion') or ''}"))
 
 
-def read(sources: list[Source], hole_share: float = 0.7) -> Reading:
+def read(sources: list[Source], before: bool = False, margin: float = 0.5) -> Reading:
+    """before: as it was, with what is demolished and without what is new. margin: of the strip along the walls."""
     out = Reading()
     solids, grounds, panes, pane_owner, planes_of = [], [], [], [], []
     for source in sources:
-        found, room_shapes, broken, gone, left = _shapes_of(source)
-        out.demolished += gone
-        out.skipped += left
-        out.broken += broken
+        shapes = _shapes_of(source)
+        away = shapes.new if before else shapes.gone
+        found = {key: shape for key, shape in shapes.found.items() if key not in away}
+        out.demolished += shapes.uncounted
+        out.changed += sum(key in shapes.new or key in shapes.gone for key in shapes.found)
+        out.skipped += shapes.left
+        out.broken += shapes.broken
+        rebuilt = [shapely.MultiPoint(shapes.found[key][0][:, :2]).convex_hull for key in shapes.new | shapes.gone if key in shapes.found and source.file.by_id(key).is_a("IfcWall")]  # fmt: skip
         for space in source.file.by_type("IfcSpace"):
             if is_outdoors(space):
                 continue
-            shape = room_shapes.get(space.id())
+            shape = shapes.rooms.get(space.id())
             outline, floor = rc.footprint(shape) if shape else (None, 0.0)
             if outline is None or outline.area < 0.2:
                 out.roomless.append(space)
@@ -275,15 +372,19 @@ def read(sources: list[Source], hole_share: float = 0.7) -> Reading:
             height = _volume(shape["verts"], shape["faces"]) / outline.area
             tall = shape["top_z"] - shape["bottom_z"]
             room = factor.Room(_turned(outline, m), floor + m[2, 3], height if 0.3 * tall < height <= tall else tall)
-            out.spaces.append(Space(space, source, room, outline.area, tall))
+            one = Space(space, source, room, outline.area, tall)
+            _furnish(one, shapes.fixed, outline, floor, m, margin)
+            one.rebuilt = any(w.intersects(outline.buffer(0.05)) for w in rebuilt)
+            out.spaces.append(one)
         for key, (points, faces, glass) in found.items():
             element = source.file.by_id(key)
             points = _moved(points, source.matrix)
             if element.is_a("IfcWindow") and not glass.any():
                 place = source.matrix @ _placement(element)
-                shapes = _hole(points, place)
                 out.guessed.append(element)
-                planes_of.append((len(out.owners), shapes, hole_share))
+                if (let := light_through(element)) is not None:
+                    out.through[len(out.owners)] = let
+                planes_of.append((len(out.owners), _hole(points, place)))
                 out.owners.append(element)
                 continue
             solids.append(points[faces[~glass]])
@@ -294,9 +395,9 @@ def read(sources: list[Source], hole_share: float = 0.7) -> Reading:
                 sheets = planes(tris)
                 panes += (sheet := _sheets(sheets))
                 pane_owner += [len(out.owners)] * len(sheet)
-                if (let := _light_through(element)) is not None:
+                if (let := light_through(element)) is not None:
                     out.through[len(out.owners)] = let
-                planes_of.append((len(out.owners), sheets, 1.0))
+                planes_of.append((len(out.owners), sheets))
                 out.owners.append(element)
             elif element.is_a("IfcDoor") and GLAZED_DOOR.search(_names(element)):
                 out.no_glass_doors.append(element)
@@ -309,6 +410,15 @@ def read(sources: list[Source], hole_share: float = 0.7) -> Reading:
     _give(out, planes_of)
     out.neighbours = _has_neighbours(out)
     return out
+
+
+def _furnish(space: Space, fixed: list, outline, floor: float, matrix, margin: float) -> None:
+    under = [plan for plan, low in fixed if -0.3 < low - floor < FIXED_BELOW and plan.intersects(outline)]
+    if not under:
+        return
+    space.room.fixed = _turned(shapely.union_all(under).intersection(outline), matrix)
+    inner = factor.without_strip(space.room, margin)
+    space.furnished = float(inner.area - factor.measured_floor(space.room, margin).area)
 
 
 def _has_neighbours(out: Reading) -> bool:
@@ -343,7 +453,7 @@ def _turned(outline, matrix):
 def _give(out: Reading, planes_of: list) -> None:
     """Every piece of glass to the room behind it."""
     behind = _Rooms(out.spaces)
-    for owner, shapes, share in planes_of:
+    for owner, shapes in planes_of:
         element, reached = out.owners[owner], False
         for outline, origin, side, up, normal in shapes:
             size = float(np.clip(np.sqrt(outline.area / 40), 0.1, 0.3))
@@ -357,12 +467,14 @@ def _give(out: Reading, planes_of: list) -> None:
                     inner = mine & (others >= 0)
                     if element.is_a("IfcDoor") and element not in space.doors:
                         space.doors.append(element)
-                    space.borrowed += float(sizes[inner & (others != index)].sum()) * share
+                    space.borrowed += float(sizes[inner & (others != index)].sum())
                     mine &= others < 0
                     if mine.any():
-                        space.windows.add(element.GlobalId)
+                        if element.GlobalId not in space.windows:
+                            space.windows.add(element.GlobalId)
+                            space.glazed.append(element)
                         through = out.through.get(owner)
-                        space.room.glass.append(factor.Glass(points[mine], sizes[mine], way, through, owner, share))
+                        space.room.glass.append(factor.Glass(points[mine], sizes[mine], way, through, owner))
         if not reached and element.is_a("IfcWindow"):
             out.no_room.append(element)
 
@@ -429,6 +541,7 @@ def surroundings(reading: Reading, setup: factor.Setup) -> factor.Surroundings:
     level = min((s.room.floor for s in reading.spaces), default=0.0)
     shine = np.where(reading.is_ground, setup.ground, setup.facades)
     around = factor.Surroundings(reading.solid, shine, reading.panes, reading.pane_owner, reading.through, setup, level)
+    around.ours = {pane.owner for space in reading.spaces for pane in space.room.glass}
     open_to_each_other(reading, around)
     return around
 

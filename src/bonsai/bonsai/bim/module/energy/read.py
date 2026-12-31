@@ -183,6 +183,7 @@ class _Reader:
         else:
             glazing = ue.get_pset(element, "Pset_DoorWindowGlazingType") or {}
             t.g = number(glazing.get("SolarHeatGainTransmittance"))
+            t.light = number(ue.get_pset(element, "AS_Daylight", "RequiredLightTransmittance"))
             t.glazed = number(ue.get_pset(element, common_pset(element, kind), "GlazingAreaFraction"))
             if t.glazed and t.glazed > 1:
                 t.glazed = min(t.glazed / 100, 1.0)

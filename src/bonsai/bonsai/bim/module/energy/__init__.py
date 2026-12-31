@@ -18,13 +18,13 @@
 """Energy: U-values, the mean U-value of the envelope and the energy of a year, from the model (fork, 2026-12-31).
 
 thermal.py: the arithmetic. constructions.py, materials.csv: U-values from layers. envelope.py: what encloses the warm part.
-rules/: what a country asks for. work.py: the answer. read.py: the model and its links. operator.py: the press.
+glass.py: what the windows have to be. window_values.py: U, g and LT typed on their types. rules/: what a country asks for. work.py: the answer. read.py: the model and its links. operator.py: the press.
 card(element) says what the card of one element shows. An early estimate for the architect, never proof for a permit."""
 
-from bonsai.bim.module.energy import operator
+from bonsai.bim.module.energy import operator, window_values
 from bonsai.bim.module.energy.read import card as card
 
-classes = (operator.Energy,)
+classes = (operator.Energy, window_values.WindowValues)
 
 
 def register():

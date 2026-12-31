@@ -1,0 +1,11 @@
+# Kinds of glass, as examples of what can be ordered. Opened and read 2026-12-31. The numbers are of the glass alone, not of the window with its frame.
+# lt: light let through (EN 410), parts of one. g: the sun's heat let through (EN 410). ug: W/m2K in the middle of the glass (EN 673). build: mm of glass and gap from outside in, Ar = argon.
+key;panes;solar_control;name;build;lt;g;ug;source
+2;2;0;Two clear panes;4-16Ar-4;0.82;0.79;2.6;Glasfakta 2024, chapter 23: https://www.pilkington.com/-/media/pilkington/site-content/sweden/glasfakta/2288_glasfakta2024_web_se_mq.pdf
+2E;2;0;Two panes, one low-emission coating;4-16Ar-4;0.82;0.65;1.1;Glasfakta 2024, chapter 23: https://www.pilkington.com/-/media/pilkington/site-content/sweden/glasfakta/2288_glasfakta2024_web_se_mq.pdf
+2S;2;1;Two panes, solar control;6-16Ar-4;0.60;0.27;1.0;Pocket Value 02-2025, solar control, double glazing: https://agc-yourglass.com/sites/default/files/2025-02/Pocket_Value_AGC_02-2025_SHOWPAD_EN.pdf
+3;3;0;Three clear panes;4-16Ar-4-16Ar-4;0.76;0.72;1.7;Glasfakta 2024, chapter 23: https://www.pilkington.com/-/media/pilkington/site-content/sweden/glasfakta/2288_glasfakta2024_web_se_mq.pdf
+3E;3;0;Three panes, two low-emission coatings;4-16Ar-4-16Ar-4;0.74;0.53;0.6;Glasfakta 2024, chapter 23: https://www.pilkington.com/-/media/pilkington/site-content/sweden/glasfakta/2288_glasfakta2024_web_se_mq.pdf
+3L;3;1;Three panes, light solar control;6-16Ar-4-16Ar-4;0.64;0.34;0.5;Pocket Value 02-2025, solar control, triple glazing: https://agc-yourglass.com/sites/default/files/2025-02/Pocket_Value_AGC_02-2025_SHOWPAD_EN.pdf
+3S;3;1;Three panes, solar control;6-16Ar-4-16Ar-4;0.55;0.30;0.5;Pocket Value 02-2025, solar control, triple glazing: https://agc-yourglass.com/sites/default/files/2025-02/Pocket_Value_AGC_02-2025_SHOWPAD_EN.pdf
+3D;3;1;Three panes, strong solar control;6-16Ar-4-16Ar-4;0.37;0.19;0.5;Pocket Value 02-2025, solar control, triple glazing: https://agc-yourglass.com/sites/default/files/2025-02/Pocket_Value_AGC_02-2025_SHOWPAD_EN.pdf

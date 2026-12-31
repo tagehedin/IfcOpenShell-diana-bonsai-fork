@@ -53,6 +53,38 @@ MARKS = {
 }
 FOLDS = {"RESTS": "What it rests on", "LEFT": "Not counted"}
 
+_on_card: tuple = (None, [])
+
+
+def on_card(mode: str, element) -> list[tuple[str, str]]:
+    """[(key of card.ITEMS, the text)]: what the calculations have written on this object. Read from the IFC once for every change."""
+    global _on_card
+    what = (mode, element.id(), IfcStore.last_transaction, id(tool.Ifc.get()))
+    if _on_card[0] == what:
+        return _on_card[1]
+    from bonsai.bim.module.cost_estimate import operator as cost
+    from bonsai.bim.module.daylight import operator as daylight
+    from bonsai.bim.module.energy import read as energy
+    from bonsai.bim.module.energy import window_values
+    from bonsai.bim.module.fire_check import operator as fire
+
+    found = []
+    for kind, about in (("DAYLIGHT", daylight), ("ENERGY", energy), ("FIRE", fire), ("COST", cost)):
+        if kind in OF_MODE.get(mode, ()):
+            try:
+                if kind == "ENERGY" and (text := window_values.words(element)):
+                    found.append(("OUT_WINDOW", text))
+                    continue
+                text = about.card(element)
+            except Exception as error:  # an unusual object: the rest of the card still works
+                print(f"Simple: {NAMES[kind]} of {element} can't be read: {error!r}")
+                continue
+            if text:
+                found.append((f"OUT_{kind}", text))
+    _on_card = (what, found)
+    return found
+
+
 first: dict[str, int] = {}  # kind: the uppermost line that is shown
 _shown: dict[str, str] = {}  # mode: the kind whose window is open
 _unfolded: set[tuple[str, str]] = set()  # (kind, the part) that is open
@@ -66,10 +98,10 @@ _file = None  # the model that all of it is about
 
 
 def forget() -> None:
-    global _lines, _followed
+    global _lines, _followed, _on_card
     for kept in (first, _shown, _unfolded, _seen, _window, _most, _picked):
         kept.clear()
-    _lines, _followed = (None, []), ("", "")
+    _lines, _followed, _on_card = (None, []), ("", ""), (None, [])
     answer.forget()
 
 

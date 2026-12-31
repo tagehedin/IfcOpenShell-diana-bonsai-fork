@@ -21,7 +21,10 @@ Another country: write norway.py beside sweden.py, and add it in every(). The ar
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
 
 MEASURES = {
     "SHARE": "part of the home's floor with enough daylight",
@@ -51,6 +54,11 @@ class Rules:
     why_free: str = ""
     notes: tuple[str, ...] = ()  # said under "What it rests on"
     setup: dict = field(default_factory=dict)  # factor.Setup fields that the rules decide
+    beside: tuple[str, ...] = ()  # worked out and told, but not a part of the home by themselves
+    lighter: tuple[float, float, float] | None = None  # floor, walls, ceiling: the other end of what is usual
+    no_window: str = ""  # why a room without any glass is not acceptable, whatever the home reaches
+    no_worse: str = ""  # an alteration may not take light away: the rule. Before and after are compared
+    grounds: str = ""  # where the grounds stand on which an alteration may do with less
 
     def __post_init__(self):
         assert all(limit.measure in MEASURES for limit in self.limits), self.key
@@ -66,6 +74,28 @@ class Rules:
 
 
 NONE = Rules("NONE", "No rules, only numbers", "Every room is worked out, and none is judged", (), ())
+
+
+@dataclass(frozen=True)
+class Kind:
+    """A kind of glass that can be ordered."""
+
+    key: str
+    panes: int
+    solar_control: bool
+    name: str
+    build: str
+    lt: float
+    g: float
+    ug: float
+    source: str
+
+
+@lru_cache
+def kinds_of_glass() -> list[Kind]:
+    lines = (Path(__file__).parent / "glass.csv").read_text(encoding="utf-8").splitlines()
+    rows = csv.DictReader((line for line in lines if not line.startswith("#")), delimiter=";")
+    return [Kind(r["key"], int(r["panes"]), r["solar_control"] == "1", r["name"], r["build"], float(r["lt"]), float(r["g"]), float(r["ug"]), r["source"]) for r in rows]  # fmt: skip
 
 
 def every() -> list[Rules]:

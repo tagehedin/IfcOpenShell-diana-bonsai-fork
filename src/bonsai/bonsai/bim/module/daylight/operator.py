@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 
 import bpy
 import ifcopenshell.api.pset
@@ -27,6 +28,7 @@ import ifcopenshell.util.element as ue
 import numpy as np
 
 import bonsai.tool as tool
+import bonsai.tool.spatial as spatial
 from bonsai.bim.module.analysis import answer
 from bonsai.bim.module.analysis.answer import Row
 from bonsai.bim.module.analysis.report import WORDS
@@ -35,7 +37,7 @@ from bonsai.bim.module.rooms import operator as rooms
 from bonsai.bim.module.rooms import rooms_core as rc
 from bonsai.bim.module.uppstallning import linked
 
-from . import factor, judge, model, rules
+from . import factor, glass, judge, model, rules
 
 PSET = "AS_Daylight"  # on a room, and on a home. Percent, and square metres
 SETTINGS = "AS_DaylightSettings"  # on the site
@@ -84,7 +86,7 @@ def _put_down() -> None:
 def sources() -> tuple[list[model.Source], list[Row]]:
     """(the files that count, those that could not be read)"""
     here = os.path.basename(tool.Ifc.get_path() or "") or "This file"
-    found, faults = [model.Source(here, tool.Ifc.get(), _view())], []
+    found, faults = [model.Source(here, tool.Ifc.get(), _view(), moves=spatial._GEOM_CACHE_TOKEN)], []
     for place in linked.placements():
         try:
             file = linked.open_file(place.path, BUILT)
@@ -101,11 +103,17 @@ def sources() -> tuple[list[model.Source], list[Row]]:
 
 def _found(space: model.Space, around, setup, reading, home, by_point: bool) -> judge.Found:
     room, element = space.room, space.element
-    result = factor.work_out(room, around)
-    points = factor.deep_points(room, setup.height)
-    point = float(factor.work_out(room, around, points).total.min()) if len(points) and by_point else None
+    deep = factor.deep_points(room, setup.height) if by_point else np.zeros((0, 3))
+    result = factor.work_out(room, around, also=deep)
+    point = float(result.also[:, 0, 0].min()) if len(deep) else None
     guessed = {e.GlobalId for e in reading.guessed}
-    return judge.Found(
+    types, lets = {}, {}
+    for window in space.glazed:
+        of = ue.get_type(window) or window
+        types[of.GlobalId] = of.Name or "without a name"
+        let = model.light_through(window) or setup.glass
+        lets[of.GlobalId] = min(let, lets.get(of.GlobalId, 1.0))
+    found = judge.Found(
         element.GlobalId,
         model.name_of(element) or "Room without a number",
         _function(element),
@@ -118,7 +126,20 @@ def _found(space: model.Space, around, setup, reading, home, by_point: bool) -> 
         "" if space.source is home else space.source.shown,
         bool(room.beside),
         bool(space.windows & guessed),
+        windows=[w.GlobalId for w in space.glazed],
+        types=types,
+        lets=lets,
+        dark="" if room.glass or space.borrowed > 0.05 else "OPENING" if room.beside else "NONE",
+        furnished=space.furnished,
+        rebuilt=space.rebuilt,
     )
+    if setup.lighter:
+        found.lighter = result.every[:, 0, 1]
+        found.point_lighter = float(result.also[:, 0, 1].min()) if len(deep) else None
+    if setup.levels and (room.glass or room.beside):
+        found.by_glass = result.every[:, 1:]
+        found.point_by_glass = result.also[:, 1:] if len(deep) else None
+    return found
 
 
 def _function(element) -> str:
@@ -144,7 +165,7 @@ def _not_counted(reading: model.Reading, faults: list[Row]) -> list[Row]:
         return [Row(name, str(len(elements)), state, note, [e.GlobalId for e in elements])] if elements else []
 
     out = list(faults)
-    out += row("Windows without glass", reading.guessed, f"No part of them is of glass, so {HOLE * 100:.0f} % of the hole is counted (a guess). Give the window type a glass material")  # fmt: skip
+    out += row("Windows without glass", reading.guessed, f"No part of them is of glass, so a frame of {model.FRAME * 1000:.0f} mm all round is taken off (a guess). Give the window type a glass material")  # fmt: skip
     out += row("Windows without a shape", reading.no_shape, "They let no light in here")
     out += row("Windows with no room behind", reading.no_room, "Place a room there, if there is one", "FACT")
     out += row("Doors that may have glass", reading.no_glass_doors, "The name says glass, but no part is of glass. They are counted as closed")  # fmt: skip
@@ -152,6 +173,8 @@ def _not_counted(reading: model.Reading, faults: list[Row]) -> list[Row]:
     out += row("Parts whose shape could not be read", reading.broken, "They shade nothing here")
     if reading.spaces and not reading.neighbours:
         out.append(Row("Neighbouring buildings", "none found", "MISSING", f"There are none within {model.NEIGHBOUR:.0f} m in this file or the linked ones. If there are any, the rooms get less light than this says: link them"))  # fmt: skip
+    if reading.spaces:
+        out.append(Row("Buildings that are planned", "", "FACT", "Is anything allowed to be built next to it that does not stand there yet (detaljplan)? It takes light too: draw it as a plain volume"))  # fmt: skip
     if reading.demolished:
         out.append(Row("Demolished parts", str(reading.demolished), "FACT", "They shade nothing, and their windows give no light"))  # fmt: skip
     if reading.skipped:
@@ -161,9 +184,8 @@ def _not_counted(reading: model.Reading, faults: list[Row]) -> list[Row]:
 
 
 RULE_ITEMS = [(r.key, r.name, r.about) for r in rules.every()]
-HOLE = 0.7
-"""Glass as a part of a window's hole, where the model has no glass. A careful guess: 16 window types in
-our library and CHouse measure 0.65 to 0.85."""
+USUAL = {name: getattr(factor.Setup, name) for name in ("floor", "walls", "ceiling")}
+"""While these are untouched nobody has chosen any colours, and the rules' lighter set is tried as well."""
 
 
 class Daylight(bpy.types.Operator, tool.Ifc.Operator):
@@ -210,17 +232,23 @@ class Daylight(bpy.types.Operator, tool.Ifc.Operator):
         column = layout.column(align=True, heading="Light Thrown Back")
         for name in ("floor", "walls", "ceiling", "facades"):
             column.prop(self, name)
-        layout.label(text="An early estimate. It takes up to a second for each room.", icon="INFO")
+        if all(abs(getattr(self, k) - v) < 1e-4 for k, v in USUAL.items()):
+            layout.label(text="With floor, walls and ceiling untouched, lighter ones are tried as well", icon="INFO")
+        layout.label(text="An early estimate. It takes about half a second for each room.", icon="INFO")
 
     def _execute(self, context):
         file, chosen = tool.Ifc.get(), rules.by_key(self.rules)
         _put_down()
         given = {k: round(getattr(self, k), 3) for k in KEPT if k != "rules"}
         setup = factor.Setup(**{**given, **chosen.setup})
+        if all(abs(given[k] - v) < 1e-4 for k, v in USUAL.items()):
+            setup.lighter = chosen.lighter
+        if chosen.limits:
+            setup.levels = glass.LEVELS
         if (element := _site()) is not None:
             _write(file, element, SETTINGS, {KEPT["rules"]: chosen.key, **{KEPT[k]: v for k, v in given.items()}})
         files, faults = sources()
-        reading = model.read(files, HOLE)
+        reading = model.read(files, margin=setup.margin)
         around = model.surroundings(reading, setup)
         spaces, note = reading.spaces, []
         if self.scope == "STOREY" and (storey := rooms.current_storey(context)) is not None:
@@ -233,6 +261,7 @@ class Daylight(bpy.types.Operator, tool.Ifc.Operator):
                 note = [Row(name, str(others), "FACT", "Settings, Whole Building counts them too")]
         found, own, window = [], {}, context.window_manager
         by_point = any(limit.measure == "POINT" for limit in chosen.limits) or not chosen.limits
+        old = _before(files, reading, setup) if chosen.no_worse else None
         window.progress_begin(0, max(len(spaces), 1))
         try:
             for i, space in enumerate(spaces):
@@ -242,6 +271,8 @@ class Daylight(bpy.types.Operator, tool.Ifc.Operator):
                 )
                 if judge.needs(room, chosen):  # quickly past bathrooms and halls
                     room = _found(space, around, setup, reading, files[0], by_point)
+                    if old:
+                        room.before = old(space)
                     if space.source is files[0]:
                         own[id(room)] = space.element
                 elif space.source is files[0]:
@@ -254,6 +285,9 @@ class Daylight(bpy.types.Operator, tool.Ifc.Operator):
             if id(room) in own:
                 _write(file, own[id(room)], PSET, _values(room, verdict, chosen))
         _write_homes(file, homes, own, chosen, whole=self.scope == "ALL")
+        if self.scope == "ALL":
+            needs = [h.need for h in homes if h.need] if chosen.by_home else judge.needs_of_rooms(done, chosen)
+            _write_types(file, needs, chosen)
         names = [files[0].name, *dict.fromkeys(s.shown for s in files[1:])]
         now = judge.answer(found, chosen, setup, names, [*note, *_not_counted(reading, faults)])
         answer.keep(now)
@@ -270,6 +304,9 @@ def _values(room: judge.Found, verdict: judge.Verdict, chosen: rules.Rules) -> d
     return {
         "DaylightFactorMedian": round(room.median * 100, 4),
         "DaylightFactorPoint": None if room.point is None else round(room.point * 100, 4),
+        "DaylightFactorMedianLight": None if room.lighter is None else round(float(np.median(room.lighter)) * 100, 4),
+        "AssessedArea": round(room.measured, 2),
+        "FixedFurnishingArea": round(room.furnished, 2),
         "GlassArea": round(room.glass, 2),
         "GlassToFloor": round(room.glass / room.floor * 100, 1),
         "DecidedBy": verdict.measure.capitalize(),
@@ -293,12 +330,39 @@ def _write_homes(file, homes: list[judge.Home], own: dict, chosen: rules.Rules, 
             "ShareOfFloor": round(home.verdict.value * 100, 1),
             "AtDaylightFactor": round(chosen.deciding.least * 100, 2),
             "Verdict": WORDS[home.verdict.state],
+            "RequiredLightTransmittance": home.need.lt if home.need else None,
             "Rules": chosen.name,
         })  # fmt: skip
     if whole:
         for element in (*file.by_type("IfcZone"), *file.by_type("IfcBuilding")):
             if element not in written:
                 _forget(file, element)
+
+
+def _write_types(file, needs: list[glass.Need], chosen: rules.Rules) -> None:
+    """What each window type needs, beside its own value, which is never touched."""
+    needed = glass.by_type(needs)
+    for of in (e for name in ("IfcTypeProduct", "IfcWindow", "IfcDoor") for e in file.by_type(name)):
+        lt = needed.get(of.GlobalId, ("", None))[1]
+        if lt is not None:
+            _write(file, of, PSET, {"RequiredLightTransmittance": lt, "Rules": chosen.name})
+        else:
+            _forget(file, of)
+
+
+def _before(files, reading, setup):
+    """What gives a room's points as they were before the alteration; None when nothing is marked."""
+    if not reading.changed:
+        return None
+    was = model.read(files, before=True, margin=setup.margin)
+    around = model.surroundings(was, replace(setup, lighter=None, levels=()))
+    places = {(id(s.source), s.element.id()): s for s in was.spaces}
+
+    def points(space):
+        same = places.get((id(space.source), space.element.id()))
+        return None if same is None or space.rebuilt else factor.work_out(same.room, around).total
+
+    return points
 
 
 def card(element) -> str | None:
