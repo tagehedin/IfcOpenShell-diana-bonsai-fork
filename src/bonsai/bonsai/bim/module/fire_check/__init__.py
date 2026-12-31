@@ -18,7 +18,8 @@
 """Fire check for an architect: compartments, ways out and escape windows held against a country's rules, Sweden's BFS 2024:7 (Boverket's
 fire regulation) first (fork, 2026-12-31).
 
-rules/: what a country asks for, as data; sweden.py and its csv files. arithmetic.py: the sums, for any country. walking.py: the distances.
+rules/: what a country asks for, as data; sweden.py and its csv files. arithmetic.py: the sums, for any country.
+fire_class.py: reads "EI2 30-S200", also for the drawings. walking.py: the distances.
 compartments.py: a proposal from the rooms. read.py: the model, also in linked files. check.py: the rules against the model.
 operator.py: the buttons. A check, never an approval."""
 

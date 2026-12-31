@@ -1,57 +1,65 @@
-Code;Value;Unit;AppliesTo;Source;OlderValue;OlderSource
-br0_above;20;storeys;More storeys above ground than this: building class Br0;BFS 2024:7 2 kap. 5 §;16;BBR 5:22 (general advice)
-br0_below;2;storeys;More storeys below ground than this: building class Br0;BFS 2024:7 2 kap. 5 §;;
-br1_from;3;storeys;Building class Br1 from this many storeys above ground;BFS 2024:7 2 kap. 6 § (wording BFS 2025:10);3;BBR 5:22 (general advice)
-br3_area;200;m2;Two storeys above ground with a larger building area: building class Br2;BFS 2024:7 2 kap. 7-8 §§ (wording BFS 2025:10);200;BBR 5:22 (general advice)
-r_basement;90;R;Main structure below the uppermost storey under the ground;BFS 2024:7 3 kap. 11 §;;
-ei_br1;60;EI;Compartment boundary in Br1, fire load at most 800 MJ/m2;BFS 2024:7 5 kap. 28 §;60;BBR 5:531 table 5:531
-ei_br1_1600;120;EI;Compartment boundary in Br1, fire load 800-1600 MJ/m2;BFS 2024:7 5 kap. 28 §;120;BBR 5:531 table 5:531
-ei_br1_over;180;EI;Compartment boundary in Br1, fire load over 1600 MJ/m2;BFS 2024:7 5 kap. 28 §;240;BBR 5:531 table 5:531
-ei_br23;30;EI;Compartment boundary in Br2 and Br3;BFS 2024:7 5 kap. 29 §;30;BBR 5:532
-ei_sleeping;60;EI;Dwelling in Vk3A and Vk3C, group in Vk3B, guest room in Vk4, dwelling in Vk5B, whatever the building class;BFS 2024:7 5 kap. 30 §;60;BBR 5:543, 5:544, 5:546 (general advice, dwellings, guest rooms, care homes)
-ei_house_garage;30;EI;Between a one- or two-family house and its own garage, Br2 and Br3;Boverket's guidance PBL kunskapsbanken, page Brandcellsgränser, heading Garage i småhus;30;BBR 5:53 and 5:532 (general advice)
-ei_facing;30;EI;Least class of each of two facing walls that share the protection between buildings, Br2 and Br3;BFS 2024:7 6 kap. 7 §;30;BBR 5:611 table 5:611 (general advice)
-door_least;30;EI2/E;A door towards an access route may have half the time, but at least this;BFS 2024:7 5 kap. 44 §;30;BBR 5:534 (EI 30-Sa towards an escape route)
-door_share;0.5;times;The part of the time that a door towards an access route needs;BFS 2024:7 5 kap. 44 §;;
-cell_storeys;2;storeys;A compartment covers at most this many storeys (not Vk3A, stairwells, shafts, open garages);BFS 2024:7 5 kap. 24 §;2;BBR 5:53 (general advice)
-cell_area;1250;m2;Largest compartment (net area) at 250-800 MJ/m2 without a fire section;BFS 2024:7 5 kap. 27 §;1250;BBR 5:561 (general advice)
-facade_vertical;1.2;m;Between surfaces without a fire class above each other, in different compartments;BFS 2024:7 5 kap. 32 §;1.2;BBR 5:553 (general advice)
-facade_facing;5.0;m;Between surfaces without a fire class in different compartments, angle under 60 degrees;BFS 2024:7 5 kap. 32 §;5.0;BBR 5:553 table 5:553 (general advice)
-facade_corner;2.0;m;Between surfaces without a fire class in different compartments, angle 60-135 degrees;BFS 2024:7 5 kap. 32 §;2.0;BBR 5:553 table 5:553 (general advice)
-between;8;m;Distance between buildings that needs no protection;BFS 2024:7 6 kap. 5 §;8;BBR 5:61 (general advice, more than 8 m. Table 5:611: between small houses with EI 30 no limit on windows from 7 m)
-between_small;15;m2;Outbuilding to a one- or two-family house that needs no protection;BFS 2024:7 6 kap. 10 § (wording BFS 2025:10);15;BBR 5:6 (any outbuilding, not only to a house)
-independent;5;m;Least distance between independent escape doors;BFS 2024:7 7 kap. 9 §;5;BBR 5:321 (general advice)
-doors_3;600;persons;More persons than this need three escape doors;BFS 2024:7 7 kap. 9 §;600;BBR 5:334 (general advice, Vk2B and Vk2C)
-doors_4;1000;persons;More persons than this need four escape doors;BFS 2024:7 7 kap. 9 §;1000;BBR 5:334 (general advice, Vk2B and Vk2C)
-one_door_sleeping;50;persons;A single door to the open in Vk1, Vk3A, Vk3B, Vk3C;BFS 2024:7 7 kap. 11 §;50;BBR 5:322 (general advice, Vk1 50 persons, Vk3 30 persons)
-one_door_other;30;persons;A single door to the open in Vk2A, Vk4, Vk5A, Vk5B, Vk5C;BFS 2024:7 7 kap. 11 §;30;BBR 5:322 (general advice, Vk2A, Vk4, Vk5B but not Vk5A and Vk5C)
-window_w;0.50;m;Clear width of an escape window;BFS 2024:7 2 kap. 26 §;0.50;BBR 5:323 (general advice)
-window_h;0.60;m;Clear height of an escape window;BFS 2024:7 2 kap. 26 §;0.60;BBR 5:323 (general advice)
-window_sum;1.50;m;Clear width plus clear height;BFS 2024:7 2 kap. 26 §;1.50;BBR 5:323 (general advice)
-window_sill;1.20;m;Lower edge above the floor or a platform, at most;BFS 2024:7 2 kap. 26 §;1.20;BBR 5:323 (general advice)
-ground_any;2.0;m;Lower edge above the ground, at most, in Vk1, Vk3A, Vk3B, Vk3C;BFS 2024:7 7 kap. 13 §;2.0;BBR 5:323 (also schools in Vk2A)
-ground_house;5.0;m;Lower edge above the ground, at most, in Vk3A in Br2 and Br3;BFS 2024:7 7 kap. 14 §;5.0;BBR 5:353 (general advice)
-ground_ladder;8.0;m;The same with a fixed ladder;BFS 2024:7 7 kap. 14 §;;
-ground_rescue;23;m;With the help of the fire brigade in Br1;BFS 2024:7 7 kap. 15 §;23;BBR 5:323 (general advice)
-rescue_area;200;m2;Largest compartment for escape with the help of the fire brigade;BFS 2024:7 7 kap. 15 §;200;BBR 5:323 (general advice, only Vk1)
-rescue_persons;15;persons;Most persons in each activity that the fire brigade helps out;BFS 2024:7 7 kap. 15 §;15;BBR 5:323
-rescue_reach;9;m;The fire brigade's vehicle stands at most this far from the building;BFS 2024:7 7 kap. 15 §;;
-same_storey;25;m2;A larger storey must have an escape door or an escape window on that storey;BFS 2024:7 7 kap. 16 §;25;BBR 5:321 (general advice, mezzanine)
-to_window;15;m;Longest way when it is measured to an escape window;BFS 2024:7 7 kap. 19 §;15;BBR 5:331 (general advice, a third of 45 m, 10 m where the limit is 30 m)
-stair_factor;4;times;Taken off for each metre of difference in level;BFS 2024:7 7 kap. 22 §;4;BBR 5:331 (general advice)
-sprinkler;1.33333333;times;Longer ways with sprinklers for people's safety or residential sprinklers (Vk2C: 2 times);BFS 2024:7 7 kap. 21 §;1.33333333;BBR 5:331 (general advice, not in Vk3B, and Vk2C as Vk2B)
-in_stairwell;10;m;Way in a stairwell to the flight;BFS 2024:7 7 kap. 23 §;10;BBR 5:332 table 5:332 (one way only)
-passage_two;30;m;Way in an escape route where one can go two ways;BFS 2024:7 7 kap. 24-25 §§;30;BBR 5:332 (general advice)
-passage_one;10;m;Way in an indoor escape route that leads one way only;BFS 2024:7 7 kap. 25 §;10;BBR 5:332 table 5:332 (7 m in Vk4, Vk5A, Vk5C)
-gallery_one;15;m;Way in an outdoor escape route (access balcony) that leads one way only;BFS 2024:7 7 kap. 25 §;15;BBR 5:332 table 5:332
-door_w;0.80;m;Clear width of an escape door, at most 150 persons;BFS 2024:7 7 kap. 27 §;0.80;BBR 5:334 (general advice)
-door_w_many;1.15;m;Clear width of an escape door, more than 150 persons;BFS 2024:7 7 kap. 27 §;1.15;BBR 5:334 (1.20 m, the door leaf may take 0.05 m)
-passage_w;0.90;m;Clear width of an escape route, at most 150 persons;BFS 2024:7 7 kap. 28 §;0.90;BBR 5:334 (general advice)
-passage_w_many;1.20;m;Clear width of an escape route, more than 150 persons;BFS 2024:7 7 kap. 28 §;1.20;BBR 5:334 (general advice)
-many;150;persons;From here on wider doors and routes;BFS 2024:7 7 kap. 27-29 §§;150;BBR 5:334 (general advice)
-persons_per_metre;150;persons;For each metre of clear door width, all doors open;BFS 2024:7 7 kap. 29 §;150;BBR 5:334 (general advice)
-persons_per_metre_blocked;300;persons;For each metre of clear door width, one door blocked;BFS 2024:7 7 kap. 29 §;300;BBR 5:334 (general advice)
-tr2_above;8;storeys;Rooms higher up than this must reach a stairwell Tr2;BFS 2024:7 5 kap. 40 §;8;BBR 5:321
-tr1_above;16;storeys;Rooms higher up than this must reach a stairwell Tr1;BFS 2024:7 5 kap. 40 §;16;BBR 5:321
-alarm_area;60;m2;One smoke alarm covers at most;BFS 2024:7 2 kap. 35 §;60;BBR 5:355 (general advice, only for Vk5A, no figure for dwellings)
-frame_side;0.075;m;Frame and casement on each side of the clear opening;ASSUMPTION without a source: measure on the chosen product;;
+Code;Value;Unit;AppliesTo;Source
+br0_above;20;storeys;More storeys above ground than this: building class Br0;BFS 2024:7 2 kap. 5 §
+br0_below;2;storeys;More storeys below ground than this: building class Br0;BFS 2024:7 2 kap. 5 §
+br1_from;3;storeys;Building class Br1 from this many storeys above ground;BFS 2024:7 2 kap. 6 § (wording BFS 2025:10)
+br3_area;200;m2;Two storeys above ground with a larger building area: building class Br2;BFS 2024:7 2 kap. 7-8 §§ (wording BFS 2025:10)
+r_basement;90;R;Main structure below the uppermost storey under the ground;BFS 2024:7 3 kap. 11 §
+ei_br1;60;EI;Compartment boundary in Br1, fire load at most 800 MJ/m2;BFS 2024:7 5 kap. 28 §
+ei_br1_1600;120;EI;Compartment boundary in Br1, fire load 800-1600 MJ/m2;BFS 2024:7 5 kap. 28 §
+ei_br1_over;180;EI;Compartment boundary in Br1, fire load over 1600 MJ/m2;BFS 2024:7 5 kap. 28 §
+ei_br23;30;EI;Compartment boundary in Br2 and Br3;BFS 2024:7 5 kap. 29 §
+ei_sleeping;60;EI;Dwelling in Vk3A and Vk3C, group in Vk3B, guest room in Vk4, dwelling in Vk5B, whatever the building class;BFS 2024:7 5 kap. 30 §
+ei_house_garage;30;EI;Between a one- or two-family house and its own garage, Br2 and Br3;Boverket's guidance PBL kunskapsbanken, page Brandcellsgränser, heading Garage i småhus
+ei_facing;30;EI;Least class of each of two facing walls that share the protection between buildings, Br2 and Br3;BFS 2024:7 6 kap. 7 §
+door_least;30;EI2/E;A door towards an access route may have half the time, but at least this;BFS 2024:7 5 kap. 44 §
+door_share;0.5;times;The part of the time that a door towards an access route needs;BFS 2024:7 5 kap. 44 §
+cell_storeys;2;storeys;A compartment covers at most this many storeys (not Vk3A, stairwells, shafts, open garages);BFS 2024:7 5 kap. 24 §
+cell_area;1250;m2;Largest compartment (net area) at 250-800 MJ/m2 without a fire section;BFS 2024:7 5 kap. 27 §
+facade_vertical;1.2;m;Between surfaces without a fire class above each other, in different compartments;BFS 2024:7 5 kap. 32 §
+facade_facing;5.0;m;Between surfaces without a fire class in different compartments, angle under 60 degrees;BFS 2024:7 5 kap. 32 §
+facade_corner;2.0;m;Between surfaces without a fire class in different compartments, angle 60-135 degrees;BFS 2024:7 5 kap. 32 §
+between;8;m;Distance between buildings that needs no protection;BFS 2024:7 6 kap. 5 §
+between_small;15;m2;Outbuilding to a one- or two-family house that needs no protection;BFS 2024:7 6 kap. 10 § (wording BFS 2025:10)
+independent;5;m;Least distance between independent escape doors;BFS 2024:7 7 kap. 9 §
+doors_3;600;persons;More persons than this need three escape doors;BFS 2024:7 7 kap. 9 §
+doors_4;1000;persons;More persons than this need four escape doors;BFS 2024:7 7 kap. 9 §
+one_door_sleeping;50;persons;A single door to the open in Vk1, Vk3A, Vk3B, Vk3C;BFS 2024:7 7 kap. 11 §
+one_door_other;30;persons;A single door to the open in Vk2A, Vk4, Vk5A, Vk5B, Vk5C;BFS 2024:7 7 kap. 11 §
+window_w;0.50;m;Clear width of an escape window;BFS 2024:7 2 kap. 26 §
+window_h;0.60;m;Clear height of an escape window;BFS 2024:7 2 kap. 26 §
+window_sum;1.50;m;Clear width plus clear height;BFS 2024:7 2 kap. 26 §
+window_sill;1.20;m;Lower edge above the floor or a platform, at most;BFS 2024:7 2 kap. 26 §
+ground_any;2.0;m;Lower edge above the ground, at most, in Vk1, Vk3A, Vk3B, Vk3C;BFS 2024:7 7 kap. 13 §
+ground_house;5.0;m;Lower edge above the ground, at most, in Vk3A in Br2 and Br3;BFS 2024:7 7 kap. 14 §
+ground_ladder;8.0;m;The same with a fixed ladder;BFS 2024:7 7 kap. 14 §
+ground_rescue;23;m;With the help of the fire brigade in Br1;BFS 2024:7 7 kap. 15 §
+rescue_area;200;m2;Largest compartment for escape with the help of the fire brigade;BFS 2024:7 7 kap. 15 §
+rescue_persons;15;persons;Most persons in each activity that the fire brigade helps out;BFS 2024:7 7 kap. 15 §
+rescue_reach;9;m;The fire brigade's vehicle stands at most this far from the building;BFS 2024:7 7 kap. 15 §
+same_storey;25;m2;A larger storey must have an escape door or an escape window on that storey;BFS 2024:7 7 kap. 16 §
+to_window;15;m;Longest way when it is measured to an escape window;BFS 2024:7 7 kap. 19 §
+stair_factor;4;times;Taken off for each metre of difference in level;BFS 2024:7 7 kap. 22 §
+sprinkler;1.33333333;times;Longer ways with sprinklers for people's safety or residential sprinklers (Vk2C: 2 times);BFS 2024:7 7 kap. 21 §
+in_stairwell;10;m;Way in a stairwell to the flight;BFS 2024:7 7 kap. 23 §
+passage_two;30;m;Way in an escape route where one can go two ways;BFS 2024:7 7 kap. 24-25 §§
+passage_one;10;m;Way in an indoor escape route that leads one way only;BFS 2024:7 7 kap. 25 §
+gallery_one;15;m;Way in an outdoor escape route (access balcony) that leads one way only;BFS 2024:7 7 kap. 25 §
+door_w;0.80;m;Clear width of an escape door, at most 150 persons;BFS 2024:7 7 kap. 27 §
+door_w_many;1.15;m;Clear width of an escape door, more than 150 persons;BFS 2024:7 7 kap. 27 §
+passage_w;0.90;m;Clear width of an escape route, at most 150 persons;BFS 2024:7 7 kap. 28 §
+passage_w_many;1.20;m;Clear width of an escape route, more than 150 persons;BFS 2024:7 7 kap. 28 §
+many;150;persons;From here on wider doors and routes;BFS 2024:7 7 kap. 27-29 §§
+persons_per_metre;150;persons;For each metre of clear door width, all doors open;BFS 2024:7 7 kap. 29 §
+persons_per_metre_blocked;300;persons;For each metre of clear door width, one door blocked;BFS 2024:7 7 kap. 29 §
+tr2_above;8;storeys;Rooms higher up than this must reach a stairwell Tr2;BFS 2024:7 5 kap. 40 §
+tr1_above;16;storeys;Rooms higher up than this must reach a stairwell Tr1;BFS 2024:7 5 kap. 40 §
+alarm_area;60;m2;One smoke alarm covers at most;BFS 2024:7 2 kap. 35 §
+frame_side;0.075;m;Frame and casement on each side of the clear opening;ASSUMPTION without a source: measure on the chosen product
+r_least_sprinkled;60;R;Lowest class of the main structure in Br1 and deep basements after the reduction for full sprinklers;BFS 2024:7 3 kap. 13 §
+cell_area_low;4000;m2;Largest compartment (net area) at no more than 250 MJ/m2 without a fire section;BFS 2024:7 5 kap. 27 §
+cell_area_high;625;m2;Largest compartment (net area) over 800 MJ/m2 without a fire section;BFS 2024:7 5 kap. 27 §
+section_times;2;times;So many times larger as a fire section;BFS 2024:7 5 kap. 27 §
+section_alarm_times;4;times;So many times larger as a fire section with an alarm that is passed on;BFS 2024:7 5 kap. 27 §
+timber_storeys;4;storeys;Up to this many storeys above ground a frame that burns adds no more than 200 MJ/m2;BFS 2024:7 2 kap. 2 §
+timber_storeys_sprinkled;8;storeys;The same when the frame is protected by full sprinklers;BFS 2024:7 2 kap. 2 §
+niche;2.5;m;A dead end in an escape route shorter than this is taken as a niche of no importance;ASSUMPTION: Boverket's guidance on Avstånd inom utrymningspassager excepts small niches and gives no measure

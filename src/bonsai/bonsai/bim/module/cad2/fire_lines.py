@@ -55,7 +55,6 @@ SVG_DASHES = {
     "Brandcellsgräns EI30": "8.5,1,0.5,1",
     "Brandcellsgräns EI15": "8.5,1,0.5,1",
 }
-_EI = re.compile(r"\bR?EI\s*(?:\d\s+)?(\d{2,3})\b", re.IGNORECASE)
 
 
 def rating(entity) -> int | None:
@@ -65,8 +64,9 @@ def rating(entity) -> int | None:
     value = ifcopenshell.util.element.get_pset(entity, "Pset_WallCommon", "FireRating")
     if not value:
         return None
-    match = _EI.search(str(value))
-    return int(match.group(1)) if match else None
+    from bonsai.bim.module.fire_check.fire_class import ei_minutes  # the one reader of fire classes: "EI260" is EI2 60
+
+    return ei_minutes(value)
 
 
 def style(ei: int) -> tuple[str, int, str]:

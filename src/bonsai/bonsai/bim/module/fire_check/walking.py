@@ -275,18 +275,16 @@ class Plan:
             else:
                 return dist.reshape(shape)
 
-    def ways(self, exits: list[Exit], far_enough: float = 5.0) -> dict[object, Way]:
-        """For every room the way from its worst point: longest to the nearest door, and longest with only one way to go
-        (the two worst points need not be the same). far_enough: doors closer than this are not independent."""
+    def fields(self, exits: list[Exit], far_enough: float = 5.0):
+        """(the exits that can be reached with their cells, steps from each, steps to the nearest, steps with only one way to go), the last two for
+        every cell of the grid. None when there is no exit. far_enough: doors closer than this are not independent."""
         cells = [(e, self._cells_of(e)) for e in exits]
         cells = [(e, c) for e, c in cells if len(c)]
-        out = {key: Way() for key in self.keys[1:]}
         if not cells:
-            return out
+            return None
         each = [self.distances(c) for _e, c in cells]
         nearest = np.min(each, axis=0)
         shared = np.full(self.label.shape, FAR, float)
-        alone = True
         for a in range(len(cells)):
             for b in range(a + 1, len(cells)):
                 first, second = cells[a][0], cells[b][0]
@@ -299,12 +297,20 @@ class Plan:
                 between = int(each[a][tuple(cells[b][1].T)].min())
                 if between >= FAR:
                     continue
-                alone = False
                 both = (each[a] < FAR) & (each[b] < FAR)
                 part = np.where(both, (each[a].astype(float) + each[b] - between) / 2.0, FAR)
                 shared = np.minimum(shared, np.maximum(part, 0.0))
-        if alone:
-            shared = nearest.astype(float)
+        shared = np.where(shared < FAR, shared, nearest.astype(float))
+        return cells, each, nearest, shared
+
+    def ways(self, exits: list[Exit], far_enough: float = 5.0) -> dict[object, Way]:
+        """For every room the way from its worst point: longest to the nearest door, and longest with only one way to go
+        (the two worst points need not be the same)."""
+        out = {key: Way() for key in self.keys[1:]}
+        found = self.fields(exits, far_enough)
+        if found is None:
+            return out
+        cells, each, nearest, shared = found
         for key, no in self.rooms.items():
             mine = (self.label == no) & (nearest < FAR)
             if not mine.any():
@@ -313,8 +319,7 @@ class Plan:
             way = out[key]
             # half a cell at each end: from the corner of the room to the door
             way.total = round((int(nearest[at]) + 1) * self.step, 2)
-            longest = float(shared[mine].max())
-            way.shared = way.total if longest >= FAR else round(min(longest + 1, nearest[at] + 1) * self.step, 2)
+            way.shared = round(min(float(shared[mine].max()) + 1, nearest[at] + 1) * self.step, 2)
             best = min(range(len(cells)), key=lambda k: each[k][at])
             way.exit = cells[best][0].key
             way.points = self._line(each[best], at)

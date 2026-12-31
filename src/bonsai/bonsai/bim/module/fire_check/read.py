@@ -42,6 +42,7 @@ PREMISES = ("LOKAL", "PREMISES", "SHOP", "RETAIL")
 SAME_FLOOR = 0.6  # m: rooms whose floors differ less are on the same storey
 THROUGH = 0.9  # m: the thickest wall, two leaves and their gap included, that is looked through
 SAMPLE = 0.25  # m between the points where one looks through the wall
+PIT = 0.8  # m: ground that rises more than this just outside a window makes a light well of the place
 MOUND = 0.6  # m: a door this much above the ground still leads out to it
 
 
@@ -170,6 +171,8 @@ class Building:
         self.storey_names: dict[float, str] = {}
         """Height -> name, of the storeys that have doors."""
         self._ground: list[np.ndarray] = []
+        self._tops: list[tuple[Item, bool, np.ndarray]] = []
+        """(slab or roof, is it a roof, its triangles)"""
         self._raw_stairs: list = []
         for source in sources:
             self._read(source)
@@ -234,6 +237,8 @@ class Building:
             self.walls.append(Wall(source, element, outline, shape["bottom_z"], shape["top_z"]))
         for element in slabs:
             shape = shapes.get(element.id())
+            if shape:
+                self._tops.append((Item(source, element), str(element.PredefinedType) == "ROOF", shape["verts"][shape["faces"]]))  # fmt: skip
             if shape and (outline := _plan(shape)) is not None:
                 self.slabs.append(Wall(source, element, outline, shape["bottom_z"], shape["top_z"]))
         for element in fills:
@@ -255,6 +260,10 @@ class Building:
         for flight in flights:
             if flight.id() not in in_stairs and flight.id() in shapes:
                 self._raw_stairs.append((source, flight, shapes[flight.id()]["verts"]))
+        roofs = self._by_type(source, "IfcRoof")
+        by_id = {e.id(): e for e in roofs}
+        for key, shape in (self._shapes(source, roofs) if roofs else {}).items():
+            self._tops.append((Item(source, by_id[key]), True, shape["verts"][shape["faces"]]))
         ground = [e for c in ("IfcSite", "IfcGeographicElement") for e in self._by_type(source, c)]
         if source.file.schema == "IFC2X3":
             ground += [e for e in source.file.by_type("IfcBuildingElementProxy") if str(e.ObjectType).upper() == "TERRAIN"]  # fmt: skip
@@ -323,7 +332,7 @@ class Building:
         hole = Hole(source, element, kind, hull, shape["bottom_z"], shape["top_z"])
         if kind == "opening":  # its own axes say nothing: across the wall it cuts
             wall = next((w for w in reversed(self.walls) if w.source is source and w.element == element.VoidsElements[0].RelatingBuildingElement), None)  # fmt: skip
-            along = _long_side(wall.shape) if wall else None
+            along = long_side(wall.shape) if wall else None
             if along is None:
                 return
         else:
@@ -468,18 +477,83 @@ class Building:
 
     def ground_at(self, x: float, y: float) -> tuple[float, bool]:
         """(height of the ground, is it from a terrain in the model)"""
-        best = None
-        for tris in self._ground:
-            a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
-            d = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
-            with np.errstate(divide="ignore", invalid="ignore"):
-                u = ((b[:, 1] - c[:, 1]) * (x - c[:, 0]) + (c[:, 0] - b[:, 0]) * (y - c[:, 1])) / d
-                v = ((c[:, 1] - a[:, 1]) * (x - c[:, 0]) + (a[:, 0] - c[:, 0]) * (y - c[:, 1])) / d
-            hit = (np.abs(d) > 1e-9) & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
-            if hit.any():
-                z = float((u[hit] * a[hit, 2] + v[hit] * b[hit, 2] + (1 - u[hit] - v[hit]) * c[hit, 2]).max())
-                best = z if best is None else max(best, z)
-        return (best, True) if best is not None else (self.entry_z, False)
+        found = [z for tris in self._ground if (z := _highest(tris, x, y)) is not None]
+        return (max(found), True) if found else (self.entry_z, False)
+
+    def lands_on(self, hole: Hole) -> tuple[str, str]:
+        """What a person who climbs out through this window comes down on: ("", "") the ground; "NO": no safe place; "ASK": the model cannot tell."""
+        if not hole.outside:
+            return "NO", "It does not lead to the open: a closed courtyard, a light well or a place without a room lies outside"  # fmt: skip
+        room, out = hole.room, np.array(hole.out)
+        ground, known = self.ground_at(*hole.out)
+        away = hole.across if hole.rooms[1] is None else -hole.across
+        spots = [out + away * d + hole.along * hole.width * k for d in (-0.1, 0.4, 0.9) for k in (-0.3, 0.0, 0.3)]
+        for level, z in enumerate(self.level_z):
+            if ground - 1.0 < z < room.low - 1.0 and any(self.outline(level).covers(shapely.Point(p)) for p in spots):
+                return "NO", "A lower part of the building lies below it: its roof is no safe place"
+        sill = max(hole.low, room.low)
+        for item, roof, tris in self._tops_near(spots):
+            for p in spots:
+                z = _highest(tris, *p, below=sill + 0.1)
+                if (
+                    z is None or z < ground + MOUND or not roof and abs(z - room.low) < 0.25
+                ):  # the ground, or the room's own balcony
+                    continue
+                if roof:
+                    return "NO", f"A roof lies below it ({item.name}): that is no safe place"
+                return "ASK", f"A slab lies below it ({item.name}): a balcony or a roof is no safe place to land"
+        if hole.low < ground - 0.05:
+            return "ASK", "It lies below the ground: is there a light well outside, or does the ground slope?"
+        if known and self._in_a_pit(out, away, ground):
+            return "ASK", "The ground outside lies in a hollow, like a light well: can one get up from it?"
+        return "", ""
+
+    def _tops_near(self, spots) -> list:
+        if not self._tops:
+            return []
+        if not hasattr(self, "_top_tree"):
+            self._top_tree = shapely.STRtree([shapely.box(*t[:, :, :2].min((0, 1)), *t[:, :, :2].max((0, 1))) for _i, _r, t in self._tops])  # fmt: skip
+        return [self._tops[i] for i in sorted(self._top_tree.query(shapely.MultiPoint(spots)))]
+
+    def _in_a_pit(self, out, away, ground: float) -> bool:
+        """Does the ground rise too much to step up, whichever way one goes?"""
+        side = np.array([-away[1], away[0]])
+        near = [t[((t[:, :, :2].min(1) <= out + 4.5) & (t[:, :, :2].max(1) >= out - 4.5)).all(1)] for t in self._ground]
+        for k in (-1.0, -0.5, 0.0, 0.5, 1.0):  # half a circle, from along the wall to straight out
+            way, z = away * math.cos(k * 1.4) + side * math.sin(k * 1.4), ground
+            for d in np.arange(0.25, 4.1, 0.25):
+                there = max((h for t in near if (h := _highest(t, *(out + way * d))) is not None), default=None)
+                if there is not None and there - z > PIT:
+                    break
+                z = z if there is None else there
+            else:
+                return False
+        return True
+
+    def shut_off(self, room: Room) -> bool | None:
+        """Can the room be shut from the storeys below and above? False: a stair stands in it or in a room it is open to. None: no door was found."""
+        if not hasattr(self, "_open_to"):
+            self._open_to: dict = {}
+            doorless = [h.rooms for h in self.holes if h.kind == "opening" and None not in h.rooms]
+            for a, b in (*self.touching, *doorless):
+                self._open_to.setdefault(a, []).append(b)
+                self._open_to.setdefault(b, []).append(a)
+        seen, todo = {room}, [room]
+        while todo:
+            for other in self._open_to.get(todo.pop(), ()):
+                if other not in seen:
+                    seen.add(other)
+                    todo.append(other)
+        for stair in self.stairs:
+            for level, x, y, _z in stair.landings:
+                if any(r.level == level and r.outline.buffer(0.3).contains(shapely.Point(x, y)) and not self._closer(r, level, x, y) for r in seen):  # fmt: skip
+                    return False
+        return True if any(h.kind == "door" and None not in h.rooms and (h.rooms[0] in seen) != (h.rooms[1] in seen) for h in self.holes) else None  # fmt: skip
+
+    def _closer(self, room: Room, level: int, x: float, y: float) -> bool:
+        """Does the point lie inside another room of the storey, and only near this one?"""
+        point = shapely.Point(x, y)
+        return not room.outline.covers(point) and any(r is not room and r.outline.covers(point) for r in self.by_level[level])  # fmt: skip
 
     def leads_out(self, hole: Hole) -> bool:
         """A door one can walk out of to the ground."""
@@ -651,6 +725,19 @@ def _members(zone) -> list:
     return out
 
 
+def _highest(tris, x: float, y: float, below: float = math.inf) -> float | None:
+    """The highest point of these triangles straight above or below (x, y)."""
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    d = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        u = ((b[:, 1] - c[:, 1]) * (x - c[:, 0]) + (c[:, 0] - b[:, 0]) * (y - c[:, 1])) / d
+        v = ((c[:, 1] - a[:, 1]) * (x - c[:, 0]) + (a[:, 0] - c[:, 0]) * (y - c[:, 1])) / d
+    hit = (np.abs(d) > 1e-9) & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
+    z = u[hit] * a[hit, 2] + v[hit] * b[hit, 2] + (1 - u[hit] - v[hit]) * c[hit, 2]
+    z = z[z <= below]
+    return float(z.max()) if len(z) else None
+
+
 def _plan(shape):
     """A thing seen from above, as one outline."""
     tris = np.asarray(shape["verts"])[np.asarray(shape["faces"])][:, :, :2]
@@ -667,7 +754,7 @@ def _plan(shape):
     return (parts[0] if len(parts) == 1 else shapely.MultiPolygon(parts)) if parts else None
 
 
-def _long_side(shape) -> np.ndarray | None:
+def long_side(shape) -> np.ndarray | None:
     box = shape.minimum_rotated_rectangle
     if box.geom_type != "Polygon":
         return None

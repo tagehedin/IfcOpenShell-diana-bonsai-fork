@@ -43,3 +43,18 @@ fire_brigade;8 kap.;The fire brigade's way in
 analytical;1 kap. 12 §;Analytical design
 safe_place;1 kap. 4 §;What a safe place is
 document;1 kap. 20 §;The fire protection document
+fire_lobby;5 kap. 38 §;Fire lobby between a garage and an escape route
+section;5 kap. 31 §;The class of the walls round a fire section
+bearing_basement;3 kap. 11-13 §§;The structure below the uppermost basement storey
+bearing_roof;3 kap. 20 §;Parts that mainly carry the roof
+timber;2 kap. 2 §;When a frame that burns adds to the fire load
+gallery_screen;5 kap. 35-36 §§;Access balconies and outdoor stairs are screened from the windows beside them
+route_parts;5 kap. 41 §;Corridors in parts of at most 60 m, and shut off from stairwells
+stair_vent;8 kap. 12 §;Smoke vents in stairwells
+smoke_vent;8 kap. 11 §;Smoke vents in basements, garages and storage on the top floor
+riser;8 kap. 10 and 13 §§;Dry riser and fire lift
+facade_angle;5 kap. 32 and 34 §§;Windows facing each other or in a corner, and lower roofs beside a higher wall
+eaves_attics;5 kap. 33 and 46-47 §§;Eaves, hidden spaces and attics
+door_fittings;7 kap. 28 and 33-34 §§;Width of escape routes, which way doors open and how they are locked
+one_way;7 kap. 20 §;With one door the whole way is one way only
+between_same;6 kap. 8 §;Buildings that could be one compartment

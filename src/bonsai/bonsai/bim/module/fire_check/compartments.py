@@ -27,9 +27,11 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-HOME, ACTIVITY, ESCAPE, GARAGE, SHAFT, OTHER = "HOME", "ACTIVITY", "ESCAPE", "GARAGE", "SHAFT", "OTHER"
+HOME, GUEST, ACTIVITY, ESCAPE = "HOME", "GUEST", "ACTIVITY", "ESCAPE"
+GARAGE, SHAFT, OTHER = "GARAGE", "SHAFT", "OTHER"
 WORDS = {  # one, many
     HOME: ("dwelling", "dwellings"),
+    GUEST: ("guest room", "guest rooms"),
     ACTIVITY: ("activity", "activities"),
     ESCAPE: ("escape route", "escape routes"),
     GARAGE: ("garage", "garages"),
@@ -47,6 +49,10 @@ ROUTE_WORDS = re.compile(r"KORRIDOR|TRAPP|(?<!C)ENTRE(?!SOL)|PASSAGE|LOFTGANG|KO
 KITCHEN_WORDS = re.compile(r"\b(KOK|KOKSDEL|KITCHEN|KITCHENETTE|PENTRY)\b")
 STAIRWELL_WORDS = re.compile(r"TRAPPHUS|\bSTAIR ?WELL")
 CORRIDOR_WORDS = re.compile(r"KORRIDOR|LOFTGANG|\b(CORRIDOR|ACCESS BALCONY)\b")
+GUEST_WORDS = re.compile(r"HOTELLRUM|GASTRUM|SOVSAL|SOVRUM|SVIT\b|(ENKEL|DUBBEL|FAMILJE)RUM|\b(RUM|ROOM) ?\d+|\b(GUEST ?ROOM|HOTEL ROOM|BEDROOM|DORMITORY|SUITE)")  # fmt: skip
+BATH_WORDS = re.compile(r"BADRUM|DUSCH|TOALETT|HYGIEN|\b(BAD|WC|RWC|BATH|BATHROOM|SHOWER|TOILET|EN ?SUITE)\b")
+LOBBY_WORDS = re.compile(r"SLUSS|\b(FIRE LOBBY|AIR ?LOCK)\b")
+GALLERY_WORDS = re.compile(r"LOFTGANG|\bACCESS BALCONY")
 ONE_ROOM_HOMES = re.compile(r"\b\d\s*(ROK|RK|RUM OCH KOK)\b|\b\d[\s-]*BED(ROOM)?S?[\s-]+(FLAT|APARTMENT|HOME)\b")
 """One room for the whole apartment, as in an early volume model: "3 ROK", "2-bedroom flat"."""
 
@@ -55,6 +61,8 @@ STAIRWELL_USE = ("Trapphus", "Stairwell")
 GARAGE_USE = ("Garage",)
 SHAFT_USE = ("Schakt", "Shaft")
 ROUTE_USE = ("Korridor", "Passage", "Entré", "Vindfång", "Corridor", "Entrance", "Vestibule")
+BATH_USE = ("WC", "Bad", "Badrum", "Dusch", "Bathroom", "Shower")
+GUEST_USE = ("Sovrum", "Bedroom")
 KITCHEN_USE = ("Kök", "Kitchen")
 UNSTAYED = ("Förråd", "Teknik", "Fläktrum", "Elcentral", "Schakt", "Storage", "Technical Room", "Fan Room", "Electrical Room", "Shaft")  # fmt: skip
 """Rooms where nobody stays (in Sweden 7 kap. 11 § 7: personer vistas inte varaktigt)."""
@@ -102,6 +110,19 @@ def is_stair(room: Info) -> bool:
     return room.function in STAIRWELL_USE or bool(STAIR_WORDS.search(plain(room.name)))
 
 
+def is_lobby(room: Info) -> bool:
+    """A room that is there to keep fire apart, such as the one between a garage and a stairwell."""
+    return bool(LOBBY_WORDS.search(plain(room.name)))
+
+
+def is_gallery(room: Info) -> bool:
+    return bool(GALLERY_WORDS.search(plain(room.name)))
+
+
+def is_bath(room: Info) -> bool:
+    return room.function in BATH_USE or bool(BATH_WORDS.search(plain(room.name)))
+
+
 def is_garage(room: Info) -> bool:
     return room.function in GARAGE_USE or bool(GARAGE_WORDS.search(plain(room.name)))
 
@@ -131,6 +152,8 @@ def kind_of(room: Info, use, house: bool) -> str:
         return ESCAPE if LIFT_WORDS.search(text) else SHAFT
     if is_stair(room) or LIFT_WORDS.search(text):
         return ESCAPE
+    if use.guests and (room.function in GUEST_USE or GUEST_WORDS.search(text)):
+        return GUEST
     if use.routes and (room.function in ROUTE_USE or ROUTE_WORDS.search(text)):
         return ESCAPE
     if use.home:
@@ -155,6 +178,17 @@ def propose(rooms: list[Info], joined=(), touching=(), stacked=(), rules=None, u
     def join(a, b):
         parent[find(a)] = find(b)
 
+    if GUEST in kinds.values():  # a bathroom one can only reach from one guest room is a part of it
+        beside: dict = {}
+        for a, b in (*joined, *touching):
+            if a in info and b in info:
+                beside.setdefault(a, set()).add(b)
+                beside.setdefault(b, set()).add(a)
+        for r in rooms:
+            near = beside.get(r.key, ())
+            if kinds[r.key] == ACTIVITY and is_bath(r) and len(near) == 1 and kinds[next(iter(near))] == GUEST:
+                kinds[r.key] = GUEST
+                join(r.key, next(iter(near)))
     first: dict = {}
     for r in rooms:
         if r.given is not None:
@@ -168,7 +202,7 @@ def propose(rooms: list[Info], joined=(), touching=(), stacked=(), rules=None, u
         else:
             continue
         join(r.key, first.setdefault(group, r.key))
-    for pairs, which in ((joined, (ESCAPE, GARAGE, OTHER)), (touching, (ESCAPE, GARAGE, OTHER, SHAFT)), (stacked, (ESCAPE, SHAFT))):  # fmt: skip
+    for pairs, which in ((joined, (ESCAPE, GARAGE, OTHER)), (touching, (ESCAPE, GARAGE, OTHER, SHAFT, GUEST)), (stacked, (ESCAPE, SHAFT))):  # fmt: skip
         for a, b in pairs:
             if a not in info or b not in info or info[a].given is not None or info[b].given is not None:
                 continue
@@ -180,7 +214,7 @@ def propose(rooms: list[Info], joined=(), touching=(), stacked=(), rules=None, u
     for r in rooms:
         groups.setdefault(find(r.key), []).append(r)
     cells, count = [], {}
-    order = [HOME, ACTIVITY, OTHER, GARAGE, ESCAPE, SHAFT]
+    order = [HOME, GUEST, ACTIVITY, OTHER, GARAGE, ESCAPE, SHAFT]
     for members in sorted(groups.values(), key=lambda m: (order.index(kinds[m[0].key]), min(r.level for r in m), m[0].home_name, m[0].name)):  # fmt: skip
         kind = max((kinds[r.key] for r in members), key=lambda k: sum(r.area or 1.0 for r in members if kinds[r.key] == k))  # fmt: skip
         count[kind] = count.get(kind, 0) + 1
@@ -189,6 +223,9 @@ def propose(rooms: list[Info], joined=(), touching=(), stacked=(), rules=None, u
             name = lead.given_name or f"Fire compartment {len(cells) + 1}"
         elif kind == HOME:
             name = "House" if house and lead.home is None else f"Dwelling {lead.home_name or lead.name or count[kind]}"
+        elif kind == GUEST:
+            main = next((r for r in members if not is_bath(r)), lead)
+            name = f"Guest room {main.name or count[kind]}"
         elif kind == ACTIVITY and lead.home is not None:
             name = f"Premises {lead.home_name or count[kind]}"
         elif kind == ESCAPE:
@@ -197,6 +234,8 @@ def propose(rooms: list[Info], joined=(), touching=(), stacked=(), rules=None, u
             name = f"{WORDS[kind][0].capitalize()} {count[kind]}"
         if kind == HOME:
             its = use if whole.home or whole.care_home else rules.dwelling
+        elif kind == GUEST:
+            its = use
         elif kind == ACTIVITY:
             its = rules.premises if lead.premises else use if not whole.home else rules.elsewhere
         else:

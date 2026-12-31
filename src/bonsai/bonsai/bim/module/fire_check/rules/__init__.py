@@ -37,9 +37,6 @@ class Number:
     unit: str
     about: str
     source: str
-    old: str = ""
-    """What the older rules said, to put beside it."""
-    old_source: str = ""
 
 
 @dataclass(frozen=True)
@@ -72,15 +69,19 @@ class Use:
     one_stair: dict = field(default_factory=dict)
     """Kind of stairwell -> storeys in which it may be the only way out."""
     bearing: tuple[int, int] = (0, 0)
-    """The least R minutes of the structure on the ground floor and on other storeys."""
+    """The least R minutes of the structure on the ground floor and on other storeys (also of what carries them)."""
+    bearing_wet: tuple[int, int] = ()
+    """The same with full sprinklers, where they lower it."""
+    roof_free: bool = False
+    """Parts that mainly carry the roof may do with less."""
+    guests: bool = False
+    """Every guest room is a compartment of its own; the other rooms of a storey are one activity."""
     sprinklers: str = ""
     """What must have sprinklers because of this use: "the building"."""
+    sprinklers_full: bool = False
+    """Residential ones are not enough."""
     alarms: bool = False
     """Smoke alarms in every dwelling."""
-    old_way: float | None = None
-    """The older rules' longest way, m, how much the part with one way only weighed, and how many times longer with sprinklers."""
-    old_weight: float = 1.0
-    old_sprinkled: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -89,9 +90,13 @@ class BuildingClass:
     designed: bool = False
     """The simple rules do not hold: a fire engineer has to design it."""
     boundary: tuple[tuple[float, int, int], ...] = ()
-    """(fire load up to, EI, EI with sprinklers) of the walls round a compartment."""
-    bearing: tuple[tuple[float, int, str], ...] = ()
-    """(storeys up to, R, what else to know) of the main structure."""
+    """(fire load up to, EI, EI with full sprinklers) of the walls round a compartment."""
+    bearing: tuple[tuple[float, int, int, int], ...] = ()
+    """(storeys up to, R, R of floors where it is lower or 0, R with full sprinklers or 0) of the main structure."""
+    load_counts: bool = False
+    """A higher fire load raises that R (RuleSet.bearing_steps)."""
+    section: tuple[tuple[float, str], ...] = ()
+    """(fire load up to, class) of the walls round a fire section."""
     garage_apart: bool = False
     """The lower class (ei_house_garage) between a house and its own garage."""
     high_windows: bool = False
@@ -99,8 +104,8 @@ class BuildingClass:
     """The fire brigade may help people out through windows."""
     split: bool = False
     """Two facing buildings may share the protection between them."""
-    fire_wall: str = ""
-    """What stands between buildings that are built together."""
+    fire_wall: tuple[tuple[float, str], ...] = ()
+    """(fire load up to, class) of what stands between buildings that are built together."""
     surfaces: tuple[tuple[str, str, str], ...] = ()
     """(part, demand, subject in the table of paragraphs)."""
 
@@ -127,6 +132,17 @@ class Stairwell:
 
 
 @dataclass(frozen=True)
+class Load:
+    """A choice of design fire load."""
+
+    key: str
+    name: str
+    about: str
+    value: float
+    """MJ/m²"""
+
+
+@dataclass(frozen=True)
 class RuleSet:
     """Everything the check asks a country. As it stands here it is no country: figures, and no verdict."""
 
@@ -135,8 +151,8 @@ class RuleSet:
     link: str = ""
     law: str = ""
     """The first line under "What it rests on": which rules, and for what work they hold."""
-    older: str = ""
-    """What the older rules are called beside a number."""
+    read: str = ""
+    """Up to which day the rules were read, and what may change them."""
     numbers: dict[str, Number] = field(default_factory=dict)
     paragraphs: dict[str, str] = field(default_factory=dict)
     """Subject -> where it stands. An empty table only leaves the brackets out."""
@@ -157,11 +173,19 @@ class RuleSet:
     densities: dict[str, float] = field(default_factory=dict)
     """Persons for each m² when the number is not known."""
     facing: tuple[tuple[float, float], ...] = ()
-    """(from this distance between two buildings, m² without a fire class in each facing wall), nearest first."""
+    """(from this distance between two buildings, m² without a fire class in each facing wall), nearest first. Each line has its own sum."""
+    loads: tuple[Load, ...] = ()
+    """The ordinary one first."""
+    areas: tuple[tuple[float, float], ...] = ()
+    """(fire load up to, m²) of the largest compartment."""
+    bearing_steps: tuple[tuple[float, int], ...] = ()
+    """(fire load up to, classification periods to add to R)."""
     assumed: tuple[str, ...] = ()
     """What the check takes for granted under these rules."""
     engineer: tuple[tuple[str, str, str], ...] = (("Whether this is enough", "No rules were chosen: these are figures from the drawing, not a judgement", ""),)  # fmt: skip
     """(what, why, subject): what only a fire engineer can decide."""
+    unchecked: tuple[tuple[str, str, str], ...] = ()
+    """(what, why, subject): what these rules ask for and this check does not look at. Said in one place in the answer."""
 
     def n(self, code: str, otherwise: float | None = None) -> float | None:
         found = self.numbers.get(code)
@@ -183,9 +207,9 @@ class RuleSet:
 
 
 def read_numbers(path: Path) -> dict[str, Number]:
-    """Code;Value;Unit;AppliesTo;Source;OlderValue;OlderSource"""
+    """Code;Value;Unit;AppliesTo;Source"""
     with open(path, encoding="utf-8", newline="") as f:
-        return {r["Code"]: Number(float(r["Value"]), r["Unit"], r["AppliesTo"], r["Source"], r["OlderValue"], r["OlderSource"]) for r in csv.DictReader(f, delimiter=";")}  # fmt: skip
+        return {r["Code"]: Number(float(r["Value"]), r["Unit"], r["AppliesTo"], r["Source"]) for r in csv.DictReader(f, delimiter=";")}  # fmt: skip
 
 
 def read_paragraphs(path: Path) -> dict[str, str]:

@@ -21,8 +21,26 @@ No Blender and no IFC here."""
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass
+
+from .fire_class import PERIODS
+
+RESIDENTIAL, FULL = "RESIDENTIAL", "FULL"
+"""Kinds of sprinklers, "" for none. Residential ones (boendesprinkler) save people: longer ways. Only full ones (automatisk
+vattensprinkleranläggning) also lower the fire classes."""
+
+
+def pick(table, load: float, otherwise=None):
+    """The value on the line of ((fire load up to, value), ...) that holds for this fire load."""
+    return next((value for most, value in table if load <= most), otherwise)
+
+
+def step(minutes: int, steps: int, least: int = 0) -> int:
+    """So many classification periods up, or down (negative) but not below least."""
+    if minutes not in PERIODS:
+        return minutes
+    at = min(max(PERIODS.index(minutes) + steps, 0), len(PERIODS) - 1)
+    return max(PERIODS[at], min(least, minutes))
 
 
 def building_class(rules, above: int, below: int = 0, footprint: float = 0.0, house: bool = False):
@@ -34,14 +52,14 @@ def building_class(rules, above: int, below: int = 0, footprint: float = 0.0, ho
     return None, ""
 
 
-def compartment_ei(rules, kind, use_a: str, use_b: str = "", house_garage: bool = False, load: float = 600.0, sprinkler: bool = False) -> int | None:  # fmt: skip
+def compartment_ei(rules, kind, use_a: str, use_b: str = "", house_garage: bool = False, load: float = 800.0, sprinkler: str = "") -> int | None:  # fmt: skip
     """The EI minutes of the boundary between two compartments. The strictest demand wins.
-    kind: the BuildingClass. load: MJ/m² of the design fire load. house_garage: between a one-family house and its own garage."""
+    kind: the BuildingClass. load: MJ/m² of the design fire load. sprinkler: only FULL lowers it. house_garage: between a one-family house and its own garage."""
     if kind is None:
         return None
     if house_garage and kind.garage_apart and rules.n("ei_house_garage"):
         return int(rules.n("ei_house_garage"))
-    ei = next((wet if sprinkler else dry for most, dry, wet in kind.boundary if load <= most), 0)
+    ei = next((wet if sprinkler == FULL else dry for most, dry, wet in kind.boundary if load <= most), 0)
     if any(u in rules.uses and rules.uses[u].own_rooms for u in (use_a, use_b)):
         ei = max(ei, rules.n("ei_sleeping", 0))
     return int(ei) or None
@@ -59,22 +77,38 @@ class DoorDemand:
         return f"{'EI2' if self.insulated else 'E'} {self.minutes}{'-' + self.smoke if self.smoke else ''}{'-C' if self.closer else ''}"  # fmt: skip
 
 
-def door_demand(rules, ei: int, to_escape: bool = False, both_escape: bool = False, to_stair: bool = False, home: bool = False) -> DoorDemand:  # fmt: skip
+def door_demand(rules, ei: int, to_escape: bool = False, both_escape: bool = False, to_stair: bool = False, home: bool = False, sprinkler: str = "") -> DoorDemand:  # fmt: skip
     """to_escape: one side is an escape route or access route (tillträdesväg; the two are taken as the same place).
-    both_escape: both sides are. to_stair: one side is a stairwell. home: the door to a dwelling."""
-    minutes = max(int(ei * rules.n("door_share", 1.0)), int(rules.n("door_least", 0))) if to_escape else ei
+    both_escape: both sides are. to_stair: one side is a stairwell. home: the door to a dwelling. sprinkler: what both sides have."""
+    wet = sprinkler == FULL and not to_escape and bool(rules.n("door_share"))
+    minutes = max(int(ei * rules.n("door_share", 1.0)), int(rules.n("door_least", 0))) if to_escape or wet else ei
     smoke = rules.smoke_stair if to_stair else rules.smoke_route if to_escape else ""
-    return DoorDemand(minutes, not both_escape, smoke, not home)
+    return DoorDemand(minutes, not (both_escape or wet), smoke, not home)
 
 
-def bearing_r(rules, kind, above: int, use: str, storey: int = 1) -> tuple[int, str] | None:
-    """(R minutes of the main load-bearing system, what else to know). None: no class. storey: 1 = ground floor, -1, -2 below."""
-    r, note = next(((r, note) for most, r, note in kind.bearing if above <= most), (0, "")) if kind else (0, "")
-    if storey < -1:
-        r = max(r, rules.n("r_basement", 0))
+def bearing_r(rules, kind, above: int, use: str, storey: int = 1, load: float = 800.0, sprinkler: str = "", credited: bool = False, carries: bool = False) -> tuple[int, str] | None:  # fmt: skip
+    """(R minutes of the main load-bearing system, what else to know). None: no class. storey: 1 = ground floor, -1, -2 below.
+    credited: the sprinklers were already used to set the fire load, so they do not lower the class once more.
+    carries: a storey higher up with the same use stands on it."""
+    if kind is None:
+        return None
+    full = sprinkler == FULL
+    r, floors, wet = next(((r, floors, wet) for most, r, floors, wet in kind.bearing if above <= most), (0, 0, 0))
+
+    def by_load(minutes: int) -> int:
+        minutes = step(minutes, pick(rules.bearing_steps, load, 0))
+        return step(minutes, -1, int(rules.n("r_least_sprinkled", 0))) if full and not credited else minutes
+
+    if kind.load_counts:
+        r, floors = by_load(r) if r else 0, by_load(floors) if floors else 0
+    elif full and wet:
+        r = wet
+    if storey < -1 and rules.n("r_basement"):
+        r, floors = max(r, by_load(int(rules.n("r_basement")))), 0
     if use in rules.uses:
-        r = max(r, rules.uses[use].bearing[0 if storey == 1 else 1])
-    return (int(r), note) if r else None
+        u, at = rules.uses[use], 0 if storey == 1 and not carries else 1
+        r = max(r, (u.bearing_wet if full and u.bearing_wet else u.bearing)[at])
+    return (int(r), f"Floors R {floors}" if floors and floors < r else "") if r else None
 
 
 @dataclass(frozen=True)
@@ -85,8 +119,8 @@ class Reach:
     shared: float | None = None
 
 
-def reach(rules, use: str, sprinkler: bool = False, fast_fire: bool = False, clear_garage: bool = False) -> Reach:
-    """To an escape door, and along the part where there is only one way to go."""
+def reach(rules, use: str, sprinkler: str = "", fast_fire: bool = False, clear_garage: bool = False) -> Reach:
+    """To an escape door, and along the part where there is only one way to go. Both kinds of sprinklers make them longer."""
     u = rules.uses[use]
     total, shared = u.clear_garage if clear_garage and u.clear_garage else (u.way, u.shared)
     times = (2 / 3 if fast_fire else 1.0) * (u.sprinkled if sprinkler else 1.0)
@@ -96,15 +130,6 @@ def reach(rules, use: str, sprinkler: bool = False, fast_fire: bool = False, cle
 def after_stairs(rules, limit: float, level_difference: float) -> float:
     """The distance is shortened by some times the difference in level."""
     return limit - rules.n("stair_factor", 0.0) * abs(level_difference)
-
-
-def old_distance(rules, use: str, total: float, shared: float, one_door: bool, sprinkler: bool = False) -> tuple[float, float] | None:  # fmt: skip
-    """(measured, limit) as the older rules counted it, to put beside the new one: the part with one way only weighs more, but not when
-    there is a single door. total, shared: metres with the stairs counted in."""
-    u = rules.uses[use]
-    if u.old_way is None:
-        return None
-    return total + (0.0 if one_door else u.old_weight - 1.0) * shared, round(u.old_way * (u.old_sprinkled if sprinkler else 1.0), 2)  # fmt: skip
 
 
 def doors_needed(rules, persons: int) -> int | None:
@@ -206,55 +231,40 @@ def persons_of(rules, area: float, kind: str) -> int | None:
     return math.ceil(area * rules.densities[kind] - 1e-9) if kind in rules.densities else None
 
 
-def facing_buildings(rules, distance: float, a, b) -> str:
+def facing_buildings(rules, distance: float, a, b, load: float = 800.0) -> str:
     """What a distance between two buildings leads to, in plain words. a, b: their BuildingClass."""
     if distance >= rules.n("between", 0.0) - 1e-6:
         return "No fire class needed for the distance's sake"
     if distance < 0.05:
-        wall = a.fire_wall or b.fire_wall
+        wall = pick(a.fire_wall, load) or pick(b.fire_wall, load)
         return f"Built together: a fire wall {wall}" if wall else "Built together: as between compartments"
     if a.split and b.split and rules.n("ei_facing"):
-        area = max((m2 for start, m2 in rules.facing if distance >= start), default=0.0)
-        free = f"at most {area:.0f} m² unclassed area" if area else "no unclassed area"
-        return f"One facing wall in the full class of the compartments, or both EI {rules.n('ei_facing'):.0f} with {free} each"  # fmt: skip
-    return "One of the facing walls needs the full class of the compartments"
+        free = [f"{area:.0f} m² from {start:.0f} m" for start, area in rules.facing if area]
+        return f"One facing wall in the full class of the compartments and without unclassed windows, or both in half of it, at least EI {rules.n('ei_facing'):.0f}, and then each with at most {' and '.join(free)} unclassed"  # fmt: skip
+    return "One of the facing walls needs the full class of the compartments, and no unclassed windows"
+
+
+@dataclass(frozen=True)
+class Band:
+    """Unclassed openings of one building at some distance from the other."""
+
+    start: float
+    end: float
+    area: float
+    most: float
+
+    @property
+    def holds(self) -> bool:
+        return self.area <= self.most + 1e-6
+
+
+def facing_openings(rules, openings) -> list[Band]:
+    """openings: (shortest distance to the other building's wall, m²). Every band has its own sum: they are not added together."""
+    starts, last = [start for start, _area in rules.facing], rules.n("between", 0.0)
+    ends = [*starts[1:], last]
+    return [Band(s, e, sum(area for d, area in openings if s - 1e-6 <= d < e - 1e-6), most) for (s, most), e in zip(rules.facing, ends)]  # fmt: skip
 
 
 def smoke_alarms(rules, areas: list[float]) -> int:
     """The least number in a dwelling with these storey areas. Bedrooms and stairs may need more."""
     return sum(max(1, math.ceil(a / rules.n("alarm_area", math.inf) - 1e-9)) for a in areas)
-
-
-# --- fire classes as they are written (EN 13501-2), the same in every country that uses them
-
-
-_CLASS = re.compile(r"\b(REI|EI|RE|EW|E|R)\s*(?:2\s+|2(?=\s)|₂\s*)?(\d{2,3})\b", re.IGNORECASE)
-_TWO = re.compile(r"\bEI\s*2\s*[- ]?\s*(\d{2,3})\b", re.IGNORECASE)
-
-
-def parse_class(text) -> tuple[str, int] | None:
-    """("EI", 60) from "EI60", "EI 60", "REI 60-M", "EI2 30-C", "EI230-S200". None when nothing is said."""
-    text = str(text or "").strip()
-    two = _TWO.search(text)
-    if two and int(two.group(1)) in PERIODS:
-        return "EI", int(two.group(1))
-    found = _CLASS.search(text)
-    return (found.group(1).upper(), int(found.group(2))) if found else None
-
-
-PERIODS = (10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360)
-
-
-def manages(stated, minutes: int, insulated: bool = True) -> bool | None:
-    """Does a stated class reach EI (or E) this many minutes? None when no class is stated."""
-    found = parse_class(stated)
-    if found is None:
-        return None
-    letters, time = found
-    return time >= minutes and "E" in letters and ("I" in letters or not insulated)
-
-
-def smoke_rank(text) -> int:
-    """How tight against smoke a stated class is: 0 not said, 1 Sa or Sa3, 2 S200. Sa and Sa3 are taken as the same."""
-    text = re.sub(r"\s", "", str(text or "")).upper()
-    return 2 if re.search(r"S(?:200|M)", text) else 1 if "SA" in text else 0
