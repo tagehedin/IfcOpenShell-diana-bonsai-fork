@@ -2506,6 +2506,11 @@ class Drawing(bonsai.core.tool.Drawing):
         from bonsai.bim.module.status import phase as status_phase
 
         elements = status_phase.filter_elements(drawing, elements, ifc_file)
+        # fork: studs and joists inside walls and floors are only drawn when the drawing asks for them
+        if not pset.get("Stomme"):
+            from bonsai.bim.module.frame import builder as frames
+
+            elements = frames.without_frames(elements)
         return elements
 
     @classmethod

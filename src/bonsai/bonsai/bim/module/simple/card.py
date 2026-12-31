@@ -41,6 +41,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import operator as glass
+from bonsai.bim.module.frame import operator as frames
 from bonsai.bim.module.railing import operator as railings
 
 from . import build, build_here, cabinet_card, explore_menu, modes
@@ -746,6 +747,10 @@ ITEMS = {
     "TURN_STAIR": Item("Turn Other Way", BUTTON, _can("fork_turning_stair_flip"), _run("fork_turning_stair_flip")),
     "EDIT_RAMP": Item("Edit Ramp", BUTTON, _can("fork_ramp_edit"), _run("fork_ramp_edit")),
     "EDIT_RAIL": Item("Edit Rail", BUTTON, _can("fork_bent_rail_edit"), _run("fork_bent_rail_edit")),
+    "FRAME": Item("Frame", CHOICE, lambda obj, element: frames.words(element), _run("fork_frame"), "Work out what holds it up: sizes and price of a frame of timber or concrete"),
+    "FRAME_SHOW": Item("Show Frames", BUTTON, lambda obj, element: frames.has_frame(element), _run("fork_frame_show"), "Hide everything but the frames, or show the building again"),
+    "FRAME_USE": Item("Used", FACT, lambda obj, element: frames.use_words(element)),
+    "FRAME_PRICE": Item("Price", FACT, lambda obj, element: frames.part_price(element)),
     "RAILING_LENGTH": Item("Length", NUMBER, lambda obj, element: railings.length_of(element), lambda metres: bpy.ops.bim.fork_railing_length("EXEC_DEFAULT", True, length=metres), least=0.05),
     "RAILING_RULES": Item("Rules", CHOICE, lambda obj, element: railings.rules_words(element), _run("fork_railing_rules"), "What the Swedish building rules say about this railing"),
     "RAILING_STRETCH": Item("Longer, Shorter", BUTTON, _can("fork_railing_edit"), _run("fork_railing_stretch"), "Click an end and move it. On a stair it keeps following the steps"),
@@ -855,7 +860,11 @@ ARCH = ("ARCH_RISE", "ARCH_DEPTH", "ARCH_SPAN", "ABOVE", "COPY")
 AXIS = ("AXIS_NAME", "AXIS_NEXT", "AXIS_BEFORE", "AXIS_ADD", "AXIS_REMOVE", "GRID_REMOVE", "GRID_READ")
 GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_TREE", "GROUND_FIT")
 CARDS = (
-    ("IfcWall", "Wall", ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FLIP_WALL", "DOOR", "WINDOW", "COPY")),
+    (
+        "IfcWall",
+        "Wall",
+        ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FRAME", "FLIP_WALL", "DOOR", "WINDOW", "FRAME_SHOW", "COPY"),
+    ),
     ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "REPEAT", "FLIP", "HINGES", "SLIDE", "COPY")),
     ("IfcWindow", "Window", ("TYPE", "SILL", "INSET", "SIZE", "REPEAT", "FLIP", "SLIDE", "COPY")),
     (
@@ -868,19 +877,33 @@ CARDS = (
             "STOREY",
             "LEVEL",
             "THICKNESS",
+            "FRAME",
             *OWN,
             "OUTLINE",
             "HOLE",
             "FILL_HOLE",
             "ROOF",
+            "FRAME_SHOW",
             "COPY",
         ),
     ),
     ("IfcCovering", "Covering", ("TYPE", "STOREY", "ABOVE", "THICKNESS", "OUTLINE", "HOLE", "FILL_HOLE", "COPY")),
     ("IfcCurtainWall", "Curtain Wall", ("GLASS_HEIGHT", "PANELS", "EDIT_GLASS", "STOREY", "COPY")),
-    ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
-    ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
-    ("IfcMember", "Member", ("BEAM_LENGTH", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
+    (
+        "IfcColumn",
+        "Column",
+        ("COLUMN_HEIGHT", "TYPE", "FRAME_USE", "FRAME_PRICE", "STOREY", "ABOVE", "TURN", "FRAME_SHOW", "COPY"),
+    ),
+    (
+        "IfcBeam",
+        "Beam",
+        ("BEAM_LENGTH", "TYPE", "FRAME_USE", "FRAME_PRICE", "STOREY", "ABOVE", "TURN", "FRAME_SHOW", "COPY"),
+    ),
+    (
+        "IfcMember",
+        "Member",
+        ("BEAM_LENGTH", "TYPE", "FRAME_USE", "FRAME_PRICE", "STOREY", "ABOVE", "TURN", "FRAME_SHOW", "COPY"),
+    ),
     (
         "IfcRailing",
         "Railing",

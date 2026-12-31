@@ -1,0 +1,46 @@
+﻿Slag;Bredd mm;Höjd mm;Klass;Pris kr;Enhet;Längder m;Uppskattat;Källa
+regel;45;95;C24;30,75;m;3,6 4,2 4,8;;butikspris 2026-12-31
+regel;45;120;C24;39,95;m;3,6 4,2 4,8;;butikspris 2026-12-31
+regel;45;145;C24;51,65;m;3,6 4,8;;butikspris 2026-12-31
+regel;45;170;C24;60,45;m;3,6 4,2 5,4;;butikspris 2026-12-31
+regel;45;195;C24;65,95;m;3,6 4,2 4,8 5,4;;butikspris 2026-12-31
+regel;45;220;C24;76,95;m;3,6 4,2 4,8 5,4;;butikspris 2026-12-31
+limträ;42;180;GL28cs;109,83;m;6;;butikspris 2026-12-31
+limträ;56;225;GL28cs;174,83;m;6;;butikspris 2026-12-31
+limträ;66;315;GL24h;344,5;m;4;;butikspris 2026-12-31
+limträ;90;225;GL30c;358,25;m;4 6 8 10 12;;butikspris 2026-12-31
+limträ;115;315;GL30c;614;m;4 6 8 10 12;;butikspris 2026-12-31
+limträ;90;405;GL30c;574,83;m;6 8 10 12;;butikspris 2026-12-31
+limträ;90;270;GL30c;413;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;90;315;GL30c;482;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;90;360;GL30c;551;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;115;225;GL30c;440;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;115;270;GL30c;528;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;115;360;GL30c;704;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;115;405;GL30c;792;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;140;225;GL30c;536;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;140;315;GL30c;750;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;140;405;GL30c;964;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;140;450;GL30c;1071;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;165;225;GL30c;631;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;90;450;GL30c;688;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;115;450;GL30c;880;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;165;450;GL30c;1262;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;140;360;GL30c;857;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;165;360;GL30c;1010;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;190;360;GL30c;1163;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+limträ;190;450;GL30c;1453;m;4 6 8 10 12;ja;efter 17 000 kr/m³
+pelare;90;90;GL30h;138,33;m;3;;butikspris 2026-12-31
+pelare;115;115;GL30h;229,67;m;3;;butikspris 2026-12-31
+skiva;;11;OSB;79,9;m²;;;butikspris 2026-12-31
+skiva;;18;Plywood;216,3;m²;;;butikspris 2026-12-31
+skiva;;21;Plywood;233;m²;;;butikspris 2026-12-31
+betong;;;C25/30;2900;m³;;ja;fabriksbetong med pump
+armering;;;K500C;24;kg;;;butikspris 2026-12-31, 12 mm
+form;;;vägg;150;m²;;ja;hyra per formad sida
+form;;;valv;200;m²;;ja;hyra med stämp
+form;;;balk och pelare;250;m²;;ja;hyra
+beslag;;;bjälkände;35;st;;ja;balksko med skruv
+beslag;;;balkände;120;st;;ja;balksko eller upplag
+beslag;;;stolpe;700;st;;ja;fot, topp och förstärkt platta under
+beslag;;;regel;12;st;;ja;spik och vinkel
