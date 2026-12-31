@@ -46,6 +46,7 @@ STEP_ASIDE = 1.5  # m: the longest piece between a stair and a floor that have c
 
 _seen: dict[str, int] = {}  # GlobalId of what is followed: how it looked last time
 _adopted: dict[str, dict] = {}  # railings from before they could follow: found when the file was opened
+_gated: dict = {}  # GlobalId of a railing with gates: where it was
 _ours: tuple = (None, [])
 _busy = False
 
@@ -541,6 +542,29 @@ def changed() -> list:
     return out
 
 
+def gates_changed() -> bool:
+    """Whether a gate or a railing with a gate was moved, deleted or copied."""
+    if tool.Ifc.get() is None:
+        return False
+    gates, inside, out = builder._gates(), set(), False
+    for railing in _railings():
+        line = builder.line_of(railing)
+        if not line or not line["gates"]:
+            continue
+        obj = tool.Ifc.get_object(railing)
+        inside |= {g["gate"] for g in line["gates"]}
+        place = None if obj is None else builder._numbers(obj.matrix_world)
+        out |= place is not None and _gated.get(railing.GlobalId, place) != place
+        out |= obj is not None and len(builder._own_gates(railing, line)) != len(line["gates"])
+        if place is not None:
+            _gated[railing.GlobalId] = place
+    for gate in gates:
+        if (obj := tool.Ifc.get_object(gate)) is not None:
+            data = builder.gate_of(gate)
+            out |= not builder._is_near(builder._numbers(obj.matrix_world), data["place"])
+    return bool(out)
+
+
 def _same_path(a: list[Side], b: list[Side], near: float = 0.0006) -> bool:
     def steps(s):
         return [round(c, 1) for c in s.step[:3]] if s.step else None
@@ -553,6 +577,8 @@ def follow() -> list[str]:
     tell the user."""
     told, read = [], {}
     bpy.context.view_layer.update()
+    if gates_changed():
+        told += builder.settle_gates(_railings())
     for railing, line, follows in changed():
         obj = tool.Ifc.get_object(railing)
         place = Matrix([follows["place"][i : i + 4] for i in (0, 4, 8, 12)])
@@ -586,6 +612,7 @@ def _redraw(railing, line: dict, parts: list, sides: list[Side]) -> None:
         steps=[[float(c) for c in s.step] if s.step else None for s in sides],
         follows={"place": builder._numbers(matrix), "parts": parts},
     )
+    line["gates"] = builder.gates_on(railing, line, matrix)
     geometry = logic.Railing(builder.design_of(builder.type_of(railing)), dict(line, bare=_bare(railing)))
     obj, before = tool.Ifc.get_object(railing), builder._attached(railing)
     obj.matrix_world = matrix
@@ -643,8 +670,10 @@ def changed_place() -> bool:
     if tool.Ifc.get() is None or not _railings():
         return False
     bpy.context.view_layer.update()
-    before = dict(_seen)
-    found = bool(changed())
+    before, gated = dict(_seen), dict(_gated)
+    found = gates_changed() or bool(changed())
+    _gated.clear()
+    _gated.update(gated)
     _seen.clear()
     _seen.update(before)
     return found
@@ -660,6 +689,7 @@ def _once() -> None:
 @persistent
 def _opened(*_args) -> None:
     _seen.clear()
+    _gated.clear()
     _adopted.clear()
     bpy.app.timers.register(_once, first_interval=1.0)
 
@@ -667,6 +697,7 @@ def _opened(*_args) -> None:
 @persistent
 def _undone(*_args) -> None:
     _seen.clear()  # what is as before is found to be so, and nothing is built
+    _gated.clear()
 
 
 def install() -> None:

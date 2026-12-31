@@ -944,6 +944,247 @@ def extension_words(element) -> str | None:
     return next((words for key, words, _about in EXTENSIONS if key == data["shape"]), None) if data else None
 
 
+# ---------------------------------------------------------------- gates
+
+
+def active_gate(context):
+    obj = context.active_object
+    if obj is None or not obj.select_get() or tool.Ifc.get() is None:
+        return None
+    try:
+        element = tool.Ifc.get_entity(obj)
+        return element if element is not None and builder.railing_of(element)[0] is not None else None
+    except RuntimeError:
+        return None
+
+
+class AddGate(_AtEnds, bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_railing_gate_add"
+    bl_label = "Add Gate"
+    bl_description = "Click where the gate comes in the railing. It looks like the railing, and is an object of its own"
+    words = "Click where the gate comes     Type: width in mm     Esc: leave"
+    nothing = "This railing has no level part that is long enough for a gate"
+
+    at: bpy.props.FloatProperty(options={"SKIP_SAVE", "HIDDEN"})
+    width: bpy.props.FloatProperty(default=900.0, min=300, max=6000, options={"HIDDEN"})
+    chosen: bpy.props.BoolProperty(options={"SKIP_SAVE", "HIDDEN"})
+
+    def ends(self, context) -> list:
+        """Every place its middle can have, 50 mm apart."""
+        railing = active_railing(context)
+        self.data, self.matrix = builder.line_of(railing), context.active_object.matrix_world.copy()
+        self.data["gates"] = builder._own_gates(railing, self.data)
+        self.design = builder.design_of(builder.type_of(railing))
+        self.own = logic.Line(logic.drawn_path(self.data))
+        self.first = 0.0 if self.own.closed else self.data["start"]
+        out = []
+        for i in range(self.own.n):
+            if abs(self.own.slopes[i]) > 0.02 or (i < len(self.own.steps) and self.own.steps[i]):
+                continue
+            n = max(1, int(self.own.lengths[i] // 50))
+            for k in range(n + 1):
+                s = self.own.at[i] + self.own.lengths[i] * k / n
+                x, y, z = self.own.spot(s, before=k == n)
+                place = self.matrix @ (Vector((x, y, z + self.design["height"] / 2)) / 1000)
+                out.append((place, s - self.first))
+        return out
+
+    def invoke(self, context, event):
+        return self.begin(context, event)
+
+    def look(self, context, event) -> None:
+        super().look(context, event)
+        self.fit(context)
+
+    def fit(self, context) -> None:
+        """Show it where it would stand, or say why it cannot."""
+        self.line, self.fits = [], False
+        new = {**logic.GATE, "at": self.spots[self.near][1], "width": self.width, "gate": "new"}
+        try:
+            places = logic.places_of(self.design, dict(self.data, gates=[*self.data["gates"], new]))
+        except logic.RailingError as error:
+            context.workspace.status_text_set(f"{error}     Type: width in mm     Esc: leave")
+            return
+        g = next(g for g in places if g["gate"] == "new")
+        a, b = self.own.spot(g["from"]), self.own.spot(g["to"], before=True)
+        high = self.design["height"]
+        ring = [(*a[:2], a[2]), (*b[:2], b[2]), (*b[:2], b[2] + high), (*a[:2], a[2] + high), (*a[:2], a[2])]
+        self.line, self.fits = [self.matrix @ (Vector(p) / 1000) for p in ring], True
+        before, after = g["from"] - self.own.at[g["side"]], self.own.at[g["side"] + 1] - g["to"]
+        context.workspace.status_text_set(
+            f"{self.width:.0f} mm wide     {before:.0f} mm and {after:.0f} mm beside it     Type: width     Click: done     Esc: leave"
+        )
+
+    def show(self) -> None:
+        spots, self.spots = self.spots, [self.spots[self.near]] if not self.line else []
+        near, self.near = self.near, 0
+        try:
+            if self.spots or self.line:
+                super().show()
+        finally:
+            self.spots, self.near = spots, near
+
+    def modal(self, context, event):
+        if event.type == "MOUSEMOVE":
+            self.look(context, event)
+            return {"PASS_THROUGH"}
+        if event.value != "PRESS":
+            return {"PASS_THROUGH"} if event.type != "LEFTMOUSE" else {"RUNNING_MODAL"}
+        if event.type == "ESC":
+            self.leave(context)
+            return {"CANCELLED"}
+        if event.type in {"LEFTMOUSE", "RET", "NUMPAD_ENTER", "SPACE"}:
+            if event.type == "LEFTMOUSE":
+                self.look(context, event)
+            if not self.fits:
+                return {"RUNNING_MODAL"}
+            self.leave(context)
+            self.at, self.chosen = self.spots[self.near][1], True
+            return self.execute(context)
+        if event.type == "BACK_SPACE" or (event.ascii and event.ascii in "0123456789"):
+            self.typed = self.typed[:-1] if event.type == "BACK_SPACE" else self.typed + event.ascii
+            wide = float(self.typed or 0)
+            if 300 <= wide <= 6000:
+                self.width = wide
+            self.fit(context)
+            self.region.tag_redraw()
+            return {"RUNNING_MODAL"}
+        return {"PASS_THROUGH"}
+
+    def _execute(self, context):
+        railing = active_railing(context)
+        if not self.chosen:
+            return {"CANCELLED"}
+        try:
+            gate = builder.add_gate(
+                railing, round(self.at, 2), width=round(self.width, 2), **_free(railing, self.width)
+            )
+        except logic.RailingError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        _select(context, gate)
+        tell(self, railing)
+        return {"FINISHED"}
+
+
+def _free(railing, width: float) -> dict:
+    """How far above the floor it begins, and to which side it opens. Outside the edge of a floor it hangs lower, or the
+    gap would be too large there; then it can only open outwards."""
+    line, design = builder.line_of(railing), builder.design_of(builder.type_of(railing))
+    if not design["children"]:
+        return {}
+    level = {"path": [[0, 0, 0], [width + 1000, 0, 0]], "flip": line["flip"], "offset": line["offset"]}
+    for under in (logic.GATE["under"], 20.0, 0.0, -30.0, -60.0):
+        gate = {"at": width / 2 + 500, "width": width, "under": under}
+        if rules.gate_gap(design, dict(level, gates=[gate])) <= rules.FOOT:
+            return {"under": under, "opens": "IN" if under > 0 else "OUT"}
+    return {}
+
+
+class EditGate(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_railing_gate"
+    bl_label = "Gate"
+    bl_description = "How wide it is, on which side it hangs and to which side it opens"
+    bl_options = {"REGISTER", "UNDO"}
+
+    width: bpy.props.FloatProperty(name="Between the Posts (mm)", min=300, max=6000, precision=0)
+    double: bpy.props.BoolProperty(name="Two Leaves")
+    hinge: bpy.props.EnumProperty(
+        name="Hangs",
+        items=[("START", "At the Start", "Of the line, as it was drawn"), ("END", "At the End", "")],
+    )
+    opens: bpy.props.EnumProperty(name="Opens", items=[("IN", "Inwards", "To the floor"), ("OUT", "Outwards", "")])
+    under: bpy.props.FloatProperty(name="Above the Floor (mm)", min=-500, max=500, precision=0)
+    at: bpy.props.FloatProperty(name="Its Middle along the Railing (mm)", precision=0)
+
+    @classmethod
+    def poll(cls, context):
+        if active_gate(context) is None:
+            cls.poll_message_set("Select a gate in a railing.")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        _railing, g = builder.railing_of(active_gate(context))
+        for name in GATE_VALUES:
+            setattr(self, name, g[name])
+        return context.window_manager.invoke_props_dialog(self, width=300)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "width")
+        layout.prop(self, "double")
+        if not self.double:
+            layout.row().prop(self, "hinge", expand=True)
+        layout.row().prop(self, "opens", expand=True)
+        layout.prop(self, "under")
+        layout.prop(self, "at")
+        railing = builder.railing_of(active_gate(context))[0] if active_gate(context) else None
+        if railing is not None:
+            draw_faults(layout, [f for f in faults_of(railing) if f.short.startswith("Gate")], 44)
+
+    def _execute(self, context):
+        values = {k: getattr(self, k) for k in GATE_VALUES}
+        return change_gate(self, context, **{k: round(v, 2) if isinstance(v, float) else v for k, v in values.items()})
+
+
+GATE_VALUES = ("width", "double", "hinge", "opens", "under", "at")
+
+
+def change_gate(operator, context, **values):
+    try:
+        builder.change_gate(active_gate(context), **values)
+    except logic.RailingError as error:
+        operator.report({"ERROR"}, str(error))
+        return {"CANCELLED"}
+    return {"FINISHED"}
+
+
+class GateWidth(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_railing_gate_width"
+    bl_label = "Width of the Gate"
+    bl_options = {"REGISTER", "UNDO"}
+
+    width: bpy.props.FloatProperty(name="Width", min=0.3, default=0.9, subtype="DISTANCE", unit="LENGTH")
+    poll = EditGate.poll
+
+    def _execute(self, context):
+        return change_gate(self, context, width=round(self.width * 1000, 2))
+
+
+class TurnGate(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_railing_gate_turn"
+    bl_label = "Turn Gate"
+    bl_description = "Hang it on the other side, or let it open the other way"
+    bl_options = {"REGISTER", "UNDO"}
+
+    what: bpy.props.EnumProperty(items=[("hinge", "Hinge Side", ""), ("opens", "Opens Other Way", "")])
+    poll = EditGate.poll
+
+    def _execute(self, context):
+        _railing, g = builder.railing_of(active_gate(context))
+        other = {"START": "END", "END": "START", "IN": "OUT", "OUT": "IN"}
+        return change_gate(self, context, **{self.what: other[g[self.what]]})
+
+
+def is_part(element) -> bool:
+    """A gate, or the extension of a handrail."""
+    return bool(builder.gate_of(element) or builder.extension_of(element))
+
+
+def gate_width(element) -> float | None:
+    _railing, g = builder.railing_of(element)
+    return g["width"] / 1000 if g else None
+
+
+def gate_words(element) -> str | None:
+    """How it opens, in a few words."""
+    _railing, g = builder.railing_of(element)
+    if not g:
+        return None
+    return ("Two leaves, " if g["double"] else "One leaf, ") + ("inwards" if g["opens"] == "IN" else "outwards")
+
+
 # ---------------------------------------------------------------- the building rules
 
 
@@ -1004,4 +1245,8 @@ classes = (
     EditExtension,
     ExtensionLength,
     RailingRules,
+    AddGate,
+    EditGate,
+    GateWidth,
+    TurnGate,
 )

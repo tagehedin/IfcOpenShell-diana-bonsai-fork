@@ -753,6 +753,11 @@ ITEMS = {
     "EXTENSION_LENGTH": Item("Length", NUMBER, lambda obj, element: railings.extension_length(element), lambda metres: bpy.ops.bim.fork_handrail_extension_length("EXEC_DEFAULT", True, length=metres), least=0.01),
     "EXTENSION_GOES": Item("Goes", CHOICE, lambda obj, element: railings.extension_words(element), _run("fork_handrail_extension"), "Straight on, round a corner, turned in or down"),
     "EXTENSION_LINE": Item("Draw Line", BUTTON, _can("fork_handrail_extension"), _run("fork_railing_draw", extension=True), "Click the line it follows, from the end of the handrail"),
+    "RAILING_GATE": Item("Add Gate", BUTTON, _can("fork_railing_edit"), _run("fork_railing_gate_add"), "Click where a gate comes in the railing. Type its width"),
+    "GATE_WIDTH": Item("Width", NUMBER, lambda obj, element: railings.gate_width(element), lambda metres: bpy.ops.bim.fork_railing_gate_width("EXEC_DEFAULT", True, width=metres), least=0.3),
+    "GATE_OPENS": Item("Gate", CHOICE, lambda obj, element: railings.gate_words(element), _run("fork_railing_gate"), "One leaf or two, how it hangs and opens, and where it stands"),
+    "GATE_HINGE": Item("Hinge Side", BUTTON, _can("fork_railing_gate"), _run("fork_railing_gate_turn", what="hinge"), "Hang it on the other side"),
+    "GATE_TURN": Item("Opens Other Way", BUTTON, _can("fork_railing_gate"), _run("fork_railing_gate_turn", what="opens"), "Let it open to the other side of the railing"),
     "RAILING_ENDS": Item("Ends, Position", BUTTON, _can("fork_railing_edit"), _run("fork_railing_edit"), "Posts at its ends, and how far it stands from its line"),
     "RAILING_LINE": Item("Redraw Line", BUTTON, _can("fork_railing_edit"), _run("fork_railing_draw", again=True), "Click a new line for this railing"),
     "RAILING_FLIP": Item("Flip Side", BUTTON, _can("fork_railing_flip"), _run("fork_railing_flip"), "Turn it over to the other side of its line"),
@@ -881,6 +886,8 @@ CARDS = (
         "Railing",
         (
             "RAILING_LENGTH",
+            "GATE_WIDTH",
+            "GATE_OPENS",
             "EXTENSION_LENGTH",
             "EXTENSION_GOES",
             "TYPE",
@@ -889,6 +896,9 @@ CARDS = (
             *OWN,
             "RAILING_STRETCH",
             "RAILING_EXTEND",
+            "RAILING_GATE",
+            "GATE_HINGE",
+            "GATE_TURN",
             "EXTENSION_LINE",
             "RAILING_ENDS",
             "RAILING_LINE",
@@ -1032,6 +1042,9 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
             title, keys = FLATS[flat["role"]], list(FLAT)
         elif vaulted := _vaulted(element):
             title, keys = ("Arch", list(ARCH)) if vaulted["role"] == "ARCH" else ("Vaulted Roof", list(VAULTS))
+        elif title == "Railing" and railings.is_part(element):  # these look like the railing: they have no type
+            title = "Gate" if railings.gate_width(element) else "Handrail"
+            keys = [k for k in keys if k != "TYPE"]
         elif title == "Covering" and build.is_ceiling(element):
             title = "Ceiling"
         elif title == "Floor" and _pool_data(element):

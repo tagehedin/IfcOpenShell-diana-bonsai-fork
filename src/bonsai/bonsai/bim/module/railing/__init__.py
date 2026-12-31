@@ -49,8 +49,14 @@ class BIM_PT_fork_railing(bpy.types.Panel):
             layout.operator("bim.fork_railing_edit")
             layout.operator("bim.fork_railing_stretch")
             layout.operator("bim.fork_handrail_extend")
+            layout.operator("bim.fork_railing_gate_add")
             layout.operator("bim.fork_railing_draw", text="Redraw Its Line").again = True
             layout.operator("bim.fork_railing_flip")
+            return
+        if operator.active_gate(context) is not None:
+            layout.operator("bim.fork_railing_gate")
+            layout.operator("bim.fork_railing_gate_turn", text="Hinge Side").what = "hinge"
+            layout.operator("bim.fork_railing_gate_turn", text="Opens Other Way").what = "opens"
             return
         if operator.active_extension(context) is not None:
             layout.operator("bim.fork_handrail_extension")

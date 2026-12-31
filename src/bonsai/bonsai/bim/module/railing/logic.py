@@ -169,8 +169,21 @@ LINE = {
     "end": 0.0,
     "follow": True,  # the stairs and floors it stands on
     "follows": None,  # what each part of the path lies on: see follow.py
+    "gates": [],  # see GATE
     "bare": [],  # ends of handrails that an extension of its own goes on from: see tips()
 }
+
+
+GATE = {  # a part of the railing that opens. It looks like the railing, and is an object of its own
+    "gate": "",  # its GlobalId
+    "at": 0.0,  # its middle, along the path
+    "width": 900.0,  # clear, between the posts
+    "hinge": "START",  # START or END of it, as the line was drawn
+    "opens": "IN",  # to the inner side of the railing, or OUT
+    "double": False,
+    "under": 40.0,  # between the floor and the gate
+}
+PLAY = 12.0  # between a gate and its posts, and between its two leaves
 
 
 END_BAR = 10.0  # upright at the ends of a row of scrolled bars
@@ -588,7 +601,9 @@ class Line:
 
 class Railing:
     def __init__(self, design: dict, line: dict):
-        self.d, self.l = complete(design), drawn_path(complete_line(line))
+        line = complete_line(line)
+        self.longer = 0.0 if line["closed"] else line["start"]  # places along the path move by this
+        self.d, self.l = complete(design), drawn_path(line)
         self.line = Line(self.l)
         self.sign = -1.0 if self.l["flip"] else 1.0
         self.base = self.sign * self.d["offset"] + self.l["offset"]
@@ -596,6 +611,10 @@ class Railing:
         self.rails = sorted(self.d["rails"], key=lambda r: -r["top"])
         self.pieces: list[Piece] = []
         self._made_rows: list | None = None
+        self.gates: list[dict] = []
+        if self.l["gates"]:
+            self._with_gates()
+            return
         self._stations()
         self._posts()
         self._rails()
@@ -644,6 +663,171 @@ class Railing:
     def _room(self, count: float) -> None:
         if len(self.pieces) + count > MOST_PIECES:
             raise RailingError("That would be too many pieces. Take larger openings, or draw several railings.")
+
+    # ------------------------------------------------------------ gates
+
+    def _with_gates(self) -> None:
+        """The railing is one for each part between the gates, with a post at each side of them."""
+        d, line = self.d, self.line
+        if not (d["posts"]["on"] or d["rails"] or d["infill"]["kind"] != "NONE"):
+            raise RailingError("A handrail alone can have no gate.")
+        self.gates = self._places()
+        self.stations, self.bays, self.corners = [], [], [line.at[i] for i in line.corners()]
+        ends = [(g["from"], g["to"]) for g in self.gates]
+        if line.closed:
+            parts = [(b, c) for (_a, b), (c, _d) in zip(ends, [*ends[1:], (ends[0][0] + line.length, 0)])]
+        else:
+            parts = list(zip([0.0, *[b for _a, b in ends]], [*[a for a, _b in ends], line.length]))
+        plain = dict(d, edge=dict(d["edge"], on=False))
+        for k, (a, b) in enumerate(parts):
+            if b - a < 1:
+                continue  # the gate is at the very end: it hangs on the wall there
+            first, last = not line.closed and k == 0, not line.closed and k == len(parts) - 1
+            points, steps = self._part(a, b)
+            own = {"path": points, "steps": steps, "flip": self.l["flip"], "offset": self.l["offset"]}
+            own["start_post"] = self.l["start_post"] if first else True
+            own["end_post"] = self.l["end_post"] if last else True
+            cut = [("START", first), ("END", last)]
+            keys = [f"{i}:{side}" for i in range(len(d["handrails"])) for side in ("+1", "-1")]
+            own["bare"] = [f"{end}:{key}" for end, outer in cut if not outer for key in keys]
+            own["bare"] += [key for key in self.l["bare"] for end, outer in cut if outer and key.startswith(end)]
+            size, look = d["posts"]["width"], plain
+            if d["posts"]["on"] and b - a < 2 * size + 95:  # posts, and an opening that nothing falls through
+                look = dict(plain, infill=dict(d["infill"], kind="NONE"))
+                if b - a < 1.9 * size:
+                    own["start_post"], own["end_post"] = last, not last
+            made = Railing(look, own)
+            self.pieces += made.pieces
+            self.stations += [(a + s) % line.length if line.closed else a + s for s in made.stations]
+            self._room(0)
+        self._edge()
+        for g in self.gates:
+            g["pieces"] = self._gate(g)
+
+    def _places(self) -> list[dict]:
+        """The gates in order, each moved to where it has room: `at` as in the file, `from` and `to` along the line."""
+        line, posts, out = self.line, self.d["posts"], []
+        size = posts["width"] if posts["on"] else 0.0
+        beside = 1.5 * size + (posts["corner_gap"] if posts["corner"] == "TWO" else 0.0)
+        for g in sorted(({**GATE, **g} for g in self.l["gates"]), key=lambda g: g["at"]):
+            wide = g["width"]
+            if wide < 300:
+                raise RailingError("A gate has to be at least 300 mm wide.")
+            at = max(0.0, min(line.length, g["at"] + self.longer))
+            i = line.side(at)
+            if abs(line.slopes[i]) > 0.02 or (i < len(line.steps) and line.steps[i]):
+                raise RailingError("A gate needs a level part of the railing: this is on a stair.")
+            low, high = line.at[i], line.at[i + 1]
+            open_ = [not line.closed and i == 0, not line.closed and i == line.n - 1]
+            least, most = low + (0.0 if open_[0] else beside), high - (0.0 if open_[1] else beside)
+            if most - least < wide - 0.01:
+                raise RailingError(
+                    f"There is no room for a gate {wide:.0f} mm wide: this part has {most - least:.0f} mm."
+                )
+            a = max(least, min(most - wide, at - wide / 2))
+            if open_[0] and a - low < size:  # a post, or none at all
+                a = low if a - low < size / 2 or low + size + wide > most else low + size
+            if open_[1] and high - a - wide < size:
+                a = high - wide - (0.0 if high - a - wide < size / 2 or high - size - wide < least else size)
+            if out and a < out[-1]["to"] + max(size, 1.0) - 0.01:
+                raise RailingError("Two gates are too close to each other.")
+            middle = round(a + wide / 2 - self.longer, 2)
+            out.append(dict(g, at=middle, side=i, **{"from": a, "to": a + wide}))
+        return out
+
+    def _part(self, s0: float, s1: float) -> tuple[list, list]:
+        """(points, steps) of the line from s0 to s1. On a closed one s1 may be past its end."""
+        line, points, steps = self.line, [self.line.spot(s0)], []
+        i, more = line.side(s0), 0.0
+        while True:
+            steps.append(line.steps[i] if i < len(line.steps) else None)
+            if s1 <= line.at[i + 1] + more + 1e-6:
+                points.append(line.spot(s1 - more, before=True))
+                return points, steps
+            points.append(line.points[(i + 1) % len(line.points)])
+            i += 1
+            if i == line.n:
+                i, more = 0, more + line.length
+
+    def leaf(self, wide: float, under: float) -> dict:
+        """The design of a gate: that of the railing in a frame, free from the floor."""
+        d = complete(self.d)
+        posts, f = d["posts"], d["infill"]
+        d["handrails"], d["edge"]["on"] = [], False
+        deep = f["thickness"] if f["kind"] in PANELS else f["width"] if f["shape"] == "ROUND" else f["depth"]
+        if not posts["on"] and f["kind"] not in PANELS:
+            aside = (20 + deep) / 2 + 1 if f["kind"] == "SCROLLS" else 0.0
+            posts |= {"on": True, "shape": "RECT", "width": 30.0, "depth": 20.0, "offset": f["offset"] - aside}
+            posts["material"] = f["material"] if f["kind"] != "NONE" else d["rails"][0]["material"]
+        posts |= {"twin": 0.0, "corner": "NONE", "above": 0.0, "foot": "NONE", "drop": -under}
+        posts["width"] = min(posts["width"], 60.0)
+        posts["spacing"] = max(wide, 100.0, posts["width"] * 1.5)
+        f["bottom"], f["panel"] = max(f["bottom"], under), max(wide, 100.0)
+        if f["fixing"] in ("CHANNEL", "DISCS"):  # those hold it to the floor
+            f["fixing"] = "NONE"
+        low = [r for r in d["rails"] if r["top"] < d["height"] * 0.5]
+        if low:
+            lift = under - min(r["top"] - self._size(r) for r in low)
+            for r in low if lift > 0 else ():
+                r["top"] += lift
+        elif posts["on"]:
+            rail = {
+                **RAIL,
+                "material": posts["material"],
+                **(max(d["rails"], key=lambda r: r["top"]) if d["rails"] else {}),
+            }
+            apart = abs(f["offset"] - posts["offset"]) >= (posts["depth"] + deep) / 2 - 0.5
+            rail |= {"run": "OVER" if apart else "BETWEEN", "offset": f["offset"], "bend": 0.0}
+            d["rails"].append(rail | {"top": under + self._size(rail)})
+        return d
+
+    def _gate(self, g: dict) -> list[Piece]:
+        """Its pieces, measured from where it begins on the line, along it."""
+        wide, d, out = g["to"] - g["from"], self.d, []
+        ends = [(PLAY, wide - PLAY)]
+        if g["double"]:
+            ends = [(PLAY, (wide - PLAY) / 2), ((wide + PLAY) / 2, wide - PLAY)]
+        place = {"flip": self.l["flip"], "offset": self.l["offset"]}
+        look = self.leaf(ends[0][1] - ends[0][0], g["under"])
+        for a, b in ends:
+            out += Railing(look, {"path": [[a, 0, 0], [b, 0, 0]], **place}).pieces
+        # hinges and lock
+        posts, f = look["posts"], look["infill"]
+        deep = posts["depth"] if posts["on"] else f["thickness"]
+        steel = d["posts"]["material"] if posts["on"] else f["fixing_material"]
+        middle, way = (
+            self._off(posts["offset"] if posts["on"] else f["offset"]),
+            self.sign * (1 if g["opens"] == "IN" else -1),
+        )
+        along, top = (1.0, 0.0, 0.0), d["height"]
+        hung = [True, True] if g["double"] else [g["hinge"] == "START", g["hinge"] == "END"]
+        for x, has in zip((PLAY / 2, wide - PLAY / 2), hung):
+            for z in (g["under"] + 120, top - 280) if has else ():
+                at = (x, middle + way * (deep / 2 + 4), z)
+                out.append(Piece("FIXING", steel, ("ROUND", 16.0, 16.0), at, UP, along, 100.0))
+        x = ends[0][1] - 30 if g["double"] or g["hinge"] == "START" else ends[0][0] + 30
+        at = (x, middle, max(min(top - 200, 950.0), g["under"] + 100))
+        out.append(Piece("FIXING", steel, ("RECT", 24.0, deep + 36.0), at, UP, along, 90.0))
+        return out
+
+    def swing(self, g: dict) -> list[list]:
+        """How it opens, seen from above: lines of (x, y), measured as in _gate."""
+        wide, posts = g["to"] - g["from"], self.d["posts"]
+        way = self.sign * (1 if g["opens"] == "IN" else -1)
+        y0, out = self._off(posts["offset"] if posts["on"] else self.d["infill"]["offset"]), []
+        leaves = [(PLAY, 1, wide - 2 * PLAY), (wide - PLAY, -1, wide - 2 * PLAY)]
+        if g["double"]:
+            leaves = [(x, to, (wide - 3 * PLAY) / 2) for x, to, _long in leaves]
+        else:
+            leaves = leaves[:1] if g["hinge"] == "START" else leaves[1:]
+        for x, to, long in leaves:
+            thick = 40.0
+            out.append(
+                [(x, y0), (x, y0 + way * long), (x + to * thick, y0 + way * long), (x + to * thick, y0), (x, y0)]
+            )
+            turn = [math.radians(6 * k) for k in range(16)]
+            out.append([(x + to * long * math.cos(t), y0 + way * long * math.sin(t)) for t in turn])
+        return out
 
     # ------------------------------------------------------------ where the posts stand
 
@@ -1299,11 +1483,23 @@ class Railing:
         out = [f"{length:.0f} mm long", f"{self.d['height']:.0f} high"]
         if self.stations:
             out.append(f"{len(self.stations)} posts")
+        if self.gates:
+            out.append(f"{len(self.gates)} gates" if len(self.gates) > 1 else "1 gate")
         return ", ".join(out)
 
     def length(self) -> float:
         points = self._long(0.0, 0.0)
-        return sum(math.dist(a, b) for a, b in zip(points, points[1:] + (points[:1] if self.line.closed else [])))
+        whole = sum(math.dist(a, b) for a, b in zip(points, points[1:] + (points[:1] if self.line.closed else [])))
+        return whole - sum(g["to"] - g["from"] for g in self.gates)
+
+
+def places_of(design: dict, line: dict) -> list[dict]:
+    """Where the gates of a line stand, without building anything."""
+    made, line = Railing.__new__(Railing), complete_line(line)
+    made.longer = 0.0 if line["closed"] else line["start"]
+    made.d, made.l = design, drawn_path(line)
+    made.line = Line(made.l)
+    return made._places()
 
 
 def _scroll(coil: float, thick: float, turns: float, aside: float, height: float) -> list:

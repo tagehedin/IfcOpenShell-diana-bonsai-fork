@@ -47,6 +47,7 @@ from bonsai.bim.module.railing import logic
 PSET = "AS_Räcke"
 LINE_PSET = "AS_RäckeLinje"
 EXTENSION_PSET = "AS_LedstångFörlängning"
+GATE_PSET = "AS_RäckeGrind"
 _LISTENER = "fork.railing"
 _working = False  # our own type changes are not to be answered
 
@@ -173,12 +174,14 @@ def rebuild(railing, line=None, design=None, geometry=None, attached=None) -> lo
     line = logic.complete_line(line or line_of(railing) or {})
     before = _attached(railing) if attached is None else attached
     line["bare"] = sorted(data["key"] for _extension, data in before)
+    line["gates"] = _own_gates(railing, line)
     if geometry is None:
         geometry = logic.Railing(design or design_of(type_of(railing)) or {}, line)
     obj = tool.Ifc.get_object(railing)
     if obj is None:
         raise logic.RailingError("This railing is not loaded in Blender. Load the whole model first.")
     shapes = _put_shape(railing, obj, geometry.pieces)
+    line["gates"] = [_put_gate(railing, geometry, g) for g in geometry.gates]
     shared._set_pset(ifc_file, railing, LINE_PSET, {"Data": ifc_file.createIfcText(json.dumps(line))})
     height = round(geometry.d["height"] * shapes.mm, 6)
     shared._set_pset(ifc_file, railing, "Pset_RailingCommon", {"Height": height})
@@ -249,7 +252,8 @@ def save_type(element_type, design: dict) -> int:
     for r in railings_of(element_type):
         if tool.Ifc.get_object(r):
             bare = sorted(data["key"] for _extension, data in _attached(r))
-            made.append((r, logic.Railing(design, dict(line_of(r), bare=bare))))
+            line = line_of(r)
+            made.append((r, logic.Railing(design, dict(line, bare=bare, gates=_own_gates(r, line)))))
     _write(element_type, design)
     for railing, geometry in made:
         rebuild(railing, geometry=geometry)
@@ -318,6 +322,7 @@ def redraw(railing, points: list, closed: bool, steps: list | None = None) -> No
     """Another line for the same railing. Its place becomes the start of the new line."""
     matrix, path = frame_of(points)
     line = dict(line_of(railing), path=path, closed=closed, steps=steps or [], start=0.0, end=0.0, follows=None)
+    line["gates"] = gates_on(railing, line, matrix)
     geometry = logic.Railing(design_of(type_of(railing)), line)
     obj = tool.Ifc.get_object(railing)
     obj.matrix_world = matrix
@@ -422,6 +427,238 @@ def extend(railing, tip: dict, **values):
 
 def change_extension(element, **values) -> float:
     return _put_extension(element, {**extension_of(element), **values})
+
+
+# ---------------------------------------------------------------- gates
+
+
+def gate_of(element) -> dict | None:
+    """{"railing": GlobalId, "place": where it was put} of a gate, else None. It is an IfcRailing of its own; what it is
+    like is in the line of its railing."""
+    return _read(element, GATE_PSET, "railing") if element is not None and element.is_a("IfcRailing") else None
+
+
+def _by_guid(guid: str):
+    try:
+        return tool.Ifc.get().by_guid(guid) if guid else None
+    except RuntimeError:
+        return None
+
+
+def railing_of(gate):
+    """(the railing it is in, its values there), or (None, None)."""
+    data = gate_of(gate)
+    railing = _by_guid(data["railing"]) if data else None
+    for g in (line_of(railing) or {}).get("gates") or () if railing is not None else ():
+        if g["gate"] == gate.GlobalId:
+            return railing, {**logic.GATE, **g}
+    return None, None
+
+
+def _own_gates(railing, line: dict) -> list[dict]:
+    """Those that are still there. A copy of a railing has none: they belong to the first one."""
+    out = []
+    for g in line.get("gates") or ():
+        gate = _by_guid(g["gate"])
+        if gate is not None and tool.Ifc.get_object(gate) and (gate_of(gate) or {}).get("railing") == railing.GlobalId:
+            out.append(g)
+    return out
+
+
+def _gate_place(line, g: dict) -> Matrix:
+    x, y, z = line.spot(g["from"])
+    side = line.sides[g["side"]]
+    return Matrix.Translation(Vector((x, y, z)) / 1000) @ Matrix.Rotation(math.atan2(side[1], side[0]), 4, "Z")
+
+
+def _put_gate(railing, geometry, g: dict) -> dict:
+    """Build it where it belongs. Returns its values for the line."""
+    ifc_file, gate = tool.Ifc.get(), _by_guid(g["gate"])
+    obj = tool.Ifc.get_object(gate)
+    obj.matrix_world = tool.Ifc.get_object(railing).matrix_world @ _gate_place(geometry.line, g)
+    bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+    shown = tool.Geometry.get_active_representation(obj) if obj.data else None
+    in_plan = _in_a_plan() if shown is None else shown.ContextOfItems.ContextType == "Plan"
+    shapes = _put_shape(gate, obj, g["pieces"])
+    names = list(dict.fromkeys(p.material for p in g["pieces"]))
+    now = {m.Name for m in ifcopenshell.util.element.get_materials(gate)}
+    if now != set(names):
+        shared.assign_materials(ifc_file, shapes, names, gate)
+    swing = _put_swing(gate, shapes, geometry.swing(g))
+    if in_plan:  # as it was shown
+        bonsai.core.geometry.switch_representation(tool.Ifc, tool.Geometry, obj=obj, representation=swing)
+    data = {"railing": railing.GlobalId, "place": _numbers(obj.matrix_world)}
+    shared._set_pset(ifc_file, gate, GATE_PSET, {"Data": ifc_file.createIfcText(json.dumps(data))})
+    shared._set_pset(ifc_file, gate, "Pset_RailingCommon", {"Height": round(geometry.d["height"] * shapes.mm, 6)})
+    amounts = {"Length": round((g["to"] - g["from"]) * shapes.mm, 6)}
+    shared._set_pset(ifc_file, gate, "Qto_RailingBaseQuantities", amounts, qto=True)
+    return {key: g[key] for key in logic.GATE}
+
+
+def _in_a_plan() -> bool:
+    """Whether one looks at a plan drawing now."""
+    camera = bpy.context.scene.camera
+    drawing = tool.Ifc.get_entity(camera) if camera else None
+    if drawing is None or ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "TargetView") != "PLAN_VIEW":
+        return False
+    areas = bpy.context.screen.areas if bpy.context.screen else ()
+    return any(a.type == "VIEW_3D" and a.spaces.active.region_3d.view_perspective == "CAMERA" for a in areas)
+
+
+def _put_swing(gate, shapes, lines: list):
+    """How it opens, on plans."""
+    from bonsai.bim.module.furniture import symbols
+
+    ifc_file = tool.Ifc.get()
+    context = symbols._context(ifc_file, "Plan", "PLAN_VIEW")
+    old = ifcopenshell.util.representation.get_representation(gate, context)
+    items = []
+    for line in lines:
+        closed = math.dist(line[0], line[-1]) < 0.01
+        points = [(x * shapes.mm, y * shapes.mm) for x, y in (line[:-1] if closed else line)]
+        items.append(shapes.builder.polyline(points, closed=closed))
+    made = shapes.builder.get_representation(context, items, "Curve2D")
+    if old is not None:
+        ifcopenshell.api.geometry.unassign_representation(ifc_file, product=gate, representation=old)
+        ifcopenshell.api.geometry.remove_representation(ifc_file, representation=old)
+    ifcopenshell.api.geometry.assign_representation(ifc_file, product=gate, representation=made)
+    return made
+
+
+def along(line: dict, back: Matrix, point) -> tuple[float, float]:
+    """(place along the path in mm, how far beside it in plan) of a point in the model. `back`: into its frame."""
+    p = [c * 1000 for c in back @ Vector(point)]
+    own, best = logic.Line(logic.drawn_path(line)), (math.inf, 0.0)
+    for i in range(own.n):
+        a, way = own.points[i], own.sides[i]
+        t = max(0.0, min(own.lengths[i], (p[0] - a[0]) * way[0] + (p[1] - a[1]) * way[1]))
+        far = math.dist((a[0] + way[0] * t, a[1] + way[1] * t), p[:2])
+        level = abs(p[2] - a[2] - own.slopes[i] * t) * 0.5
+        best = min(best, (math.hypot(far, level), own.at[i] + t))
+    return best[1] - (0.0 if own.closed else line["start"]), best[0]
+
+
+def _middle_of(gate, width: float) -> Vector:
+    return tool.Ifc.get_object(gate).matrix_world @ Vector((width / 2000, 0, 0))
+
+
+def gates_on(railing, line: dict, matrix: Matrix) -> list[dict]:
+    """Its gates where they stand now, on another line. Those far from it stay where they were along it."""
+    out, back = [], matrix.inverted()
+    for g in _own_gates(railing, line):
+        at, far = along(line, back, _middle_of(_by_guid(g["gate"]), g["width"]))
+        out.append(dict(g, at=round(at, 2)) if far < 1500 else g)
+    return out
+
+
+def add_gate(railing, at: float, **values):
+    """A gate with its middle at this place along the path."""
+    ifc_file, line = tool.Ifc.get(), line_of(railing)
+    design = design_of(type_of(railing))
+    line["gates"] = _own_gates(railing, line)
+    new = {**logic.GATE, **values, "at": at}
+    geometry = logic.Railing(design, dict(line, gates=[*line["gates"], new]))  # raises before anything is made
+    gate = ifcopenshell.api.root.create_entity(
+        ifc_file, ifc_class="IfcRailing", predefined_type="GUARDRAIL", name="Grind"
+    )
+    gate.ObjectType = "Grind"
+    obj = bpy.data.objects.new("IfcRailing", bpy.data.meshes.new("IfcRailing"))
+    tool.Ifc.link(gate, obj)
+    tool.Root.set_object_name(obj, gate)
+    container = ifcopenshell.util.element.get_container(railing)
+    if container is not None:
+        ifcopenshell.api.spatial.assign_container(ifc_file, products=[gate], relating_structure=container)
+    data = {"railing": railing.GlobalId, "place": []}
+    shared._set_pset(ifc_file, gate, GATE_PSET, {"Data": ifc_file.createIfcText(json.dumps(data))})
+    new["gate"] = gate.GlobalId
+    for g in geometry.gates:
+        g["gate"] = g["gate"] or gate.GlobalId
+    rebuild(railing, dict(line, gates=[*line["gates"], new]), geometry=geometry)
+    tool.Collector.assign(obj, should_clean_users_collection=True)
+    return gate
+
+
+def change_gate(gate, **values) -> None:
+    railing, _g = railing_of(gate)
+    if railing is None:
+        raise logic.RailingError("This gate is in no railing any more.")
+    line = line_of(railing)
+    line["gates"] = [dict(g, **values) if g["gate"] == gate.GlobalId else g for g in line["gates"]]
+    rebuild(railing, line)
+
+
+def settle_gates(railings: list) -> list[str]:
+    """After any change: a gate that was moved slides along its railing, one that was deleted closes, a copy of one
+    makes another opening, and one whose railing was moved comes along. Returns what to tell the user."""
+    told, loose, known = [], {}, {r.GlobalId for r in railings}
+    lines = {r.GlobalId: line_of(r) for r in railings}
+    inside = {g["gate"] for line in lines.values() for g in (line or {}).get("gates") or ()}
+    for element in _gates():
+        data = gate_of(element)
+        if element.GlobalId not in inside and data and data["railing"] in known and tool.Ifc.get_object(element):
+            loose.setdefault(data["railing"], []).append(element)
+    for railing in railings:
+        line, obj, copies = lines[railing.GlobalId], tool.Ifc.get_object(railing), loose.get(railing.GlobalId, [])
+        if not line or obj is None or type_of(railing) is None or not (line["gates"] or copies):
+            continue
+        now, changed = _own_gates(railing, line), False
+        changed = len(now) != len(line["gates"])
+        back = obj.matrix_world.inverted()
+        gates = []
+        for g in now:
+            gate = _by_guid(g["gate"])
+            here, data = tool.Ifc.get_object(gate).matrix_world, gate_of(gate)
+            if not _is_near(_numbers(here), data["place"]):  # it was moved itself, maybe with its railing
+                at, _far = along(line, back, _middle_of(gate, g["width"]))
+                g, changed = (dict(g, at=round(at, 2)) if abs(at - g["at"]) > 0.5 else g), True
+            else:
+                changed |= not _is_here(railing, line, g, here)
+            gates.append(g)
+        for gate in copies:
+            place = _numbers(tool.Ifc.get_object(gate).matrix_world)
+            if _is_near(place, gate_of(gate)["place"]):
+                continue  # it still lies on the one it was copied from
+            like = now[0] if now else None
+            at, far = along(line, back, _middle_of(gate, (like or logic.GATE)["width"]))
+            if far < 600:
+                try:
+                    new = {**logic.GATE, **(like or {}), "gate": gate.GlobalId, "at": round(at, 2)}
+                    logic.places_of(design_of(type_of(railing)), dict(line, gates=[*gates, new]))
+                    gates.append(new)
+                    changed = True
+                except logic.RailingError:
+                    pass
+        if not changed:
+            continue
+        try:
+            rebuild(railing, dict(line, gates=gates))
+        except logic.RailingError as error:
+            told.append(f"{error} The gate went back")
+            rebuild(railing, dict(line, gates=now))
+    return told
+
+
+def _is_here(railing, line: dict, g: dict, here: Matrix) -> bool:
+    try:
+        (found,) = logic.places_of(design_of(type_of(railing)), dict(line, gates=[g]))
+    except logic.RailingError:
+        return False
+    place = _gate_place(logic.Line(logic.drawn_path(line)), found)
+    return _is_near(_numbers(tool.Ifc.get_object(railing).matrix_world @ place), _numbers(here))
+
+
+_every_gate: tuple = (None, [])
+
+
+def _gates() -> list:
+    """All gates in the file."""
+    global _every_gate
+    ifc_file = tool.Ifc.get()
+    every = ifc_file.by_type("IfcRailing")
+    key = (id(ifc_file), tuple(r.id() for r in every))
+    if _every_gate[0] != key:
+        _every_gate = key, [r.id() for r in every if gate_of(r)]
+    return [ifc_file.by_id(i) for i in _every_gate[1]]
 
 
 # ---------------------------------------------------------------- another type

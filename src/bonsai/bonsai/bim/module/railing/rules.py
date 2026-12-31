@@ -81,8 +81,16 @@ def _faults(design, line, extended):
     if line is not None:
         whole = logic.Railing(design, line)
     if is_guard(design):
+        said = set()
         for slope, step in kinds:
-            yield from _guard(design, slope, step, line)
+            for fault in _guard(design, slope, step, line):
+                said.add(fault.short)
+                yield fault
+        for g in whole.gates if whole is not None else ():
+            leaf = whole.leaf((g["to"] - g["from"]) / (2 if g["double"] else 1), g["under"])
+            for fault in _guard(dict(leaf, edge=design["edge"]), 0.0, None, line):  # the profile goes on under it
+                if fault.short not in said:
+                    yield Fault(f"Gate: {fault.short.lower()}", f"The gate: {fault.text}", fault.source)
     if whole is not None and any(step or abs(slope) > 0.02 for slope, step in kinds):
         yield from _holding(design, whole, extended)
 
@@ -298,6 +306,14 @@ def _guard(design, slope, step, line):
             f"{gap:.0f} mm between the railing and {under}: at most {FOOT:.0f}",
             f"{LAW} 2:11, 3",
         )
+
+
+def gate_gap(design: dict, line: dict) -> float:
+    """The largest gap under the first gate of a level line."""
+    whole = logic.Railing(design, line)
+    g = whole.gates[0]
+    leaf = dict(whole.leaf(g["to"] - g["from"], g["under"]), edge=design["edge"])
+    return _below(leaf, Seen(leaf, 0.0, None), line)
 
 
 def _below(design, seen: Seen, line) -> float:
