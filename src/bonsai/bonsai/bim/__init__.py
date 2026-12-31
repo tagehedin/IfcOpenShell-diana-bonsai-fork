@@ -130,6 +130,7 @@ modules = {
     "cost_estimate": None,  # fork: what the house costs, early: building parts, mark-ups, per m2; after frame (bim/module/cost_estimate)
     "fire_check": None,  # fork: compartments, ways out and escape windows against BFS 2024:7 (bim/module/fire_check)
     "energy": None,  # fork: U-values, mean U-value and energy of a year (bim/module/energy)
+    "daylight": None,  # fork: the daylight factor of every room (bim/module/daylight)
     "bent_rail": None,  # fork: handrails bent from one steel rod (bim/module/bent_rail)
     "cabinets": None,  # fork: kitchens and wardrobes in 600/400 modules (bim/module/cabinets)
     "surface_pattern": None,  # fork: tiles and boards of materials in every view, texture and lines as one (bim/module/surface_pattern)
