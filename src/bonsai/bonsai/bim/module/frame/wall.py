@@ -23,7 +23,7 @@ foot. The names of the parts are Swedish, because they go into the IFC file."""
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from bonsai.bim.module.frame import concrete, loads, timber
 from bonsai.bim.module.frame.statics import Span
@@ -125,6 +125,7 @@ class Wall:
         default_factory=list
     )  # [(u, {case: kN}, how deep the beam goes into it, how wide)]: what beams put on it
     room: float = 1000.0  # mm between its faces: the frame has to fit
+    studs: float = 0.0  # mm: the layer of the wall's type that holds the studs. They are as deep as it
 
 
 def added(*many: dict, by=1.0) -> dict:
@@ -188,8 +189,12 @@ def _clean(wall: Wall) -> list[Opening]:
 
 def timber_wall(wall: Wall, site: Site, prices, spacings=(0.6, 0.45, 0.3)) -> Frame:
     best, why = None, "No stud in the price list fits in this wall."
+    if wall.studs:
+        why = f"The wall's type has a layer of studs, {wall.studs:g} mm, and the price list has no such stud that may be used here."
     for stud in sorted(prices.sections(("regel",)), key=lambda s: s.h):
         bears = wall.outer or sum(wall.line.values()) > 0.01 or wall.points
+        if wall.studs and abs(stud.h - wall.studs) > 2.5:
+            continue
         if stud.h > wall.room + 0.5 or bears and (stud.h < 95 or stud.grade == "C14"):
             continue
         for cc in spacings:
@@ -212,6 +217,18 @@ def timber_wall(wall: Wall, site: Site, prices, spacings=(0.6, 0.45, 0.3)) -> Fr
     return best
 
 
+def _as_deep(wall: Wall, stud, sections) -> list:
+    """What can stand between studs of 220: also glulam of 225, planed to 220 when the studs have a layer of their own."""
+    out = [s for s in sections if s.h == stud.h]
+    if stud.h == 220 and wall.room >= 220:
+        wide = [s for s in sections if s.h == 225]
+        if wall.studs:
+            out += [replace(s, h=220.0, planed=5.0) for s in wide]
+        elif wall.room >= 225:
+            out += wide
+    return out
+
+
 def _studs(wall: Wall, site: Site, prices, stud, cc: float) -> list[Part]:
     parts, t, depth = [], stud.b / 1000, (0, 1, 0)
     lo, hi = t, wall.height - t
@@ -230,7 +247,7 @@ def _studs(wall: Wall, site: Site, prices, stud, cc: float) -> list[Part]:
     def upright(axial, height, strip, sizes, widest=1e9):
         """The cheapest number of studs side by side, or one of glulam."""
         side = pushed(height, strip)
-        many = [s for s in prices.sections(("regel", "limträ"), pieces=sizes) if s.h == stud.h or (stud.h == 220 and s.h == 225 and wall.room >= 225)]  # fmt: skip
+        many = [s for s in _as_deep(wall, stud, prices.sections(("regel", "limträ"), pieces=sizes))]  # fmt: skip
         many = [s for s in many if s.width <= widest]
         return cheapest(prices, many, lambda s: timber.column(s, height, axial, side, site, 0.0, EDGE), height)
 
@@ -297,7 +314,7 @@ def _studs(wall: Wall, site: Site, prices, stud, cc: float) -> list[Part]:
                 rail = stud, {}
                 if wind and rest > 0.3:
                     side = Span(o.b - o.a, [("W", "line", wind * (tall + rest / 2))])
-                    flat = [s for s in prices.sections(("regel", "limträ"), pieces=(1, 2, 3)) if s.h == stud.h or (stud.h == 220 and s.h == 225 and wall.room >= 225)]  # fmt: skip
+                    flat = [s for s in _as_deep(wall, stud, prices.sections(("regel", "limträ"), pieces=(1, 2, 3)))]  # fmt: skip
                     got = cheapest(
                         prices,
                         [s for s in flat if s.width <= rest * 1000],

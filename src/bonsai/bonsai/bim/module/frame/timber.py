@@ -47,6 +47,7 @@ class Section:
     price: float  # kr per metre incl. VAT, of one piece
     pieces: int = 1  # side by side, nailed or screwed together
     guess: bool = False  # the price is worked out, not read
+    planed: float = 0.0  # mm that are planed off its height: h is what is left
 
     @property
     def p(self):
@@ -75,7 +76,11 @@ class Section:
 
     @property
     def name(self):
-        return f"{self.pieces}x" * (self.pieces > 1) + f"{self.b:g}x{self.h:g} {self.grade}"
+        return (
+            f"{self.pieces}x" * (self.pieces > 1)
+            + f"{self.b:g}x{self.h:g} {self.grade}"
+            + f", hyvlad från {self.h + self.planed:g}" * (self.planed > 0)
+        )
 
     @property
     def weight(self):

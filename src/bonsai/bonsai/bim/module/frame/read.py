@@ -21,10 +21,12 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 import bpy
 import ifcopenshell.util.element
+import ifcopenshell.util.unit
 import numpy as np
 from mathutils import Vector
 from shapely import LineString, Point, Polygon
@@ -41,6 +43,9 @@ CEILING = 0.041  # m below the roof's joists
 FLOOR_LOADS = {"G": 1.1, "Q": 2.0}  # own weight 0,6 and inner walls 0,5; people and furniture
 ROOF_WEIGHT = 0.8
 RAILING = 0.6  # kN/m
+STUDS = re.compile(r"regel|\bregl|\bstud|bjälk|\bjoist|\btimber frame|trästomme", re.I)
+STEEL = re.compile(r"stål|steel|plåt|metal", re.I)
+SIZE = re.compile(r"\b\d{2,3}\s*[x×*]\s*(\d{2,3})\b")
 SOFT = ("isol", "puts", "gips", "plåt", "skiva", "tätskikt", "gjutgolv", "parkett", "klinker", "luft")
 
 
@@ -61,6 +66,7 @@ class WallHost:
     inner: float = 1.0  # the side its rooms lie on: 1 = y1, -1 = y0
     trim: list = field(default_factory=lambda: [0.0, 0.0])
     foot: float = 0.0
+    studs: tuple | None = None  # (from, to) to the left of the line: the layer of its type that holds the studs
 
     @property
     def thick(self) -> float:
@@ -71,6 +77,8 @@ class WallHost:
 
     def band(self, material: str, depth: float) -> float:
         """The middle of its frame, to the left of the line."""
+        if self.studs and material == "TIMBER":
+            return sum(self.studs) / 2
         if not self.outer:
             return (self.y0 + self.y1) / 2
         gap = INSIDE if material == "TIMBER" else 0.01
@@ -83,8 +91,13 @@ class WallHost:
         return (self.thick - (0.09 if self.outer and self.thick > 0.2 else 0.024)) * 1000
 
     @property
+    def deep(self) -> float:
+        """How deep its timber frame is, before it is worked out."""
+        return self.studs[1] - self.studs[0] if self.studs else min(0.22, self.room / 1000)
+
+    @property
     def middle(self) -> float:
-        return self.band("TIMBER", min(0.22, self.room / 1000))
+        return self.band("TIMBER", self.deep)
 
     @property
     def line(self) -> LineString:
@@ -104,6 +117,8 @@ class DeckHost:
     low: float
     high: float
     floor: bool
+    joists: tuple | None = None  # (from, to) in height: the layer of its type that holds the joists
+    joist: float = 0.0  # mm: how high the type says that they are
 
 
 @dataclass
@@ -121,6 +136,27 @@ def _mesh(obj) -> bool:
     return isinstance(obj, bpy.types.Object) and obj.type == "MESH" and bool(obj.data.polygons)
 
 
+def _layer(element, obj, low: float, high: float) -> tuple | None:
+    """(from, to, its name) of the layer that holds the studs or the joists, across the element in the object's own
+    coordinates. None when the type has no such layer, or when it is not as thick as it is drawn."""
+    usage = ifcopenshell.util.element.get_material(element)
+    if usage is None or not usage.is_a("IfcMaterialLayerSetUsage"):
+        return None
+    scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+    sign = -1.0 if usage.DirectionSense == "NEGATIVE" else 1.0
+    at, found, edges = (usage.OffsetFromReferenceLine or 0.0) * scale, [], []
+    for layer in usage.ForLayerSet.MaterialLayers:
+        to = at + sign * layer.LayerThickness * scale
+        name = f"{layer.Material.Name if layer.Material else ''} {getattr(layer, 'Name', None) or ''}"
+        edges += [at, to]
+        if STUDS.search(name) and not STEEL.search(name) and abs(to - at) > 0.06:
+            found.append((min(at, to), max(at, to), name))
+        at = to
+    if not found or abs(min(edges) - low) > 0.003 or abs(max(edges) - high) > 0.003:
+        return None
+    return max(found, key=lambda f: f[1] - f[0])
+
+
 def wall_host(element) -> WallHost | None:
     from bonsai.bim.module.model import curved_wall
 
@@ -135,6 +171,8 @@ def wall_host(element) -> WallHost | None:
     way, left = matrix[:2, 0], matrix[:2, 1]
     start = matrix[:2, 3] + way * x0
     host = WallHost(element, obj, start, way, left, float(x1 - x0), float(y0), float(y1), float(matrix[2, 3] + z0), float(matrix[2, 3] + z1), [])  # fmt: skip
+    if layer := _layer(element, obj, float(y0), float(y1)):
+        host.studs = layer[:2]
     back = np.linalg.inv(matrix)
     for rel in getattr(element, "HasOpenings", None) or ():
         if (hole := _hole(rel.RelatedOpeningElement, back)) is not None:
@@ -184,7 +222,13 @@ def deck_host(element) -> DeckHost | None:
         return None
     holes = [h for h in outline.interiors if Polygon(h).area > 0.15]  # pipes go between the joists
     kind = ifcopenshell.util.element.get_predefined_type(element)
-    return DeckHost(element, obj, Polygon(outline.exterior, holes), low, high, kind != "ROOF" and not element.is_a("IfcRoof"))  # fmt: skip
+    deck = DeckHost(element, obj, Polygon(outline.exterior, holes), low, high, kind != "ROOF" and not element.is_a("IfcRoof"))  # fmt: skip
+    base = float(matrix[2][3])
+    if matrix[2][2] > 0.9999 and (layer := _layer(element, obj, low - base, high - base)):
+        deck.joists = layer[0] + base, layer[1] + base
+        size = SIZE.search(layer[2])
+        deck.joist = min(float(size[1]) if size else 1e9, round((layer[1] - layer[0]) * 1000, 1))
+    return deck
 
 
 def is_host(element) -> str:
@@ -268,7 +312,7 @@ class House:
                     rel = w.at(u, w.middle) - o.start
                     along, beside = float(rel @ o.way), float(rel @ o.left)
                     if -0.05 < along < o.length + 0.05 and o.y0 - 0.05 < beside < o.y1 + 0.05:
-                        depth = min(0.22, o.room / 1000)
+                        depth = o.deep
                         at_corner = min(along, o.length - along) < w.thick + 0.05
                         through = at_corner and (o.length, o.element.id()) < (w.length, w.element.id())
                         # from this end to the near face of the other's frame, or to its far face
@@ -284,13 +328,15 @@ class House:
         held = self.held_by(d)
         outline = self._grown(d, held)
         loads = FLOOR_LOADS if d.floor else {"G": ROOF_WEIGHT, "S": 0.8 * self.site.snow_zone}
-        top = d.high - FLOOR_ABOVE if d.floor else d.low + CEILING
+        top = self.deck_top(d)
         under = [o for o in (*self.decks, *self.grounds) if o.high < d.low - 1.5 and o.outline.intersects(d.outline)]
         below = max(under, key=lambda o: o.high, default=None)
         room = 405.0 if d.floor else max((d.high - d.low - CEILING - 0.05) * 1000, 220.0)
+        if d.joists and (space := (d.joists[1] - d.joists[0]) * 1000) > d.joist + 5:
+            room = space  # the type keeps more height than the joists need: its beams have to fit there
         points = [(p, load) for other in self.decks if self._stands_on(other, d) for p, load, kind in self.frame(other).down if kind == "POST" and d.outline.distance(Point(p)) < 0.12]  # fmt: skip
         spots = self._wanted(below) if below is not None and below in self.decks else []
-        return decks.Deck(outline, [w.line for w in held], loads, d.floor, RAILING if d.floor else 0.0, top, [(o.outline.buffer(0.3), o.high) for o in sorted(under, key=lambda o: -o.high)], room, points, spots, posts)  # fmt: skip
+        return decks.Deck(outline, [w.line for w in held], loads, d.floor, RAILING if d.floor else 0.0, top, [(o.outline.buffer(0.3), o.high) for o in sorted(under, key=lambda o: -o.high)], room, points, spots, posts, d.joist)  # fmt: skip
 
     def _stands_on(self, upper: DeckHost, lower: DeckHost) -> bool:
         return upper is not lower and upper.low > lower.high + 1.5 and upper.outline.intersects(lower.outline) and not any(lower.high + 1.5 < o.low and o.high < upper.low - 1.5 and o.outline.intersects(upper.outline) for o in self.decks)  # fmt: skip
@@ -393,6 +439,9 @@ class House:
         return self.lift(d, frame) + min(p.start[2] - p.section.h / 2000 for p in joists)
 
     def deck_top(self, d: DeckHost) -> float:
+        """The upper side of a floor's joists; of a roof the underside, from which it is built up."""
+        if d.joists:
+            return d.joists[1 if d.floor else 0]
         return d.high - FLOOR_ABOVE if d.floor else d.low + CEILING
 
     def lift(self, d: DeckHost, frame) -> float:
@@ -401,6 +450,8 @@ class House:
             return 0.0
         if frame.solids:
             return frame.solids[0].plate.thickness / 1000
+        if d.joists:
+            return d.joists[1] - d.joists[0]
         return max(p.section.h for p in frame.parts if p.kind == "balk") / 1000
 
     # ---------------------------------------------------------------- walls
@@ -477,7 +528,7 @@ class House:
                 if b > piece.a and a < piece.b:
                     own.append(Opening(a - piece.a, b - piece.a, o.low - piece.low, o.high - piece.low))
         line, points = self._comes_down(w, piece)
-        return walls.Wall(piece.b - piece.a, piece.high - piece.low, own, w.outer, line, points, min(w.room, 300.0 if w.outer else w.room))  # fmt: skip
+        return walls.Wall(piece.b - piece.a, piece.high - piece.low, own, w.outer, line, points, min(w.room, 300.0 if w.outer else w.room), round(w.deep * 1000, 1) if w.studs else 0.0)  # fmt: skip
 
     def _sinks(self, d: DeckHost, p, high: float) -> tuple[float, float]:
         """(how far the beam that ends here goes down below the top of the wall, how wide it is), in m."""

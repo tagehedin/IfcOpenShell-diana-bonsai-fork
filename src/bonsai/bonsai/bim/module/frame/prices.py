@@ -85,12 +85,12 @@ class Prices:
         return self.boards.get(name, 0.0) * 1.1
 
     def longest(self, s: Section) -> float:
-        return self._stock[s.b, s.h, s.grade][-1]
+        return self._stock[s.b, s.h + s.planed, s.grade][-1]
 
     def piece(self, s: Section, length: float) -> float:
         """kr for one of this length (m) with its share of the waste, for all pieces side by side."""
         best = math.inf
-        for stock in self._stock[s.b, s.h, s.grade]:
+        for stock in self._stock[s.b, s.h + s.planed, s.grade]:
             if n := int(stock / (length + 0.004) + 1e-9):
                 best = min(best, stock * s.price / n)
         return best * s.pieces

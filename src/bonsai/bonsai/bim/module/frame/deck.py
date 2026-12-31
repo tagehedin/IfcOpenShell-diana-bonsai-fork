@@ -57,6 +57,7 @@ class Deck:
     points: list = field(default_factory=list)  # [((x, y), {case: kN})] that stand on it
     below: list = field(default_factory=list)  # places where a post stands already, below
     posts: bool = True  # posts are allowed
+    joist: float = 0.0  # mm: the joists are this high, because the type says so
 
     def foot(self, p) -> float:
         for shape, z in self.ground:
@@ -92,8 +93,8 @@ def _key(span: Span, highest: float) -> tuple:
 class Timber:
     name = "TIMBER"
 
-    def __init__(self, site: Site, prices, room: float):
-        self.site, self.prices, self.room, self._seen = site, prices, room, {}
+    def __init__(self, site: Site, prices, room: float, joist: float = 0.0):
+        self.site, self.prices, self.room, self.joist, self._seen = site, prices, room, joist, {}
 
     def field(self, loads: dict, length: float, width: float, floor: bool, height: float | None = None):
         """(price per m of width, (section, spacing), use) for joists of this length."""
@@ -109,7 +110,7 @@ class Timber:
                         use.update(timber.springiness(s, length, cc, 60, max(width, 1.0), DECK_EI))
                     return use
 
-                got = cheapest(self.prices, [s for s in self.prices.sections(highest=self.room) if s.h >= 95], check, length)  # fmt: skip
+                got = cheapest(self.prices, [s for s in self.prices.sections(highest=self.room) if (abs(s.h - self.joist) <= 2.5 if self.joist else s.h >= 95)], check, length)  # fmt: skip
                 price = (got[0] + 2 * self.prices.other["beslag bjälkände"]) / cc if got else 0
                 if got and (best is None or price < best[0]):
                     best = (price, (got[1], cc), got[2])
@@ -180,7 +181,7 @@ def frames(deck: Deck, site: Site, prices, material: str) -> list[Frame]:
     """The cheapest frame that holds for every number of posts, the cheapest first."""
     angle, shape = _turned(deck)
     layouts, why, best = list(_layouts(shape)), "", {}
-    makers = [Timber(site, prices, deck.room)] if material == "TIMBER" else [Concrete(site, prices, t) for t in (160, 180, 200, 220, 250, 280, 300, 350)]  # fmt: skip
+    makers = [Timber(site, prices, deck.room, deck.joist)] if material == "TIMBER" else [Concrete(site, prices, t) for t in (160, 180, 200, 220, 250, 280, 300, 350)]  # fmt: skip
     for maker in makers:
         found = False
         for parts in layouts:
@@ -217,7 +218,7 @@ def _turned(deck: Deck) -> tuple[float, Deck]:
     turn = lambda g: rotate(g, -angle, origin=(0, 0))
     spot = lambda p: turn(Point(p)).coords[0]
     outline = shapely.set_precision(turn(deck.outline), 0.001)
-    return angle, Deck(outline, [turn(w) for w in deck.walls], deck.loads, deck.floor, deck.edge, deck.top, [(turn(g), z) for g, z in deck.ground], deck.room, [(spot(p), l) for p, l in deck.points], [spot(p) for p in deck.below], deck.posts)  # fmt: skip
+    return angle, Deck(outline, [turn(w) for w in deck.walls], deck.loads, deck.floor, deck.edge, deck.top, [(turn(g), z) for g, z in deck.ground], deck.room, [(spot(p), l) for p, l in deck.points], [spot(p) for p in deck.below], deck.posts, deck.joist)  # fmt: skip
 
 
 def _back(frame: Frame, angle: float) -> None:
@@ -407,7 +408,8 @@ def _joists(deck: Deck, shape: Polygon, way: int, loads, maker, beams: list) -> 
                     beams.append(Beam(way, v, s, t, [(added(loads, {"G": deck.edge / 0.3}, by=0.3), s, t)]))
     got = maker.field(loads, longest, width, deck.floor)
     if got is None:
-        raise CannotStand(f"No joists hold {longest:.1f} m." if maker.name == "TIMBER" else f"The slab does not hold {longest:.1f} m.")  # fmt: skip
+        size = f" of {maker.joist:g} mm, as its type says," if getattr(maker, "joist", 0) else ""
+        raise CannotStand(f"No joists{size} hold {longest:.1f} m." if maker.name == "TIMBER" else f"The slab does not hold {longest:.1f} m.")  # fmt: skip
     return {"shape": shape, "way": way, "got": got, "ends": ends, "long": longest}
 
 

@@ -463,7 +463,7 @@ def seen(house, element) -> str:
         host = house.wall(element)
         if host is None:
             return ""
-        parts = [host.outer, round(host.room)]
+        parts = [host.outer, round(host.room), *(round(y, 3) for y in host.studs or ())]
         for piece in house.pieces(host):
             shape = house.wall_shape(host, piece)
             parts += [[round(float(c), 3) for c in (*host.at(piece.a, host.middle), *host.at(piece.b, host.middle), piece.low, piece.high)], [[round(c, 3) for c in (o.a, o.b, o.low, o.high)] for o in shape.openings], {k: round(v, 1) for k, v in sorted(shape.line.items())}, [[round(p[0], 2), {k: round(v) for k, v in sorted(p[1].items())}, round(p[2], 2)] for p in shape.points]]  # fmt: skip
@@ -472,5 +472,5 @@ def seen(house, element) -> str:
         if host is None:
             return ""
         shape = house.deck_shape(host)
-        parts = [[[round(c, 3) for c in p] for r in (shape.outline.exterior, *shape.outline.interiors) for p in r.coords], round(shape.top, 3), round(shape.room), [[round(c, 2) for w in shape.walls for p in w.coords for c in p]], [[[round(c, 2) for c in p], {k: round(v) for k, v in sorted(l.items())}] for p, l in shape.points], shape.floor]  # fmt: skip
+        parts = [[[round(c, 3) for c in p] for r in (shape.outline.exterior, *shape.outline.interiors) for p in r.coords], round(shape.top, 3), round(shape.room), [[round(c, 2) for w in shape.walls for p in w.coords for c in p]], [[[round(c, 2) for c in p], {k: round(v) for k, v in sorted(l.items())}] for p, l in shape.points], shape.floor, *([shape.joist] if host.joists else [])]  # fmt: skip
     return f"{zlib.crc32(json.dumps([parts, vars(house.site)]).encode()):08x}"
