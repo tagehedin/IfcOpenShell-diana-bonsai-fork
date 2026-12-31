@@ -72,6 +72,7 @@ class IfcStore:
     id_map: dict[int, IFC_CONNECTED_TYPE] = {}
     guid_map: dict[str, IFC_CONNECTED_TYPE] = {}
     edited_objs: set[bpy.types.Object] = set()
+    before_end = None  # fork: called with the operator at the end of every one, see railing/follow.py
     pset_template_path: str = ""
     pset_template_file: Optional[ifcopenshell.file] = None
     classification_path: str = ""
@@ -453,6 +454,14 @@ class IfcStore:
                 result = getattr(operator, "_invoke")(context, event)
             elif method == "MODAL":
                 result = getattr(operator, "_modal")(context, event)
+            # fork: railings follow the stairs and floors that were changed, in the same undo step
+            is_last = (
+                result == {"FINISHED"}
+                if method == "MODAL"
+                else is_top_level_operator and result in (None, {"FINISHED"})
+            )
+            if is_last and cls.before_end:
+                cls.before_end(operator)
         except:
             bonsai.last_error = traceback.format_exc()
             # An operator that mutated IFC then raised leaves the IFC graph captured

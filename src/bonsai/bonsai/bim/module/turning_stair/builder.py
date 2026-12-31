@@ -97,10 +97,25 @@ def _items(shapes, geometry, key):
     return [shapes.builder.mesh([[c * mm for c in p] for p in points], faces)]
 
 
+def _without_removed(stair, settings: dict) -> dict:
+    """A guard or post that somebody deleted, as when the stair got a railing instead, does not come back when something
+    else is changed. Another height for it brings it back."""
+    before, parts = data_of(stair), parts_of(stair)
+    if not before or "flight" not in parts:  # a new stair
+        return settings
+    settings, old = dict(settings), logic.Stair(before)
+    for key, value in (("outer", "outer_guard"), ("inner", "inner_guard")):
+        if key not in parts and old.guard(key) is not None and settings.get(value) == before.get(value):
+            settings[value] = 0.0
+    if "post" not in parts and old.post() and settings.get("post") and before.get("post"):
+        settings["post"] = False
+    return settings
+
+
 def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
     """Make the parts match the settings (raises StairError before touching anything when it can't be built)."""
     ifc_file = tool.Ifc.get()
-    geometry = logic.Stair(logic.solve(settings))
+    geometry = logic.Stair(logic.solve(_without_removed(stair, settings)))
     wanted = ["flight"]
     wanted += [k for k in ("outer", "inner") if geometry.guard(k) is not None]
     wanted += ["post"] if geometry.post() else []

@@ -33,7 +33,7 @@ from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.model import arc_drawing
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
-from bonsai.bim.module.railing import builder, edges, logic, rules
+from bonsai.bim.module.railing import builder, edges, follow, logic, rules
 from bonsai.bim.module.turning_stair.operator import _select
 
 ARC_SIDE = 0.15  # metres: arcs become straight pieces of this length
@@ -542,8 +542,14 @@ class EditRailing(_OfOne, bpy.types.Operator, tool.Ifc.Operator):
         name="Longer at the End (mm)", min=-100000, max=100000, precision=0, description=LONGER
     )
 
+    follow: bpy.props.BoolProperty(
+        name="Follow Stairs and Floors",
+        description="It is built again when the stair or the floor it stands on is changed or moved",
+    )
+
     def invoke(self, context, event):
         line = builder.line_of(active_railing(context))
+        self.follow = line["follow"]
         self.start_post, self.end_post, self.offset = line["start_post"], line["end_post"], line["offset"]
         self.start, self.end = line["start"], line["end"]
         return context.window_manager.invoke_props_dialog(self, width=300)
@@ -560,9 +566,14 @@ class EditRailing(_OfOne, bpy.types.Operator, tool.Ifc.Operator):
             layout.prop(self, "start")
             layout.prop(self, "end")
         layout.prop(self, "offset")
+        layout.prop(self, "follow")
+        layout.label(text=follow.words(railing), icon="LINKED" if self.follow else "UNLINKED")
         layout.label(text=facts(railing), icon="INFO")
 
     def _execute(self, context):
+        line = builder.line_of(active_railing(context))
+        if self.follow != line["follow"]:
+            follow.turn(active_railing(context), self.follow)
         return self.change(
             context,
             start_post=self.start_post,

@@ -167,6 +167,8 @@ LINE = {
     # the step at its start is below the line, `phase`: how far into the step it starts
     "start": 0.0,  # longer than its path (level, straight on), or shorter when below 0
     "end": 0.0,
+    "follow": True,  # the stairs and floors it stands on
+    "follows": None,  # what each part of the path lies on: see follow.py
     "bare": [],  # ends of handrails that an extension of its own goes on from: see tips()
 }
 

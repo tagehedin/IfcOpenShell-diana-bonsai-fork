@@ -621,6 +621,9 @@ class UpdateFillingsAfterTransform(bpy.types.Operator, tool.Ifc.Operator):
     def execute(self, context):
         self._fillings(context)
         from bonsai.bim.module.draw_dimension import references
+        from bonsai.bim.module.railing import follow
+
+        follow.after_move()  # railings follow the stairs and floors that were moved
 
         if told := references.after_move():  # dimensions hold and follow what they measure, in the same undo step
             self.report({told[0]}, told[1])

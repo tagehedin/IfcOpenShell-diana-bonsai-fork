@@ -17,13 +17,13 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 """Railings of any kind: posts, rails, bars, glass, panels, mesh and handrails (fork, 2026-12-31).
 
-logic.py: the shape, without Blender. rules.py: the Swedish building rules. builder.py: IFC. edges.py: the edges of floors and stairs. form.py: the window for
+logic.py: the shape, without Blender. rules.py: the Swedish building rules. builder.py: IFC. edges.py: the edges of floors and stairs. follow.py: railings that follow them. form.py: the window for
 types. operator.py: drawing and changing. picture.py: the small pictures."""
 
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.railing import builder, form, operator
+from bonsai.bim.module.railing import builder, follow, form, operator
 
 
 class BIM_PT_fork_railing(bpy.types.Panel):
@@ -70,16 +70,18 @@ class BIM_PT_fork_railing(bpy.types.Panel):
         col.prop(props, "from_edge")
 
 
-classes = (*form.classes, *operator.classes, BIM_PT_fork_railing)
+classes = (*form.classes, *operator.classes, follow.RailingsFollow, BIM_PT_fork_railing)
 
 
 def register():
     bpy.types.WindowManager.fork_railing = bpy.props.PointerProperty(type=operator.ForkRailingProperties)
     form.register()
     builder.install()
+    follow.install()
 
 
 def unregister():
+    follow.uninstall()
     builder.uninstall()
     form.unregister()
     del bpy.types.WindowManager.fork_railing

@@ -167,11 +167,11 @@ def _flat_parts(points, face) -> list:
     return [(face[0], face[i], face[i + 1]) for i in range(1, len(face) - 1)]
 
 
-def rebuild(railing, line: dict | None = None, design: dict | None = None, geometry=None) -> logic.Railing:
+def rebuild(railing, line=None, design=None, geometry=None, attached=None) -> logic.Railing:
     """Make its shape from its type and its line. RailingError comes before anything is touched."""
     ifc_file = tool.Ifc.get()
     line = logic.complete_line(line or line_of(railing) or {})
-    before = _attached(railing)
+    before = _attached(railing) if attached is None else attached
     line["bare"] = sorted(data["key"] for _extension, data in before)
     if geometry is None:
         geometry = logic.Railing(design or design_of(type_of(railing)) or {}, line)
@@ -304,24 +304,32 @@ def create(element_type, points: list, closed: bool = False, steps: list | None 
     bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
     tool.Collector.assign(obj, should_clean_users_collection=True)
     rebuild(railing, line, geometry=geometry)
+    _note(railing)
     return railing
+
+
+def _note(railing) -> None:
+    from bonsai.bim.module.railing import follow  # it needs this module
+
+    follow.note(railing)
 
 
 def redraw(railing, points: list, closed: bool, steps: list | None = None) -> None:
     """Another line for the same railing. Its place becomes the start of the new line."""
     matrix, path = frame_of(points)
-    line = dict(line_of(railing), path=path, closed=closed, steps=steps or [], start=0.0, end=0.0)
+    line = dict(line_of(railing), path=path, closed=closed, steps=steps or [], start=0.0, end=0.0, follows=None)
     geometry = logic.Railing(design_of(type_of(railing)), line)
     obj = tool.Ifc.get_object(railing)
     obj.matrix_world = matrix
     bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
     rebuild(railing, line, geometry=geometry)
+    _note(railing)
 
 
 def mirrored(line: dict) -> dict:
     """The line seen in a mirror (its frame's Y turned)."""
     path = [[p[0], -p[1], *p[2:]] for p in line["path"]]
-    return dict(line, path=path, flip=not line["flip"], offset=-line["offset"])
+    return dict(line, path=path, flip=not line["flip"], offset=-line["offset"], follows=None)
 
 
 # ---------------------------------------------------------------- extensions of handrails
