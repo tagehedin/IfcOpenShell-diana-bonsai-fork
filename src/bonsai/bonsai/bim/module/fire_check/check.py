@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import ifcopenshell.util.element
 import numpy as np
 import shapely
 
@@ -436,7 +437,7 @@ def _window(result: Result, hole: Hole) -> WindowResult | None:
         return None
     room, use = hole.room, hole.room.cell.use
     ground, known = b.ground_at(*hole.out)
-    width, height, fixed = hole.width, hole.high - hole.low, False
+    width, height, fixed = hole.through, hole.high - hole.low, False
     if hole.kind == "window":
         across, up, fixed = hole.panes
         width, height = width / across, height / up
@@ -744,22 +745,22 @@ def _door_rows(result: Result, cell: cp.Cell, exits) -> list[Row]:
         return []
     for e in exits:
         hole = e.key
-        if hole.width < need - 1e-6:
+        if hole.through < need - 1e-6:
             bad.append(hole)
-        elif ar.clear_door(rules, hole.width) < need - 1e-6:
+        elif ar.clear_door(rules, hole.through) < need - 1e-6:
             close.append(hole)
     rows, group = [], "Doors out"
     low = [e.key for e in exits if e.group is None and e.room.low < result.building.ground_at(*e.key.out)[0] - 0.3]
     if low:
         rows.append(Row(f"{cell.name}: door below the ground", str(len(low)), "CLOSE", "Taken as a way out: is there a stair or a slope up from it?", [h.guid for h in low], group))  # fmt: skip
     if bad and len(bad) == len(exits):
-        rows.append(Row(cell.name, f"{len(bad)} too narrow", "BAD", rules.cited(f"The hole is {_some([metres(h.width, 2) for h in bad])}, the clear width must be {need:.2f} m", "door_width"), [h.guid for h in bad], group))  # fmt: skip
+        rows.append(Row(cell.name, f"{len(bad)} too narrow", "BAD", rules.cited(f"The hole is {_some([metres(h.through, 2) for h in bad])}, the clear width must be {need:.2f} m", "door_width"), [h.guid for h in bad], group))  # fmt: skip
     elif close and len(bad) + len(close) == len(exits):
-        rows.append(Row(cell.name, "On the limit", "CLOSE", rules.cited(f"The hole is {_some([metres(h.width, 2) for h in close])}; with a frame the clear width may be less than {need:.2f} m", "door_width"), [h.guid for h in close], group))  # fmt: skip
-    together = ar.total_width(rules, persons, [max(ar.clear_door(rules, e.key.width), 0.0) for e in exits]) if persons > 50 else None  # fmt: skip
+        rows.append(Row(cell.name, "On the limit", "CLOSE", rules.cited(f"The hole is {_some([metres(h.through, 2) for h in close])}; with a frame the clear width may be less than {need:.2f} m", "door_width"), [h.guid for h in close], group))  # fmt: skip
+    together = ar.total_width(rules, persons, [max(ar.clear_door(rules, e.key.through), 0.0) for e in exits]) if persons > 50 else None  # fmt: skip
     if together:
         whole, blocked, ok = together
-        wide = sum(max(ar.clear_door(rules, e.key.width), 0.0) for e in exits)
+        wide = sum(max(ar.clear_door(rules, e.key.through), 0.0) for e in exits)
         rows.append(Row(f"{cell.name}: all doors together", f"{wide:.2f} m", "OK" if ok else "BAD", rules.cited(f"{persons} persons need {whole:.2f} m, and {blocked:.2f} m with the widest door blocked", "total_width"), [e.key.guid for e in exits], group))  # fmt: skip
     return rows
 
@@ -1168,6 +1169,8 @@ def _answer(result: Result, rows: list[Row], left_out: list[Row]) -> Answer:
     ]
     if rules.n("frame_side"):
         rests.append(f"Frame and casement take {rules.n('frame_side') * 1000:.0f} mm on each side of windows and doors (guess). Windows are taken to be openable unless the file says fixed")  # fmt: skip
+    if glass := sorted({getattr(ifcopenshell.util.element.get_type(h.element), "Name", None) or h.name for h in b.holes if h.glass}):  # fmt: skip
+        rests.append(f"{_some(glass)}: drawn as a window, but it slides or is called a door and stands on the floor. Counted as a door that opens from the inside without a key")  # fmt: skip
     if any(c.kind == cp.ACTIVITY and not c.given and not use.home for c in b.cells):
         rests.append("Every storey is taken as one activity, unless the rooms are gathered in zones")
     if result.kind and any(c.kind == cp.ACTIVITY and c.use == rules.premises != s.use for c in b.cells):

@@ -37,6 +37,10 @@ from bonsai.bim.module.status import quantities
 
 RATING = {"IfcWall": "Pset_WallCommon", "IfcDoor": "Pset_DoorCommon", "IfcWindow": "Pset_WindowCommon", "IfcSlab": "Pset_SlabCommon"}  # fmt: skip
 FIRE_ZONE = re.compile(r"BRANDCELL|FIRE ?(COMPARTMENT|CELL)")
+GLASS_DOOR = re.compile(
+    r"\bSKJ\b|SKJUT|\bSLIDING|(ALTAN|BALKONG|TERRASS|FONSTER|GLAS)DORR|\b(PATIO|TERRACE|FRENCH|BALCONY|GLASS) ?DOOR"
+)
+"""Glazing that is often drawn as a window, by the name of the thing or its type (without accents)."""
 HOME_ZONE = ("LAGENHET", "APARTMENT", "FLAT", "DWELLING")
 PREMISES = ("LOKAL", "PREMISES", "SHOP", "RETAIL")
 SAME_FLOOR = 0.6  # m: rooms whose floors differ less are on the same storey
@@ -128,10 +132,28 @@ class Hole(Item):
     """A point a little outside, when there is a room on one side only."""
     outside: bool = False
     """That point lies outside the building and not in a place without a room."""
+    glass: bool = False
+    """Drawn as a window, but one walks through it: see is_glass_door."""
 
     @property
     def room(self) -> Room | None:
         return self.rooms[0] or self.rooms[1]
+
+    @property
+    def through(self) -> float:
+        """How wide the part is that one walks through."""
+        return self.width / self.panes[0] if self.glass else self.width
+
+    def is_glass_door(self) -> bool:
+        """A window that slides, or is called a door, and stands on the floor: high and wide enough to walk through."""
+        if self.kind != "window" or self.room is None or self.low > self.room.low + 0.15 or self.high - max(self.low, self.room.low) < 1.9:  # fmt: skip
+            return False
+        across, up, fixed = self.panes
+        element_type = ifcopenshell.util.element.get_type(self.element)
+        slides = any("SLIDING" in str(p.OperationType) for e in (element_type, self.element) for p in (getattr(e, "HasPropertySets", None) or ()) if p.is_a("IfcWindowPanelProperties"))  # fmt: skip
+        names = (self.element.Name, self.element.ObjectType, getattr(element_type, "Name", None))
+        named = any(GLASS_DOOR.search(compartments.plain(n)) for n in names if n)
+        return not fixed and up == 1 and self.width / across >= 0.8 and (slides or named)
 
     @property
     def panes(self) -> tuple[int, int, bool]:
@@ -391,6 +413,8 @@ class Building:
                 p = centre + hole.across * (-(edge + 0.5) if back else edge + 0.5)
                 hole.out = float(p[0]), float(p[1])
                 hole.outside = not self.outline(room.level).covers(shapely.Point(p))
+            if hole.is_glass_door():
+                hole.kind, hole.glass = "door", True
             kept.append(hole)
         self.holes = kept
 
