@@ -1,0 +1,965 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2026 diana-bonsai-fork
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+"""Railing: from its design and its line to solid pieces, without Blender or IFC (fork, 2026-12-31).
+
+A *design* belongs to the railing type and says how the railing looks: posts, any number of rails, what fills the bays,
+and handrails. A *line* belongs to each railing: points in 3D, so that floors, stairs and ramps are the same thing.
+Lengths are millimetres. Across the line, plus is to the left of the direction it is drawn in; a flipped railing has
+the sign turned. Every height is measured straight up from the line (on a stair: from the front edges of the steps).
+
+To add a new kind of filling: add it to FILLINGS, write a method _fill_<kind> and, if it has values of its own, put
+their defaults in INFILL and their fields in form.py. Old files get the defaults of values they do not have."""
+
+from __future__ import annotations
+
+import copy
+import math
+from dataclasses import dataclass
+
+VERSION = 1
+CORNER = math.radians(20)  # a turn smaller than this is a curve, not a corner
+MOST_PIECES = 6000
+
+SHAPES = {
+    "RECT": "Flat or Square",
+    "ROUND": "Round",
+    "OVAL": "Rounded Edges",
+    "MOPSTICK": "Round, Flat Below",
+    "U": "Channel, Open Below",
+    "L": "Angle",
+    "T": "T Profile",
+}
+FILLINGS = {
+    "NONE": "Nothing",
+    "BALUSTERS": "Upright Bars",
+    "BARS": "Level Bars",
+    "GLASS": "Glass",
+    "PANEL": "Solid Panel",
+    "MESH": "Mesh",
+}
+PANELS = ("GLASS", "PANEL", "MESH")
+
+POSTS = {
+    "on": True,
+    "shape": "RECT",
+    "width": 50.0,  # along the line
+    "depth": 10.0,  # across it
+    "twin": 0.0,  # above 0: two of them, with this distance between
+    "spacing": 1200.0,  # at most
+    "corner": "ONE",  # ONE, TWO (one on each side of it), NONE
+    "corner_gap": 80.0,  # from the corner to each of the two
+    "offset": 0.0,
+    "above": 0.0,  # past the height of the railing, when no rail lies on top of it
+    "foot": "NONE",  # NONE, PLATE, SIDE (fixed to the edge of the floor)
+    "drop": 0.0,  # how far below the floor it goes
+    "plate": 100.0,
+    "plate_thickness": 10.0,
+    "material": "Svart stål",
+}
+RAIL = {
+    "top": 1100.0,  # height of its upper side
+    "shape": "RECT",
+    "width": 50.0,  # across
+    "height": 10.0,
+    "offset": 0.0,
+    "run": "OVER",  # OVER the posts in one length, or BETWEEN them
+    "bend": 0.0,  # radius at the corners
+    "material": "Svart stål",
+}
+INFILL = {
+    "kind": "BALUSTERS",
+    "offset": 0.0,
+    "material": "Svart stål",
+    "up_to": "TOP",  # TOP rail, SECOND from the top, or FREE: `height`
+    "height": 1000.0,
+    "bottom": 50.0,  # above the floor when there is no lower rail; below 0: past the edge of the floor
+    # bars
+    "shape": "ROUND",
+    "width": 12.0,  # along the line (upright), up (level)
+    "depth": 12.0,  # across
+    "gap": 98.0,  # clear opening, at most
+    "group": 1,
+    "group_gap": 30.0,
+    # panels
+    "thickness": 17.0,
+    "panel": 1200.0,  # at most
+    "side_gap": 15.0,
+    "fixing": "NONE",  # NONE, CLAMPS, DISCS, CHANNEL
+    "fixing_size": 50.0,
+    "fixing_material": "Rostfritt stål",
+    "mesh": 50.0,
+    "wire": 5.0,
+    "frame": 0.0,
+}
+HANDRAIL = {
+    "top": 900.0,
+    "shape": "ROUND",
+    "width": 42.0,
+    "height": 42.0,
+    "offset": 70.0,  # from the line to its middle
+    "both": False,
+    "extend": 0.0,
+    "end": "NONE",  # NONE, WALL (turns in to the line), DOWN
+    "bend": 0.0,
+    "bracket": 12.0,  # diameter; 0: none
+    "bracket_spacing": 1000.0,
+    "bracket_material": "Rostfritt stål",
+    "material": "Ek",
+}
+DESIGN = {"version": VERSION, "height": 1100.0, "offset": 0.0}
+LINE = {
+    "path": [],
+    "closed": False,
+    "flip": False,
+    "offset": 0.0,  # of this railing, added to that of the design
+    "start_post": True,
+    "end_post": True,
+    "steps": [],  # for each side None, or [riser, going]: the feet stand on the steps
+}
+
+
+class RailingError(Exception):
+    """Something the user can correct. The text is shown as it is."""
+
+
+def complete(design: dict | None) -> dict:
+    """The design with every value it should have. Unknown values are kept: they may come from a newer version."""
+    design = copy.deepcopy(design or {})
+    out = {**DESIGN, **design}
+    out["posts"] = {**POSTS, **(design.get("posts") or {})}
+    out["infill"] = {**INFILL, **(design.get("infill") or {})}
+    out["rails"] = [{**RAIL, **r} for r in design.get("rails") or []]
+    out["handrails"] = [{**HANDRAIL, **h} for h in design.get("handrails") or []]
+    return out
+
+
+def complete_line(line: dict) -> dict:
+    return {**copy.deepcopy(LINE), **copy.deepcopy(line)}
+
+
+def materials(design: dict) -> list[str]:
+    """Names of the materials that are used, in the order they matter."""
+    d, out = complete(design), []
+    if d["posts"]["on"]:
+        out.append(d["posts"]["material"])
+    out += [r["material"] for r in d["rails"]]
+    if d["infill"]["kind"] != "NONE":
+        out.append(d["infill"]["material"])
+        if d["infill"]["kind"] in PANELS and d["infill"]["fixing"] != "NONE":
+            out.append(d["infill"]["fixing_material"])
+    for h in d["handrails"]:
+        out.append(h["material"])
+        if h["bracket"] > 0:
+            out.append(h["bracket_material"])
+    return list(dict.fromkeys(m.strip() or "Stål" for m in out))
+
+
+# ---------------------------------------------------------------- small vectors
+
+
+def _add(a, b, k=1.0):
+    return (a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k)
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _unit(a):
+    length = math.sqrt(_dot(a, a))
+    return (a[0] / length, a[1] / length, a[2] / length) if length > 1e-9 else (0.0, 0.0, 0.0)
+
+
+def _mix(a, b, t):
+    return tuple(p + (q - p) * t for p, q in zip(a, b))
+
+
+UP = (0.0, 0.0, 1.0)
+
+
+def _left(along):
+    return _unit(_cross(UP, along))
+
+
+# ---------------------------------------------------------------- outlines
+
+
+def outline(shape: str, width: float, height: float) -> list[tuple[float, float]]:
+    """The section of a bar, x across and y up, round its middle, counter-clockwise."""
+    w, h = width / 2, height / 2
+    if shape == "ROUND":
+        return [(w * math.cos(math.tau * i / 20), w * math.sin(math.tau * i / 20)) for i in range(20)]
+    if shape == "OVAL":
+        r, out = min(w, h), []
+        for cx, cy, start in ((w - r, h - r, 0), (r - w, h - r, 90), (r - w, r - h, 180), (w - r, r - h, 270)):
+            for i in range(5):
+                a = math.radians(start + 22.5 * i)
+                p = (cx + r * math.cos(a), cy + r * math.sin(a))
+                if not out or math.dist(p, out[-1]) > 1e-6:
+                    out.append(p)
+        return out[:-1] if math.dist(out[0], out[-1]) < 1e-6 else out
+    if shape == "MOPSTICK":
+        cy, r = h - w, w
+        low = max(-1.0, min(1.0, (-h - cy) / r))
+        a0 = math.asin(low) if low > -1 else -math.pi / 2 + 0.05
+        span = math.pi - 2 * a0
+        return [(r * math.cos(a0 + span * i / 18), cy + r * math.sin(a0 + span * i / 18)) for i in range(19)]
+    t = max(2.0, min(width, height) * 0.12)
+    if shape == "U":
+        return [(-w, -h), (-w + t, -h), (-w + t, h - t), (w - t, h - t), (w - t, -h), (w, -h), (w, h), (-w, h)]
+    if shape == "L":
+        return [(-w, h - t), (w - t, h - t), (w - t, -h), (w, -h), (w, h), (-w, h)]
+    if shape == "T":
+        return [(-t / 2, -h), (t / 2, -h), (t / 2, h - t), (w, h - t), (w, h), (-w, h), (-w, h - t), (-t / 2, h - t)]
+    return [(-w, -h), (w, -h), (w, h), (-w, h)]
+
+
+@dataclass
+class Piece:
+    """One solid. With `depth`: the section pushed along `along`, its x axis `across`. Else a closed mesh."""
+
+    role: str  # POST, RAIL, INFILL, FIXING, HANDRAIL, BRACKET
+    material: str
+    section: tuple = ()  # (shape, width, height)
+    origin: tuple = ()
+    along: tuple = ()
+    across: tuple = ()
+    depth: float = 0.0
+    points: list = None
+    faces: list = None
+
+    def mesh(self) -> tuple[list, list]:
+        """(points, faces), whatever it is made of. For pictures and tests."""
+        if self.points is not None:
+            return self.points, self.faces
+        ring, up = outline(*self.section), _cross(self.along, self.across)
+        near = [_add(_add(self.origin, self.across, x), up, y) for x, y in ring]
+        n = len(near)
+        faces = [tuple(reversed(range(n))), tuple(range(n, 2 * n))]
+        faces += [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+        return near + [_add(p, self.along, self.depth) for p in near], faces
+
+
+def fillet(points: list, radius: float, closed: bool = False) -> list:
+    """The line with rounded corners, as short sides."""
+    if radius <= 0 or len(points) < 3:
+        return points
+    n, out = len(points), []
+    for i, p in enumerate(points):
+        if not closed and i in (0, n - 1):
+            out.append(p)
+            continue
+        a, b = points[i - 1], points[(i + 1) % n]
+        u, v = _unit(_sub(a, p)), _unit(_sub(b, p))
+        angle = math.acos(max(-1.0, min(1.0, _dot(u, v))))
+        if angle < 0.05 or angle > math.pi - 0.05:
+            out.append(p)
+            continue
+        cut = min(radius / math.tan(angle / 2), math.dist(a, p) * 0.45, math.dist(b, p) * 0.45)
+        r = cut * math.tan(angle / 2)
+        middle = _add(p, _unit(_add(u, v)), r / math.sin(angle / 2))
+        x, y = _unit(_sub(_add(p, u, cut), middle)), _unit(_sub(_add(p, v, cut), middle))
+        whole = math.acos(max(-1.0, min(1.0, _dot(x, y))))
+        steps = max(3, math.ceil(whole / math.radians(12)))
+        for k in range(steps + 1):
+            t = whole * k / steps
+            s0, s1 = math.sin(whole - t) / math.sin(whole), math.sin(t) / math.sin(whole)
+            out.append(_add(middle, tuple(x[j] * s0 + y[j] * s1 for j in range(3)), r))
+    return out
+
+
+def sweep(role: str, material: str, section: tuple, points: list, closed: bool = False) -> list[Piece]:
+    """A bar along a line, mitred where it turns. Straight ones stay simple solids."""
+    points = [p for i, p in enumerate(points) if i == 0 or math.dist(p, points[i - 1]) > 0.01]
+    if closed and math.dist(points[0], points[-1]) < 0.01:
+        points = points[:-1]
+    straight = [points[0]]  # points on a straight side say nothing
+    for i in range(1, len(points) - 1):
+        u, v = _unit(_sub(points[i], straight[-1])), _unit(_sub(points[i + 1], points[i]))
+        if _dot(u, v) < 1 - 1e-9:
+            straight.append(points[i])
+    points = straight + points[-1:] if len(points) > 1 else points
+    if len(points) < 2:
+        return []
+    if len(points) == 2:
+        along = _unit(_sub(points[1], points[0]))
+        across = _left(along)
+        if across == (0.0, 0.0, 0.0):
+            across = (1.0, 0.0, 0.0)
+        return [Piece(role, material, section, points[0], along, across, math.dist(*points))]
+    n, ring = len(points), outline(*section)
+    sides = [_unit(_sub(points[(i + 1) % n], points[i])) for i in range(n if closed else n - 1)]
+    lefts = []
+    for side in sides:
+        left = _left(side)
+        lefts.append(left if left != (0.0, 0.0, 0.0) else (lefts[-1] if lefts else (1.0, 0.0, 0.0)))
+    out, m = [], len(ring)
+    for i, p in enumerate(points):
+        after = i if closed or i < n - 1 else n - 2
+        before = (i - 1) % n if closed or i > 0 else 0
+        side, left = sides[after], lefts[after]
+        up = _cross(side, left)
+        normal = _unit(_add(sides[before], side))
+        lean = _dot(side, normal)
+        for x, y in ring:
+            q = _add(_add((0.0, 0.0, 0.0), left, x), up, y)
+            if lean > 0.05:  # along the side until it meets the mitre
+                q = _add(q, side, -_dot(q, normal) / lean)
+            out.append(_add(p, q))
+    faces = []
+    for i in range(n if closed else n - 1):
+        a, b = i * m, (i + 1) % n * m
+        faces += [(a + k, a + (k + 1) % m, b + (k + 1) % m, b + k) for k in range(m)]
+    if not closed:
+        faces += [tuple(reversed(range(m))), tuple(range((n - 1) * m, n * m))]
+    return [Piece(role, material, points=out, faces=faces)]
+
+
+def sheet(role: str, material: str, spots: list, thickness: float) -> list[Piece]:
+    """An upright sheet. `spots`: (x, y, lower z, upper z) along it."""
+    if len(spots) < 2 or thickness <= 0 or any(s[3] - s[2] < 0.5 for s in spots):
+        return []
+    (x0, y0, a0, b0), (x1, y1, a1, b1) = spots[0], spots[-1]
+    if len(spots) == 2 and abs(a0 - a1) < 0.01 and abs(b0 - b1) < 0.01:
+        length = math.dist((x0, y0), (x1, y1))
+        if length < 0.5:
+            return []
+        along = ((x1 - x0) / length, (y1 - y0) / length, 0.0)
+        origin = ((x0 + x1) / 2, (y0 + y1) / 2, a0)
+        return [Piece(role, material, ("RECT", length, thickness), origin, UP, along, b0 - a0)]
+    points, n = [], len(spots)
+    for i, (x, y, low, high) in enumerate(spots):
+        a, b = spots[max(i - 1, 0)], spots[min(i + 1, n - 1)]
+        left = _left(_unit((b[0] - a[0], b[1] - a[1], 0.0)))
+        for side, z in ((1, low), (-1, low), (-1, high), (1, high)):
+            points.append((x + left[0] * side * thickness / 2, y + left[1] * side * thickness / 2, z))
+    faces = [(0, 1, 2, 3), tuple(range(4 * n - 1, 4 * n - 5, -1))]
+    for i in range(n - 1):
+        faces += [(4 * i + k, 4 * i + 4 + k, 4 * i + 4 + (k + 1) % 4, 4 * i + (k + 1) % 4) for k in range(4)]
+    return [Piece(role, material, points=points, faces=faces)]
+
+
+# ---------------------------------------------------------------- the line
+
+
+class Line:
+    """The drawn line, measured in plan, and the lines beside it."""
+
+    def __init__(self, data: dict):
+        self.closed, steps = bool(data["closed"]), data.get("steps") or []
+        raw = [tuple(float(c) for c in (*p, 0.0)[:3]) for p in data["path"]]
+        points, self.steps = [], []
+        for i, p in enumerate(raw):
+            if not points or math.dist(p[:2], points[-1][:2]) > 1.0:
+                if points:
+                    self.steps.append(steps[i - 1] if i - 1 < len(steps) else None)
+                points.append(p)
+        if self.closed and len(points) > 2 and math.dist(points[0][:2], points[-1][:2]) < 1.0:
+            points.pop()
+        elif self.closed:
+            self.steps.append(None)
+        if len(points) < 2 or (self.closed and len(points) < 3):
+            raise RailingError("The line is too short for a railing.")
+        self.points, n = points, len(points)
+        self.n = n if self.closed else n - 1
+        ends = [(points[i], points[(i + 1) % n]) for i in range(self.n)]
+        self.lengths = [math.dist(a[:2], b[:2]) for a, b in ends]
+        self.at = [0.0]
+        for length in self.lengths:
+            self.at.append(self.at[-1] + length)
+        self.length = self.at[-1]
+        self.sides = [_unit((b[0] - a[0], b[1] - a[1], 0.0)) for a, b in ends]
+        self.slopes = [(b[2] - a[2]) / length for (a, b), length in zip(ends, self.lengths)]
+        self._beside: dict = {}
+
+    def corners(self) -> list[int]:
+        """Numbers of the points where it turns, or its slope changes."""
+        out = []
+        for i in range(0 if self.closed else 1, self.n):
+            turn = math.acos(max(-1.0, min(1.0, _dot(self.sides[i - 1], self.sides[i]))))
+            slope = abs(math.atan(self.slopes[i - 1]) - math.atan(self.slopes[i]))
+            if turn > CORNER or slope > math.radians(8):
+                out.append(i)
+        return out
+
+    def beside(self, off: float) -> list:
+        """Its points moved `off` to the left, mitred."""
+        key = round(off, 3)
+        if key not in self._beside:
+            out = []
+            for i, p in enumerate(self.points):
+                after = self.sides[i % self.n] if self.closed or i < self.n else self.sides[-1]
+                before = self.sides[i - 1] if self.closed or i > 0 else after
+                a, b = _left(before), _left(after)
+                middle = _unit(_add(a, b))
+                k = min(1 / max(_dot(middle, b), 0.2), 5.0) if middle != (0.0, 0.0, 0.0) else 1.0
+                out.append(_add(p, middle if middle != (0.0, 0.0, 0.0) else b, off * k))
+            self._beside[key] = out
+        return self._beside[key]
+
+    def side(self, s: float, before: bool = False) -> int:
+        """Which side the distance s lies on."""
+        for i in range(self.n):
+            if s < self.at[i + 1] - 1e-6 or (before and s <= self.at[i + 1] + 1e-6):
+                return i
+        return self.n - 1
+
+    def spot(self, s: float, off: float = 0.0, before: bool = False) -> tuple:
+        i, line = self.side(s, before), self.beside(off)
+        t = (s - self.at[i]) / self.lengths[i]
+        return _mix(line[i], line[(i + 1) % len(line)], t)
+
+    def part(self, s0: float, s1: float, off: float) -> list:
+        """The line from s0 to s1, with its corners."""
+        line = self.beside(off)
+        middle = [line[i % len(line)] for i in range(1, self.n + 1) if s0 + 1e-6 < self.at[i] < s1 - 1e-6]
+        return [self.spot(s0, off), *middle, self.spot(s1, off, before=True)]
+
+    def ground(self, s: float) -> float:
+        """Height of what one stands on: the line, or the step under it."""
+        i = self.side(s)
+        z = self.points[i][2]
+        step = self.steps[i] if i < len(self.steps) else None
+        if not step:
+            return z + self.slopes[i] * (s - self.at[i])
+        riser, going = step
+        far = (s - self.at[i]) / going
+        if self.slopes[i] < 0:  # down: the step's front edge comes after it
+            return z - math.ceil(far - 1e-6) * riser
+        return z + math.floor(far + 1e-6) * riser
+
+
+# ---------------------------------------------------------------- the railing
+
+
+class Railing:
+    def __init__(self, design: dict, line: dict):
+        self.d, self.l = complete(design), complete_line(line)
+        self.line = Line(self.l)
+        self.sign = -1.0 if self.l["flip"] else 1.0
+        self.base = self.sign * self.d["offset"] + self.l["offset"]
+        self._check()
+        self.rails = sorted(self.d["rails"], key=lambda r: -r["top"])
+        self.pieces: list[Piece] = []
+        self._stations()
+        self._posts()
+        self._rails()
+        getattr(self, f"_fill_{self.d['infill']['kind'].lower()}")()
+        self._handrails()
+        if not self.pieces:
+            raise RailingError("This railing has no posts, rails, filling or handrail.")
+
+    def _check(self) -> None:
+        d, posts, infill = self.d, self.d["posts"], self.d["infill"]
+        if d["height"] < 50:
+            raise RailingError("The height has to be at least 50 mm.")
+        if infill["kind"] not in FILLINGS:
+            raise RailingError("This railing was made with a newer version: its filling is not known here.")
+        sizes = [(posts["width"], "posts"), (posts["depth"], "posts")] if posts["on"] else []
+        sizes += [(r[k], "rails") for r in d["rails"] for k in ("width", "height")]
+        sizes += [(h["width"], "handrails") for h in d["handrails"]]
+        if infill["kind"] in ("BALUSTERS", "BARS"):
+            sizes += [
+                (infill["width"], "bars"),
+                (infill["depth"], "bars"),
+                (infill["gap"], "openings between the bars"),
+            ]
+        for size, what in sizes:
+            if size < 1:
+                raise RailingError(f"The {what} have a size below 1 mm.")
+        if posts["on"] and posts["spacing"] < max(100, posts["width"] * 1.5):
+            raise RailingError("The posts stand too close.")
+        if infill["kind"] in PANELS and infill["panel"] < 100:
+            raise RailingError("The panels have to be at least 100 mm wide.")
+        if infill["kind"] == "MESH" and infill["mesh"] < infill["wire"] + 5:
+            raise RailingError("The mesh is too fine for its wire.")
+
+    def _off(self, own: float) -> float:
+        return self.base + self.sign * own
+
+    def _z(self, point: tuple, height: float) -> tuple:
+        return (point[0], point[1], point[2] + height)
+
+    def _room(self, count: float) -> None:
+        if len(self.pieces) + count > MOST_PIECES:
+            raise RailingError("That would be too many pieces. Take larger openings, or draw several railings.")
+
+    # ------------------------------------------------------------ where the posts stand
+
+    def _stations(self) -> None:
+        """self.stations: (s, which side it follows). self.bays: (from, to, post at start, post at end)."""
+        line, posts, end = self.line, self.d["posts"], self.line.length
+        corners = [line.at[i] for i in line.corners()]
+        self.corners = corners
+        if not posts["on"]:
+            self.stations, self.bays = [], [(0.0, end, False, False)]
+            return
+        half, mode = posts["width"] / 2, posts["corner"]
+        fixed = []  # posts that have to stand where they are
+        if line.closed:
+            fixed += [] if 0.0 in corners else [0.0]
+        else:
+            fixed += [half] if self.l["start_post"] else []
+            fixed += [end - half] if self.l["end_post"] else []
+        near = max(posts["corner_gap"], half)
+        for s in corners:
+            if mode == "ONE":
+                fixed.append(s)
+            elif mode == "TWO":
+                fixed += [(s - near) % end if line.closed else s - near, s + near]
+        fixed = sorted(s for s in set(fixed) if -1e-6 <= s <= end + 1e-6)
+        found = [s for i, s in enumerate(fixed) if i == 0 or s - fixed[i - 1] > posts["width"] * 0.9]
+        marks = list(found)
+        if line.closed and marks:
+            marks.append(marks[0] + end)
+        elif not line.closed:
+            marks = ([] if self.l["start_post"] else [0.0]) + marks + ([] if self.l["end_post"] else [end])
+        for a, b in zip(marks, marks[1:]):
+            n = math.ceil((b - a) / posts["spacing"] - 1e-6)
+            found += [(a + (b - a) * k / n) % (end if line.closed else math.inf) for k in range(1, n)]
+        self.stations = sorted(found)
+        self._room(len(self.stations))
+        edges = [(s - half, s + half) for s in self.stations]
+        bays, at, post = [], 0.0, False
+        for a, b in edges:
+            if a - at > 1:
+                bays.append((at, a, post, True))
+            at, post = max(at, b), True
+        if end - at > 1:
+            bays.append((at, end, post, line.closed and bool(edges) and edges[0][0] <= 0))
+        self.bays = bays
+
+    def _tops(self, s: float, across: float) -> float:
+        """Where a post ends: under the rail that lies on it, or at the height."""
+        reach = self.d["posts"]["depth"] / 2
+        for rail in self.rails:
+            if rail["run"] == "OVER" and abs(self._off(rail["offset"]) - across) < rail["width"] / 2 + reach:
+                slope = abs(self.line.slopes[self.line.side(s)])
+                return rail["top"] - rail["height"] + min(slope * self.d["posts"]["width"] / 2, rail["height"] * 0.8)
+        return self.d["height"] + self.d["posts"]["above"]
+
+    def _posts(self) -> None:
+        p, line = self.d["posts"], self.line
+        for s in self.stations:
+            i = next((i for i, c in zip(line.corners(), self.corners) if abs(c - s) < 1e-6), None)
+            along = line.sides[line.side(s)]
+            if i is not None and p["corner"] == "ONE":
+                a, b = line.sides[i - 1], line.sides[i % line.n]
+                if abs(_dot(a, b)) > 0.05:  # not square: it faces both ways
+                    along = _unit(_add(a, b))
+            left = _left(along)
+            middle = self._off(p["offset"])
+            offs = [middle + k * (p["twin"] + p["depth"]) / 2 for k in (-1, 1)] if p["twin"] > 0 else [middle]
+            top = line.spot(s, 0.0)[2] + self._tops(s, middle)
+            foot = line.ground(s) - p["drop"]
+            for off in offs:
+                x, y, _z = line.spot(s, off)
+                section = (p["shape"], p["width"], p["width"] if p["shape"] == "ROUND" else p["depth"])
+                self.pieces.append(Piece("POST", p["material"], section, (x, y, foot), UP, along, top - foot))
+            x, y, _z = line.spot(s, middle)
+            size, thick = p["plate"], p["plate_thickness"]
+            if p["foot"] == "PLATE" and size > 0 and thick > 0:
+                wide = max(size, p["depth"] * (2 if p["twin"] > 0 else 1) + p["twin"])
+                self.pieces.append(Piece("POST", p["material"], ("RECT", size, wide), (x, y, foot), UP, along, thick))
+            elif p["foot"] == "SIDE" and size > 0:
+                reach = abs(middle - self.l["offset"]) - p["depth"] / 2  # from the post to the edge of the floor
+                toward = -1.0 if middle > self.l["offset"] else 1.0
+                z = (foot + line.ground(s)) / 2
+                start = line.spot(s, middle + toward * p["depth"] / 2)
+                height = min(size, max(p["drop"] - 20, 20))
+                self.pieces.append(
+                    Piece(
+                        "POST",
+                        p["material"],
+                        ("RECT", size, height),
+                        (start[0], start[1], z),
+                        tuple(toward * c for c in left),
+                        tuple(-toward * c for c in along),
+                        max(reach, thick, 1.0),
+                    )
+                )
+
+    # ------------------------------------------------------------ rails
+
+    def _long(self, off: float, height: float) -> list:
+        line = self.line
+        points = list(line.beside(off)) if line.closed else line.part(0.0, line.length, off)
+        return [self._z(p, height) for p in points]
+
+    def _bar(self, role, material, section, off, height, run, bend=0.0) -> None:
+        """A bar at this height (its middle), in one length or between the posts."""
+        if run == "OVER" or not self.stations:
+            points = fillet(self._long(off, height), bend, self.line.closed)
+            self.pieces += sweep(role, material, section, points, self.line.closed)
+            return
+        self._room(len(self.bays))
+        for a, b, *_posts in self.bays:
+            points = [self._z(p, height) for p in self.line.part(a, b, off)]
+            self.pieces += sweep(role, material, section, fillet(points, bend))
+
+    def _rails(self) -> None:
+        for r in self.rails:
+            height = r["width"] if r["shape"] == "ROUND" else r["height"]
+            section = (r["shape"], r["width"], height)
+            self._bar(
+                "RAIL", r["material"], section, self._off(r["offset"]), r["top"] - height / 2, r["run"], r["bend"]
+            )
+
+    # ------------------------------------------------------------ filling
+
+    def _span(self) -> tuple[float, float]:
+        """Lower and upper end of the filling, above the line."""
+        f, height = self.d["infill"], self.d["height"]
+        size = lambda r: r["width"] if r["shape"] == "ROUND" else r["height"]
+        low = [r for r in self.rails if r["top"] < height * 0.5]
+        high = [r for r in self.rails if r["top"] >= height * 0.5]
+        bottom = low[-1]["top"] if low else f["bottom"]
+        if f["fixing"] == "CHANNEL" and f["kind"] in PANELS and low:
+            bottom = low[-1]["top"] - size(low[-1]) + 3  # it stands in the lower rail
+        if f["up_to"] == "FREE":
+            top = f["height"]
+        elif high:
+            rail = high[1] if f["up_to"] == "SECOND" and len(high) > 1 else high[0]
+            top = rail["top"] - size(rail)
+            if rail["shape"] == "U":
+                top += size(rail) * 0.8
+        else:
+            top = height
+        if top - bottom < 20:
+            raise RailingError("There is no room for the filling between its lower and upper end.")
+        return bottom, top
+
+    def _fill_none(self) -> None:
+        pass
+
+    def _fill_balusters(self) -> None:
+        f, line = self.d["infill"], self.line
+        bottom, top = self._span()
+        off, group = self._off(f["offset"]), max(1, int(f["group"]))
+        width = f["width"]
+        whole = group * width + (group - 1) * f["group_gap"]
+        section = (f["shape"], width, width if f["shape"] == "ROUND" else f["depth"])
+        on_floor = not any(r["top"] < self.d["height"] * 0.5 for r in self.rails)
+        for a, b, start, end in self.bays:
+            room = b - a
+            n = max(0, math.ceil((room - f["gap"]) / (f["gap"] + whole) - 1e-6))
+            if not start and not end and not self.stations and not line.closed:
+                n = max(n, 2)  # nothing else holds it: the first and the last stand at the ends
+                gap, first = (room - n * whole) / (n - 1), 0.0
+            else:
+                gap = (room - n * whole) / (n + 1)
+                first = gap
+            if n and gap < 0:
+                continue
+            self._room(n * group)
+            for k in range(n):
+                for g in range(group):
+                    s = a + first + k * (whole + gap) + g * (width + f["group_gap"]) + width / 2
+                    x, y, z = line.spot(s, off)
+                    i = line.side(s)
+                    low = line.ground(s) + bottom if on_floor else z + bottom
+                    lean = abs(line.slopes[i]) * width / 2  # into the rails where they slope
+                    high = z + top + lean
+                    low -= 0.0 if on_floor else lean
+                    self.pieces.append(
+                        Piece("INFILL", f["material"], section, (x, y, low), UP, line.sides[i], high - low)
+                    )
+
+    def _fill_bars(self) -> None:
+        f = self.d["infill"]
+        bottom, top = self._span()
+        size = f["width"]
+        n = max(0, math.ceil((top - bottom - f["gap"]) / (f["gap"] + size) - 1e-6))
+        self._room(n)
+        gap = (top - bottom - n * size) / (n + 1)
+        section = (f["shape"], f["depth"] if f["shape"] != "ROUND" else size, size)
+        apart = abs(f["offset"] - self.d["posts"]["offset"]) >= (self.d["posts"]["depth"] + f["depth"]) / 2 - 0.5
+        run = "OVER" if apart or f["shape"] == "ROUND" else "BETWEEN"  # beside the posts, or thin enough to go through
+        for k in range(n):
+            height = bottom + gap + size / 2 + k * (size + gap)
+            self._bar("INFILL", f["material"], section, self._off(f["offset"]), height, run)
+
+    def _panels(self) -> list[tuple[float, float]]:
+        """(from, to) of each panel along the line."""
+        f, out = self.d["infill"], []
+        apart = abs(f["offset"] - self.d["posts"]["offset"]) >= (self.d["posts"]["depth"] + f["thickness"]) / 2 - 0.5
+        bays = self.bays
+        if self.stations and apart:  # it passes outside the posts: joints in front of them
+            marks = [0.0, *[s for s in self.stations if 60 < s < self.line.length - 60], self.line.length]
+            bays = [(a, b, False, False) for a, b in zip(marks, marks[1:])]
+        for a, b, *_posts in bays:
+            marks = [a, *[c for c in self.corners if a + 1 < c < b - 1], b]
+            for c, d in zip(marks, marks[1:]):
+                n = max(1, math.ceil((d - c) / f["panel"] - 1e-6))
+                at_corner = [m in self.corners for m in (c, d)]
+                for k in range(n):
+                    left, right = c + (d - c) * k / n, c + (d - c) * (k + 1) / n
+                    half = f["side_gap"] / 2
+                    left += half if k or at_corner[0] or not self.stations else f["side_gap"]
+                    right -= half if k < n - 1 or at_corner[1] or not self.stations else f["side_gap"]
+                    if right - left > 40:
+                        out.append((left, right))
+        self._room(len(out) * 5)
+        return out
+
+    def _spots(self, a: float, b: float, off: float, low: float, high: float) -> list:
+        points = self.line.part(a, b, off)
+        return [(x, y, z + low, z + high) for x, y, z in points]
+
+    def _frame(self, a, b, off, bottom, top, deep) -> tuple:
+        """A frame round a panel. Returns what is left for the panel itself."""
+        f = self.d["infill"]
+        size = f["frame"]
+        if size <= 0:
+            return a, b, bottom, top
+        for c, d, low, high in (
+            (a, b, bottom, bottom + size),
+            (a, b, top - size, top),
+            (a, a + size, bottom + size, top - size),
+            (b - size, b, bottom + size, top - size),
+        ):
+            self.pieces += sheet("INFILL", f["material"], self._spots(c, d, off, low, high), deep)
+        return a + size, b - size, bottom + size, top - size
+
+    def _fill_panel(self) -> None:
+        f, off = self.d["infill"], self._off(self.d["infill"]["offset"])
+        bottom, top = self._span()
+        for a, b in self._panels():
+            a0, b0, low, high = self._frame(a, b, off, bottom, top, f["thickness"] + 10)
+            self.pieces += sheet("INFILL", f["material"], self._spots(a0, b0, off, low, high), f["thickness"])
+            self._fix(a, b, off, bottom, top)
+        self._channel(off, bottom)
+
+    _fill_glass = _fill_panel
+
+    def _fill_mesh(self) -> None:
+        f, off, line = self.d["infill"], self._off(self.d["infill"]["offset"]), self.line
+        bottom, top = self._span()
+        for a, b in self._panels():
+            a0, b0, low, high = self._frame(a, b, off, bottom, top, max(f["wire"] * 2, 10))
+            across = max(1, round((b0 - a0) / f["mesh"]))
+            up = max(1, round((high - low) / f["mesh"]))
+            self._room(across + up)
+            for k in range(across + 1):
+                x, y, z = line.spot(a0 + (b0 - a0) * k / across, off - f["wire"] / 2, before=k == across)
+                i = line.side((a0 + b0) / 2)
+                section = ("RECT", f["wire"], f["wire"])
+                self.pieces.append(
+                    Piece("INFILL", f["material"], section, (x, y, z + low), UP, line.sides[i], high - low)
+                )
+            for k in range(up + 1):
+                points = [self._z(p, low + (high - low) * k / up) for p in line.part(a0, b0, off + f["wire"] / 2)]
+                self.pieces += sweep("INFILL", f["material"], ("RECT", f["wire"], f["wire"]), points)
+            self._fix(a, b, off, bottom, top)
+        self._channel(off, bottom)
+
+    def _fix(self, a, b, off, bottom, top) -> None:
+        """What holds one panel."""
+        f, line = self.d["infill"], self.line
+        size, name = f["fixing_size"], f["fixing_material"]
+        if size <= 0:
+            return
+        if f["fixing"] == "CLAMPS":
+            deep = f["thickness"] + 16
+            for height in (bottom + (top - bottom) * 0.18, bottom + (top - bottom) * 0.82):
+                for c, d in ((a - f["side_gap"], a + size * 0.6), (b - size * 0.6, b + f["side_gap"])):
+                    c, d = max(c, 0.0), min(d, line.length)
+                    spots = self._spots(c, d, off, height - size / 2, height + size / 2)
+                    self.pieces += sheet("FIXING", name, spots, deep)
+        elif f["fixing"] == "DISCS":
+            inset = min(150.0, (b - a) * 0.25)
+            deep = f["thickness"] + 50
+            for s in (a + inset, b - inset):
+                i = line.side(s)
+                left = tuple(-self.sign * c for c in _left(line.sides[i]))
+                x, y, z = line.spot(s, off + self.sign * (f["thickness"] / 2 + 8))
+                for height in (bottom + size, bottom + size * 2.8):
+                    across = _cross(left, UP)
+                    origin = (x, y, z + height)
+                    self.pieces.append(Piece("FIXING", name, ("ROUND", size, size), origin, left, across, deep))
+
+    def _channel(self, off, bottom) -> None:
+        f = self.d["infill"]
+        low = any(r["top"] < self.d["height"] * 0.5 for r in self.rails)
+        if f["fixing"] != "CHANNEL" or low or f["fixing_size"] <= 0:
+            return
+        section = ("RECT", f["thickness"] + 40, f["fixing_size"])
+        self._bar("FIXING", f["fixing_material"], section, off, bottom + f["fixing_size"] / 2 - 5, "OVER")
+
+    # ------------------------------------------------------------ handrails
+
+    def _handrails(self) -> None:
+        for h in self.d["handrails"]:
+            for side in (1.0, -1.0) if h["both"] else (1.0,):
+                self._handrail(h, side)
+
+    def _handrail(self, h: dict, side: float) -> None:
+        line, off = self.line, self._off(side * h["offset"])
+        height = h["width"] if h["shape"] == "ROUND" else h["height"]
+        middle = h["top"] - height / 2
+        points = self._long(off, middle)
+        if not line.closed:
+            toward = self._off(0.0)
+            for end in (0, -1):
+                along = line.sides[end]
+                out = tuple(c * (-1 if end == 0 else 1) for c in along)
+                tip = _add(points[end], out, h["extend"])
+                more = [tip] if h["extend"] > 0 else []
+                if h["end"] == "WALL" and abs(toward - off) > 1:
+                    more.append(_add(tip, _left(along), toward - off))
+                elif h["end"] == "DOWN":
+                    more.append(_add(tip, UP, -max(100.0, 3 * h["width"])))
+                points = [*reversed(more), *points] if end == 0 else [*points, *more]
+        points = fillet(points, h["bend"], line.closed)
+        self.pieces += sweep("HANDRAIL", h["material"], (h["shape"], h["width"], height), points, line.closed)
+        if h["bracket"] <= 0 or abs(h["offset"]) < 1:
+            return
+        spots = self.stations
+        if not spots:
+            n = max(1, math.ceil((line.length - 300) / max(h["bracket_spacing"], 100)))
+            first = min(150.0, line.length / 4)
+            spots = [first + (line.length - 2 * first) * k / n for k in range(n + 1)]
+        self._room(len(spots) * 2)
+        size, below = h["bracket"], min(60.0, h["offset"])
+        reach = self.d["posts"]["depth"] / 2 if self.stations else 0.0
+        start = self._off(self.d["posts"]["offset"]) if self.stations else self._off(0.0)
+        start += self.sign * side * reach
+        for s in spots:
+            a, b = line.spot(s, start), line.spot(s, off)
+            z = h["top"] - height
+            points = [self._z(a, z - below), self._z(b, z - below), self._z(b, z + 2)]
+            points = fillet(points, below * 0.7)
+            self.pieces += sweep("BRACKET", h["bracket_material"], ("ROUND", size, size), points)
+
+    # ------------------------------------------------------------ about it
+
+    def facts(self) -> str:
+        """In one line, for the user."""
+        length = self.length()
+        out = [f"{length:.0f} mm long", f"{self.d['height']:.0f} high"]
+        if self.stations:
+            out.append(f"{len(self.stations)} posts")
+        return ", ".join(out)
+
+    def length(self) -> float:
+        points = self._long(0.0, 0.0)
+        return sum(math.dist(a, b) for a, b in zip(points, points[1:] + (points[:1] if self.line.closed else [])))
+
+
+# ---------------------------------------------------------------- ready-made looks
+
+
+def _flat(top: float, **more) -> dict:
+    return dict({"top": top}, **more)
+
+
+GLASS = {"kind": "GLASS", "material": "Glas"}
+STEEL, STAINLESS, OAK = "Svart stål", "Rostfritt stål", "Ek"
+GALVANISED, WHITE = "Galvaniserat stål", "Vitmålat trä"
+# key: (name in the menu, name of the type in the project, design)
+PRESETS = {
+    "FLAT_STEEL": ("Flat Steel", "Pinnräcke stål", {
+        "posts": {"width": 50, "depth": 12, "spacing": 1200},
+        "rails": [_flat(1100, width=50, height=10), _flat(90, width=40, height=10, run="BETWEEN")],
+        "infill": {"kind": "BALUSTERS", "shape": "ROUND", "width": 12, "depth": 12, "gap": 98},
+    }),
+    "FLAT_BARS": ("Flat Bars", "Plattjärnsräcke", {
+        "posts": {"on": False},
+        "rails": [_flat(1100, width=50, height=10), _flat(90, width=50, height=10)],
+        "infill": {"kind": "BALUSTERS", "shape": "RECT", "width": 8, "depth": 40, "gap": 95},
+    }),
+    "OAK_TOP": ("Wooden Top", "Pinnräcke stål, handledare ek", {
+        "posts": {"width": 40, "depth": 12, "spacing": 1200},
+        "rails": [_flat(1100, shape="OVAL", width=60, height=40, material=OAK),
+                  _flat(1050, width=40, height=8, run="BETWEEN"), _flat(90, width=40, height=8, run="BETWEEN")],
+        "infill": {"kind": "BALUSTERS", "shape": "ROUND", "width": 12, "depth": 12, "gap": 98, "up_to": "SECOND"},
+    }),
+    "GLASS_CHANNEL": ("Glass, Channel", "Glasräcke i skena", {
+        "posts": {"on": False}, "rails": [],
+        "infill": {**GLASS, "thickness": 21.5, "panel": 1200, "bottom": 5, "fixing": "CHANNEL", "fixing_size": 100, "fixing_material": "Aluminium"},
+    }),
+    "GLASS_TOP": ("Glass, Top Rail", "Glasräcke med överliggare", {
+        "posts": {"on": False}, "rails": [_flat(1100, shape="U", width=42, height=30, material=STAINLESS)],
+        "infill": {**GLASS, "thickness": 17, "panel": 1200, "bottom": 5, "fixing": "CHANNEL", "fixing_size": 100, "fixing_material": "Aluminium"},
+    }),
+    "GLASS_POSTS": ("Glass, Posts", "Glasräcke med stolpar", {
+        "posts": {"shape": "RECT", "width": 40, "depth": 40, "spacing": 1300, "foot": "PLATE", "material": STAINLESS},
+        "rails": [_flat(1100, shape="RECT", width=50, height=20, material=STAINLESS)],
+        "infill": {**GLASS, "thickness": 10, "bottom": 80, "side_gap": 20, "up_to": "FREE", "height": 1020, "fixing": "CLAMPS", "fixing_size": 45},
+    }),
+    "GLASS_SIDE": ("Glass, on Edge", "Glasräcke sidomonterat", {
+        "offset": -35, "posts": {"on": False}, "rails": [],
+        "infill": {**GLASS, "thickness": 21.5, "bottom": -220, "fixing": "DISCS", "fixing_size": 50},
+    }),
+    "PIPE": ("Pipe Railing", "Rörräcke", {
+        "posts": {"shape": "ROUND", "width": 42, "depth": 42, "spacing": 1500, "foot": "PLATE", "material": GALVANISED},
+        "rails": [_flat(top, shape="ROUND", width=42, height=42, bend=80, material=GALVANISED, run=run)
+                  for top, run in ((1100, "OVER"), (600, "BETWEEN"))],
+        "infill": {"kind": "NONE"},
+    }),
+    "SLATS": ("Wooden Slats", "Träräcke stående spjälor", {
+        "posts": {"width": 70, "depth": 70, "spacing": 1500, "material": OAK},
+        "rails": [_flat(1100, width=120, height=34, material=OAK), _flat(1000, width=34, height=70, offset=52, material=OAK),
+                  _flat(200, width=34, height=70, offset=52, material=OAK)],
+        "infill": {"kind": "BALUSTERS", "shape": "RECT", "width": 70, "depth": 22, "gap": 40, "offset": 80, "up_to": "FREE", "height": 1040, "bottom": 60, "material": OAK},
+    }),
+    "CLASSIC": ("White Wood", "Träräcke vitt", {
+        "posts": {"width": 95, "depth": 95, "spacing": 2000, "above": 80, "material": WHITE},
+        "rails": [_flat(1000, shape="OVAL", width=70, height=50, run="BETWEEN", material=WHITE),
+                  _flat(120, width=70, height=45, run="BETWEEN", material=WHITE)],
+        "infill": {"kind": "BALUSTERS", "shape": "RECT", "width": 32, "depth": 32, "gap": 90, "material": WHITE},
+        "height": 1000,
+    }),
+    "SHEET": ("Solid Sheet", "Plåträcke", {
+        "posts": {"width": 50, "depth": 12, "spacing": 1200},
+        "rails": [_flat(1100, width=60, height=10)],
+        "infill": {"kind": "PANEL", "thickness": 4, "bottom": 60, "side_gap": 0, "panel": 3000, "offset": 8},
+    }),
+    "MESH": ("Steel Mesh", "Näträcke", {
+        "posts": {"width": 50, "depth": 12, "spacing": 1200},
+        "rails": [_flat(1100, width=50, height=10)],
+        "infill": {"kind": "MESH", "mesh": 40, "wire": 4, "frame": 25, "bottom": 70, "side_gap": 10, "panel": 3000},
+    }),
+    "WIRE": ("Wires", "Vajerräcke", {
+        "posts": {"shape": "RECT", "width": 40, "depth": 40, "spacing": 1200, "foot": "PLATE", "material": STAINLESS},
+        "rails": [_flat(1100, shape="ROUND", width=42, height=42, material=STAINLESS)],
+        "infill": {"kind": "BARS", "shape": "ROUND", "width": 4, "depth": 4, "gap": 95, "material": STAINLESS},
+    }),
+    "SIDE_STEEL": ("Steel, on Edge", "Pinnräcke sidomonterat", {
+        "offset": -40,
+        "posts": {"width": 50, "depth": 12, "spacing": 1200, "foot": "SIDE", "drop": 200, "plate": 90},
+        "rails": [_flat(1100, width=50, height=10), _flat(60, width=40, height=10, run="BETWEEN")],
+        "infill": {"kind": "BALUSTERS", "shape": "ROUND", "width": 12, "depth": 12, "gap": 98},
+    }),
+    "WALL_RAIL": ("On a Wall", "Ledstång på vägg", {
+        "height": 900, "posts": {"on": False}, "rails": [], "infill": {"kind": "NONE"},
+        "handrails": [{"top": 900, "offset": 70, "end": "WALL", "extend": 0}],
+    }),
+}  # fmt: skip
+
+
+def preset(key: str) -> dict:
+    return complete(PRESETS[key][2])

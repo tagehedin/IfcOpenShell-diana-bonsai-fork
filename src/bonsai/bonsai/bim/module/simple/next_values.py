@@ -124,6 +124,12 @@ VALUES = {
             of="fork_turning_stair",
         ),
     ),
+    "RAILING": (
+        Next("Base", "base", about="How high above the storey the next one stands", of="fork_railing"),
+        Next(
+            "From Edge", "from_edge", about="From the edge of the floor to its middle, along edges", of="fork_railing"
+        ),
+    ),
     "GLASS": (
         Next("Height", "height", 0.2, "Height of the next curtain wall", of="fork_curtain_wall"),
         Next(

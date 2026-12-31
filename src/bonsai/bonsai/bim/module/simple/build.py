@@ -133,6 +133,16 @@ def chosen_type() -> int:
     return int(chosen) if chosen and chosen.isdigit() else 0
 
 
+def own_railing(type_id: int) -> bool:
+    """Is it a type of the Railing tool? Bonsai's own railing types are drawn as before."""
+    from bonsai.bim.module.railing import builder
+
+    try:
+        return bool(type_id and builder.design_of(tool.Ifc.get().by_id(type_id)))
+    except RuntimeError:
+        return False
+
+
 def list_types(of_class: str) -> None:
     """Bonsai lists the types of the tool that was used last until its header is drawn again."""
     from bonsai.bim.module.model.data import AuthoringData
@@ -271,6 +281,8 @@ class Build(bpy.types.Operator):
                 self.report({"WARNING"}, "A floor finish lies in a room, and this storey has none yet. See Spaces")
                 return {"CANCELLED"}
             bpy.ops.bim.fork_floor_area_draw("INVOKE_DEFAULT", finish=str(wanted))
+        elif draw and self.thing == "RAILING" and own_railing(wanted):
+            bpy.ops.bim.fork_railing_draw("INVOKE_DEFAULT", type_id=wanted)
         elif draw:
             bpy.ops.bim.hotkey("INVOKE_DEFAULT", hotkey="S_A")
         return {"FINISHED"}

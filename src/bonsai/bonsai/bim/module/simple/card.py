@@ -41,6 +41,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import operator as glass
+from bonsai.bim.module.railing import operator as railings
 
 from . import build, build_here, cabinet_card, explore_menu, modes
 
@@ -745,6 +746,10 @@ ITEMS = {
     "TURN_STAIR": Item("Turn Other Way", BUTTON, _can("fork_turning_stair_flip"), _run("fork_turning_stair_flip")),
     "EDIT_RAMP": Item("Edit Ramp", BUTTON, _can("fork_ramp_edit"), _run("fork_ramp_edit")),
     "EDIT_RAIL": Item("Edit Rail", BUTTON, _can("fork_bent_rail_edit"), _run("fork_bent_rail_edit")),
+    "RAILING_LENGTH": Item("Length", NUMBER, lambda obj, element: railings.length_of(element), lambda metres: bpy.ops.bim.fork_railing_length("EXEC_DEFAULT", True, length=metres), least=0.05),
+    "RAILING_ENDS": Item("Ends, Position", BUTTON, _can("fork_railing_edit"), _run("fork_railing_edit"), "Posts at its ends, and how far it stands from its line"),
+    "RAILING_LINE": Item("Redraw Line", BUTTON, _can("fork_railing_edit"), _run("fork_railing_draw", again=True), "Click a new line for this railing"),
+    "RAILING_FLIP": Item("Flip Side", BUTTON, _can("fork_railing_flip"), _run("fork_railing_flip"), "Turn it over to the other side of its line"),
     "PANELS": Item("Panes, Doors", BUTTON, _can("fork_curtain_wall_panels"), _run("fork_curtain_wall_panels"), "Pick single panes and doors. Esc goes out"),
     "EDIT_GLASS": Item("Grid, Frame", BUTTON, _can("fork_curtain_wall_edit"), _run("fork_curtain_wall_edit")),
     "TURN": Item("Turn 90", BUTTON, _is_free, _turn),
@@ -865,6 +870,11 @@ CARDS = (
     ("IfcColumn", "Column", ("COLUMN_HEIGHT", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
     ("IfcBeam", "Beam", ("BEAM_LENGTH", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
     ("IfcMember", "Member", ("BEAM_LENGTH", "TYPE", "STOREY", "ABOVE", "TURN", "COPY")),
+    (
+        "IfcRailing",
+        "Railing",
+        ("RAILING_LENGTH", "TYPE", "STOREY", *OWN, "RAILING_ENDS", "RAILING_LINE", "RAILING_FLIP", "COPY"),
+    ),
     ("IfcElement", "", ("CABINET", *PIECE, "TYPE", "STOREY", *OWN, "TURN", "COPY")),
     ("IfcGridAxis", "Grid Axis", AXIS),
     ("IfcAnnotation", "Note", ("OPEN_VIEW", "TEXT", "COPY")),

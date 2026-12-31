@@ -35,6 +35,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.draw_dimension import lock_view, values
 from bonsai.bim.module.painted_view import frame
 from bonsai.bim.module.project import hidden_list
+from bonsai.bim.module.railing import builder as railings
 from bonsai.bim.module.town import reach
 
 from . import (
@@ -116,12 +117,19 @@ def action_at(context, event) -> tuple | None:
     return found
 
 
-MAKES = {*new_type.KINDS, *new_opening.PSETS, *new_profile.THINGS}  # these have a window of their own for new types
+MAKES = {
+    *new_type.KINDS,
+    *new_opening.PSETS,
+    *new_profile.THINGS,
+    "RAILING",
+}  # these have a window of their own for new types
 
 
 def make_type(thing: str, type_id: int = 0) -> None:
     """New type, or change this one."""
-    if thing in new_profile.THINGS and (not type_id or new_profile.has_profile(tool.Ifc.get().by_id(type_id))):
+    if thing == "RAILING" and (not type_id or railings.design_of(tool.Ifc.get().by_id(type_id))):
+        bpy.ops.bim.fork_railing_type("INVOKE_DEFAULT", type_id=type_id)
+    elif thing in new_profile.THINGS and (not type_id or new_profile.has_profile(tool.Ifc.get().by_id(type_id))):
         bpy.ops.bim.fork_simple_new_profile("INVOKE_DEFAULT", thing=thing, type_id=type_id)
     else:
         bpy.ops.bim.fork_simple_new_type("INVOKE_DEFAULT", thing=thing, type_id=type_id)
@@ -736,6 +744,8 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
             chips.append(("+", ("new_type", thing), False))
         if thing == "COLUMN" and chosen and len(tool.Spatial.get_grid_props().grid_axes):
             chips.append(("On Every Crossing", ("crossings",), False))
+        if thing == "RAILING" and build.own_railing(chosen):
+            chips.append(("Along Edges", ("railing_edges",), False))
     values = next_values.of_thing(thing) if chosen or not build.ALL[thing][2] else ()
     parts = [(v, f"{v.label} " if v.label else "", next_values.shown(v)) for v in values]
     room = sum(_width(label + value, size) + 20 * u for _v, label, value in parts)
@@ -1422,6 +1432,7 @@ class Press(bpy.types.Operator):
             "piece": "Place this one. Ctrl and the wheel go through all of them",
             "pieces": "Choose among all of them",
             "axis": "Change this axis of the grid",
+            "railing_edges": "Click the edges of floors and stairs that get a railing. Edges that meet become one",
             "crossings": "Place the chosen column wherever the axes of the grids cross",
             "unfold": "Show all that can be changed",
             "strip": "Change its name and settings",
@@ -1586,6 +1597,10 @@ class Press(bpy.types.Operator):
         elif what == "axis":
             if obj := tool.Ifc.get_object(tool.Ifc.get().by_id(rest[0])):
                 tool.Blender.select_and_activate_single_object(context, obj)
+        elif what == "railing_edges":
+            for obj in context.selected_objects:
+                obj.select_set(False)
+            bpy.ops.bim.fork_railing_place_edges("INVOKE_DEFAULT", type_id=build.chosen_type())
         elif what == "crossings":
             for obj in context.selected_objects:
                 obj.select_set(False)
