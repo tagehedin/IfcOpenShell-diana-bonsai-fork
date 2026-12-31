@@ -469,8 +469,9 @@ def _areas(out: Building, readers) -> list:
         for zone in zones:
             for s in apartments.rooms_of(zone):
                 flat_of[s.GlobalId] = zone.GlobalId
-    edges = []
-    for z in levels:
+    slabs = [p for r in readers for p in r.parts if p.element.is_a("IfcSlab")]
+    edges, below = [], []
+    for z in levels:  # from the lowest
         cut = z + CUT
         here = lambda parts: [f for p in parts if p.low <= cut <= p.high and (f := p.foot()) is not None]
         flats = defaultdict(list)
@@ -478,11 +479,16 @@ def _areas(out: Building, readers) -> list:
             if s.GlobalId in flat_of and p.low <= cut <= p.high and p.foot() is not None:
                 flats[flat_of[s.GlobalId]].append(p.foot())
         areas = areor.storey_areas(here(walls), here(columns), here([p for _s, p in rooms]), list(flats.values()), [])
+        edge = areas["BTA"]
+        floors = [f for p in slabs if abs(p.high - z) <= 0.3 and (f := p.foot()) is not None]
+        holes = areor.open_air(areas["BRA"], below, floors)
+        below += areas["BRA"]
+        areas = areor.without(areas, holes)
         out.gross += areor.area(areas["BTA"])
         out.inner += areor.area(areas["BRA"])
         out.homes += areor.area(areas["BOA"])
-        if areas["BTA"]:
-            edges.append((cut, shapely.union_all(areas["BTA"]).boundary.buffer(areor.TOUCH)))
+        if edge:
+            edges.append((cut, shapely.union_all(edge).boundary.buffer(areor.TOUCH)))
     return edges
 
 

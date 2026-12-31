@@ -186,7 +186,8 @@ def _measure(ifc_file) -> dict:
             apartments[space.id()] = zone.id()
     cache = {}
     out = {}
-    for storey in all_storeys:
+    below: list = []  # BRA of the storeys under this one
+    for storey in all_storeys:  # from the lowest
         z = tool.Ifc.get_object(storey).matrix_world.translation.z
         cut = z + CUT
         walls, others, rooms, slabs = [], [], [], []
@@ -209,9 +210,10 @@ def _measure(ifc_file) -> dict:
                 walls.append(poly)
             else:
                 others.append(poly)
-        out[storey.id()] = logic.storey_areas(
-            walls, others, rooms, list(flats.values()), [s for s in slabs if s is not None]
-        )
+        slabs = [s for s in slabs if s is not None]
+        areas = logic.storey_areas(walls, others, rooms, list(flats.values()), slabs)
+        out[storey.id()] = logic.without(areas, logic.open_air(areas["BRA"], below, slabs))
+        below += areas["BRA"]
     return out
 
 

@@ -28,6 +28,8 @@ What v1 measures (plan polygons in metres, one storey at a time):
   roof terrace counts too: v1 cannot tell), pieces from 0.5 m².
 - BYA: the union of the outlines of the storeys above ground.
 - A_temp: BRA of the storeys marked heated (every storey unless set otherwise).
+- Open air above a room below (double height, a hole over 5 m² in the floor) is in none of them. Smaller holes are taken
+  for stairs, lifts and shafts, which count.
 Not applied: the 1.90 m height rule, sloping ceilings, shafts over 0.30 m, stairwells counted once.
 """
 
@@ -39,6 +41,7 @@ from shapely.ops import unary_union
 CLOSE_BTA = 0.2  # half the largest gap that is closed (0.4 m)
 CLOSE_BOA = 0.15
 MIN_PIECE = 0.5
+VOID = 5.0  # m²: a larger hole in a floor is open air above the room below
 TOUCH = 0.03
 TYPES = ("BTA", "BRA", "BOA", "BIA", "OPA")
 COLOURS = {"BTA": "#d9d9d9", "BRA": "#c6dbef", "BOA": "#fdd0a2", "BIA": "#c7e9c0", "OPA": "#dadaeb", "BYA": "#fcbba1"}
@@ -94,6 +97,30 @@ def storey_areas(walls: list, others: list, rooms: list, apartments: list[list],
             if p.intersects(touch)
         ]
     return {"BTA": bta, "BRA": bra, "BOA": boa, "BIA": bia, "OPA": opa}
+
+
+def open_air(inside: list, below: list, floors: list) -> list[Polygon]:
+    """Where a storey has no floor, but the room below reaches up through it. inside: BRA of the storey, below: BRA of the
+    storeys under it, floors: the slabs at its level. Nothing when no floor is drawn, or almost none (it is in another file)."""
+    floors = [f for f in floors if f is not None and not f.is_empty]
+    if not inside or not below or not floors:
+        return []
+    over = unary_union(inside).intersection(unary_union(below))
+    if over.is_empty:
+        return []
+    grown = unary_union(floors).buffer(0.3, join_style="mitre")  # to the walls, whose inner leaf may stand on the slab
+    holes = _clean(over.difference(grown).buffer(-0.1).buffer(0.1, join_style="mitre"))
+    real = [h.buffer(0.3, join_style="mitre").intersection(over) for h in holes]  # as large as it was before that
+    out = [p for h in real for p in _clean(h) if h.area > VOID]
+    return out if area(out) <= 0.75 * over.area else []
+
+
+def without(areas: dict, holes: list[Polygon]) -> dict:
+    """The areas of a storey without the open air in it."""
+    if not holes:
+        return areas
+    gone = unary_union(holes)
+    return {k: v if k == "OPA" else _clean(unary_union(v).difference(gone)) if v else v for k, v in areas.items()}
 
 
 def area(polys) -> float:
