@@ -306,6 +306,13 @@ def _rules_changed(self, context):
     self.use, self.stair, self.load = next(iter(rules.get(self.rules).uses)), ORDINARY, _load_items(self, context)[0][0]
 
 
+def _counted_changed(self, context) -> None:
+    if self.counted:
+        self.above, self.below = 0, -1
+    else:
+        self.above, self.below = max(self.above, 1), max(self.below, 0)
+
+
 class FireCheck(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_fire_check"
     bl_label = "Fire Check"
@@ -320,6 +327,7 @@ class FireCheck(bpy.types.Operator, tool.Ifc.Operator):
         name="Use", description="Occupancy class: how people use the building", items=_use_items
     )
     house: bpy.props.BoolProperty(name="One- or Two-Family House", description="Also a terraced house. Without it the dwellings are taken as flats", default=False)  # fmt: skip
+    counted: bpy.props.BoolProperty(name="Count the Storeys in the Model", description="Untick it to type how many there are, when the model shows only a part of the building", default=True, update=_counted_changed, options={"SKIP_SAVE"})  # fmt: skip
     above: bpy.props.IntProperty(name="Storeys Above Ground", description="0: counted in the model", default=0, min=0, max=60)  # fmt: skip
     below: bpy.props.IntProperty(name="Storeys Below Ground", description="-1: counted in the model", default=-1, min=-1, max=10)  # fmt: skip
     persons: bpy.props.IntProperty(name="Persons", description="In the largest shop, office or hall. 0: not known", default=0, min=0, soft_max=2000)  # fmt: skip
@@ -343,6 +351,7 @@ class FireCheck(bpy.types.Operator, tool.Ifc.Operator):
                 setattr(self, key, value)
             except TypeError:  # another tool has written something else there
                 pass
+        self.counted = self.above == 0 and self.below == -1
         return context.window_manager.invoke_props_dialog(self, width=420, title="Fire Check", confirm_text="Check")
 
     def draw(self, context):
@@ -353,9 +362,11 @@ class FireCheck(bpy.types.Operator, tool.Ifc.Operator):
             layout.prop(self, "house")
         else:
             layout.prop(self, "persons")
-        row = layout.row(align=True)
-        row.prop(self, "above")
-        row.prop(self, "below")
+        layout.prop(self, "counted")
+        if not self.counted:
+            row = layout.row(align=True)
+            row.prop(self, "above")
+            row.prop(self, "below")
         if not (self.house and home):
             if chosen.stairwells:
                 layout.prop(self, "stair")

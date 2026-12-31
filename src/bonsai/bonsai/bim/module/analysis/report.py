@@ -47,7 +47,12 @@ def build(answer: Answer, name: str, project: str, is_old: bool = False) -> byte
 
     def out() -> None:
         if batch:
-            lay.table(WIDTHS, batch, [(t, "F2", pdf.HEAD) for t in ("What", "Result", "Verdict", "Note")])
+            # a column that says nothing in this table gives its room to the note
+            kept = [i for i in range(4) if i in (0, 3) or any(row[i][0] for row in batch)]
+            widths = [WIDTHS[i] for i in kept]
+            widths[-1] += sum(WIDTHS) - sum(widths)
+            heads = [(t, "F2", pdf.HEAD) for t in ("What", "Result", "Verdict", "Note")]
+            lay.table(widths, [[row[i] for i in kept] for row in batch], [heads[i] for i in kept])
             lay.y -= 10
             batch.clear()
 

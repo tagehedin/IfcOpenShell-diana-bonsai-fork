@@ -321,8 +321,14 @@ class MakeFrame(bpy.types.Operator, tool.Ifc.Operator):
         layout.label(text="A draft. A structural engineer has to check it before anything is built.", icon="ERROR")
 
     def _execute(self, context):
-        global _house
+        global _house, _working
         house = open_house()
+        if not self.asked:  # without the window: the loads of the project, not the usual ones
+            _working = True
+            for key in SITE_NAMES:
+                if not self.properties.is_property_set(key):
+                    setattr(self, key, str(house.site.safety) if key == "safety" else getattr(house.site, key))
+            _working = False
         chosen = Site(int(self.safety), self.snow_zone, self.vb, self.terrain, house.site.height)
         house.site = chosen
         element = _site_element()
