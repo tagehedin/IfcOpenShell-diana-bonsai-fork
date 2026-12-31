@@ -39,6 +39,7 @@ from mathutils import Matrix
 
 import bonsai.core.geometry
 import bonsai.tool as tool
+from bonsai.bim.module.rooms import open_air
 from bonsai.bim.module.rooms import rooms_core as rc
 
 if TYPE_CHECKING:
@@ -136,6 +137,7 @@ class StoreyGeometry:
         # already cut (exported models), and give the door and window sizes for room data.
         self.opening_shapes = _opening_shapes(self.ifc_file, storey)
         self.regions = rc.wall_regions(self.ifc_file, self.wall_shapes, self.cut_z, self.opening_shapes)
+        open_air.divide(self.ifc_file, self.regions, self.wall_shapes, rc.storey_z(self.ifc_file, storey))
         self.spaces = rc.storey_spaces(storey)
         self.space_shapes = rc.build_shapes(self.ifc_file, self.spaces)
         self.footprints = {}

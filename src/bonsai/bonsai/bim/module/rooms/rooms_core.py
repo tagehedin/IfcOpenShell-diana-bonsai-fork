@@ -309,7 +309,12 @@ class WallRegions:
     def __init__(self, polygons: list, sections: list):
         self.polygons = polygons
         self.sections = sections
+        self.voids: list = []  # see open_air.py
         self.tree = shapely.STRtree(polygons) if polygons else None
+
+    def replace(self, whole, parts: list) -> None:
+        self.polygons = [p for p in self.polygons if p is not whole] + parts
+        self.tree = shapely.STRtree(self.polygons) if self.polygons else None
 
     def touching(self, geometry) -> list:
         if self.tree is None:
@@ -445,7 +450,9 @@ def match_room(old: Optional[shapely.Polygon], base_z: float, regions: WallRegio
     if old is None:
         return RoomMatch(RoomMatch.NO_GEOMETRY)
     best, best_overlap = None, 0.0
-    for region in regions.touching(old):
+    # a room that was drawn over the open air on purpose is compared with the walls alone
+    drawn_over = [whole for hole, whole in regions.voids if hole.intersection(old).area > 0.5 * hole.area]
+    for region in drawn_over + regions.touching(old):
         if is_wall_section(region, regions.sections):
             continue
         overlap = region.intersection(old).area
