@@ -29,6 +29,7 @@ Roof;;;stud;Timber roof, insulated, with roofing;m²;2900;400;yes;Own judgement,
 Roof;;;clt;CLT roof, insulated, with waterproofing;m²;3600;1050;yes;Own judgement, not a published price;2026-12;
 Roof;;;;Roof, layers not known, insulated, with roofing;m²;2900;400;yes;Own judgement, not a published price;2026-12;
 Ground slab;;;;Slab on ground, insulated, with groundwork;m²;2000;;;Offerta guide price, slab on ground per m² 1 500–4 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/tomt-och-markarbeten/vad-kostar-en-grundgjutning);2026-12;
+Ground slab;;;;Slab on ground of a one-family house, insulated, with groundwork;m²;1360;;;Offerta guide price, foundation of a villa of 100–130 m² 130 000–300 000 kr with VAT, middle of both spans, /1.25 VAT /1.10 fee (offerta.se/guider/tomt-och-markarbeten/vad-kostar-en-grundgjutning);2026-12;House
 Foundation;;;;Concrete footing or ground beam;m³;5500;;yes;Own judgement, not a published price;2026-12;
 Decking;;;;Decking on joists;m²;1500;;yes;Own judgement, not a published price;2026-12;
 Window;;;;Window, alu-clad timber, triple glazed, fitted;m²;7270;;;BeBo (Energimyndigheten), Vägledning lönsamhet och kostnader 2024-01-31, example cost of changing to alu-clad timber windows: 8 000 kr/m² window, /1.10 fee. It does not say if VAT is in it, and builds partly on Repab or similar lists (bebostad.se/media/6643);2024-01;
@@ -45,7 +46,7 @@ Stair;;;concrete;Concrete stair, one storey;pcs;60000;;yes;Own judgement, not a 
 Stair;*straight*;;;Straight timber stair, one storey;pcs;23600;;;Offerta guide price, straight timber stair 15 000–50 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/bygg-och-renovering/vad-kostar-trappor);2026-12;
 Stair;;;;L or U shaped timber stair with railing, one storey;pcs;40000;;;Offerta guide price, L or U shaped stair 30 000–80 000 kr with VAT, middle of the span, /1.25 VAT /1.10 fee (offerta.se/guider/bygg-och-renovering/vad-kostar-trappor);2026-12;
 Ramp;;;;Ramp;m²;2500;;yes;Own judgement, not a published price;2026-12;
-Lift;;;;Lift and lock systems, per m² of the whole house;m² BTA;405;;;SBUF 13855 (final report, table 3.2 and 3.3), mean of six multi-family projects: 2.5 % of 16 200 kr/m² BTA in January 2019;2019-01;Flats
+Lift;;;;Lift and lock systems, per m² of the whole house;m² BTA;368;;;SBUF 13855 (final report, table 3.2 and 3.3), mean of six multi-family projects: 2.5 % of 16 200 kr/m² BTA in January 2019, /1.10 fee;2019-01;Flats
 Lift;;;;Lift;pcs;400000;;yes;Own judgement, not a published price;2026-12;
 Railing;*glass*;;;Glass railing, fitted;m;6000;;yes;Own judgement, not a published price;2026-12;
 Railing;;;;Railing, fitted;m;3500;;yes;Own judgement, not a published price;2026-12;
@@ -57,5 +58,5 @@ Toilet;;;;Toilet room: finishes, sanitary ware and pipes;pcs;40000;;yes;Own judg
 Laundry;;;;Laundry: waterproofing, pipes and machines;pcs;45000;;yes;Own judgement, not a published price;2026-12;
 Column;;;;Column;m;1800;;yes;Own judgement, not a published price;2026-12;
 Beam;;;;Beam;m;1800;;yes;Own judgement, not a published price;2026-12;
-Installations;;;;Heating, water, drains, ventilation and electricity. Some pipes are also in the price of the bathrooms;m² BTA;2608;;;SBUF 13855 (final report, table 3.2 and 3.3), mean of six multi-family projects: 18.6 % less 2.5 % for lift and locks, of 16 200 kr/m² BTA in January 2019;2019-01;Flats
-Installations;;;;Heating, water, drains, ventilation and electricity, beyond bathrooms and kitchens;m² BTA;3800;;yes;Own judgement, not a published price;2026-12;
+Installations;;;;Heating, water, drains, ventilation and electricity. Some pipes are also in the price of the bathrooms;m² BTA;2371;;;SBUF 13855 (final report, table 3.2 and 3.3), mean of six multi-family projects: 18.6 % less 2.5 % for lift and locks, of 16 200 kr/m² BTA in January 2019, /1.10 fee;2019-01;Flats
+Installations;;;;Heating, water, drains, ventilation and electricity. Some pipes are also in the price of the bathrooms;m² BTA;2700;;yes;Own judgement, derived and not published: pipes, electricity and ventilation are 17.4 % of material and wages in SCB's index for small houses (PR0502, appendix 4), taken of SCB's building price for 2025 without the client's part, VAT and fee, and 0.86 m² of home per m² BTA;2026-12;

@@ -213,10 +213,9 @@ def _rows(e: sums.Estimate, chosen: RuleSet, index: Index, region: str) -> list[
     if c := sums.compared(
         e, statistics(chosen.statistics), index, region, contractor := chosen.usual("contractor", e.kind)
     ):
-        far = "OK" if 0.7 <= c["ratio"] <= 1.4 else "CLOSE"
         parts = f", of which {contractor * 100:.1f} % for the contractor" if contractor < 1 else ""
         moved = f", moved to {index.last} with the cost index" if index.last else ""
-        add(f"{chosen.statistics_name} {c['year']}, {chosen.kinds[e.kind]}", f"{money(c['now'])} per m²", f"This house is at {c['ratio'] * 100:.0f} % of it. {chosen.statistics_name}: {money(c['published'])} per m² {chosen.statistics_means} ({region}, {c['projects']} projects){parts}{moved}", "Compared with", far)  # fmt: skip
+        add(f"{chosen.statistics_name} {c['year']}, {chosen.kinds[e.kind]}", f"{money(c['now'])} per m²", f"This house is at {c['ratio'] * 100:.0f} % of it. {chosen.statistics_name}: {money(c['published'])} per m² {chosen.statistics_means} ({region}, {c['projects']} projects){parts}{moved}. {chosen.statistics_also}".strip(), "Compared with")  # fmt: skip
     if e.co2 > 0 and e.gross > 0:
         have = [l for l in e.lines if l.co2 is not None]
         value, most = e.co2 / e.gross, chosen.limit(e.kind, e.heated)

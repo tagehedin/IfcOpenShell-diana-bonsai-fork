@@ -35,7 +35,11 @@ Not applied: the 1.90 m height rule, sloping ceilings, shafts over 0.30 m, stair
 
 from __future__ import annotations
 
-from shapely.geometry import Polygon
+import re
+
+import ifcopenshell.util.element as ue
+import numpy as np
+from shapely.geometry import MultiLineString, Polygon
 from shapely.ops import unary_union
 
 CLOSE_BTA = 0.2  # half the largest gap that is closed (0.4 m)
@@ -99,9 +103,36 @@ def storey_areas(walls: list, others: list, rooms: list, apartments: list[list],
     return {"BTA": bta, "BRA": bra, "BOA": boa, "BIA": bia, "OPA": opa}
 
 
+OPEN = re.compile(r"galler|grating|räcke|railing|guard|skärm|screen|spalj|trellis|jalusi|louvre", re.I)
+
+
+def lets_air_through(wall) -> bool:
+    """A curtain wall that shuts nobody in: a grating or a guard around a terrace. By the names of the wall, its type and its
+    materials."""
+    kind = ue.get_type(wall)
+    names = [wall.Name, getattr(kind, "Name", None), *(m.Name for m in ue.get_materials(wall) if hasattr(m, "Name"))]
+    return any(OPEN.search(n) for n in names if n)
+
+
+def outline_of_glass(meshes: list):
+    """The outline of a glazed wall. Its lowest faces are often only a sill, so all of its edges are seen from above.
+    meshes: [(points, triangles)] in metres."""
+    lines = []
+    for points, faces in meshes:
+        points, faces = np.round(np.asarray(points, float)[:, :2], 2), np.asarray(faces, int)
+        if len(faces):
+            ends = points[np.concatenate((faces[:, :2], faces[:, 1:], faces[:, ::2]))].reshape(-1, 4)
+            lines.append(np.unique(ends, axis=0))
+    if not lines:
+        return None
+    ends = np.unique(np.concatenate(lines), axis=0).reshape(-1, 2, 2)
+    return unary_union(MultiLineString(list(ends)).buffer(0.02, join_style="mitre"))
+
+
 def open_air(inside: list, below: list, floors: list) -> list[Polygon]:
-    """Where a storey has no floor, but the room below reaches up through it. inside: BRA of the storey, below: BRA of the
-    storeys under it, floors: the slabs at its level. Nothing when no floor is drawn, or almost none (it is in another file)."""
+    """Where a storey has no floor, but what is below reaches up through it. inside: BRA of the storey, below: BRA and slabs of
+    the storeys under it, floors: the slabs at its level. Nothing when no floor is drawn, or almost none (it is in another
+    file)."""
     floors = [f for f in floors if f is not None and not f.is_empty]
     if not inside or not below or not floors:
         return []

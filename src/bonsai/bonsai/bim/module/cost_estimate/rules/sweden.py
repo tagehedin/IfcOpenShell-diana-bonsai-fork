@@ -54,11 +54,14 @@ SWEDEN = RuleSet(
     statistics_name="SCB",
     # SCB's "byggnadspris": what the client pays for the building without the land, with VAT and with the client's own costs
     statistics_means="with VAT, without land",
+    statistics_also="It also holds connections, sales and what the developer earns, so being near it proves nothing",
     # contractor: all weights but "6. Byggherrekostnader" in SCB's index, 8 210 and 8 060 of 10 000 (SCB, PR0502 2026-02-16,
-    # appendix 4: 1790 and 1940 for the client). Using them on a price is ours, not SCB's.
+    # appendix 4: 1790 and 1940 for the client). Those are shares of 2015. Moved to 2025, the year of the prices, with the index
+    # of each half (TAB4410, means of 2025): flats 145.17 and 172.78, houses 143.71 and 164.09. Work them out again when the
+    # statistics get a new year. Using them on a price is ours, not SCB's.
     # site: SBUF 13855, table 3.3, the mean of six multi-family projects: 9.3 % for the site and 5.9 % for its staff, of 83.2 %
     # that is not shared costs, which makes 18.3 %
-    by_kind={"HOUSE": {"contractor": 0.806}, "FLATS": {"contractor": 0.821, "site": 18.0}},
+    by_kind={"HOUSE": {"contractor": 0.784}, "FLATS": {"contractor": 0.794, "site": 18.0}},
     kinds={"HOUSE": "one-family houses built in groups", "FLATS": "multi-family houses"},
     regions=("All of Sweden", "Greater Stockholm", "Greater Gothenburg", "Greater Malmö", "Northern Sweden", "Central Sweden", "Southern Sweden"),
     climate=HERE / "sweden_climate.csv",

@@ -399,6 +399,8 @@ class _Reader:
             part = "WINDOW" if e.is_a("IfcWindow") else "OUTER_DOOR" if outer else "INNER_DOOR"
         elif e.is_a("IfcCurtainWall"):
             part, sizes = "GLAZED_FACADE", {"m²": long * high}
+            turn, move = self.matrix[:3, :3].T, self.matrix[:3, 3]
+            p._foot = areor.outline_of_glass([(v @ turn + move, f) for v, f in meshes])  # not only its lowest rail
         elif e.is_a("IfcStair") or e.is_a("IfcStairFlight"):
             kind = _kind(e)
             more = ("straight",) if kind.startswith("STRAIGHT") else ()
@@ -495,7 +497,7 @@ def _areas(out: Building, readers) -> list:
     for z in sorted(heights):
         if not levels or z - levels[-1] > 0.5:  # the same storey in two files
             levels.append(z)
-    walls = [p for r in readers for p in r.parts if p.element.is_a("IfcWall") or p.element.is_a("IfcCurtainWall")]
+    walls = [p for r in readers for p in r.parts if p.element.is_a("IfcWall") or p.element.is_a("IfcCurtainWall") and not areor.lets_air_through(p.element)]  # fmt: skip
     columns = [p for r in readers for p in r.parts if p.element.is_a("IfcColumn")]
     rooms = [(s, p) for r in readers for s, p in r.rooms if p is not None]
     flat_of = {}
@@ -516,9 +518,9 @@ def _areas(out: Building, readers) -> list:
                 flats[flat_of[s.GlobalId]].append(p.foot())
         areas = areor.storey_areas(here(walls), here(columns), here([p for _s, p in rooms]), list(flats.values()), [])
         edge = areas["BTA"]
-        floors = [f for p in slabs if abs(p.high - z) <= 0.3 and (f := p.foot()) is not None]
+        floors = [f for p in slabs if abs(p.high - z) <= 0.4 and (f := p.foot()) is not None]
         holes = areor.open_air(areas["BRA"], below, floors)
-        below += areas["BRA"]
+        below += areas["BRA"] + floors
         areas = areor.without(areas, holes)
         out.gross += areor.area(areas["BTA"])
         out.inner += areor.area(areas["BRA"])

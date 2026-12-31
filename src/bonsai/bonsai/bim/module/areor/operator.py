@@ -113,6 +113,21 @@ def _footprint(obj, cache):
     return cache[key]
 
 
+def _glass_wall(wall) -> tuple:
+    """(outline, (lowest, highest)) of a curtain wall: its own shape, or that of its frame and panes."""
+    from bonsai.bim.module.room_finish.operator import _world_mesh
+
+    meshes, heights = [], []
+    for part in (wall, *(ifcopenshell.util.element.get_parts(wall) or [])):
+        obj = tool.Ifc.get_object(part)
+        if obj is None or obj.type != "MESH" or part.is_a("IfcRailing"):
+            continue
+        if (shape := _world_mesh(obj)) is not None and len(shape["verts"]):
+            meshes.append((shape["verts"], shape["faces"]))
+            heights += [float(shape["verts"][:, 2].min()), float(shape["verts"][:, 2].max())]
+    return logic.outline_of_glass(meshes), (min(heights, default=0.0), max(heights, default=0.0))
+
+
 def storeys(ifc_file) -> list:
     out = [s for s in ifc_file.by_type("IfcBuildingStorey") if tool.Ifc.get_object(s) is not None]
     return sorted(out, key=lambda s: tool.Ifc.get_object(s).matrix_world.translation.z)
@@ -166,6 +181,13 @@ def _measure(ifc_file) -> dict:
         if statuses.get(e.id()) == "DEMOLISH":
             continue
         obj = tool.Ifc.get_object(e)
+        if e.is_a("IfcCurtainWall"):
+            if logic.lets_air_through(e):
+                continue
+            outline, (z0, z1) = _glass_wall(e)
+            if outline is not None:
+                items.append((e, outline, (z0, z1)))
+            continue
         if obj is None or obj.type != "MESH":
             continue
         if e.is_a("IfcSlab") and ifcopenshell.util.element.get_predefined_type(e) not in (
@@ -199,7 +221,7 @@ def _measure(ifc_file) -> dict:
                 continue
             if not (z0 <= cut <= z1):
                 continue
-            poly = _footprint(obj, cache)
+            poly = _footprint(obj, cache) if hasattr(obj, "matrix_world") else obj
             if poly is None:
                 continue
             if e.is_a("IfcSpace"):
@@ -213,7 +235,7 @@ def _measure(ifc_file) -> dict:
         slabs = [s for s in slabs if s is not None]
         areas = logic.storey_areas(walls, others, rooms, list(flats.values()), slabs)
         out[storey.id()] = logic.without(areas, logic.open_air(areas["BRA"], below, slabs))
-        below += areas["BRA"]
+        below += areas["BRA"] + slabs
     return out
 
 

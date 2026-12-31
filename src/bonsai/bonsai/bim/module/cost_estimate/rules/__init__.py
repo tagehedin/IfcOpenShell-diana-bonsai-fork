@@ -56,6 +56,7 @@ class RuleSet:
     statistics: Path | None = None
     statistics_name: str = ""
     statistics_means: str = ""  # what the published price holds: "with VAT, without land"
+    statistics_also: str = ""  # what it holds that this estimate does not
     contractor: float = 1.0  # how much of the published price is the contractor's
     kinds: dict = field(default_factory=lambda: {"HOUSE": "one-family houses", "FLATS": "multi-family houses"})
     regions: tuple = ()  # the first one is the whole country
