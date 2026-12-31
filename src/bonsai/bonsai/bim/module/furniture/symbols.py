@@ -25,7 +25,13 @@ MANY_LEAVES = (
     "UNDERGROWTH",
     "FAN_PALM",
 )  # small leaves: a calmer outline
-DENSE = ("TREE", "FOREST_TREE", "CONIFER", "BUSH")  # thousands of leaves: worked out from points, not from every face
+DENSE = (
+    "TREE",
+    "SLIM_TREE",
+    "FOREST_TREE",
+    "CONIFER",
+    "BUSH",
+)  # thousands of leaves: worked out from points, not from every face
 VIEWS = ("ELEVATION_VIEW", "SECTION_VIEW")
 BELOW_CUT = 0.002  # m
 CLOSES = 0.012  # m
