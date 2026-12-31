@@ -166,7 +166,8 @@ def _elements(whole: bool) -> list:
 
 
 def _sum(self, elements) -> None:
-    """What many cost together, in each material."""
+    """What many cost together, in each material. The faults of the one that will be built are told one by one."""
+    sums = []
     for material in ("TIMBER", "CONCRETE"):
         total, faults = 0.0, []
         before, _house.chosen = _house.chosen, {d.element.id(): (material, None) for d in _house.decks}
@@ -177,8 +178,12 @@ def _sum(self, elements) -> None:
             except CannotStand as error:
                 faults.append((element, str(error)))
         _house.chosen = before
+        sums.append((total + 1e6 * len(faults), material, total, faults))
+    cheapest = min(sums, key=lambda s: s[0])[1]
+    for _order, material, total, faults in sums:
         _told.append(("INFO", f"{WORDS[material]}: {kronor(total)}" + (f", but {len(faults)} of {len(elements)} cannot be built so" if faults else "")))  # fmt: skip
-        _told.extend(("ERROR", f"{builder.label(e)}: {why}") for e, why in faults[:3])
+        if material == (self.material if self.material in WORDS else cheapest):
+            _told.extend(("ERROR", f"{builder.label(e)}: {why}") for e, why in faults[:3])
     if self.whole and self.material != "CONCRETE":
         before = _house.chosen, _house.walls_chosen
         _house.chosen, _house.walls_chosen = {d.element.id(): ("TIMBER", None) for d in _house.decks}, {}
