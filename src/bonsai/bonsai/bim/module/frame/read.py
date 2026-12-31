@@ -242,20 +242,21 @@ class House:
         w.foot = max(floors, default=w.low)
 
     def _corners(self) -> None:
-        """Where two walls meet, the longer one goes through."""
+        """At a corner the longer wall goes through, to the outside of the other's frame. Elsewhere walls end against."""
         for w in self.walls:
             for end, u in ((0, 0.0), (1, w.length)):
                 for o in self.walls:
                     if o is w or o.low > w.high - 0.3 or o.high < w.low + 0.3 or abs(float(o.way @ w.way)) > 0.3:
                         continue
-                    if (o.length, o.element.id()) < (w.length, w.element.id()):
-                        continue
                     rel = w.at(u, w.middle) - o.start
                     along, beside = float(rel @ o.way), float(rel @ o.left)
                     if -0.05 < along < o.length + 0.05 and o.y0 - 0.05 < beside < o.y1 + 0.05:
                         depth = min(0.22, o.room / 1000)
-                        # from this end to the near face of the other's frame
-                        face = o.middle + math.copysign(depth / 2, float((w.at(w.length / 2, 0) - o.start) @ o.left) - o.middle)  # fmt: skip
+                        at_corner = min(along, o.length - along) < w.thick + 0.05
+                        through = at_corner and (o.length, o.element.id()) < (w.length, w.element.id())
+                        # from this end to the near face of the other's frame, or to its far face
+                        near = math.copysign(depth / 2, float((w.at(w.length / 2, 0) - o.start) @ o.left) - o.middle)
+                        face = o.middle - near if through else o.middle + near
                         cross = float(w.way @ o.left)
                         gap = (face - beside) / cross
                         w.trim[end] = max(w.trim[end], gap if end == 0 else -gap, 0.0)

@@ -25,6 +25,7 @@ import bpy
 
 import bonsai.tool as tool
 from bonsai.bim.module.frame import builder, follow, operator
+from bonsai.bim.module.project import visibility_why
 
 
 class BIM_PT_fork_frame(bpy.types.Panel):
@@ -65,6 +66,7 @@ classes = (*operator.classes, follow.FramesFollow, BIM_PT_fork_frame)
 def register():
     bpy.types.WindowManager.fork_frame_alone = bpy.props.BoolProperty(options={"SKIP_SAVE"})
     follow.install()
+    visibility_why.register_checker("frames", operator.why_not_seen)
 
 
 def unregister():

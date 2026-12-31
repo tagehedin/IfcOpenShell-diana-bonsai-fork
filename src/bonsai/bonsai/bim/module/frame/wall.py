@@ -95,9 +95,9 @@ class Frame:
     down: list = field(
         default_factory=list
     )  # [((x, y), {case: kN}, LINE, BEAM or POST)]: what it puts on what is below
-    boards: float = 0.0  # kr of the price: boards, which are not drawn
     deep: float = 0.0  # mm: what hangs below the other beams
     guessed: float = 0.0  # kr that rest on prices that are worked out
+    boards: float = 0.0  # kr of the price: boards, which are not drawn
 
     @property
     def most(self):

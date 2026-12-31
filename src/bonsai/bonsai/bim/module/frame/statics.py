@@ -48,13 +48,27 @@ class Span:
             self.left[case] = self.left.get(case, 0) + left
             self.right[case] = self.right.get(case, 0) + total - left
         self.cases = tuple(self.moment)
+        self._most: dict = {}  # the same for every section that is tried
 
     def sum(self, store, factors) -> np.ndarray:
         return sum((store[c] * f for c, f in factors.items() if c in store), np.zeros(N))
 
+    def most(self, what: str, factors) -> float:
+        """The greatest "moment" (kNm) or "shear" (kN)."""
+        key = (what, *factors.items())
+        if key not in self._most:
+            self._most[key] = float(np.abs(self.sum(getattr(self, what), factors)).max())
+        return self._most[key]
+
     def deflection(self, factors, ei: float) -> float:
         """mm, with ei in kNm2."""
-        curve = self.sum(self.moment, factors) / ei
+        key = ("sag", *factors.items())
+        if key not in self._most:
+            self._most[key] = self._sag(factors)
+        return self._most[key] / ei
+
+    def _sag(self, factors) -> float:
+        curve = self.sum(self.moment, factors)
         step = self.length / (N - 1)
         slope = np.concatenate(([0], np.cumsum((curve[1:] + curve[:-1]) / 2 * step)))
         w = np.concatenate(([0], np.cumsum((slope[1:] + slope[:-1]) / 2 * step)))

@@ -44,6 +44,47 @@ TERRAINS = (
 )
 
 
+ENGLISH = {
+    "nedböjning slutlig": "sag in the long run",
+    "nedböjning direkt": "sag",
+    "knäckning + böjning": "buckling and bending",
+    "tryck och knäckning": "pressure and buckling",
+    "knäckning veka": "buckling the thin way",
+    "tryck i betongen": "pressure in the concrete",
+    "balk över öppning": "beam over the opening",
+    "Karmregel under öppning": "Rail under the opening",
+    "tryck mot syll": "pressure on the sill",
+    "utböjning vind": "bending out by wind",
+    "upplagstryck": "pressure at its support",
+    "egenfrekvens": "vibration",
+    "impuls": "vibration when stepped on",
+    "svikt 1 kN": "springiness",
+    "nedböjning": "sag",
+    "knäckning": "buckling",
+    "tvärkraft": "shear",
+    "armering": "reinforcement",
+    "böjning": "bending",
+    "Betongbjälklag": "Concrete slab",
+    "Betongtak": "Concrete roof",
+    "Betongvägg": "Concrete wall",
+    "Golvbjälke": "Joist",
+    "Takbjälke": "Roof joist",
+    "Huvudbalk": "Main beam",
+    "Överliggare": "Lintel",
+    "Stolpe i vägg": "Post in the wall",
+    "Väggregel": "Stud",
+    "Stolpe": "Post",
+    "Balk": "Beam",
+}
+
+
+def english(text: str) -> str:
+    """The file says it in Swedish, the window in English."""
+    for swedish, word in ENGLISH.items():
+        text = text.replace(swedish, word)
+    return text
+
+
 def kronor(value: float) -> str:
     return f"{round(value, -1):,.0f} kr".replace(",", " ")
 
@@ -110,10 +151,42 @@ _house: read.House | None = None
 _choices: list = [("-1", "The cheapest", "")]
 _told: list = []  # [(icon, text)]
 _working = False
+_ids: list[int] = []  # what was selected when the window opened. Blender calls _work_out with its fields only,
+_known = False  # so all else about the window is kept here
 
 
 def _list_choices(self, context):
     return _choices
+
+
+def _elements(whole: bool) -> list:
+    if whole:
+        return [h.element for h in (*sorted(_house.decks, key=lambda d: -d.high), *sorted(_house.walls, key=lambda w: -w.high))]  # fmt: skip
+    return [tool.Ifc.get().by_id(i) for i in _ids]
+
+
+def _sum(self, elements) -> None:
+    """What many cost together, in each material."""
+    for material in ("TIMBER", "CONCRETE"):
+        total, faults = 0.0, []
+        before, _house.chosen = _house.chosen, {d.element.id(): (material, None) for d in _house.decks}
+        for element in elements:
+            try:
+                _what, frames = builder.work_out(_house, element, material)
+                total += sum(f.price for f, _p in frames)
+            except CannotStand as error:
+                faults.append((element, str(error)))
+        _house.chosen = before
+        _told.append(("INFO", f"{WORDS[material]}: {kronor(total)}" + (f", but {len(faults)} of {len(elements)} cannot be built so" if faults else "")))  # fmt: skip
+        _told.extend(("ERROR", f"{builder.label(e)}: {why}") for e, why in faults[:3])
+    if self.whole and self.material != "CONCRETE":
+        before = _house.chosen, _house.walls_chosen
+        _house.chosen, _house.walls_chosen = {d.element.id(): ("TIMBER", None) for d in _house.decks}, {}
+        try:
+            _told.extend(("CHECKMARK" if v.nails else "ERROR", f"Wind on {v.text}") for v in stability.check(_house))
+        except CannotStand:
+            pass
+        _house.chosen, _house.walls_chosen = before
 
 
 def _work_out(self, context=None) -> None:
@@ -125,12 +198,9 @@ def _work_out(self, context=None) -> None:
     chosen = Site(int(self.safety), self.snow_zone, self.vb, self.terrain, _house.site.height)
     if chosen != _house.site:
         _house.site, _house._found = chosen, {}
-    elements = self._elements()
-    if self.whole:
-        self._sum(elements)
-        return
-    if len(elements) != 1:
-        self._sum(elements)
+    elements = _elements(self.whole)
+    if self.whole or len(elements) != 1:
+        _sum(self, elements)
         return
     element, sums, rows = elements[0], [], []
     for material in ("TIMBER", "CONCRETE"):
@@ -150,7 +220,6 @@ def _work_out(self, context=None) -> None:
         if self.material in ("", "CHEAPEST", material):
             rows += [(price, material, posts, words, frames) for price, posts, words, frames in made]
     rows.sort(key=lambda r: r[0])
-    self._rows = rows
     _working = True
     _choices = [(f"{material}:{'' if posts is None else posts}", f"{kronor(price)}   {words}", "Build this one") for price, material, posts, words, _f in rows] or [("-1", "Nothing holds", "")]  # fmt: skip
     if self.choice not in {c[0] for c in _choices}:
@@ -163,7 +232,7 @@ def _work_out(self, context=None) -> None:
         frames = [f for f, _p in row[4]]
         if frames:
             name, what, most = max((f.most for f in frames), key=lambda m: m[2])
-            _told.append(("CHECKMARK", f"Most used: {name}, {most * 100:.0f} % ({what})"))
+            _told.append(("CHECKMARK", f"Most used: {english(name)}, {most * 100:.0f} % ({english(what)})"))
             if deep := max(f.deep for f in frames):
                 _told.append(("INFO", f"Its beams hang {deep:.0f} mm below the others"))
             if guess := sum(f.guessed for f in frames):
@@ -193,62 +262,32 @@ class MakeFrame(bpy.types.Operator, tool.Ifc.Operator):
     snow_zone: bpy.props.FloatProperty(name="Snow", description="kN/m² on the ground, from the map in BFS 2024:6. Stockholm 1.5, Uppsala 2.0", default=2.0, min=1.0, max=5.5, step=50, precision=1, update=_work_out)  # fmt: skip
     vb: bpy.props.FloatProperty(name="Wind", description="m/s, from the map in BFS 2024:6. Uppsala 22, Stockholm 23 to 24", default=24.0, min=21, max=26, step=100, precision=0, update=_work_out)  # fmt: skip
     terrain: bpy.props.EnumProperty(name="Terrain", items=TERRAINS, default="II", update=_work_out)
-    only_loads: bpy.props.BoolProperty(options={"SKIP_SAVE", "HIDDEN"})
+    asked: bpy.props.BoolProperty(options={"SKIP_SAVE", "HIDDEN"})  # the window was open
 
     @classmethod
     def poll(cls, context):
         return tool.Ifc.get() is not None
 
-    def _elements(self) -> list:
-        if self.whole:
-            return [h.element for h in (*sorted(_house.decks, key=lambda d: -d.high), *sorted(_house.walls, key=lambda w: -w.high))]  # fmt: skip
-        return [tool.Ifc.get().by_id(i) for i in self._ids]
-
-    def _sum(self, elements) -> None:
-        """What many cost together, in each material."""
-        for material in ("TIMBER", "CONCRETE"):
-            total, faults = 0.0, []
-            before, _house.chosen = _house.chosen, {d.element.id(): (material, None) for d in _house.decks}
-            for element in elements:
-                try:
-                    _what, frames = builder.work_out(_house, element, material)
-                    total += sum(f.price for f, _p in frames)
-                except CannotStand as error:
-                    faults.append((element, str(error)))
-            _house.chosen = before
-            _told.append(("INFO", f"{WORDS[material]}: {kronor(total)}" + (f", but {len(faults)} of {len(elements)} cannot be built so" if faults else "")))  # fmt: skip
-            _told.extend(("ERROR", f"{builder.label(e)}: {why}") for e, why in faults[:3])
-        if self.whole and self.material != "CONCRETE":
-            before = _house.chosen, _house.walls_chosen
-            _house.chosen, _house.walls_chosen = {d.element.id(): ("TIMBER", None) for d in _house.decks}, {}
-            try:
-                _told.extend(
-                    ("CHECKMARK" if v.nails else "ERROR", f"Wind on {v.text}") for v in stability.check(_house)
-                )
-            except CannotStand:
-                pass
-            _house.chosen, _house.walls_chosen = before
-
     def invoke(self, context, event):
-        global _house, _working
-        self._ids = [e.id() for e in hosts(context)]
-        self._rows = []
+        global _house, _working, _ids, _known
+        _ids = [e.id() for e in hosts(context)]
+        self.asked = True
         try:
             _house = open_house()
         except BadPrices as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        if not self._ids:
+        if not _ids:
             self.whole = True
-        now, self._known = site()
+        now, _known = site()
         _working = True
         self.safety, self.snow_zone, self.vb, self.terrain = str(now.safety), now.snow_zone, now.vb, now.terrain
-        if len(self._ids) == 1 and (old := builder.frame_of(tool.Ifc.get().by_id(self._ids[0]))):
+        if len(_ids) == 1 and (old := builder.frame_of(tool.Ifc.get().by_id(_ids[0]))):
             data = builder.data_of(old)
             self.material = data["material"] or "CHEAPEST"
         _working = False
         _work_out(self)
-        if len(self._ids) == 1 and old and data["posts"] is not None:
+        if len(_ids) == 1 and old and data["posts"] is not None:
             wanted = f"{data['made']}:{data['posts']}"
             if wanted in {c[0] for c in _choices}:
                 self.choice = wanted
@@ -256,16 +295,16 @@ class MakeFrame(bpy.types.Operator, tool.Ifc.Operator):
 
     def draw(self, context):
         layout = self.layout
-        if self._ids:
+        if _ids:
             layout.prop(self, "whole")
         layout.row(align=True).prop(self, "material", expand=True)
-        if not self.whole and len(self._ids) == 1:
+        if not self.whole and len(_ids) == 1:
             layout.column(align=True).prop(self, "choice", expand=True)
         for icon, text in _told[:12]:
-            for i, line in enumerate(textwrap.wrap(text, 92)):
+            for i, line in enumerate(textwrap.wrap(text, 100)):
                 layout.label(text=line, icon=icon if i == 0 else "BLANK1")
         box = layout.box().column()
-        box.label(text="Loads" if self._known else "Loads: choose them for the place of the house", icon="BLANK1" if self._known else "ERROR")  # fmt: skip
+        box.label(text="Loads" if _known else "Loads: choose them for the place of the house", icon="BLANK1" if _known else "ERROR")  # fmt: skip
         row = box.row(align=True)
         row.prop(self, "snow_zone")
         row.prop(self, "vb")
@@ -285,9 +324,7 @@ class MakeFrame(bpy.types.Operator, tool.Ifc.Operator):
         if element is not None:
             values = {name: getattr(chosen, key) for key, name in SITE_NAMES.items()}
             _set_pset(tool.Ifc.get(), element, SITE_PSET, values)
-        ids = getattr(self, "_ids", None)
-        if ids is None:  # started from Python
-            ids = [e.id() for e in hosts(context)]
+        ids = _ids if self.asked else [e.id() for e in hosts(context)]
         many = self.whole or not ids
         elements = [h.element for h in (*sorted(house.decks, key=lambda d: -d.high), *house.walls)] if many else [tool.Ifc.get().by_id(i) for i in ids]  # fmt: skip
         material, posts = "" if self.material == "CHEAPEST" else self.material, None
@@ -374,10 +411,24 @@ class ShowFrames(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def alone(context) -> bool:
+    """Whether only the frames are seen."""
+    return context.window_manager.fork_frame_alone and bool(builder.all_frames())
+
+
+def why_not_seen(target, context):
+    """For Why Can't I See It?"""
+    from bonsai.bim.module.project import visibility_why as why
+
+    if target.obj is not None and target.obj.get("fork_frame_hid") and target.obj.hide_get():
+        return why.Reason("Only the frames are shown. Show Building, under Do Anything, brings the rest back.")
+    return None
+
+
 def _heat(most: float | None) -> tuple:
     if most is None:
         return (0.7, 0.68, 0.64, 1)
-    t = min(max(most / 100, 0), 1)
+    t = min(max((most - 30) / 70, 0), 1)
     return (0.15 + 0.75 * t, 0.5 - 0.38 * t, 0.75 - 0.65 * t, 1)
 
 
@@ -441,7 +492,7 @@ def use_words(element) -> str | None:
         return None
     values = ifcopenshell.util.element.get_pset(element, builder.PART_PSET) or {}
     most = values.get("Utnyttjande %")
-    return "No load of its own" if most is None else f"{most:.0f} %, {values.get('Avgörande kontroll', '')}"
+    return "No load of its own" if most is None else f"{most:.0f} %, {english(values.get('Avgörande kontroll', ''))}"
 
 
 def part_price(element) -> str | None:

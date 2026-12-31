@@ -23,8 +23,6 @@ Section sizes in mm, strengths in MPa. Every check returns {what: utilisation}, 
 import math
 from dataclasses import dataclass
 
-import numpy as np
-
 from bonsai.bim.module.frame import loads
 
 # Dimensionering av träkonstruktioner del 2, tables 3.3 and 3.4 (SS-EN 338, SS-EN 14080)
@@ -107,7 +105,7 @@ def beam(s: Section, span, site, bearing=None, side_support=0.0, limits=(300, 25
         if not factors:
             continue
         k = _kmod(factors) / p["gm"]
-        m, v = np.abs(span.sum(span.moment, factors)).max(), np.abs(span.sum(span.shear, factors)).max()
+        m, v = span.most("moment", factors), span.most("shear", factors)
         r = max(sum(side.get(c, 0) * f for c, f in factors.items()) for side in (span.left, span.right))
         _most(out, "böjning", m * 1e6 / s.w / (s.fm() * k * kcrit * sharing))
         _most(out, "tvärkraft", 1.5 * v * 1e3 / (s.area * kcr) / (p["fv"] * k * sharing))
@@ -150,7 +148,7 @@ def column(s: Section, height: float, axial, span=None, site=None, weak_height=0
     for _, factors in loads.ultimate(cases, site.safety, site.snow_zone):
         k = _kmod(factors) / p["gm"]
         n = sum(axial.get(c, 0) * f for c, f in factors.items())
-        m = np.abs(span.sum(span.moment, factors)).max() if span else 0.0
+        m = span.most("moment", factors) if span else 0.0
         fc, fm = p["fc0"] * k, s.fm() * k
         sc, sm = n * 1e3 / s.area, m * 1e6 / s.w
         _most(out, "knäckning + böjning", sc / (ky * fc) + sm / fm)

@@ -33,6 +33,7 @@ from mathutils.geometry import tessellate_polygon
 
 import bonsai.tool as tool
 from bonsai.bim.module.draw_dimension import lock_view, values
+from bonsai.bim.module.frame import operator as frame_operator
 from bonsai.bim.module.painted_view import frame
 from bonsai.bim.module.project import hidden_list
 from bonsai.bim.module.railing import builder as railings
@@ -399,6 +400,12 @@ def _draw_find(s: _Sheet, context, least: float, y0: float, y1: float) -> None:
         _write(key, x1 - 8 * u - _width(key, size), y0 + 9 * u, size, DIM)
     if flat_view.offered(context):
         flat_view.draw(s, context, x1, y0 - 9 * u)
+    if frame_operator.alone(context):  # the way back when only the frames are seen
+        words = "Show Building"
+        wide, top = _width(words, 11 * u) + 20 * u, y0 - (44 if flat_view.offered(context) else 9) * u
+        _card(x1 - wide - 3 * u, top - 29 * u, x1 + 3 * u, top + 3 * u, CARD, 8 * u)
+        s.button(x1 - wide, top - 26 * u, x1, top, ("frames",), HOT)
+        _write(words, x1 - wide + 10 * u, top - 17 * u, 11 * u, DARK)
 
 
 def _draw_found(s: _Sheet) -> None:
@@ -1395,6 +1402,8 @@ class Press(bpy.types.Operator):
             return notes.about(_hover)
         if _hover and _hover[0] == "flat":
             return flat_view.about(context)
+        if _hover and _hover[0] == "frames":
+            return "Show the whole building again, not only its frames"
         if _hover and _hover[0] == "tile":
             now = menus.mode(context)
             tell = getattr(menus.module(now), "about_tile", None)
@@ -1525,6 +1534,8 @@ class Press(bpy.types.Operator):
             return {"FINISHED"}
         elif what == "flat":
             flat_view.press(context)
+        elif what == "frames":
+            bpy.ops.bim.fork_frame_show("INVOKE_DEFAULT")
         elif what == "find":
             bpy.ops.bim.fork_simple_find("INVOKE_DEFAULT")
         elif what == "lock":

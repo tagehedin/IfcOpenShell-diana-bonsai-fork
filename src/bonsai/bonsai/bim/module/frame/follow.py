@@ -137,6 +137,7 @@ def _again(*_args) -> None:
 @persistent
 def _first(*_args) -> None:
     _again()
+    bpy.context.window_manager.fork_frame_alone = any("fork_frame_hid" in o for o in bpy.data.objects)
     bpy.app.timers.register(_note_later, first_interval=2.0)
 
 
