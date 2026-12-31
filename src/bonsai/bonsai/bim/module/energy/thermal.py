@@ -70,6 +70,13 @@ def u_value(layers, rsi: float = 0.13, rse: float = RSE) -> float:
     return 1.0 / resistance(layers, rsi, rse)[0]
 
 
+def air_gaps(u: float, insulation: Layer) -> float:
+    """What small gaps in a single layer of insulation add to U: level 1 of ISO 6946 annex F as in BR 443 4.8.1, 0.01 W/m²K
+    times the square of the insulation's part of all the resistance."""
+    r = 1.0 / sum(f / r for f, r in insulation.paths())
+    return 0.01 * min(r * u, 1.0) ** 2
+
+
 def layers_only(layers) -> float:
     """m²K/W of the layers alone, for a floor on the ground."""
     return resistance(layers, 0.17, 0.04)[0] - 0.21
@@ -227,7 +234,9 @@ def ventilation(flow: float, area: float, recovered: float) -> float:
     return AIR * flow * area * (1 - recovered)
 
 
-def leakage(q50: float, envelope: float) -> float:
-    """W/K. q50 in l/s for each m² of envelope at 50 Pa. A twentieth of it in ordinary weather: a common rule of thumb,
-    not confirmed in an opened source."""
-    return AIR * q50 / 20 * envelope
+def leakage(q50: float, envelope: float, exhausted: float = 0.0) -> float:
+    """W/K. q50 in l/s for each m² of envelope at 50 Pa. A twentieth of it in ordinary weather: SAP 2012 section 2.3 (there from
+    m³/h m² to air changes, here straight to l/s, which is a little more).
+    exhausted: l/s that fans only draw out. That air comes in through the leaks, so they are counted only for what they give
+    beyond half of it (SAP 2012 worksheet line 24c)."""
+    return AIR * max(q50 / 20 * envelope - 0.5 * exhausted, 0.0)

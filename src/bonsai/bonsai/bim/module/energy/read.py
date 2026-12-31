@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from collections import Counter
 
 import ifcopenshell.util.element as ue
@@ -35,7 +36,7 @@ import numpy as np
 import bonsai.tool as tool
 from bonsai.bim.module.energy.constructions import Raw, Studs
 from bonsai.bim.module.energy.envelope import Solid, Storey
-from bonsai.bim.module.energy.work import Thing
+from bonsai.bim.module.energy.work import Room, Thing
 
 PSET = "AS_Energy"
 CLASSES = {
@@ -51,6 +52,11 @@ COMMON = {"WALL": "Pset_WallCommon", "CURTAIN": "Pset_CurtainWallCommon", "WINDO
 WORDS = {"WALL": "walls", "CURTAIN": "glass walls", "DECK": "floors and roofs", "WINDOW": "windows", "DOOR": "doors", "ROOM": "rooms"}  # fmt: skip
 
 
+EXCLUDED = re.compile(r"kyrk|kapell|andakt|bönerum|moské|synagog|församling|worship|chapel|church|prayer|industri|verkstad|workshop|factory|fabrik|\bstall\b|ladugård|djurstall|lantbruk|jordbruk|växthus|barn\b|stable|greenhouse", re.I)  # fmt: skip
+GARAGE = re.compile(r"garage|carport", re.I)
+WARM = 10.0  # °C: what is meant to be warmer is heated floor (BFS 2026:9 1 kap. 5 §; BBR 9:12 the same)
+
+
 class Model:
     """solids, storeys and things of all files."""
 
@@ -58,6 +64,7 @@ class Model:
         self.solids: list[Solid] = []
         self.storeys: list[Storey] = []
         self.things: dict[str, Thing] = {}
+        self.rooms: list[tuple[Room, float]] = []  # with the height of its floor
         self.files: list[str] = []
         self.demolished: list[str] = []  # GlobalIds
         self.shapeless: Counter = Counter()
@@ -80,6 +87,28 @@ def number(value) -> float | None:
 def declared(element, kind: str) -> float | None:
     """The U-value that is typed on the element or its type."""
     return number(ue.get_pset(element, common_pset(element, kind), "ThermalTransmittance"))
+
+
+def coldest_allowed(room) -> float | None:
+    """°C that a room is meant to have at least. The property moved to another set in IFC4X3."""
+    for name, prop in (("Pset_SpaceHVACDesign", "TemperatureMin"), ("Pset_SpaceThermalRequirements", "SpaceTemperatureMin")):  # fmt: skip
+        try:
+            value = float(ue.get_pset(room, name, prop))
+        except (TypeError, ValueError):
+            continue
+        return value - 273.15 if value > 150 else value  # some programs write kelvin
+    return None
+
+
+def room_of(room, area: float) -> Room:
+    said = (
+        f"{room.Name or ''} {getattr(room, 'LongName', None) or ''} {ue.get_pset(room, 'AS_Rum', 'Rumsfunktion') or ''}"
+    )
+    lowest = coldest_allowed(room)
+    word = EXCLUDED.search(said)
+    excluded = "marked" if ue.get_pset(room, PSET, "NotCounted") else word[0].lower() if word else ""
+    name = getattr(room, "LongName", None) or room.Name or "a room"
+    return Room(room.GlobalId, name, area, lowest is not None and lowest <= WARM, excluded, bool(GARAGE.search(said)))
 
 
 def kind_of(element) -> str:
@@ -129,7 +158,9 @@ class _Reader:
         if solid.shape.is_empty or solid.high - solid.low < 1e-3:
             return
         self.model.solids.append(solid)
-        if kind != "ROOM":
+        if kind == "ROOM":
+            self.model.rooms.append((room_of(element, solid.shape.area), solid.low))
+        else:
             self.model.things[key] = self.thing(element, kind, key, solid)
 
     def missing(self, element, kind: str) -> None:
@@ -239,7 +270,11 @@ def _storey(s, index: str, z: float) -> Storey:
     said = ue.get_pset(s, "AS_Areor") or {}
     under = said.get("OvanMark")
     below = under is False if under is not None else any(w in (s.Name or "").upper() for w in BASEMENT_WORDS)
-    return Storey(f"{index}:{s.GlobalId}", s.Name or "a storey", z, said.get("Uppvarmd") is not False, below)
+    warm = said.get("Uppvarmd")
+    if warm is None:  # not said for the storey: it is cold when all of its rooms are
+        lowest = [coldest_allowed(r) for r in ue.get_parts(s) or [] if r.is_a("IfcSpace")]
+        warm = not lowest or any(t is None or t > WARM for t in lowest)
+    return Storey(f"{index}:{s.GlobalId}", s.Name or "a storey", z, warm is not False, below)
 
 
 def _links(model: Model) -> None:
@@ -293,13 +328,16 @@ def _links(model: Model) -> None:
 
 
 def _frames(model: Model) -> None:
-    """The timber that is drawn in the walls: how much of each it takes."""
+    """The timber that is drawn in walls, floors and roofs: how much of each it takes."""
     from bonsai.bim.module.frame import builder
 
     for assembly in builder.all_frames():
         data, host = builder.data_of(assembly), builder.host_of(assembly)
         thing = model.things.get(f"0:{host.GlobalId}") if host is not None else None
-        if thing is None or not host.is_a("IfcWall") or data.get("made", data.get("material")) != "TIMBER":
+        if thing is None or data.get("made", data.get("material")) != "TIMBER":
+            continue
+        if not host.is_a("IfcWall"):
+            thing.frame = _joists(builder.parts_of(assembly), tool.Ifc.get_object(host))
             continue
         wall = tool.Ifc.get_object(host)
         back = np.linalg.inv(matrix_of(wall))
@@ -318,13 +356,35 @@ def _frames(model: Model) -> None:
             thing.frame = Studs(min(area / face, 0.6), float(np.median(deep)) * 1000)
 
 
-def _face(wall) -> float:
-    """m² of one side of a wall, without its openings."""
+def _joists(parts, deck) -> Studs | None:
+    """The timber of a floor or roof. Beams under it and posts are no part of what insulates."""
+    back = np.linalg.inv(matrix_of(deck))
+    own = np.array(deck.bound_box)
+    low, high = own[:, 2].min() - 0.02, own[:, 2].max() + 0.02
+    area, deep = 0.0, []
+    for part in parts:
+        obj = tool.Ifc.get_object(part)
+        if obj is None or obj.type != "MESH":
+            continue
+        to = back @ matrix_of(obj)
+        box = np.array(obj.bound_box)
+        at = box @ to[:3, :3].T + to[:3, 3]
+        size = box.max(0) - box.min(0)  # across, height, length: frame/builder.py
+        if abs(to[2, 2]) > 0.5 or at[:, 2].min() < low or at[:, 2].max() > high:
+            continue
+        area += float(size[0] * size[2])
+        deep += [float(size[1])] * max(round(float(size[2]) * 10), 1)
+    face = _face(deck, 2)
+    return Studs(min(area / face, 0.6), float(np.median(deep)) * 1000) if area and face > 0.5 else None
+
+
+def _face(wall, axis: int = 1) -> float:
+    """m² of one side of a wall (or of the top of a floor: axis 2), without its openings."""
     mesh = wall.data
     normals, areas = np.empty(len(mesh.polygons) * 3), np.empty(len(mesh.polygons))
     mesh.polygons.foreach_get("normal", normals)
     mesh.polygons.foreach_get("area", areas)
-    return float(areas[normals.reshape(-1, 3)[:, 1] > 0.9].sum())
+    return float(areas[normals.reshape(-1, 3)[:, axis] > 0.9].sum())
 
 
 def model() -> Model:

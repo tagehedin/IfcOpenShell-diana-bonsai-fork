@@ -53,7 +53,8 @@ class Use:
     air: float  # l/s m²
     inner: float  # W/m² from people and appliances
     hot_water: float  # kWh/m² a year
-    cooled: bool = False
+    running: float = 0.0  # kWh/m² of electricity for fans, pumps and common light, in a building that recovers heat
+    cooling: float = 0.0  # kWh/m² of electricity for cooling, a typical figure. 0: the rules ask for no cooling
 
 
 @dataclass
@@ -75,6 +76,7 @@ class Demand:
     water_factor: float
     heating_carrier: str
     water_carrier: str
+    cooling: float = 0.0  # electricity
 
 
 class RuleSet:
@@ -93,7 +95,8 @@ class RuleSet:
     def nearest(self, latitude: float, longitude: float) -> str:
         return self.default_place
 
-    def climate(self, place: str) -> Climate:
+    def climate(self, place: str, at: tuple | None = None) -> Climate:
+        """at: latitude and longitude of the site, when they are known."""
         raise NotImplementedError
 
     def use(self, category: str, area: float, flats: int) -> tuple[Use | None, list[str]]:
@@ -112,7 +115,7 @@ class RuleSet:
         return None
 
     def energy(self, need: Demand, place: str) -> float:
-        return (need.heating + need.circulation) / need.heating_factor + need.hot_water / need.water_factor + need.running  # fmt: skip
+        return (need.heating + need.circulation) / need.heating_factor + need.hot_water / need.water_factor + need.running + need.cooling  # fmt: skip
 
     def energy_limit(self, category: str, area: float, place: str) -> Limit | None:
         return None
@@ -125,6 +128,13 @@ class RuleSet:
         return None
 
     power_note = "No official formula yet"
+    inner_heats = True  # what people and appliances give is taken off the power that is needed
+    garage_counts = True  # a warm garage in the building is part of its floor
+    left_out_uses = ""  # which parts are not to be counted, in words
+
+    def close(self, category: str) -> float:
+        """How near its limit the energy number may come before it is too close to call."""
+        return 0.10
 
 
 def every() -> dict[str, RuleSet]:

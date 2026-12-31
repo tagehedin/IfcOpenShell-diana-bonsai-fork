@@ -44,7 +44,8 @@ def _number(text: str) -> float:
 @functools.lru_cache(maxsize=1)
 def _places() -> dict[str, dict]:
     """fgeo_2026: BFS 2026:9 appendix 3. fgeo_bbr: BFS 2020:4 table 9:2c. t1..t12: SMHI normals 1991-2020, CC BY 4.0, rounded to
-    0.1 °C. d1..d4: Boverket's DVUT 1991-2020 for 1 to 4 days. The station is the nearest one, its distance in km beside it."""
+    0.1 °C. d1..d4: Boverket's DVUT 1991-2020 for 1 to 4 days. The station is the nearest one, its distance in km beside it.
+    The stations themselves, all 708 with their heights, are in sweden_stations.csv."""
     with open(HERE / "sweden_places.csv", encoding="utf-8", newline="") as f:
         return {r["municipality"]: r for r in csv.DictReader(f, delimiter=";")}
 
@@ -54,6 +55,17 @@ def _sun() -> dict[str, tuple]:
     """SMHI normals 1991-2020 of global radiation, kWh/m² a month, CC BY 4.0."""
     with open(HERE / "sweden_sun.csv", encoding="utf-8", newline="") as f:
         return {r["station"]: (_number(r["lat"]), *(_number(r[f"h{i}"]) for i in range(1, 13))) for r in csv.DictReader(f, delimiter=";")}  # fmt: skip
+
+
+@functools.lru_cache(maxsize=1)
+def _stations() -> list[tuple]:
+    """[(name, latitude, longitude, height in m, twelve temperatures)] of all SMHI stations with normals 1991-2020, CC BY 4.0."""
+    with open(HERE / "sweden_stations.csv", encoding="utf-8", newline="") as f:
+        return [(r["station"], _number(r["lat"]), _number(r["lon"]), int(r["height"]), tuple(_number(r[f"t{i}"]) for i in range(1, 13))) for r in csv.DictReader(f, delimiter=";")]  # fmt: skip
+
+
+def _km(a, b) -> float:
+    return math.hypot(a[0] - b[0], (a[1] - b[1]) * math.cos(math.radians(a[0]))) * 111.2
 
 
 class _Sweden(RuleSet):
@@ -84,15 +96,24 @@ class _Sweden(RuleSet):
     def fgeo(self, place: str) -> float:
         return _number(self.row(place)[self.fgeo_column])
 
-    def climate(self, place: str) -> Climate:
+    def climate(self, place: str, at: tuple | None = None) -> Climate:
         r = self.row(place)
         light = _sun()[r["sun_station"]]
+        middle = (_number(r["lat"]), _number(r["lon"]))
+        warm, station, km = tuple(_number(r[f"t{i}"]) for i in range(1, 13)), r["temp_station"], int(r["temp_km"])
+        own = [s for s in _stations() if s[0] == station]
+        height = min(own, key=lambda s: _km(middle, s[1:3]))[3] if own else None
+        # a site with coordinates in (or near) that municipality has a nearer thermometer. Those on mountains are left alone
+        if at is not None and _km(at, middle) < 60:
+            s = min((s for s in _stations() if s[3] < 600), key=lambda s: _km(at, s[1:3]))
+            station, height, warm, km = s[0], s[3], s[4], round(_km(at, s[1:3]))
+        high = f" at {height} m above the sea" if height is not None else ""
         said = [
-            f"Temperatures of {r['temp_station']}, {r['temp_km']} km away (SMHI, mean of 1991-2020)",
+            f"Temperatures of {station}{high}, {km} km away (SMHI, mean of 1991-2020). Every 100 m higher up is about 0.6 °C colder (rule of thumb)",
             f"Sun of {r['sun_station']}, {r['sun_km']} km away (SMHI, mean of 1991-2020)",
         ]
         coldest = tuple(_number(r[f"d{i}"]) for i in range(1, 5))
-        return Climate(r["municipality"], _number(r["lat"]), tuple(_number(r[f"t{i}"]) for i in range(1, 13)), light[1:], coldest, said)  # fmt: skip
+        return Climate(r["municipality"], _number(r["lat"]), warm, light[1:], coldest, said)  # fmt: skip
 
 
 class Bfs2026(_Sweden):
@@ -101,27 +122,36 @@ class Bfs2026(_Sweden):
     energy_name, power_name = "Energy performance number (Etal)", "Electric power (Pel)"
     # Appendix 1 table 1. Fossil fuel may not be burnt on site (2 kap. 2 §), so it is no choice here
     weights = {"ELECTRICITY": 1.8, "DISTRICT": 0.7, "BIO": 0.6}
-    # Appendix 1 tables 2 to 10: °C when heated, l/s m², W/m², kWh/m² of hot water, is it cooled
+    # Appendix 1 tables 2 to 10: °C when heated, l/s m², W/m², kWh/m² of hot water. Then the electricity of Boverket's reference
+    # buildings, kWh/m²: fans, pumps and common light, and cooling (impact assessment of BFS 2026:9, annex 1 tables 1 to 9, base
+    # case). Cooling is counted also where none is planned: Boverket's page on the calculation, step 5
     uses = {
-        "HOUSE": Use(21, 0.35, 3.7, 20),
-        "FLATS": Use(21, 0.35, 3.7, 25),
-        "OFFICE": Use(21, 0.43, 4.6, 4, True),
-        "SCHOOL": Use(21, 0.84, 5.4, 7, True),
-        "HOSPITAL": Use(22, 1.8, 7.3, 17, True),
-        "LODGING": Use(22, 1.4, 7.0, 24, True),
-        "SPORTS": Use(20, 0.88, 7.1, 17),
-        "RETAIL": Use(20, 1.1, 7.9, 10, True),
-        "OTHER": Use(15, 0.10, 2.1, 5),
+        "HOUSE": Use(21, 0.35, 3.7, 20, 6),
+        "FLATS": Use(21, 0.35, 3.7, 25, 12),
+        "OFFICE": Use(21, 0.43, 4.6, 4, 12, 2),
+        "SCHOOL": Use(21, 0.84, 5.4, 7, 19, 3),
+        "HOSPITAL": Use(22, 1.8, 7.3, 17, 32, 4),
+        "LODGING": Use(22, 1.4, 7.0, 24, 27, 4),
+        "SPORTS": Use(20, 0.88, 7.1, 17, 17),
+        "RETAIL": Use(20, 1.1, 7.9, 10, 23, 5),
+        "OTHER": Use(15, 0.10, 2.1, 5, 7),
     }
     # Appendix 2 table 1: a + b x Fgeo
     energies = {"FLATS": (40, 35), "OFFICE": (29, 46), "SCHOOL": (38, 44), "HOSPITAL": (78, 45), "LODGING": (72, 30), "SPORTS": (42, 48), "RETAIL": (58, 41), "OTHER": (16, 28)}  # fmt: skip
     # Appendix 2 table 5: a + b x Fgeo
     powers = {"HOUSE": (11, 18), "FLATS": (13, 10), "OFFICE": (1, 12), "SCHOOL": (4, 17), "HOSPITAL": (9, 13), "LODGING": (13, 10), "SPORTS": (9, 15), "RETAIL": (5, 14), "OTHER": (3, 7)}  # fmt: skip
-    # Appendix 2 table 6, for parts that are altered (3 kap. 1 §). For a new building only a guide
+    # Appendix 2 table 6, for parts that are altered: they answer to the Um of 2 kap. 4 § only, never to Etal (3 kap. 1 §, second
+    # and third paragraphs). For a new building only a guide
     parts = {"ROOF": 0.13, "WALL": 0.18, "FLOOR": 0.15, "WINDOW": 1.1, "DOOR": 1.1}
+    left_out_uses = "worship, industry or workshop, farming or forestry (BFS 2026:9 1 kap. 7 and 15 §§)"
 
     def applies(self, area):
-        return "BFS 2026:9 does not apply to buildings under 50 m² (1 kap. 3 §)" if area < 50 else ""
+        return "BFS 2026:9 does not apply to buildings under 50 m² (1 kap. 3 §). An extension is judged as an alteration of the whole house, not as a small building" if area < 50 else ""  # fmt: skip
+
+    def close(
+        self, category
+    ):  # blocks of flats came out 3 to 9 % too low against Boverket's own (notes/energy_check.md)
+        return 0.15 if category == "FLATS" else 0.10
 
     def use(self, category, area, flats):
         u = self.uses[category]
@@ -136,7 +166,7 @@ class Bfs2026(_Sweden):
 
     def energy(self, need, place):  # 1 kap. 7-8 §§
         heat, water = self.weights[need.heating_carrier], self.weights[need.water_carrier]
-        return need.heating / need.heating_factor * heat + (need.hot_water + need.circulation) / need.water_factor * water + need.running * self.weights["ELECTRICITY"]  # fmt: skip
+        return need.heating / need.heating_factor * heat + (need.hot_water + need.circulation) / need.water_factor * water + (need.running + need.cooling) * self.weights["ELECTRICITY"]  # fmt: skip
 
     def energy_limit(self, category, area, place):
         if category == "HOUSE":
@@ -163,6 +193,10 @@ class Bbr(_Sweden):
     # BEN table 2:3: people in a home of 1, 2, 3, 4 and 5 or more rooms with a kitchen
     people = (1.42, 1.63, 2.18, 2.79, 3.51)
     power_note = "Worked out for the coldest day with BBR's 0.5 kW of hot water for each home"
+    inner_heats = False  # what can be drawn at the most: BBR 9:12, installerad eleffekt
+    garage_counts = False  # BBR 9:12, Atemp: its floor is left out, its energy is not
+
+    close = Bfs2026.close
 
     def use(self, category, area, flats):
         if category not in DWELLINGS:
@@ -174,7 +208,7 @@ class Bbr(_Sweden):
         inner = 30 * 0.70 / 8.76 + self.people[rooms] * 80 * 14 / 24 / each  # BEN tables 2:1 and 2:2
         water = 20.0 if category == "HOUSE" else 25.0
         said = [f"Use: 21 °C, {water:g} kWh/m² of hot water, 30 kWh/m² of household electricity of which 70 % warms the house, {self.people[rooms]:g} people in each home (BEN tables 2:1 to 2:3; {homes} homes, their number of rooms guessed from the size)", "0.35 l/s m² of air"]  # fmt: skip
-        return Use(21, 0.35, inner, water), said
+        return Use(21, 0.35, inner, water, Bfs2026.uses[category].running), said
 
     def mean_u(self, category, area, storeys):  # table 9:2a
         value = 0.33 if area <= 50 and category != "FLATS" else {"HOUSE": 0.30, "FLATS": 0.40}.get(category, 0.50)

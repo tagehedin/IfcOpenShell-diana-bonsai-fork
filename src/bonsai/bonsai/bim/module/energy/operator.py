@@ -38,6 +38,9 @@ STORED = {  # operator property: its name in AS_Energy on the building
     "tight": "AirTightness",
     "pump": "HeatPumpFactor",
     "bridges": "ThermalBridgeShare",
+    "ground": "Ground",
+    "circulation": "HotWaterCirculation",
+    "plans": "StoreysForTheLimit",
 }
 LARGE = 400  # m²: a building nobody has described is taken for apartments above this
 _lists: dict[str, list] = {}  # Blender forgets the texts of a list that nobody holds
@@ -88,6 +91,10 @@ class Energy(bpy.types.Operator, tool.Ifc.Operator):
     pump: bpy.props.FloatProperty(name="Heat Pump Factor", description="kWh of heat for each kWh of electricity over the year. See the product", default=work.PUMP, min=1.0, max=7.0, precision=1)  # fmt: skip
     bridges: bpy.props.FloatProperty(name="Thermal Bridges", description="Part of the other losses through the envelope. 0: worked out by the program", default=0.0, min=0.0, max=1.0, subtype="FACTOR")  # fmt: skip
 
+    ground: bpy.props.EnumProperty(name="Ground", description="What the house stands on. Rock leads the most heat away", items=(("UNKNOWN", "Not known", "Taken as sand or gravel"), ("CLAY", "Clay or silt", ""), ("SAND", "Sand or gravel", ""), ("ROCK", "Rock", "")), default="UNKNOWN")  # fmt: skip
+    circulation: bpy.props.EnumProperty(name="Hot Water Circulates", description="A pump keeps the hot water moving through the pipes, so that it is hot at once at every tap. It loses heat all year. Small houses often have none", items=[(k, v, "") for k, v in work.CIRCULATES.items()], default="YES")  # fmt: skip
+    plans: bpy.props.EnumProperty(name="Storeys", description="The limit for the mean U-value of a house is stricter for one storey", items=[(k, v, "") for k, v in work.PLANS.items()], default="AUTO")  # fmt: skip
+
     @classmethod
     def poll(cls, context):
         if tool.Ifc.get() is None:
@@ -117,14 +124,19 @@ class Energy(bpy.types.Operator, tool.Ifc.Operator):
     def draw(self, context):
         column = self.layout.column()
         column.use_property_split = True
-        for name in ("rules", "place", "category", "heating"):
+        for name in ("rules", "place", "category"):
             column.prop(self, name)
+        if self.category == "HOUSE":
+            column.prop(self, "plans")
+        column.prop(self, "ground")
+        column.prop(self, "heating")
         if self.heating in rules.PUMPS:
             column.prop(self, "pump")
         if self.heating != "EXHAUST_PUMP":
             column.prop(self, "ventilation")
             if self.ventilation == "BALANCED":
                 column.prop(self, "recovery")
+        column.prop(self, "circulation")
         column.prop(self, "tight")
         column.prop(self, "bridges", text="Thermal Bridges" if self.bridges else "Thermal Bridges (0 = by itself)")
         self.layout.label(text="An early estimate, not proof for a permit.", icon="INFO")
@@ -142,12 +154,17 @@ class Energy(bpy.types.Operator, tool.Ifc.Operator):
         if "category" in guesses and settings.category == "HOUSE" and env.floor > LARGE:
             settings.category = "FLATS"
         north, north_known = read.north()
+        warm = [s.z for s in env.storeys if s.heated]
+        cold = [s.z for s in env.storeys if not s.heated]
+        near = lambda z, some: min((abs(z - o) for o in some), default=99.0)
+        rooms = [r for r, z in found.rooms if near(z, warm) < 1.0 and near(z, warm) <= near(z, cold)]
+        words = {"place": "the municipality", "category": "the kind of building"}
         try:
-            out = work.work_out(env, found.things, settings, chosen, north, read.flats())
+            out = work.work_out(env, found.things, settings, chosen, north, read.flats(), rooms, read.where())
         except ValueError as error:
             told = answer.Answer("ENERGY", str(error), "MISSING", files=found.files)
         else:
-            told = work.tell(out, chosen)
+            told = work.tell(out, chosen, [words[k] for k in guesses])
             if "category" in guesses:
                 told.rests_on.insert(1, f"The kind of building is not chosen: {chosen.categories[settings.category].lower()} is used")  # fmt: skip
             if "place" in guesses:
@@ -225,7 +242,9 @@ def _write(out: work.Outcome, chosen, told, guesses: list[str]) -> None:
     if (element := read.building()) is not None:
         _set_pset(file, element, read.PSET, values)
     done = set()
-    for group in out.groups:
+    for group in sorted(
+        out.groups, key=lambda g: g.buried
+    ):  # a type that also stands in the ground keeps its value in the open
         for key in group.keys:
             if not key.startswith("0:"):
                 continue
@@ -234,5 +253,5 @@ def _write(out: work.Outcome, chosen, told, guesses: list[str]) -> None:
             if target.id() in done:
                 continue
             done.add(target.id())
-            known = group.source not in ("stand-in", "partly missing")
+            known = group.source not in work.UNSURE
             _set_pset(file, target, read.PSET, {"UValue": round(group.u, 3) if known else None, "UValueSource": work.SOURCES[group.source]})  # fmt: skip

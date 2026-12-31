@@ -2,7 +2,7 @@ words;w_mk;kind;reads_as;source
 träullit|wood wool;;UNKNOWN;wood wool board;
 träfiber|wood fib;0.045;INSULATION;wood fibre board;Chalmers thesis e486bbdb, appendix 1
 cellulosa|cellulose;0.036;INSULATION;cellulose;Chalmers thesis e486bbdb, appendix 1
-lösull|loose.?fill;0.042;INSULATION;loose fill mineral wool;UNVERIFIED: search results only
+lösull|loose.?fill;0.042;INSULATION;loose fill mineral wool;ISOVER InsulSafe sheet, open attic above 15 kg/m³ (cdn.byggtjeneste.no/nobb/9afc5488)
 \bpir\b|\bpur\b|polyuret;0.022;INSULATION;PIR;Chalmers thesis e486bbdb, appendix 1
 s300;0.033;INSULATION;EPS S300;BEWi product sheet (xlbygg.se)
 s200;0.034;INSULATION;EPS S200;BEWi product sheet (xlbygg.se)

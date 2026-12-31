@@ -29,7 +29,7 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .thermal import CAVITY, RSE, RSI, Layer, NeedsDetail, layers_only, u_value
+from .thermal import CAVITY, RSE, RSI, Layer, NeedsDetail, air_gaps, layers_only, u_value
 
 LIST = Path(__file__).with_name("materials.csv")
 TIMBER, WOOL = 0.13, 0.037
@@ -40,7 +40,13 @@ FILLED = re.compile(r"ull\b|isoler|insul|\bwool|cellulosa|cellplast|träfiber", 
 SAID = re.compile(r"(?:λ|lambda)\s*=?\s*(0[.,]\d+|\d\d\b)", re.I)
 APART = re.compile(r"\((?:s|cc? ?)?([3-9]\d0|1[0-2]\d0)\)|\b(?:cc|s) ?([3-6]\d0)\b", re.I)
 WIDE = re.compile(r"\b(\d{2,3})\s*[x×*]\s*(\d{2,3})\b")
-LEAST = 0.12  # of the area is timber at least: between 0.088 (45 at 600) and the 0.15 of UK AD L1's example. Our own judgement
+SLIM, WHOLE = (36.0, 0.12), (45.0, 0.15)
+"""(mm, part of a wall that is timber) with studs 600 apart, plates and noggings counted: SINTEF report 25 section 2.1.1 (36 and
+48 mm); BR 443 4.4.1 has 0.15 for all. In between a straight line"""
+CROSS = 0.01  # joists, and battens that cross the studs: width / spacing and this for what lies across (BR 443 4.5)
+MAIN = 95.0  # mm: a layer of studs this deep has plates of its own, also when a deeper one stands beside it. Our own judgement
+ONE_LAYER = 245.0  # mm: thicker insulation is laid in more than one layer, with the joints apart. Our own judgement
+LOOSE = re.compile(r"lösull|loose.?fill|cellulosa|cellulose", re.I)
 THIN = 15.0  # mm: an unknown layer up to this is taken to insulate nothing. Thicker ones have to be told
 
 
@@ -96,7 +102,17 @@ def spacing(type_name: str) -> float:
     return float(found[1] or found[2]) if found else 0.0
 
 
-def _studs(raw: Raw, apart: float, frame: Studs | None, out: Result) -> list[Layer]:
+def timber_part(wide: float, apart: float, main: bool) -> float:
+    """How much of a layer is timber. main: the studs of a wall. Otherwise joists or crossed battens."""
+    if not main:
+        return wide / apart + CROSS
+    (w0, p0), (w1, p1) = SLIM, WHOLE
+    at_600 = p0 + (p1 - p0) * min(max((wide - w0) / (w1 - w0), 0.0), 1.0)
+    # plates and noggings stay as they are when the studs stand closer or are wider than 48 mm
+    return at_600 + wide / apart - min(wide, 48.0) / 600
+
+
+def _studs(raw: Raw, apart: float, frame: Studs | None, main: bool, out: Result) -> list[Layer]:
     if EMPTY.search(raw.name):  # the timber is left out: a little on the safe side
         out.guesses.append(f"{raw.name}: still air between the timber")
         return [Layer(raw.mm / 1000, resistance=CAVITY if raw.mm >= 25 else 0.0)]
@@ -115,8 +131,8 @@ def _studs(raw: Raw, apart: float, frame: Studs | None, out: Result) -> list[Lay
         out.guesses.append(f"{raw.name}: {frame.part * 100:.0f} % timber in {deep:.0f} mm, as its frame is drawn")
         rest = [Layer((raw.mm - deep) / 1000, ((1.0, insulation),))] if raw.mm - deep > 1 else []
         return [Layer(deep / 1000, ((1 - frame.part, insulation), (frame.part, TIMBER))), *rest]
-    part = max(wide / (apart or 600.0) + 0.01, LEAST)
-    out.guesses.append(f"{raw.name}: {part * 100:.0f} % timber ({wide:.0f} mm studs, {apart or 600:.0f} apart{'' if apart else ' (guess)'})")  # fmt: skip
+    part = timber_part(wide, apart or 600.0, main)
+    out.guesses.append(f"{raw.name}: {part * 100:.0f} % timber ({wide:.0f} mm timber, {apart or 600:.0f} apart{'' if apart else ' (guess)'})")  # fmt: skip
     return [Layer(raw.mm / 1000, ((1 - part, insulation), (part, TIMBER)))]
 
 
@@ -132,8 +148,15 @@ def work_out(raws, place: str, type_name: str = "", frame: Studs | None = None) 
     framed = max(studs, key=lambda r: r.mm, default=None)  # the layer its drawn frame stands in
     host = None
     if frame is not None and framed is None:  # the frame is drawn, but the layers only say insulation
-        thick = [r for r in raws if look_up(r.name)[1] == "INSULATION" and r.mm >= frame.mm - 5]
+        thick = [r for r in raws if look_up(r.name)[1] == "INSULATION" and r.mm >= 45]
         host = max(thick, key=lambda r: r.mm, default=None)
+    if frame is None and framed is None and place == "WALL" and _needs_studs(raws):
+        host = max((r for r in raws if look_up(r.name)[1] == "INSULATION"), key=lambda r: r.mm)
+        part = timber_part(45.0, apart or 600.0, True)
+        out.guesses.append(f"{host.name}: nothing in this wall carries, so {part * 100:.0f} % timber is counted in it (45 mm studs, {apart or 600:.0f} apart, a guess)")  # fmt: skip
+        frame = Studs(part, host.mm)
+    elif frame is None and framed is None and place == "ROOF" and _needs_studs(raws):
+        out.guesses.append("The roof has no joists in its layers: its insulation is counted as unbroken")
     for raw in raws:
         if raw.mm <= 0:
             continue
@@ -144,7 +167,19 @@ def work_out(raws, place: str, type_name: str = "", frame: Studs | None = None) 
                 out.lacks.append(f"{raw.name}: steel through the insulation needs a detailed calculation")
                 continue
             out.kind = "TIMBER"
-            made.append((raw, "INSULATION", _studs(raw, apart, frame if raw is framed else None, out)))
+            made.append(
+                (
+                    raw,
+                    "INSULATION",
+                    _studs(
+                        raw,
+                        apart,
+                        frame if raw is framed else None,
+                        place == "WALL" and (raw is framed or raw.mm >= MAIN),
+                        out,
+                    ),
+                )
+            )
             continue
         if kind == "AIR" and raw.leads is None:
             made.append((raw, "AIR", [Layer(raw.mm / 1000, resistance=CAVITY if raw.mm >= 25 else 0.0)]))
@@ -170,7 +205,8 @@ def work_out(raws, place: str, type_name: str = "", frame: Studs | None = None) 
             continue
         if raw is host:
             out.kind = "TIMBER"
-            out.guesses.append(f"{raw.name}: {frame.part * 100:.0f} % timber in {frame.mm:.0f} mm, as its frame is drawn")  # fmt: skip
+            if not any(g.startswith(f"{raw.name}: nothing in this wall carries") for g in out.guesses):
+                out.guesses.append(f"{raw.name}: {frame.part * 100:.0f} % timber in {min(frame.mm, raw.mm):.0f} mm, as its frame is drawn")  # fmt: skip
             rest = max(raw.mm - frame.mm, 0.0)
             layers = [Layer(min(frame.mm, raw.mm) / 1000, ((1 - frame.part, leads), (frame.part, TIMBER)))]
             made.append((raw, kind, layers + ([Layer(rest / 1000, ((1.0, leads),))] if rest else [])))
@@ -189,6 +225,10 @@ def work_out(raws, place: str, type_name: str = "", frame: Studs | None = None) 
         if place != "GROUND":
             rsi = RSI[place]
             out.u = u_value(layers, rsi, (rsi if ventilated else RSE))
+            single = _single(made) if place in ("WALL", "ROOF") else None
+            if single is not None:
+                out.u += air_gaps(out.u, single)
+                out.guesses.append("Insulation in one layer: small gaps in it are counted (BR 443, up to 0.01 W/m²K)")
     except NeedsDetail as error:
         out.lacks.append(str(error))
         out.u = out.r = None
@@ -212,6 +252,27 @@ def _inside_of_gap(made: list, out: Result) -> tuple[list, bool]:
         ventilated = True
         gaps = [i for i, (raw, kind, _l) in enumerate(made) if kind == "AIR" and raw.ventilated is not False and 0 < i < len(made) - 1]  # fmt: skip
     return made, ventilated
+
+
+def _needs_studs(raws) -> bool:
+    """Insulation, but nothing that can carry: the studs were not told. A panel with sheet metal carries itself, and who typed
+    what the insulation leads may have counted the timber."""
+    kinds = [(r, look_up(r.name)[1]) for r in raws]
+    if any(k in ("CONCRETE", "MASONRY", "METAL") or k == "TIMBER" and r.mm >= 45 or k == "UNKNOWN" and r.mm > THIN for r, k in kinds):  # fmt: skip
+        return False
+    if any(STUD.search(r.name) for r in raws):
+        return False
+    warm = [r for r, k in kinds if k == "INSULATION"]
+    return bool(warm) and max(warm, key=lambda r: r.mm).leads is None and max(r.mm for r in warm) >= 45
+
+
+def _single(made: list) -> Layer | None:
+    """The insulation, when it is one layer of batts or boards. Loose fill has no joints."""
+    warm = [(raw, ls) for raw, kind, ls in made if kind == "INSULATION" and raw.mm >= 25]
+    if len(warm) != 1 or warm[0][0].mm > ONE_LAYER or LOOSE.search(warm[0][0].name) or EMPTY.search(warm[0][0].name):
+        return None
+    parts = [l for l in warm[0][1] if l.resistance is None]
+    return max(parts, key=lambda l: l.thickness) if parts else None
 
 
 def _what_it_is(made: list, kinds: list, out: Result) -> None:
