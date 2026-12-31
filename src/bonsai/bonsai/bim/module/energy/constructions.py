@@ -35,6 +35,7 @@ LIST = Path(__file__).with_name("materials.csv")
 TIMBER, WOOL = 0.13, 0.037
 STUD = re.compile(r"regel|\bregl|\bstud|\bbjälk|\bjoist", re.I)
 STEEL = re.compile(r"stål|steel|plåt|metal", re.I)
+EMPTY = re.compile(r"oisoler|ej isoler|uninsul|not insul", re.I)  # joists or studs with only air between them
 FILLED = re.compile(r"ull\b|isoler|insul|\bwool|cellulosa|cellplast|träfiber", re.I)
 SAID = re.compile(r"(?:λ|lambda)\s*=?\s*(0[.,]\d+|\d\d\b)", re.I)
 APART = re.compile(r"\((?:s|cc? ?)?([3-9]\d0|1[0-2]\d0)\)|\b(?:cc|s) ?([3-6]\d0)\b", re.I)
@@ -96,6 +97,9 @@ def spacing(type_name: str) -> float:
 
 
 def _studs(raw: Raw, apart: float, frame: Studs | None, out: Result) -> list[Layer]:
+    if EMPTY.search(raw.name):  # the timber is left out: a little on the safe side
+        out.guesses.append(f"{raw.name}: still air between the timber")
+        return [Layer(raw.mm / 1000, resistance=CAVITY if raw.mm >= 25 else 0.0)]
     size = WIDE.search(raw.name)
     wide = min(float(size[1]), float(size[2])) if size else 45.0
     insulation, _kind, reads = look_up(FILLED.search(raw.name) and re.sub(STUD, "", raw.name) or "mineralull")
