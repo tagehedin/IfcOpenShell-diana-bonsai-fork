@@ -165,6 +165,10 @@ def keep_cut(view) -> None:
     _clip(view, planes)
 
 
+def _is_cut_by(view, planes) -> bool:
+    return bool(planes) and view.use_clip_planes and all(abs(a - b) < 1e-3 for a, b in zip(planes[0], view.clip_planes[0]))  # fmt: skip
+
+
 def _clip(view, planes) -> None:
     from bonsai.tool import fork_clipping
 
@@ -280,11 +284,12 @@ def leave() -> None:
     if not kept:
         return
     _forget_kept()
-    ForkRaycast.view_planes = []
-    for screen in {s for w in bpy.data.workspaces if modes.mode_of(w) in FROM_ABOVE for s in w.screens}:
-        for area in screen.areas:
-            if area.type == "VIEW_3D":
-                _clip(area.spaces.active.region_3d, [])
+    ours, ForkRaycast.view_planes = ForkRaycast.view_planes, []
+    for workspace in bpy.data.workspaces:
+        for area in (a for s in workspace.screens for a in s.areas if a.type == "VIEW_3D"):
+            view = area.spaces.active.region_3d
+            if modes.mode_of(workspace) in FROM_ABOVE or _is_cut_by(view, ours):  # a new tab begins as a copy of ours
+                _clip(view, [])
     _put_back(kept.get("lifted", ()))
     if kept.get("storeys") is not None:
         storeys.hide(kept["storeys"])
