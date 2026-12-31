@@ -51,7 +51,7 @@ OVERLAY = {
     "show_axis_x": True,
     "show_axis_y": True,
     "wireframe_threshold": 0.0,
-    "wireframe_opacity": 0.7,
+    "wireframe_opacity": 0.35,
 }
 USUAL = {
     "light": "STUDIO",

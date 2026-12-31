@@ -13,10 +13,11 @@ import random
 
 SHAPE = 3  # raise when the shapes change: types drawn the old way are then not mixed with new ones
 PERSON_SHAPE = 4  # people have their own, so that new people leave the trees of older projects as they are
+TREE_SHAPE = 5  # leaves in their real size
 
 
 def shape_of(kind: str) -> int:
-    return PERSON_SHAPE if kind == "PERSON" else SHAPE
+    return {"PERSON": PERSON_SHAPE, "TREE": TREE_SHAPE}.get(kind, SHAPE)
 
 
 MIDDLE = (0.5, 0.5)
@@ -114,34 +115,85 @@ def _fit(meshes: list[Mesh], width: float, depth: float, low: float, height: flo
         ]
 
 
+LEAF = 95.0  # millimetres from stalk to tip: as birch, hornbeam and small maples
+MOST_LEAVES = 8000  # two triangles each
+
+
+def _small_leaf(mesh: Mesh, base, turn: float, pitch: float, long: float, roll: float) -> None:
+    """A leaf in its real size: two triangles, folded a little along the middle vein."""
+    ahead, up = _direction(turn, pitch), _direction(turn, pitch + math.pi / 2)
+    flat = (-math.sin(turn), math.cos(turn), 0.0)
+    middle, points = _along(base, ahead, long * 0.42), [base]
+    for sign in (-1, 1):
+        side = tuple(f * math.cos(roll) + u * math.sin(roll) for f, u in zip(flat, up))
+        lift = tuple(u * math.cos(roll) - f * math.sin(roll) for f, u in zip(flat, up))
+        points.append(_along(_along(middle, side, sign * long * 0.33), lift, long * 0.09))
+    points.append(_along(base, ahead, long))
+    mesh.add(points, [(0, 2, 3), (0, 3, 1)], [(0.5, 0.0), (0.0, 0.42), (1.0, 0.42), (0.5, 1.0)])
+
+
+def _between(path, t: float):
+    """The point at a part (0-1) of a path of points, and the direction there."""
+    k = min(len(path) - 2, int(t * (len(path) - 1)))
+    f, (a, b) = t * (len(path) - 1) - k, path[k : k + 2]
+    return tuple(p + (q - p) * f for p, q in zip(a, b)), tuple(q - p for p, q in zip(a, b))
+
+
 def _tree(w: float, h: float, dice: random.Random):
-    leaves, wood = Mesh(), Mesh()
-    r, fork, middle = w / 2, h * 0.42, h * 0.68
-    lean = w * 0.05
-    thick = max(18.0, min(w, h) * 0.035)
-    path = (((0, 0, 0), thick * 1.35), ((-lean, 0, fork * 0.35), thick), ((-lean * 0.6, lean * 0.4, fork * 0.7), thick * 0.9),
-            ((lean * 0.3, 0, fork), thick * 0.85))  # fmt: skip
-    tube(wood, path, 7)
-    start, ends = path[-1][0], []
-    for i in range(6):
-        turn = i * math.pi / 3 + dice.uniform(-0.25, 0.25)
-        far = r * dice.uniform(0.45, 0.62)
-        end = (far * math.cos(turn), far * math.sin(turn), middle + (h - middle) * dice.uniform(-0.2, 0.35))
-        bend = tuple(a + (b - a) * f for a, b, f in zip(start, end, (0.55, 0.55, 0.4)))
-        tube(wood, ((start, thick * 0.6), (bend, thick * 0.42), (end, thick * 0.15)), 5)
-        ends.append(end)
-    size, count = 0.115 * (w + h * 0.5), 230
-    for i in range(count):  # spread evenly over a rounded crown, some further in, lying like scales on it
-        z = 1 - 1.6 * (i + 0.5) / count
-        turn = i * math.pi * (3 - math.sqrt(5)) + dice.uniform(-0.2, 0.2)
-        flat, inside = math.sqrt(max(0.0, 1 - z * z)), dice.choice((1.0, 0.92, 0.78, 0.6))
-        base = (r * 0.8 * flat * inside * math.cos(turn), r * 0.8 * flat * inside * math.sin(turn),
-                middle + (h - middle) * z * inside)  # fmt: skip
-        long = size * dice.uniform(0.75, 1.15)
-        turn, pitch = turn + dice.uniform(-0.9, 0.9), -0.75 * (1 - z) + dice.uniform(-0.25, 0.5)
-        base = _along(base, _direction(turn, pitch), -long / 2)  # its middle on the crown, so the top is covered too
-        leaf(leaves, base, turn, pitch, long, long * 0.66,
-             0.5, ((0.3, 0.86), (0.62, 0.9)), 0.12)  # fmt: skip
+    """A small broad-leaved tree: a trunk, limbs, branches and twigs, and on the twigs leaves in their real size."""
+    leaves, wood, r = Mesh(), Mesh(), w / 2
+    golden, thick = math.pi * (3 - math.sqrt(5)), max(16.0, min(w, h) * 0.017)
+    middle, tall = h * 0.63, h * 0.35  # the crown: its middle height and half its height
+
+    def inside(point, most=1.0):
+        """Pull a point in to the crown when it is outside."""
+        far = math.sqrt((point[0] / r) ** 2 + (point[1] / r) ** 2 + ((point[2] - middle) / tall) ** 2)
+        f = min(1.0, most / max(far, 1e-6))
+        return point[0] * f, point[1] * f, middle + (point[2] - middle) * f
+
+    sway = [(dice.uniform(-1, 1) * w * 0.018, dice.uniform(-1, 1) * w * 0.018) for _ in range(7)]
+    trunk = [(x * min(1, i), y * min(1, i), h * 0.9 * i / 6) for i, (x, y) in enumerate(sway)]
+    tube(wood, ((trunk[0], thick * 1.7), ((0.0, 0.0, h * 0.025), thick * 1.15),
+                *((p, thick * (1 - 0.14 * i)) for i, p in enumerate(trunk) if i)), 7)  # fmt: skip
+
+    twigs, limbs = [], 15
+    for i in range(limbs):
+        t = (i + 0.5) / limbs
+        start, _ = _between(trunk, 0.3 + 0.62 * t)
+        turn, steep = i * golden + dice.uniform(-0.3, 0.3), 0.35 + 0.75 * t + dice.uniform(-0.12, 0.12)
+        limb, at = [start], start
+        for k in range(4):  # it rises, and levels out towards its end
+            way = _direction(turn + dice.uniform(-0.2, 0.2), steep * (1.15 - 0.25 * k))
+            at = inside(_along(at, way, r * (0.3 - 0.09 * t)), 0.9)
+            limb.append(at)
+        first = thick * (0.5 - 0.22 * t)
+        tube(wood, [(p, first * (1 - 0.21 * k)) for k, p in enumerate(limb)], 5)
+        for j in range(6):
+            at, (dx, dy, _) = _between(limb, min(0.999, 0.3 + 0.14 * j))
+            way = math.atan2(dy, dx) + (-1) ** j * dice.uniform(0.6, 1.25) * (j < 5)
+            end = inside(_along(at, _direction(way, dice.uniform(-0.45, 0.95)), r * dice.uniform(0.3, 0.52)), 0.95)
+            branch = [at, tuple((a + b) / 2 + (c == 2) * r * 0.03 for c, (a, b) in enumerate(zip(at, end))), end]
+            tube(wood, ((branch[0], first * 0.34), (branch[1], first * 0.24), (branch[2], first * 0.1)), 3)
+            for k in range(5):
+                at, (dx, dy, _) = _between(branch, min(0.999, 0.3 + 0.175 * k))
+                way = math.atan2(dy, dx) + (-1) ** k * dice.uniform(0.5, 1.2) * (k < 4)
+                end = _along(at, _direction(way, dice.uniform(-0.8, 0.8)), r * dice.uniform(0.15, 0.27))
+                twigs.append((at, inside(end)))
+    for start, end in twigs:
+        tube(wood, ((start, thick * 0.055), (end, thick * 0.03)), 3)
+
+    long = min(LEAF, w * 0.045)
+    crown = math.pi * w * tall * 2 * 0.85  # about its surface
+    count = min(MOST_LEAVES, crown * 0.42 / (long * long * 0.33)) / len(twigs)
+    for start, end in twigs:
+        way = math.atan2(end[1] - start[1], end[0] - start[0])
+        number = int(count + dice.random())
+        for k in range(number):
+            t = 0.12 + 0.9 * (k + dice.random()) / number
+            loose = long * 0.9
+            base = tuple(a + (b - a) * t + dice.uniform(-loose, loose) for a, b in zip(start, end))
+            turn = way + (-1) ** k * dice.uniform(0.3, 1.5)
+            _small_leaf(leaves, base, turn, dice.uniform(-0.95, 0.25), long * dice.uniform(0.7, 1.2), dice.uniform(-0.5, 0.5))  # fmt: skip
     return leaves, wood
 
 
