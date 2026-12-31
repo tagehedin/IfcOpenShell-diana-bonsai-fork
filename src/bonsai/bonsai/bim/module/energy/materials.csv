@@ -1,0 +1,28 @@
+words;w_mk;kind;reads_as;source
+träullit|wood wool;;UNKNOWN;wood wool board;
+träfiber|wood fib;0.045;INSULATION;wood fibre board;Chalmers thesis e486bbdb, appendix 1
+cellulosa|cellulose;0.036;INSULATION;cellulose;Chalmers thesis e486bbdb, appendix 1
+lösull|loose.?fill;0.042;INSULATION;loose fill mineral wool;UNVERIFIED: search results only
+\bpir\b|\bpur\b|polyuret;0.022;INSULATION;PIR;Chalmers thesis e486bbdb, appendix 1
+s300;0.033;INSULATION;EPS S300;BEWi product sheet (xlbygg.se)
+s200;0.034;INSULATION;EPS S200;BEWi product sheet (xlbygg.se)
+s150;0.035;INSULATION;EPS S150;BEWi product sheet (xlbygg.se)
+s100|s120;0.037;INSULATION;EPS S100;BEWi product sheet (xlbygg.se)
+s60;0.041;INSULATION;EPS S60;BEWi product sheet (xlbygg.se)
+\beps\b|cellplast|polystyr|\bxps\b;0.038;INSULATION;EPS S80;BEWi product sheet (xlbygg.se)
+fasadskiva 33;0.033;INSULATION;mineral wool 33;Isover sheet as.172927632 (hornbach.se)
+mineralull|stenull|glasull|isoler|insul|rockwool|\bull\b|\bwool\b;0.037;INSULATION;mineral wool 37;Rockwool Flexibatts (rockwool.com/se)
+glespanel|akustikprofil|installationsspalt|sparse board|furring;;CAVITY;still air behind the board;
+luft|spalt|air gap|cavity|läkt|batten;;AIR;air gap;
+gips|gypsum|plasterboard|gyproc|fermacell;0.25;BOARD;gypsum board;Träguiden, thermal properties
+lättbetong|aerated|siporex|ytong;0.14;MASONRY;aerated concrete;Träguiden, thermal properties
+gjutgolv|avjämning|screed|flytspackel;0.41;CONCRETE;screed;UK Approved Document L1 table A19
+betong|concrete;1.7;CONCRETE;concrete;Träguiden, thermal properties
+klinker|kakel|ceramic|\btile;1.3;BOARD;ceramic tiles;UK Approved Document L1 table A19
+takpann|tegelpann|roof tile;;NONE;roof tiles;
+tegel|brick;0.6;MASONRY;brick;Träguiden, thermal properties
+puts|render|plaster;0.57;BOARD;render;UK Approved Document L1 table A19
+stegljud|akustik|fasadskiva|vindskydd|våtrumsmatta|linoleum|matta|carpet|vinyl;;NONE;thin board or carpet;
+plywood|\bosb\b|spånskiv|kl-trä|\bclt\b|limträ|glulam|träpanel|trätrall|\btrall|parkett|\bträ\b|\bträ|\bwood|timber|\bfuru|\bgran\b|\bek\b|\boak\b|råspont|\bpine\b;0.13;TIMBER;timber;Träguiden, thermal properties
+plåt|stål|steel|zink|alumin|metall|\bmetal;50;METAL;steel;BR 443 (cibse.org)
+måln|tätskikt|papp|membran|folie|plast|färg|paint|duk\b|\bfilt|sedum|jord|gräs|soil|grus|gravel|singel|makadam|\bsand|markplatt|glas\b|glass;;NONE;membrane, soil or gravel;
