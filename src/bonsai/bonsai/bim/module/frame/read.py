@@ -203,7 +203,10 @@ class House:
         self.site = site
         self.walls = [w for e in ifc_file.by_type("IfcWall") if (w := wall_host(e)) is not None]
         every = [d for c in ("IfcSlab", "IfcRoof") for e in ifc_file.by_type(c) if (d := deck_host(e)) is not None]
+        self.loose: list = []
         self.decks = [d for d in every if self.held_by(d)]
+        self.loose = [w for w in self.walls if self._stands_on_floor(w)]
+        self.decks = [d for d in self.decks if self.held_by(d)]
         self.grounds = [d for d in every if d not in self.decks]
         for deck in self.decks:
             if deck.floor and not any(o.low > deck.high + 0.5 and o.outline.intersects(deck.outline) for o in every) and not any(w.low > deck.high - 0.1 and w.high > deck.high + 1.8 and w.shape.intersects(deck.outline.buffer(0.3)) for w in self.walls):  # fmt: skip
@@ -224,6 +227,20 @@ class House:
 
     def held_by(self, deck: DeckHost) -> list[WallHost]:
         """The walls it rests on."""
+        return [w for w in self.touches(deck) if w not in self.loose]
+
+    def _stands_on_floor(self, w: WallHost) -> bool:
+        """A wall in the middle of a floor, with no wall under it. It may stand there, but not carry what is above:
+        the floor is not worked out for that."""
+        for d in self.decks:
+            if abs(d.high - w.low) < 0.35 and w.shape.intersection(d.outline).area > 0.5 * w.shape.area:
+                line = w.line.buffer(0.15)
+                under = [o for o in self.walls if o is not w and w.low - 0.8 < o.high < w.low + 0.1]
+                return sum(o.line.intersection(line).length for o in under) < 0.7 * w.length
+        return False
+
+    def touches(self, deck: DeckHost) -> list[WallHost]:
+        """The walls that reach it from below, whether they carry it or not."""
         near = deck.outline.buffer(0.05)
         return [w for w in self.walls if w.low < deck.low - 1.0 and w.high > deck.low - 0.08 and w.shape.intersection(near).area > 0.01]  # fmt: skip
 
@@ -473,6 +490,8 @@ class House:
 
     def _comes_down(self, w: WallHost, piece: Piece) -> tuple[dict, list]:
         """What the floors and roofs above put on a piece of a wall: (kN/m, [(place, kN)])."""
+        if w in self.loose:
+            return {}, []
         points, strip, top = [], {}, piece.high
         axis = LineString([w.at(piece.a, w.middle), w.at(piece.b, w.middle)])
         for d in self.decks:

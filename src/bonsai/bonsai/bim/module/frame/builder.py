@@ -50,7 +50,7 @@ from bonsai.bim.module.frame.wall import CannotStand
 PSET, PART_PSET = "AS_Stomme", "AS_Dimensionering"
 CLASSES = {"balk": "IfcBeam", "stolpe": "IfcColumn", "regel": "IfcMember", "syll": "IfcMember"}
 QUANTITIES = {"IfcBeam": "Qto_BeamBaseQuantities", "IfcColumn": "Qto_ColumnBaseQuantities", "IfcMember": "Qto_MemberBaseQuantities"}  # fmt: skip
-COLOURS = {"C24": ("Konstruktionsvirke C24", (0.88, 0.74, 0.52)), "GL": ("Limträ", (0.72, 0.47, 0.24)), "C25/30": ("Betong C25/30", (0.72, 0.72, 0.70))}  # fmt: skip
+COLOURS = {"C14": ("Konstruktionsvirke C14", (0.91, 0.80, 0.60)), "C24": ("Konstruktionsvirke C24", (0.88, 0.74, 0.52)), "GL": ("Limträ", (0.72, 0.47, 0.24)), "C25/30": ("Betong C25/30", (0.72, 0.72, 0.70))}  # fmt: skip
 
 
 def data_of(assembly) -> dict | None:

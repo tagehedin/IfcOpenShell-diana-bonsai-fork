@@ -27,6 +27,7 @@ from bonsai.bim.module.frame import loads
 
 # Dimensionering av träkonstruktioner del 2, tables 3.3 and 3.4 (SS-EN 338, SS-EN 14080)
 GRADES = {
+    "C14": dict(fm=14, fc0=16, fc90=2.0, fv=3.0, e=7000, e05=4700, g=440, rho=350, gm=1.3, beta=0.2, kc90=1.25),
     "C24": dict(fm=24, fc0=21, fc90=2.5, fv=4.0, e=11000, e05=7400, g=690, rho=420, gm=1.3, beta=0.2, kc90=1.25),
     "GL24h": dict(fm=24, fc0=24, fc90=2.5, fv=3.5, e=11500, e05=9600, g=650, rho=420, gm=1.25, beta=0.1, kc90=1.5),
     "GL28cs": dict(fm=28, fc0=24, fc90=2.5, fv=3.5, e=12500, e05=10400, g=650, rho=420, gm=1.25, beta=0.1, kc90=1.5),

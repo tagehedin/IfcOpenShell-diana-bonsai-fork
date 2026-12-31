@@ -189,7 +189,8 @@ def _clean(wall: Wall) -> list[Opening]:
 def timber_wall(wall: Wall, site: Site, prices, spacings=(0.6, 0.45, 0.3)) -> Frame:
     best, why = None, "No stud in the price list fits in this wall."
     for stud in sorted(prices.sections(("regel",)), key=lambda s: s.h):
-        if stud.h < 95 or stud.h > wall.room + 0.5:
+        bears = wall.outer or sum(wall.line.values()) > 0.01 or wall.points
+        if stud.h > wall.room + 0.5 or bears and (stud.h < 95 or stud.grade == "C14"):
             continue
         for cc in spacings:
             try:

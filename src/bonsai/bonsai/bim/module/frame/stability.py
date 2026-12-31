@@ -42,13 +42,15 @@ class Verdict:
     nails: int  # 0: not enough
     metres: float  # solid wall in this direction
     missing: float  # m of wall that would be needed more
+    inner: bool = False  # the inner walls are needed too, with boards of their own
 
     @property
     def text(self) -> str:
         if self.metres < 0.1:
             return f"{self.level}, {self.way}: no wall can take the wind"
         if self.nails:
-            return f"{self.level}, {self.way}: holds with boards nailed every {self.nails} mm"
+            also = ", on the inner walls too (OSB behind the plasterboard)" if self.inner else ""
+            return f"{self.level}, {self.way}: holds with boards nailed every {self.nails} mm{also}"
         return (
             f"{self.level}, {self.way}: too little wall, about {math.ceil(self.missing * 10) / 10:.1f} m more is needed"
         )
@@ -89,36 +91,49 @@ def check(house) -> list[Verdict]:
         next_up = min((d.low for d in upper), default=None)
         foot = min(w.foot for w in held)
         top = max(w.high for w in held)
-        panels = {way: [] for way in axes}
-        for w in held:
+        outer: dict = {way: [] for way in axes}
+        every: dict = {way: [] for way in axes}
+        for w in house.touches(deck):
             way = "along" if abs(float(w.way @ axes["along"])) > 0.9 else "across" if abs(float(w.way @ axes["across"])) > 0.9 else None  # fmt: skip
             if way:
-                panels[way] += _panels(house, w, deck)
-        for way, axis in axes.items():
-            side = axes["across" if way == "along" else "along"]
-            points = np.array([c for w in held for c in w.shape.exterior.coords])
-            wide = points @ side
-            height = (deck.high - foot) / 2 + ((next_up - deck.high) / 2 if next_up else max(top - deck.high, 0) + 0.3)
-            force = pressure * height * float(np.ptp(wide))
-            above[way].append((force, float(wide.max() + wide.min()) / 2))
-            total = sum(f for f, _m in above[way])
-            middle = sum(f * m for f, m in above[way]) / total
-            metres = sum(l for _p, l in panels[way])
-            if metres < 0.1:
-                out.append(Verdict(name, way, 99.0, nail(50), 0, 0.0, total / nail(50)))
-                continue
-            stiff = sum(float(p @ side) * l for p, l in panels[way]) / metres
-            other = "across" if way == "along" else "along"
-            cross = sum(l for _p, l in panels[other]) or 1e-9
-            stiff_other = sum(float(p @ axis) * l for p, l in panels[other]) / cross
-            turn = sum(l * (float(p @ side) - stiff) ** 2 for p, l in panels[way]) + sum(l * (float(p @ axis) - stiff_other) ** 2 for p, l in panels[other])  # fmt: skip
-            twist = total * (abs(middle - stiff) + 0.05 * float(np.ptp(wide)))
-            need = total / metres + twist * max(abs(float(p @ side) - stiff) for p, _l in panels[way]) / max(turn, 1e-6)
-            sideways = max((abs(float(p @ axis) - stiff_other) for p, _l in panels[other]), default=0)
-            need = max(need, twist * sideways / max(turn, 1e-6))
-            nails = next((cc for cc in NAILS if nail(cc) >= need), 0)
-            out.append(Verdict(name, way, need, nail(50), nails, metres, max(need / nail(50) - 1, 0) * metres))
+                found = _panels(house, w, deck)
+                every[way] += found
+                outer[way] += found if w.outer or w not in house.loose else []
+        points = np.array([c for w in held for c in w.shape.exterior.coords])
+        height = (deck.high - foot) / 2 + ((next_up - deck.high) / 2 if next_up else max(top - deck.high, 0) + 0.3)
+        for way in axes:
+            wide = points @ axes[_OTHER[way]]
+            above[way].append((pressure * height * float(np.ptp(wide)), float(wide.max() + wide.min()) / 2))
+            verdict = _solve(name, way, axes, outer, above[way], float(np.ptp(wide)))
+            if not verdict.nails and len(every[way]) + len(every[_OTHER[way]]) > len(outer[way]) + len(outer[_OTHER[way]]):  # fmt: skip
+                second = _solve(name, way, axes, every, above[way], float(np.ptp(wide)))
+                if second.nails or second.missing < verdict.missing:
+                    verdict = second
+                    verdict.inner = True
+            out.append(verdict)
     return out
+
+
+_OTHER = {"along": "across", "across": "along"}
+
+
+def _solve(name: str, way: str, axes: dict, panels: dict, forces: list, wide: float) -> Verdict:
+    """What every metre of wall gets of the wind in one direction, with the turn of a house whose walls lie askew."""
+    side, axis, own, others = axes[_OTHER[way]], axes[way], panels[way], panels[_OTHER[way]]
+    total = sum(f for f, _m in forces)
+    middle = sum(f * m for f, m in forces) / total
+    metres = sum(l for _p, l in own)
+    if metres < 0.1:
+        return Verdict(name, way, 99.0, nail(50), 0, 0.0, total / nail(50))
+    stiff = sum(float(p @ side) * l for p, l in own) / metres
+    stiff_other = sum(float(p @ axis) * l for p, l in others) / (sum(l for _p, l in others) or 1e-9)
+    turn = sum(l * (float(p @ side) - stiff) ** 2 for p, l in own)
+    turn = max(turn + sum(l * (float(p @ axis) - stiff_other) ** 2 for p, l in others), 1e-6)
+    twist = total * (abs(middle - stiff) + 0.05 * wide)
+    need = total / metres + twist * max(abs(float(p @ side) - stiff) for p, _l in own) / turn
+    need = max(need, twist * max((abs(float(p @ axis) - stiff_other) for p, _l in others), default=0) / turn)
+    nails = next((cc for cc in NAILS if nail(cc) >= need), 0)
+    return Verdict(name, way, need, nail(50), nails, metres, max(need / nail(50) - 1, 0) * metres)
 
 
 def _is_cast(house, w) -> bool:
