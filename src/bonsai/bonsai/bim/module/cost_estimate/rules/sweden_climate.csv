@@ -1,0 +1,63 @@
+﻿Words in the name of the layer;Resource ID;Product;Part of the layer;Density;Unit;A1-A3 conservative kg CO2e/kg;A4 kg CO2e/kg;A5 waste kg CO2e/kg;Guess;Source
+stålregel, steel stud, metal stud;6000000152;Light steel studs, primary steel;0,0027;7850;kg/m³;3,01;0,036;0,061;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+stålregel, steel stud, metal stud;6000000001;Glass wool, boards and rolls;1;18,7;kg/m³;1,11;0,045;0,081;;Boverket, climate database version 02.07.000
+träregel, timber stud, wood stud, timber frame;6000000192;Planed softwood, 16 % moisture;0,1;455;kg/m³;0,0919;0,0225;0,0114;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+träregel, timber stud, wood stud, timber frame;6000000001;Glass wool, boards and rolls;0,9;18,7;kg/m³;1,11;0,045;0,081;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+regel, stud, joist, rafter;6000000192;Planed softwood, 16 % moisture;0,1;455;kg/m³;0,0919;0,0225;0,0114;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+regel, stud, joist, rafter;6000000001;Glass wool, boards and rolls;0,9;18,7;kg/m³;1,11;0,045;0,081;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+lättbetong, aerated concrete, aircrete;6000000096;Aerated concrete blocks;1;400;kg/m³;0,539;0,0989;0,0319;;Boverket, climate database version 02.07.000
+lättklinker, expanded clay;6000000086;Expanded clay blocks, 10-14 % cement (700-770 kg/m³);1;750;kg/m³;0,243;0,036;0,0139;;Boverket, climate database version 02.07.000
+lecablock;6000000086;Expanded clay blocks, 10-14 % cement (700-770 kg/m³);1;750;kg/m³;0,243;0,036;0,0139;;Boverket, climate database version 02.07.000
+kl-trä, clt, cross-laminated, cross laminated;6000000167;Cross-laminated timber, softwood, 12 % moisture;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, climate database version 02.07.000
+klt;6000000167;Cross-laminated timber, softwood, 12 % moisture;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, climate database version 02.07.000
+korslimmat;6000000167;Cross-laminated timber, softwood, 12 % moisture;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, climate database version 02.07.000
+limträ, glulam, glued laminated;6000000168;Glued laminated timber, spruce, 12 % moisture;1;434;kg/m³;0,133;0,045;0,00888;;Boverket, climate database version 02.07.000
+betongpann, concrete tile, concrete roof tile;6000000079;Concrete roof tiles;1;2400;kg/m³;0,225;0,0629;0,0144;;Boverket, climate database version 02.07.000
+takpann, roof tile, clay tile;6000000081;Clay roof tiles;1;1800;kg/m³;0,27;0,0629;0,0166;;Boverket, climate database version 02.07.000
+betong, concrete;6000000029;Ready-mixed concrete for buildings, C25/30;1;2350;kg/m³;0,129;0,00472;0,004;;Boverket, climate database version 02.07.000
+betong, concrete;6000000154;Reinforcing steel, 100 % from scrap without the alloys;0,0127;7850;kg/m³;0,745;0,0989;0,076;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+fasadtegel, facing brick, facade brick;6000000083;Bricks, frost resistant, hard fired;1;1800;kg/m³;0,544;0,0629;0,0303;;Boverket, climate database version 02.07.000
+tegel, brick;6000000082;Bricks;1;1800;kg/m³;0,314;0,0629;0,0188;;Boverket, climate database version 02.07.000
+kalksand, sand-lime, calcium silicate;6000000084;Sand-lime bricks;1;1800;kg/m³;0,158;0,0809;0,0119;;Boverket, climate database version 02.07.000
+vindskydd, wind barrier, sheathing;6000000015;Plasterboard, sheathing;1;760;kg/m³;0,333;0,0315;0,0437;;Boverket, climate database version 02.07.000
+våtrumsskiva, wet room board, moisture resistant plasterboard;6000000018;Plasterboard, for wet rooms;1;760;kg/m³;0,325;0,0315;0,0428;;Boverket, climate database version 02.07.000
+glasroc;6000000015;Plasterboard, sheathing;1;760;kg/m³;0,333;0,0315;0,0437;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+fibergips, gypsum fibre;6000000022;Gypsum fibre board with cellulose;1;1180;kg/m³;0,495;0,0989;0,0713;;Boverket, climate database version 02.07.000
+gips, plasterboard, gypsum, drywall;6000000020;Plasterboard, standard;1;710;kg/m³;0,284;0,0315;0,0378;;Boverket, climate database version 02.07.000
+gyproc;6000000020;Plasterboard, standard;1;710;kg/m³;0,284;0,0315;0,0378;;Boverket, climate database version 02.07.000
+cellplast, polystyrene;6000000131;EPS, expanded polystyrene;1;20;kg/m³;4;0,045;0,283;yes;"Boverket, climate database version 02.07.000; the density is assumed"
+eps;6000000131;EPS, expanded polystyrene;1;20;kg/m³;4;0,045;0,283;yes;"Boverket, climate database version 02.07.000; the density is assumed"
+xps;6000000132;XPS, extruded polystyrene;1;33;kg/m³;4,5;0,045;0,455;yes;"Boverket, climate database version 02.07.000; the density is assumed"
+pir, polyisocyanurate;6000000213;Polyisocyanurate (PIR) insulation;1;32;kg/m³;4,4;0,0989;0,225;;Boverket, climate database version 02.07.000
+stenull, stone wool, rock wool, rockwool;6000000123;Stone wool, boards and rolls;1;29;kg/m³;1,6;0,045;0,115;;Boverket, climate database version 02.07.000
+mineralull, mineral wool;6000000001;Glass wool, boards and rolls;1;18,7;kg/m³;1,11;0,045;0,081;;Boverket, climate database version 02.07.000
+glasull, glass wool;6000000001;Glass wool, boards and rolls;1;18,7;kg/m³;1,11;0,045;0,081;;Boverket, climate database version 02.07.000
+cellulosa, cellulose;6000000138;Cellulose fibre of recycled paper, loose;1;45;kg/m³;0,2;0,045;0,00245;yes;"Boverket, climate database version 02.07.000; the density is assumed"
+träfiber, wood fibre, wood fiber;6000000136;Wood fibre boards, primary material;1;50;kg/m³;0,371;0,045;0,0291;;Boverket, climate database version 02.07.000
+isol, insul;6000000123;Stone wool, boards and rolls;1;29;kg/m³;1,6;0,045;0,115;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+fibercement, fibre cement, fiber cement;6000000182;Fibre cement boards for facades, ≤ 85 % cement by weight;1;1950;kg/m³;1,69;0,0989;0,179;;Boverket, climate database version 02.07.000
+osb;6000000024;OSB;1;607;kg/m³;0,448;0,0809;0,0528;;Boverket, climate database version 02.07.000
+plywood;6000000023;Plywood;1;460;kg/m³;0,448;0,0539;0,0501;;Boverket, climate database version 02.07.000
+spånskiva, chipboard, particle board;6000000000;Chipboard;1;700;kg/m³;0,488;0,0629;0,055;;Boverket, climate database version 02.07.000
+puts, render, plaster;6000000092;Mortar and render C (CS II);1;1600;kg/m³;0,203;0,036;0,0119;;Boverket, climate database version 02.07.000
+bruk, mortar;6000000092;Mortar and render C (CS II);1;1600;kg/m³;0,203;0,036;0,0119;;Boverket, climate database version 02.07.000
+avjämning, levelling, leveling, screed;6000000098;Levelling compound < 17 % cement;1;1750;kg/m³;0,195;0,036;0,0116;;Boverket, climate database version 02.07.000
+gjutgolv;6000000098;Levelling compound < 17 % cement;1;1750;kg/m³;0,195;0,036;0,0116;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+fasadplåt, metal cladding;6000000153;Sheet metal for cladding, 80 % primary;1;4,7;kg/m²;3,24;0,0989;0,167;yes;"Boverket, climate database version 02.07.000; sheet 0.6 mm thick is assumed"
+plåt, sheet metal, sheet steel;6000000153;Sheet metal for cladding, 80 % primary;1;4,7;kg/m²;3,24;0,0989;0,167;yes;"Boverket, climate database version 02.07.000; sheet 0.6 mm thick is assumed"
+takpapp, roofing felt, bitumen;6000000141;Roofing felt, single layer;1;5,5;kg/m²;0,813;0,045;0,0429;;Boverket, climate database version 02.07.000
+tätskikt, waterproofing;6000000141;Roofing felt, single layer;1;5,5;kg/m²;0,813;0,045;0,0429;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+papp, building paper, underlay felt;6000000140;Underlay felt;1;4;kg/m²;0,85;0,045;0,0448;;Boverket, climate database version 02.07.000
+kl vägg;6000000167;Cross-laminated timber, softwood, 12 % moisture;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, climate database version 02.07.000
+protect f;6000000016;Plasterboard, for fire protection;1;830;kg/m³;0,32;0,0315;0,0422;;Boverket, climate database version 02.07.000
+trall, decking;6000000192;Planed softwood, 16 % moisture;0,9;455;kg/m³;0,0919;0,0225;0,0114;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+träpanel, timber cladding, wood cladding, timber panel, wood panel;6000000192;Planed softwood, 16 % moisture;1;455;kg/m³;0,0919;0,0225;0,0114;;Boverket, climate database version 02.07.000
+panel, cladding;6000000192;Planed softwood, 16 % moisture;1;455;kg/m³;0,0919;0,0225;0,0114;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+råspont;6000000192;Planed softwood, 16 % moisture;1;455;kg/m³;0,0919;0,0225;0,0114;;Boverket, climate database version 02.07.000
+läkt, batten;6000000192;Planed softwood, 16 % moisture;0,1;455;kg/m³;0,0919;0,0225;0,0114;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+massivt trä, solid wood, solid timber;6000000192;Planed softwood, 16 % moisture;1;455;kg/m³;0,0919;0,0225;0,0114;;Boverket, climate database version 02.07.000
+trä, timber, wood;6000000192;Planed softwood, 16 % moisture;1;455;kg/m³;0,0919;0,0225;0,0114;yes;"Boverket, climate database version 02.07.000; the share or the choice of product is assumed"
+#WINDOW;6000000106;Window, timber/aluminium, inward opening, triple glazed;1;40,2;kg/m²;2,5;0,0539;0;yes;"Boverket, climate database version 02.07.000; the product is assumed"
+#OUTER_DOOR;6000000118;Outer door without glass, timber;1;27,7;kg/m²;1,88;0,0539;0;yes;"Boverket, climate database version 02.07.000; the product is assumed"
+#INNER_DOOR;6000000121;Inner door without glass, not fire rated;1;16,5;kg/m²;1,79;0,0539;0;yes;"Boverket, climate database version 02.07.000; the product is assumed"
+#GLAZED_FACADE;6000000110;Window, timber/aluminium, fixed, triple glazed;1;35,5;kg/m²;2,25;0,0539;0;yes;"Boverket, climate database version 02.07.000; the product is assumed"

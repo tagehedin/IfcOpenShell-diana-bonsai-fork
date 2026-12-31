@@ -1,0 +1,15 @@
+﻿Kind of house;Region;Year;Building price kr/m² with VAT, without land;Projects;Source
+FLATS;All of Sweden;2025;47148;138;SCB TAB1626, gross price per m² of dwelling area in multi-family houses
+FLATS;Greater Stockholm;2025;51733;43;SCB TAB1626, gross price per m² of dwelling area in multi-family houses
+FLATS;Greater Gothenburg;2025;43205;15;SCB TAB1626, gross price per m² of dwelling area in multi-family houses
+FLATS;Greater Malmö;2025;46590;17;SCB TAB1626, gross price per m² of dwelling area in multi-family houses
+FLATS;Northern Sweden;2025;48929;9;SCB TAB1626, gross price per m² of dwelling area in multi-family houses
+FLATS;Central Sweden;2025;43689;42;SCB TAB1626, gross price per m² of dwelling area in multi-family houses
+FLATS;Southern Sweden;2025;34183;12;SCB TAB1626, gross price per m² of dwelling area in multi-family houses
+HOUSE;All of Sweden;2025;34437;176;SCB TAB5383, gross price per m² of dwelling area in one-family houses
+HOUSE;Greater Stockholm;2025;37003;27;SCB TAB5383, gross price per m² of dwelling area in one-family houses
+HOUSE;Greater Gothenburg;2025;34705;22;SCB TAB5383, gross price per m² of dwelling area in one-family houses
+HOUSE;Greater Malmö;2025;36370;18;SCB TAB5383, gross price per m² of dwelling area in one-family houses
+HOUSE;Northern Sweden;2025;33736;21;SCB TAB5383, gross price per m² of dwelling area in one-family houses
+HOUSE;Central Sweden;2025;31910;58;SCB TAB5383, gross price per m² of dwelling area in one-family houses
+HOUSE;Southern Sweden;2025;29425;30;SCB TAB5383, gross price per m² of dwelling area in one-family houses

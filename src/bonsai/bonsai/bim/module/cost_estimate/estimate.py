@@ -15,55 +15,23 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""The sum: what each building part costs, the mark-ups, and what it comes to per m2 (fork, 2026-12-31). No Blender here.
+"""The sum: what each building part costs, the mark-ups, and what it comes to per m2 (fork, 2026-12-31). No Blender here, and no country: that is the rule set (rules/).
 
 Building parts and installations                       A
 + costs of the building site, % of A                   B
 + the contractor's fee, % of A + B                     C
-= contract sum without unforeseen                      A + B + C      (entreprenadkostnad)
+= contract sum without unforeseen                      A + B + C
 + unforeseen, % of A + B + C                           D
 + VAT on all of it                                     E
 = what it costs to have it built, without land and without the client's own costs (design, permits, interest)."""
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from bonsai.bim.module.cost_estimate import words
 from bonsai.bim.module.cost_estimate.prices import Climate, Index, Prices
-
-VAT = 25.0  # %, mervärdesskattelagen (2023:200) 9 kap. 2 §, in its wording until 2028
-CONTRACTOR = 0.82  # the contractor's part of building cost in SCB's index for multi-family houses, the client's is 0.18
-LIMITS = {"small": 150, "house": 130, "flats": 235}
-"""kg CO2e per m2 BTA, A1-A5, from 1 January 2030: a PROPOSAL in Boverket's report 2026:16, table 3. Not decided."""
-ORDER = ("PLATTA PÅ MARK", "GRUND", "YTTERVÄGG", "BEKLÄDNAD", "INNERVÄGG", "BJÄLKLAG", "TAK", "STOMME", "PELARE", "BALK", "FÖNSTER", "FASADPARTI", "YTTERDÖRR", "INNERDÖRR", "TRAPPA", "RAMP", "RÄCKE", "ALTAN", "KÖK", "GARDEROB", "BADRUM", "WC", "TVÄTT", "INSTALLATIONER")  # fmt: skip
-ENGLISH = {
-    "PLATTA PÅ MARK": "Slab on ground",
-    "GRUND": "Foundations",
-    "YTTERVÄGG": "Outer walls",
-    "BEKLÄDNAD": "Screens",
-    "INNERVÄGG": "Inner walls",
-    "BJÄLKLAG": "Floors",
-    "TAK": "Roof",
-    "STOMME": "Frames",
-    "PELARE": "Columns",
-    "BALK": "Beams",
-    "FÖNSTER": "Windows",
-    "FASADPARTI": "Glazed facades",
-    "YTTERDÖRR": "Outer doors",
-    "INNERDÖRR": "Inner doors",
-    "TRAPPA": "Stairs",
-    "RAMP": "Ramps",
-    "RÄCKE": "Railings",
-    "ALTAN": "Decking",
-    "KÖK": "Kitchens",
-    "GARDEROB": "Wardrobes",
-    "BADRUM": "Bathrooms",
-    "WC": "Toilets",
-    "TVÄTT": "Laundries",
-    "INSTALLATIONER": "Heating, water, ventilation, electricity",
-}
 
 
 @dataclass
@@ -78,7 +46,7 @@ class Item:
     layers: tuple = ()  # ((name, mm), ...)
     materials: tuple = ()  # names, when it has no layers
     file: str = ""
-    frame: float | None = None  # kr without VAT, when its frame is drawn and priced
+    frame: float | None = None  # its price without VAT, when its frame is drawn and priced
     frame_guess: float = 0.0
     uncertain: str = ""  # why its size or its part is a guess
 
@@ -91,20 +59,23 @@ class Line:
     name: str
     unit: str
     amount: float
-    each: float  # kr per unit, after the index, without a frame that is priced by itself
+    each: float  # price per unit, after the index, without a frame that is priced by itself
     cost: float
     guess: float  # how much of the cost is a guess
     source: str
+    price_is_guess: bool = False  # and not its size
     co2: float | None = None
     co2_guess: bool = False
 
 
 @dataclass
 class Settings:
-    site: float = 12.0
-    fee: float = 10.0
-    unforeseen: float = 10.0
-    vat: float = VAT
+    """All in %."""
+
+    site: float = 0.0
+    fee: float = 0.0
+    unforeseen: float = 0.0
+    vat: float = 0.0
 
 
 @dataclass
@@ -112,10 +83,10 @@ class Estimate:
     lines: list = field(default_factory=list)
     unpriced: list = field(default_factory=list)
     settings: Settings = field(default_factory=Settings)
-    bta: float = 0.0
-    boa: float = 0.0
-    boa_is: str = "BOA"
-    kind: str = "Småhus"
+    gross: float = 0.0  # m², gross floor area
+    homes: float = 0.0  # m² of home, or the usable area when no homes are marked
+    homes_marked: bool = True
+    kind: str = "HOUSE"  # or FLATS
     no_climate: dict = field(default_factory=dict)  # name of a layer or part -> how many elements
 
     @property
@@ -159,12 +130,12 @@ class Estimate:
         return sum(l.co2 or 0.0 for l in self.lines)
 
     def doubt(self) -> str:
-        """Why BTA cannot be right, or nothing."""
-        floors = sum(l.item.sizes.get("m²", 0) for l in self.lines if l.item.part in ("BJÄLKLAG", "PLATTA PÅ MARK"))
-        if self.bta <= 0:
-            return "BTA could not be measured: no storey has walls or rooms around it. Installations are not in the sum"
-        if floors > 1.5 * self.bta:
-            return f"BTA looks too small: the floors are {floors:.0f} m² and BTA {self.bta:.0f} m². The outer walls may not meet. The numbers per m² are too high"  # fmt: skip
+        """Why the gross floor area cannot be right, or nothing."""
+        floors = sum(l.item.sizes.get("m²", 0) for l in self.lines if l.item.part in ("FLOOR", "GROUND_SLAB"))
+        if self.gross <= 0:
+            return "The floor area could not be measured: no storey has walls or rooms around it. Installations are not in the sum"  # fmt: skip
+        if floors > 1.5 * self.gross:
+            return f"The floor area looks too small: the floors are {floors:.0f} m² and the area {self.gross:.0f} m². The outer walls may not meet. The numbers per m² are too high"  # fmt: skip
         return ""
 
     def groups(self) -> list[tuple[str, list]]:
@@ -172,15 +143,21 @@ class Estimate:
         found = defaultdict(list)
         for line in self.lines:
             found[line.item.part].append(line)
-        return sorted(found.items(), key=lambda g: ORDER.index(g[0]) if g[0] in ORDER else len(ORDER))
+        return sorted(found.items(), key=lambda g: words.ORDER.index(g[0]) if g[0] in words.ORDER else len(words.ORDER))
+
+    def worth_pricing(self, most: int = 3) -> tuple[list[str], float]:
+        """(the building parts where the most money rests on a guessed price, how much of the sum they are in %)"""
+        found: dict[str, float] = defaultdict(float)
+        for line in self.lines:
+            if line.price_is_guess:
+                found[line.item.part] += line.cost
+        parts = sorted(found, key=found.get, reverse=True)[:most]
+        return parts, sum(found[p] for p in parts) / self.parts * 100 if parts else 0.0
 
 
-CLIMATE_OF = {"FÖNSTER": "#fönster", "YTTERDÖRR": "#ytterdörr", "INNERDÖRR": "#innerdörr", "FASADPARTI": "#fasadparti"}
-OTHER_GLASS = re.compile(
-    r"gallerdurk|glasbetong|glasblock", re.I
-)  # facades that the triple glazed product says nothing about
+CLIMATE_OF = {"WINDOW": "#window", "OUTER_DOOR": "#outer_door", "INNER_DOOR": "#inner_door", "GLAZED_FACADE": "#glazed_facade"}  # fmt: skip
 THIN = 15.0  # mm without climate data that a wall may have and still be counted: tiles, a finish. It is said
-LAYERED = ("YTTERVÄGG", "BEKLÄDNAD", "INNERVÄGG", "BJÄLKLAG", "TAK", "PLATTA PÅ MARK", "ALTAN")
+LAYERED = ("OUTER_WALL", "SCREEN", "INNER_WALL", "FLOOR", "ROOF", "GROUND_SLAB", "DECKING")
 
 
 def price(item: Item, prices: Prices, index: Index, kind: str) -> Line | None:
@@ -191,16 +168,16 @@ def price(item: Item, prices: Prices, index: Index, kind: str) -> Line | None:
         return None
     factor = index.factor(row.month, kind)
     amount = item.sizes[row.unit]
-    each = row.kr * (factor or 1.0)
+    each = row.each * (factor or 1.0)
     if item.frame is not None:  # the frame has its own price and is a line of its own
         each -= row.frame * (factor or 1.0)
     cost = each * amount
     unsure = row.guess or factor is None or bool(item.uncertain)
-    return Line(item, row.name, row.unit, amount, each, cost, cost if unsure else 0.0, row.source)
+    return Line(item, row.name, row.unit, amount, each, cost, cost if unsure else 0.0, row.source, row.guess)
 
 
-def estimate(items, prices: Prices, index: Index, climate: Climate | None, settings: Settings, bta: float, boa: float, boa_is: str = "BOA", kind: str = "Småhus") -> Estimate:  # fmt: skip
-    out = Estimate(settings=settings, bta=bta, boa=boa, boa_is=boa_is, kind=kind)
+def estimate(items, prices: Prices, index: Index, climate: Climate | None, settings: Settings, gross: float, homes: float, homes_marked: bool = True, kind: str = "HOUSE") -> Estimate:  # fmt: skip
+    out = Estimate(settings=settings, gross=gross, homes=homes, homes_marked=homes_marked, kind=kind)
     for item in items:
         line = price(item, prices, index, kind)
         if line is None:
@@ -210,10 +187,10 @@ def estimate(items, prices: Prices, index: Index, climate: Climate | None, setti
             _climate(item, line, climate, out.no_climate)
         out.lines.append(line)
         if item.frame is not None:
-            own = Item(item.gid, "STOMME", {"st": 1}, item.names, file=item.file)
-            out.lines.append(Line(own, "Stomme enligt egen beräkning, material", "st", 1, item.frame, item.frame, item.frame_guess, "Stommens egen prislista"))  # fmt: skip
-    if bta > 0:
-        whole = Item("", "INSTALLATIONER", {"m² BTA": bta})
+            own = Item(item.gid, "FRAME", {"pcs": 1}, item.names, file=item.file)
+            out.lines.append(Line(own, "Frame as worked out by itself, material", "pcs", 1, item.frame, item.frame, item.frame_guess, "The price list of frames"))  # fmt: skip
+    if gross > 0:
+        whole = Item("", "INSTALLATIONS", {"m² floor": gross})
         if (line := price(whole, prices, index, kind)) is not None:
             out.lines.append(line)
     return out
@@ -221,7 +198,7 @@ def estimate(items, prices: Prices, index: Index, climate: Climate | None, setti
 
 def _climate(item: Item, line: Line, climate: Climate, missing: dict) -> None:
     area = item.sizes.get("m²", 0.0)
-    if item.part in CLIMATE_OF and area and not OTHER_GLASS.search(" ".join(item.names)):
+    if item.part in CLIMATE_OF and area and not words.OTHER_GLASS.search(" ".join(item.names)):
         found = climate.material(CLIMATE_OF[item.part])
         line.co2, line.co2_guess = sum(m.co2 * m.density for m in found) * area, True
     elif item.part in LAYERED and item.layers and area:
@@ -231,25 +208,18 @@ def _climate(item: Item, line: Line, climate: Climate, missing: dict) -> None:
         if sum(mm for name, mm in item.layers if name in unknown) <= THIN:  # half a wall would look like a good wall
             line.co2 = each * area
     else:
-        name = f"{ENGLISH.get(item.part, item.part).lower()} without layers" if item.part in LAYERED else ENGLISH.get(item.part, item.part).lower()  # fmt: skip
+        name = words.shown(item.part).lower() + (" without layers" if item.part in LAYERED else "")
         missing[name] = missing.get(name, 0) + 1
 
 
-def compared(e: Estimate, statistics: dict, index: Index, region: str = "Riket") -> dict | None:
-    """SCB's price for new homes beside this one, both per m2 of home and with VAT.
+def compared(e: Estimate, statistics: dict, index: Index, region: str, contractor: float = 1.0) -> dict | None:
+    """The published price for new homes beside this one, both per m² of home and with VAT.
 
-    SCB's "byggnadspris" is what the client pays for the building without the land, with VAT and with the client's own costs. The
-    contractor's part of it is taken as 82 %, the weight in SCB's index; that conversion is ours, not SCB's."""
+    contractor: how much of the published price is the contractor's. The rest is the client's own costs, which are not in ours."""
     row = statistics.get((e.kind, region))
-    if row is None or e.boa <= 0:
+    if row is None or e.homes <= 0:
         return None
-    year, kr, projects, source = row
-    factor = index.factor(year, e.kind) or 1.0
-    now = kr * CONTRACTOR * factor
-    return {"year": year, "published": kr, "projects": projects, "source": source, "now": now, "ours": e.total / e.boa, "ratio": e.total / e.boa / now, "region": region}  # fmt: skip
-
-
-def limit(e: Estimate, usable: float) -> int:
-    if e.kind != "Småhus":
-        return LIMITS["flats"]
-    return LIMITS["house"] if usable >= 130 else LIMITS["small"]
+    year, published, projects, source = row
+    now = published * contractor * (index.factor(year, e.kind) or 1.0)
+    ours = e.total / e.homes
+    return {"year": year, "published": published, "projects": projects, "source": source, "now": now, "ours": ours, "ratio": ours / now}  # fmt: skip

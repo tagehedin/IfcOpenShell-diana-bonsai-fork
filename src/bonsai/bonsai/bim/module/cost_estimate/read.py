@@ -42,8 +42,8 @@ from bonsai.bim.module.apartment import core as apartments
 from bonsai.bim.module.areor import logic as areor
 from bonsai.bim.module.cabinets import builder as cabinets
 from bonsai.bim.module.cabinets import logic as cabinet_kinds
-from bonsai.bim.module.cost_estimate import measure
-from bonsai.bim.module.cost_estimate.estimate import VAT, Item
+from bonsai.bim.module.cost_estimate import measure, words
+from bonsai.bim.module.cost_estimate.estimate import Item
 from bonsai.bim.module.dim_chain.logic import footprint_all
 from bonsai.bim.module.frame import builder as frames
 from bonsai.bim.module.littera.logic import littera_of
@@ -55,19 +55,6 @@ CUT = 1.0  # as in areor: what reaches this height above a storey's floor belong
 STOREY = 3.0  # m, a stair is priced per storey
 SURFACE = 0.045  # m: a thinner wall or floor is only a surface
 SCREEN = 0.08  # m: a wall of one layer and not thicker than this is a screen
-OUTSIDE = re.compile(r"markplatt|gräs|\bjord|asfalt|\bmark\b(?! betong)|terräng|grus|plantering", re.I)
-ON_GROUND = re.compile(r"på mark|bottenplatta|grundplatta", re.I)
-OUTER = re.compile(r"yttervägg|takkant|\bfasad", re.I)
-INNER = re.compile(r"innervägg|mellanvägg|lägenhetsskiljande", re.I)
-CEILING = re.compile(r"undertak|innertak|^\s*UT[\dx]", re.I)
-ROOF = re.compile(r"tak\b|\btak|taket\b|sedum", re.I)
-DECKING = re.compile(r"trall|altan", re.I)
-BASE = re.compile(r"bänkskåp|underskåp|högskåp|lådskåp|ugnsskåp|diskbänk", re.I)
-HANGING = re.compile(r"väggskåp|överskåp|bänkskiva|köksfläkt|spisfläkt", re.I)
-WARDROBE = re.compile(r"garderob", re.I)
-TOILET = re.compile(r"^wc(?!.*bås)|\bwc-stol|toalettstol", re.I)
-BATH = re.compile(r"badkar|dusch(?!draperi)", re.I)
-ROOMS = (("BADRUM", ("Bad", "Dusch"), r"\bbad|dusch|\bwc/?d"), ("WC", ("WC",), r"\bwc|toalett"), ("TVÄTT", ("Tvätt",), r"tvätt"), ("KÖK", ("Kök",), r"kök"))  # fmt: skip
 
 
 @dataclass
@@ -76,9 +63,9 @@ class Building:
     left_out: dict = field(default_factory=lambda: defaultdict(list))  # (what, why) -> GlobalIds
     files: list = field(default_factory=list)
     notes: list = field(default_factory=list)
-    bta: float = 0.0
-    bra: float = 0.0
-    boa: float = 0.0
+    gross: float = 0.0  # m²
+    inner: float = 0.0  # usable, inside the outer walls
+    homes: float = 0.0  # inside the marked apartments
     apartments: int = 0
 
 
@@ -182,35 +169,35 @@ def _codes(element, element_type) -> tuple:
 
 def _wall_part(name: str, littera: str, element, thick: float, layers) -> tuple[str, str]:
     """(building part or "" when only its place can tell, why it is left out)"""
-    if "ytskikt" in name.lower() or 0 < thick < SURFACE:
+    if words.SURFACE.search(name) or 0 < thick < SURFACE:
         return "", "A surface of a wall. It is in the price of the wall"
     if thick <= SCREEN and len(layers) == 1:
-        return "BEKLÄDNAD", ""
-    if INNER.search(name) or littera.startswith("IV"):
-        return "INNERVÄGG", ""
-    if OUTER.search(name) or littera.startswith("YV"):
-        return "YTTERVÄGG", ""
+        return "SCREEN", ""
+    if words.INNER.search(name) or words.INNER_LITTERA.match(littera):
+        return "INNER_WALL", ""
+    if words.OUTER.search(name) or words.OUTER_LITTERA.match(littera):
+        return "OUTER_WALL", ""
     external = _external(element)
     if external is None and _kind(element) == "PARTITIONING":
         external = False
-    return "" if external is None else "YTTERVÄGG" if external else "INNERVÄGG", ""
+    return "" if external is None else "OUTER_WALL" if external else "INNER_WALL", ""
 
 
 def _slab_part(name: str, element, thick: float) -> tuple[str, str]:
     kind = _kind(element)
-    if CEILING.search(name):
+    if words.CEILING.search(name):
         return "", "A ceiling. It is in the price of the floor above"
-    if OUTSIDE.search(name) and not ON_GROUND.search(name):
+    if words.OUTSIDE.search(name) and not words.ON_GROUND.search(name):
         return "", "Ground outside the house"
-    if DECKING.search(name):
-        return "ALTAN", ""
-    if element.is_a("IfcRoof") or kind == "ROOF" or (ROOF.search(name) and "bjälklag" not in name.lower()):
-        return "TAK", ""
-    if kind == "BASESLAB" or ON_GROUND.search(name):
-        return "PLATTA PÅ MARK", ""
+    if words.DECKING.search(name):
+        return "DECKING", ""
+    if element.is_a("IfcRoof") or kind == "ROOF" or (words.ROOF.search(name) and not words.FLOOR.search(name)):
+        return "ROOF", ""
+    if kind == "BASESLAB" or words.ON_GROUND.search(name):
+        return "GROUND_SLAB", ""
     if thick < SURFACE:
         return "", "A surface of a floor. It is in the price of the floor"
-    return "BJÄLKLAG", ""
+    return "FLOOR", ""
 
 
 def _in_whole(element):
@@ -231,9 +218,10 @@ def _in_whole(element):
 
 
 class _Reader:
-    def __init__(self, out: Building, name: str, file, matrix, alone: bool):
+    def __init__(self, out: Building, name: str, file, matrix, alone: bool, frame_vat: float | None):
         self.out, self.name, self.file, self.matrix = out, name, file, matrix
         self.alone = alone  # with several files every shape is needed, to see what is drawn twice
+        self.frame_vat = frame_vat
         self._sanitary: list[tuple] = []
         self.scale = ifcopenshell.util.unit.calculate_unit_scale(file)
         self.parts: list[_Part] = []
@@ -249,10 +237,10 @@ class _Reader:
         every = [e for e in self.file.by_type("IfcElement") if not e.is_a("IfcFeatureElement") and not e.is_a("IfcVirtualElement")]  # fmt: skip
         counted, gone = status.split_counted(self.file, every)
         for e in gone:
-            self.leave("Demolished parts", "They are taken down (Rivs)", e)
+            self.leave("Demolished parts", "They are taken down", e)
         for e in counted:
-            if e.is_a("IfcElementAssembly") and (data := frames.data_of(e)):
-                self.frame_of[data["host"]] = data["price"] / (1 + VAT / 100), data["guessed"] / (1 + VAT / 100)
+            if self.frame_vat is not None and e.is_a("IfcElementAssembly") and (data := frames.data_of(e)):
+                self.frame_of[data["host"]] = tuple(data[k] / (1 + self.frame_vat / 100) for k in ("price", "guessed"))
         wanted, rest = [], []
         for e in counted:
             if (whole := _in_whole(e)) is not None:
@@ -285,11 +273,11 @@ class _Reader:
         t = ue.get_type(e)
         if e.is_a("IfcWindow") or e.is_a("IfcDoor"):
             w, h = (float(getattr(e, a) or getattr(t, a, None) or 0) * self.scale for a in ("OverallWidth", "OverallHeight"))  # fmt: skip
-            return {"st": 1, "m²": w * h} if w and h else {}
+            return {"pcs": 1, "m²": w * h} if w and h else {}
         if e.is_a("IfcFurnishingElement") or e.is_a("IfcBuildingElementProxy"):
             data, name = cabinets.data_of(t) or cabinets.data_of(e), _name(e, t)
-            if cabinet_kinds.KINDS[data["kind"]][0] == "WARDROBE" if data else WARDROBE.search(name):
-                return {"st": 1}
+            if cabinet_kinds.KINDS[data["kind"]][0] == "WARDROBE" if data else words.WARDROBE.search(name):
+                return {"pcs": 1}
             if data:
                 return {"m": data["width"] / 1000}
             if width := re.search(r"(?<![\dDdHh])([2-9]00|1[0-2]00)(?!\d)", name):
@@ -309,15 +297,15 @@ class _Reader:
         if e.is_a("IfcFurnishingElement") or e.is_a("IfcBuildingElementProxy"):
             data = cabinets.data_of(ue.get_type(e)) or cabinets.data_of(e)
             run = cabinet_kinds.KINDS[data["kind"]][0] if data else ""
-            if run in ("BASE", "TALL", "WARDROBE") or (not data and (BASE.search(name) or WARDROBE.search(name)) and not HANGING.search(name) and not name.lower().startswith("betjäningsarea")):  # fmt: skip
+            if run in ("BASE", "TALL", "WARDROBE") or (not data and (words.BASE.search(name) or words.WARDROBE.search(name)) and not words.HANGING.search(name) and not words.CLEARANCE.match(name)):  # fmt: skip
                 return False
-            if run == "WALL" or HANGING.search(name):
+            if run == "WALL" or words.HANGING.search(name):
                 self.leave("Wall cupboards and worktops", "They are in the price per metre of the kitchen", e)
                 return True
-        toilet, bath = TOILET.search(name), BATH.search(name)
+        toilet, bath = words.TOILET.search(name), words.BATH.search(name)
         kind = _kind(e) or _kind(t) if t is not None else _kind(e)
         if e.is_a("IfcFlowTerminal") or e.is_a("IfcBuildingElementProxy") or e.is_a("IfcFurnishingElement"):
-            if kind in ("WCSEAT", "TOILETPAN", "BATH", "SHOWER") or ((toilet or bath) and not name.lower().startswith("betjäningsarea")):  # fmt: skip
+            if kind in ("WCSEAT", "TOILETPAN", "BATH", "SHOWER") or ((toilet or bath) and not words.CLEARANCE.match(name)):  # fmt: skip
                 self._sanitary.append((e, kind in ("BATH", "SHOWER") or bool(bath)))
         if e.is_a("IfcCovering"):
             self.leave("Coverings", "Surfaces, ceilings and trim are in the price of the wall, floor, window or bathroom", e)  # fmt: skip
@@ -371,32 +359,32 @@ class _Reader:
             part, why = _slab_part(name, e, thick or measure.volume(p.verts, p.faces) / max(measure.top_area(p.verts, p.faces), 1e-6))  # fmt: skip
             sizes = {"m²": measure.top_area(p.verts, p.faces)}
         elif e.is_a("IfcWindow") or e.is_a("IfcDoor"):
-            sizes = told or {"st": 1, "m²": long * high}
+            sizes = told or {"pcs": 1, "m²": long * high}
             outer = _external(e)
             if outer is None:
-                outer = bool(re.match(r"(yd|yg|fd|fö)", (littera or name).lower())) or "ytterdörr" in name.lower()
+                outer = bool(words.OUTER_DOOR_LITTERA.match(littera or "") or words.OUTER_DOOR.search(name))
                 if not outer and (wall := _host(e)) is not None:
-                    outer = _wall_part(_name(wall, ue.get_type(wall)), (getattr(ue.get_type(wall), "Name", None) or "").upper(), wall, 0.3, ())[0] == "YTTERVÄGG"  # fmt: skip
-            part = "FÖNSTER" if e.is_a("IfcWindow") else "YTTERDÖRR" if outer else "INNERDÖRR"
+                    outer = _wall_part(_name(wall, ue.get_type(wall)), (getattr(ue.get_type(wall), "Name", None) or "").upper(), wall, 0.3, ())[0] == "OUTER_WALL"  # fmt: skip
+            part = "WINDOW" if e.is_a("IfcWindow") else "OUTER_DOOR" if outer else "INNER_DOOR"
         elif e.is_a("IfcCurtainWall"):
-            part, sizes = "FASADPARTI", {"m²": long * high}
+            part, sizes = "GLAZED_FACADE", {"m²": long * high}
         elif e.is_a("IfcStair") or e.is_a("IfcStairFlight"):
             kind = _kind(e)
-            more = ("rak",) if kind.startswith("STRAIGHT") else ()
-            part, sizes = "TRAPPA", {"st": max(1, round(high / STOREY))}
+            more = ("straight",) if kind.startswith("STRAIGHT") else ()
+            part, sizes = "STAIR", {"pcs": max(1, round(high / STOREY))}
         elif e.is_a("IfcRamp"):
             part, sizes = "RAMP", {"m²": measure.top_area(p.verts, p.faces)}
         elif e.is_a("IfcRailing"):
             own = ue.get_pset(e, "Qto_RailingBaseQuantities", "Length") if ue.get_pset(e, "AS_RäckeLinje") else None
-            part, sizes = "RÄCKE", {"m": own * self.scale if own else measure.run(p.verts, p.faces)}
+            part, sizes = "RAILING", {"m": own * self.scale if own else measure.run(p.verts, p.faces)}
         elif e.is_a("IfcColumn") or e.is_a("IfcBeam"):
-            part = "PELARE" if e.is_a("IfcColumn") else "BALK"
+            part = "COLUMN" if e.is_a("IfcColumn") else "BEAM"
             sizes = {"m": max(long, high), "m³": measure.volume(p.verts, p.faces)}
         elif e.is_a("IfcFooting"):
-            part, sizes = "GRUND", {"m³": measure.volume(p.verts, p.faces), "m": long}
+            part, sizes = "FOUNDATION", {"m³": measure.volume(p.verts, p.faces), "m": long}
         else:  # a cabinet
             sizes = told or {"m": long}
-            part = "GARDEROB" if "st" in sizes else "KÖK"
+            part = "WARDROBE" if "pcs" in sizes else "KITCHEN"
         if why:
             self.leave("Surfaces, ceilings and ground", why, e)
             return
@@ -424,12 +412,13 @@ def _host(element):
 # ---------------------------------------------------------------- the whole building
 
 
-def building(with_links: bool = True) -> Building:
+def building(with_links: bool = True, frame_vat: float | None = None) -> Building:
+    """frame_vat: % of VAT in the prices of drawn frames. None: they are not used, and the frame is in the price of its wall."""
     out = Building()
     found, out.notes = sources(with_links)
     readers = []
     for name, file, matrix in found:
-        reader = _Reader(out, name, file, matrix, len(found) == 1)
+        reader = _Reader(out, name, file, matrix, len(found) == 1, frame_vat)
         reader.read()
         readers.append(reader)
         out.files.append(name)
@@ -438,7 +427,7 @@ def building(with_links: bool = True) -> Building:
     for reader in readers:
         for p in reader.parts:
             if p.item.part == "?":
-                p.item.part = "YTTERVÄGG" if _on_edge(p, levels) else "INNERVÄGG"
+                p.item.part = "OUTER_WALL" if _on_edge(p, levels) else "INNER_WALL"
                 p.item.uncertain = "the model does not say if the wall is an outer wall"
             shape = None
             if len(readers) > 1:
@@ -458,7 +447,7 @@ def _model(reader) -> str:
 
 
 def _areas(out: Building, readers) -> list:
-    """BTA, BRA and BOA over all files, with areor's own rules. Returns [(height of the cut, edge of the storey)]."""
+    """The three floor areas over all files, with areor's own rules. Returns [(height of the cut, edge of the storey)]."""
     heights = []
     for r in readers:
         if not r.parts and not r.rooms:
@@ -489,9 +478,9 @@ def _areas(out: Building, readers) -> list:
             if s.GlobalId in flat_of and p.low <= cut <= p.high and p.foot() is not None:
                 flats[flat_of[s.GlobalId]].append(p.foot())
         areas = areor.storey_areas(here(walls), here(columns), here([p for _s, p in rooms]), list(flats.values()), [])
-        out.bta += areor.area(areas["BTA"])
-        out.bra += areor.area(areas["BRA"])
-        out.boa += areor.area(areas["BOA"])
+        out.gross += areor.area(areas["BTA"])
+        out.inner += areor.area(areas["BRA"])
+        out.homes += areor.area(areas["BOA"])
         if areas["BTA"]:
             edges.append((cut, shapely.union_all(areas["BTA"]).boundary.buffer(areor.TOUCH)))
     return edges
@@ -504,7 +493,7 @@ def _on_edge(p: _Part, levels) -> bool:
 
 def _rooms(out: Building, readers) -> None:
     """Bathrooms, toilets, laundries and, when no cabinets are drawn, kitchens. One for each room."""
-    drawn = any(i.part == "KÖK" for i in out.items)
+    drawn = any(i.part == "KITCHEN" for i in out.items)
     rooms = [(r, s, p) for r in readers for s, p in r.rooms]
     wet = [(bath, at, gid, r) for r in readers for bath, at, gid in r.wet]
     used: set = set()
@@ -516,18 +505,18 @@ def _rooms(out: Building, readers) -> None:
     for r, space, p in rooms:
         function = apartments.room_function(space)
         text = f"{space.Name or ''} {getattr(space, 'LongName', None) or ''}"
-        part = next((k for k, functions, _w in ROOMS if function in functions), "")
+        part = next((k for k, functions, _w in words.ROOMS if function.lower() in functions), "")
         if not part and not function:
-            part = next((k for k, _f, words in ROOMS if re.search(words, text, re.I)), "")
+            part = next((k for k, _f, pattern in words.ROOMS if pattern.search(text)), "")
         inside = within.get(space.GlobalId, [])
         used |= set(inside)
-        if inside and part in ("", "WC"):
-            part = "BADRUM" if any(wet[i][0] for i in inside) else "WC"
-        if not part or (part == "KÖK" and drawn):
+        if inside and part in ("", "TOILET"):
+            part = "BATHROOM" if any(wet[i][0] for i in inside) else "TOILET"
+        if not part or (part == "KITCHEN" and drawn):
             continue
-        out.items.append(Item(space.GlobalId, part, {"st": 1}, (text.strip(), function), file=r.name))
+        out.items.append(Item(space.GlobalId, part, {"pcs": 1}, (text.strip(), function), file=r.name))
     loose = [w for i, w in enumerate(wet) if i not in used]
     baths = [w for w in loose if w[0]]
     for _bath, at, gid, r in (w for w in loose if not w[0]):  # no room is drawn around them
         near = any(np.linalg.norm(b[1] - at) < 2.5 for b in baths)
-        out.items.append(Item(gid, "BADRUM" if near else "WC", {"st": 1}, file=r.name, uncertain="no room is drawn around it"))  # fmt: skip
+        out.items.append(Item(gid, "BATHROOM" if near else "TOILET", {"pcs": 1}, file=r.name, uncertain="no room is drawn around it"))  # fmt: skip

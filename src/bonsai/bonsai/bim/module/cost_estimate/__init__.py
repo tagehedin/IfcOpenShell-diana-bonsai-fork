@@ -17,8 +17,9 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 """What the house costs, early: building parts from the model, prices from a list, mark-ups, per m² (fork, 2026-12-31).
 
-prices.py: the price list, SCB's index and statistics, Boverket's climate data. estimate.py: the sum. measure.py: sizes from
-triangles. These three do not know Blender. read.py: the model and its links. operator.py: the press, the answer, Excel.
+rules/: what belongs to a country, as data: prices, VAT, cost index, statistics, climate. words.py: the Swedish and English words
+that are read from a model. prices.py: the tables. estimate.py: the sum. measure.py: sizes from triangles. These do not know
+Blender. read.py: the model and its links. operator.py: the press, the answer, Excel.
 The answer is kept in analysis/answer.py under COST. operator.card(element) is the line for the card of an object."""
 
 import textwrap
@@ -48,7 +49,7 @@ class BIM_PT_fork_cost_estimate(bpy.types.Panel):
         row = layout.row(align=True)
         row.operator("bim.fork_cost_estimate_prices", text="Price List", icon="FILE_TEXT")
         row.operator("bim.fork_cost_estimate_excel", text="Excel", icon="SPREADSHEET")
-        if (found := answer.current("COST")) is None:
+        if (found := operator.told()) is None:
             return
         if answer.stale("COST", operator.stamp()):
             layout.label(text="The model has changed since this was worked out", icon="ERROR")
@@ -70,8 +71,7 @@ class BIM_PT_fork_cost_estimate(bpy.types.Panel):
 
 @bpy.app.handlers.persistent
 def _opened(*_args) -> None:
-    """The last project's prices must not show up in this one."""
-    answer.forget()
+    """The last project's estimate must not be written to Excel from this one."""
     operator.forget()
 
 
