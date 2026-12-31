@@ -130,7 +130,7 @@ def is_built(kind: str) -> bool:
 
 
 def is_stale(kind: str) -> bool:
-    """The model has been changed since. That another calculation has written down its answer is no change."""
+    """The model has been changed since. A save is no change, and not that another calculation has written down its answer."""
     seen = _seen.get(kind)
     if seen is None or seen[1] == IfcStore.last_transaction:
         return False
@@ -141,13 +141,32 @@ def is_stale(kind: str) -> bool:
 
 
 def _has_changed(kind: str, since: str) -> bool:
-    for step in reversed(IfcStore.history):
+    done = list(reversed(tool.Ifc.get().history))  # one for every step, but only the latest are kept
+    for i, step in enumerate(reversed(IfcStore.history)):
         if step["key"] == since:
             return False
-        maker = WRITERS.get(step["key"][36:])
+        name = step["key"][36:]
+        if i < len(done) and not (_moves(done[i].operations) if name == "ExportIFC" else done[i].operations):
+            continue  # nothing in the file was touched
+        maker = WRITERS.get(name)
         if maker is None or maker in RESTS_ON.get(kind, ()):
             return True
     return bool(since)  # undone further back than that
+
+
+def _moves(operations) -> bool:
+    """A save writes down what was moved by hand, which is a change, and the storey in the properties of an object, which is none."""
+    model = tool.Ifc.get()
+    for o in operations:
+        kind = o["value"]["type"] if o["action"] in ("create", "delete") else ""
+        if not kind:
+            try:
+                kind = model.by_id(o["id"]).is_a()
+            except (KeyError, RuntimeError):
+                return True
+        if kind not in ("IfcPropertySet", "IfcPropertySingleValue", "IfcRelDefinesByProperties"):
+            return True
+    return False
 
 
 def notice(mode: str) -> str:
