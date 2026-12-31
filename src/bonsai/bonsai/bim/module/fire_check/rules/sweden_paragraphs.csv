@@ -1,0 +1,45 @@
+Subject;Paragraph;About
+building_class;2 kap. 5-8 §§;The building class from storeys, building area and kind of house
+use;2 kap. 10-20 §§;The occupancy classes
+fire_load;2 kap. 1-3 §§;How much there is to burn
+escape_window;2 kap. 26 §;The clear opening of an escape window
+stairwell_kinds;2 kap. 23-24 §§;How the stairwells Tr1 and Tr2 are built
+alarm_place;2 kap. 35 §;How many smoke alarms and where
+bearing;3 kap. 9-17 §§;The main load-bearing structure
+bearing_all;3 kap.;Load-bearing capacity in fire
+bearing_boundary;3 kap. 8 §;What carries a fire separating part stands as long as it
+linings;5 kap. 9-13 §§;Surfaces of walls, ceilings and floors
+cell_storeys;5 kap. 24 §;At most two storeys in a compartment
+compartments;5 kap. 25-26 §§;What is a compartment of its own
+cell_area;5 kap. 27 §;The largest compartment
+boundaries;5 kap. 28-30 §§;The class of walls and floors round a compartment
+facade_windows;5 kap. 32 §;Distance between openings of different compartments
+facade_all;5 kap. 32-48 §§;Facades, eaves, roofs, attics, hidden spaces
+stairwell;5 kap. 40 §;When a stairwell must be Tr2 or Tr1
+doors;5 kap. 43-45 §§;Doors: closer, class, smoke
+facade;5 kap. 48-49 §§;What the facade is made of
+roof;5 kap. 50 § and 6 kap. 11 §;Roof covering
+between;6 kap. 5 §;Distance between buildings
+between_all;6 kap. 5-7 §§;Distance, fire wall and shared protection between buildings
+between_small;6 kap. 10 §;Small outbuildings to a one- or two-family house
+number_of_doors;7 kap. 9 §;Two, three or four independent doors
+one_door;7 kap. 11 §;When one door is enough
+shared_route;7 kap. 12 §;One door to an escape route that leads two ways
+second_way;7 kap. 9-15 §§;Every way to have two ways out
+windows_out;7 kap. 13-14 §§;Windows people can climb out through by themselves
+window_room;7 kap. 14 §;The window's room can be shut
+rescue;7 kap. 15 §;Out through a window with the help of the fire brigade
+every_storey;7 kap. 16 §;A way out from every storey
+way;7 kap. 19-22 §§;The longest way to a door out
+route_stairwell;7 kap. 23 §;The way inside a stairwell
+route;7 kap. 24-25 §§;The way inside other escape routes
+door_width;7 kap. 27 §;Clear width of a door out
+total_width;7 kap. 29 §;All doors out together
+cannot_use_stairs;7 kap. 31-32 §§;People who cannot use stairs
+alarms_all;7 kap. 43-48 §§;Alarms and sprinklers
+alarms;7 kap. 47 §;Where smoke alarms are needed
+sprinklers;7 kap. 48 §;Where sprinklers are needed
+fire_brigade;8 kap.;The fire brigade's way in
+analytical;1 kap. 12 §;Analytical design
+safe_place;1 kap. 4 §;What a safe place is
+document;1 kap. 20 §;The fire protection document

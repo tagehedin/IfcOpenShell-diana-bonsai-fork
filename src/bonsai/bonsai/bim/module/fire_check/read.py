@@ -21,6 +21,7 @@ and the linked ones) into one set of coordinates; writes nothing."""
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 import ifcopenshell
@@ -35,6 +36,9 @@ from bonsai.bim.module.rooms import rooms_core as rc
 from bonsai.bim.module.status import quantities
 
 RATING = {"IfcWall": "Pset_WallCommon", "IfcDoor": "Pset_DoorCommon", "IfcWindow": "Pset_WindowCommon", "IfcSlab": "Pset_SlabCommon"}  # fmt: skip
+FIRE_ZONE = re.compile(r"BRANDCELL|FIRE ?(COMPARTMENT|CELL)")
+HOME_ZONE = ("LAGENHET", "APARTMENT", "FLAT", "DWELLING")
+PREMISES = ("LOKAL", "PREMISES", "SHOP", "RETAIL")
 SAME_FLOOR = 0.6  # m: rooms whose floors differ less are on the same storey
 THROUGH = 0.9  # m: the thickest wall, two leaves and their gap included, that is looked through
 SAMPLE = 0.25  # m between the points where one looks through the wall
@@ -91,7 +95,7 @@ class Room(Item):
 
     @property
     def label(self) -> str:
-        return " ".join(x for x in (self.element.Name, self.element.LongName) if x) or "Rum"
+        return " ".join(x for x in (self.element.Name, self.element.LongName) if x) or "Room"
 
     def __hash__(self):
         return id(self)
@@ -152,8 +156,10 @@ class Stair(Item):
 class Building:
     """Everything the check needs, read once."""
 
-    def __init__(self, sources: list[Source], use: str = "3A", house: bool = False):
+    def __init__(self, sources: list[Source], rules, use: str, house: bool = False):
+        """rules: a RuleSet, use: one of its uses."""
         self.sources = sources
+        self.rules = rules
         self.rooms: list[Room] = []
         self.walls: list[Wall] = []
         self.holes: list[Hole] = []
@@ -161,6 +167,8 @@ class Building:
         self.slabs: list[Wall] = []
         self.no_shape: list[Item] = []
         self.demolished = 0
+        self.storey_names: dict[float, str] = {}
+        """Height -> name, of the storeys that have doors."""
         self._ground: list[np.ndarray] = []
         self._raw_stairs: list = []
         for source in sources:
@@ -271,7 +279,7 @@ class Building:
         given = {}
         for c in ("IfcZone", "IfcSpatialZone"):
             for zone in self._by_type(source, c):
-                fire = getattr(zone, "PredefinedType", None) == "FIRESAFETY" or "BRANDCELL" in str(zone.ObjectType or "").upper()  # fmt: skip
+                fire = getattr(zone, "PredefinedType", None) == "FIRESAFETY" or bool(FIRE_ZONE.search(compartments.plain(str(zone.ObjectType or ""))))  # fmt: skip
                 if fire:
                     for space in _members(zone):
                         given[space.id()] = zone
@@ -282,9 +290,9 @@ class Building:
             if outline is None or outline.is_empty or outline.area < 0.3:
                 self.no_shape.append(Item(source, space))
                 continue
-            home, zone = apartment.apartment_of(space), given.get(space.id())
+            home, zone = home_of(space), given.get(space.id())
             if home is not None and home.id() not in homes:
-                homes[home.id()] = apartment.is_premises(home)
+                homes[home.id()] = is_premises(home)
             room = Room(source, space, shapely.make_valid(outline) if not outline.is_valid else outline, base, shape["top_z"])  # fmt: skip
             if room.outline.geom_type != "Polygon":
                 room.outline = max(shapely.get_parts(room.outline), key=lambda g: g.area)
@@ -415,7 +423,11 @@ class Building:
                 )
                 heights.append((z[s.id()], (s.Elevation or 0.0) * scale, s.Name or "", inside))
         used = [h for h in heights if h[3]] or heights  # a storey with only a height in it is a mark, not a storey
-        used = [h for h in used if not any(w in compartments.plain(h[2]) for w in ("KALLARE", "SOUTERRANG"))] or used
+        used = [
+            h
+            for h in used
+            if not any(w in compartments.plain(h[2]) for w in ("KALLARE", "SOUTERRANG", "BASEMENT", "LOWER GROUND"))
+        ] or used
         if used:
             zero = [h for h in used if abs(h[1]) < 1.0]
             best = min(zero or used)
@@ -433,11 +445,17 @@ class Building:
                 inside = ifcopenshell.util.element.get_decomposition(storey)
                 if any(e.is_a("IfcDoor") for e in inside):
                     zs.append(self._storey_z(source, storey))
+                    self.storey_names.setdefault(round(zs[-1], 3), storey.Name or "a storey without a name")
         out: list[float] = []
         for z in sorted(zs):
             if not out or z > out[-1] + 1.5:
                 out.append(z)
         return [z for z in out if z >= self.entry_z - 0.3], [z for z in out if z < self.entry_z - 0.3]
+
+    def name_of(self, z: float) -> str:
+        """The storey at this height, as storeys() gives it."""
+        near = min(self.storey_names, key=lambda k: abs(k - z), default=None)
+        return self.storey_names[near] if near is not None else f"the storey at {z:.1f} m"
 
     def top_is_empty(self) -> bool:
         """Nobody stays on the top storey: it has only storage and plant rooms."""
@@ -489,7 +507,9 @@ class Building:
 
     def _cells(self, use, house):
         joined, self.touching, self.stacked = self._pairs()
-        return compartments.propose([r.info for r in self.rooms], joined, self.touching, self.stacked, use, house)
+        return compartments.propose(
+            [r.info for r in self.rooms], joined, self.touching, self.stacked, self.rules, use, house
+        )
 
     def _look_through(self) -> None:
         """From every room straight out through its walls: which walls stand between two compartments."""
@@ -566,6 +586,8 @@ class Building:
             if a.cell is b.cell:
                 continue
             below, above = (a, b) if a.low < b.low else (b, a)
+            if above.low - below.high > 1.5:  # a storey without rooms lies between them
+                continue
             common = a.outline.intersection(b.outline)
             for k in tree.query(common, predicate="intersects"):
                 slab = self.slabs[k]
@@ -590,6 +612,32 @@ class _Side(door_core.Room):
     def __init__(self, room: Room):
         c = room.outline.centroid
         super().__init__(room, room.outline, room.outline.buffer(door_core.ROOM_TOLERANCE), (c.x, c.y))
+
+
+def home_of(space):
+    """The zone that is the apartment of this room."""
+    for rel in getattr(space, "HasAssignments", None) or ():
+        if rel.is_a("IfcRelAssignsToGroup"):
+            zone = rel.RelatingGroup
+            if zone.is_a("IfcZone") and compartments.plain(str(zone.ObjectType or "")) in HOME_ZONE:
+                return zone
+    return None
+
+
+def is_premises(zone) -> bool:
+    """Every room in it is called LOKAL ... or Shop ...: no apartment, but a shop or an office."""
+    rooms = _members(zone)
+    return bool(rooms) and all(any(compartments.plain(str(t or "")).strip().startswith(PREMISES) for t in (r.Name, r.LongName)) for r in rooms)  # fmt: skip
+
+
+def rooms_only(sources) -> list:
+    """What is known of the rooms without working out any shape: quick enough for a dialog."""
+    out = []
+    for source in sources:
+        for space in quantities.split_counted(source.file, source.file.by_type("IfcSpace"))[0]:
+            name = " ".join(x for x in (space.Name, space.LongName) if x)
+            out.append(compartments.Info(space, name, apartment.room_function(space), home=home_of(space)))
+    return out
 
 
 def _members(zone) -> list:

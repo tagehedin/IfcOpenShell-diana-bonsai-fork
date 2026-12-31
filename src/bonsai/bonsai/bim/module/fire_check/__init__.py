@@ -15,10 +15,12 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""Fire check for an architect: compartments, ways out and escape windows held against BFS 2024:7 (fork, 2026-12-31).
+"""Fire check for an architect: compartments, ways out and escape windows held against a country's rules, Sweden's BFS 2024:7 (Boverket's
+fire regulation) first (fork, 2026-12-31).
 
-rules.py, rules.csv: the rules and where they stand. walking.py: the distances. compartments.py: a proposal from the rooms.
-read.py: the model, also in linked files. check.py: the rules against the model. operator.py: the buttons. A check, never an approval."""
+rules/: what a country asks for, as data; sweden.py and its csv files. arithmetic.py: the sums, for any country. walking.py: the distances.
+compartments.py: a proposal from the rooms. read.py: the model, also in linked files. check.py: the rules against the model.
+operator.py: the buttons. A check, never an approval."""
 
 import bpy
 

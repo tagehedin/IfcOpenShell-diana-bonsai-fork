@@ -17,9 +17,9 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 """Walking distance to an escape door, measured as the rules measure it. No Blender and no IFC here.
 
-BFS 2024:7 7 kap. 19-20 §§: every change of direction is at a right angle, so that furniture has room. The way is therefore made of steps along two
-directions at right angles (the building's own), on a grid laid over the rooms. Rooms join only through doors and openings, or where they touch.
-Stairs: four times the height, nothing for the run (7 kap. 22 §).
+Every change of direction is at a right angle, so that furniture has room (in Sweden BFS 2024:7 7 kap. 19-20 §§). The way is therefore made of steps
+along two directions at right angles (the building's own), on a grid laid over the rooms. Rooms join only through doors and openings, or where they
+touch. Stairs: some times the height, nothing for the run; how many times is the rule set's (4 in Sweden, 7 kap. 22 §).
 
 The part with only one way to go (sammanfallande väg): two ways to two doors may run together until they must part. On a grid of right angles the
 longest such common part of the shortest ways from p to A and B is (pA + pB - AB) / 2."""
@@ -114,7 +114,7 @@ def main_direction(outlines) -> float:
 class Plan:
     """The rooms of one compartment, ready to walk in."""
 
-    def __init__(self, rooms: list[Area], passages=(), flights=(), angle: float | None = None, step: float = STEP):
+    def __init__(self, rooms: list[Area], passages=(), flights=(), angle: float | None = None, step: float = STEP, stairs: float = 4.0):  # fmt: skip
         rooms = [r for r in rooms if r.outline is not None and not r.outline.is_empty]
         if not rooms:
             raise ValueError("No rooms to walk in")
@@ -136,6 +136,7 @@ class Plan:
         self._joined: dict[int, set] = {}
         self._passages(passages, len(rooms) + 1)
         self._doors_open()
+        self.stairs = stairs
         self.links = self._stairs(flights)
 
     # --- the grid
@@ -219,7 +220,7 @@ class Plan:
                 continue
             low, high = self._near(f.low_level, *f.low), self._near(f.high_level, *f.high)
             if low and high:
-                out.append((low, high, max(int(round(4.0 * f.height / self.step)), 1)))
+                out.append((low, high, max(int(round(self.stairs * f.height / self.step)), 1)))
         return out
 
     # --- walking

@@ -15,10 +15,11 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""A first proposal of fire compartments (brandceller) from the rooms. No Blender and no IFC here.
+"""A first proposal of fire compartments from the rooms. No Blender and no IFC here.
 
-BFS 2024:7 5 kap. 25-26 §§: a dwelling, an activity, a stairwell and other escape routes, and a closed garage are each a compartment of their own.
-What somebody has already said in the model (a zone called Brandcell, or a spatial zone FIRESAFETY) goes before the proposal."""
+A dwelling, an activity, a stairwell and other escape routes, and a closed garage are each a compartment of their own (in Sweden BFS 2024:7
+5 kap. 25-26 §§). What somebody has already said in the model (a zone called Brandcell or Fire compartment, or a spatial zone FIRESAFETY)
+goes before the proposal. The words are Swedish and English: our models are Swedish."""
 
 from __future__ import annotations
 
@@ -27,11 +28,36 @@ import unicodedata
 from dataclasses import dataclass, field
 
 HOME, ACTIVITY, ESCAPE, GARAGE, SHAFT, OTHER = "HOME", "ACTIVITY", "ESCAPE", "GARAGE", "SHAFT", "OTHER"
-WORDS = {HOME: "Bostad", ACTIVITY: "Verksamhet", ESCAPE: "Utrymningsväg", GARAGE: "Garage", SHAFT: "Schakt", OTHER: "Gemensamt"}  # fmt: skip
-HOMES = ("3A", "3B", "3C")
-ROUTES = ("KORRIDOR", "TRAPPHUS", "TRAPPA", "ENTRE", "PASSAGE", "LOFTGANG", "KOMMUNIKATION", "HISS", "SLUSS")
-UNSTAYED = ("Förråd", "Teknik", "Fläktrum", "Elcentral", "Schakt")  # 7 kap. 11 § 7: personer vistas inte varaktigt
-_ROK = re.compile(r"\b\d\s*(ROK|RK|RUM OCH KOK)\b")
+WORDS = {  # one, many
+    HOME: ("dwelling", "dwellings"),
+    ACTIVITY: ("activity", "activities"),
+    ESCAPE: ("escape route", "escape routes"),
+    GARAGE: ("garage", "garages"),
+    SHAFT: ("shaft", "shafts"),
+    OTHER: ("common room", "common rooms"),
+}
+
+# Words in the names of rooms, Swedish and English, as plain() leaves them: capitals without rings and dots. The Swedish ones are found inside
+# compounds (HUVUDENTRE, TVATTSTUGA); the English ones stand by themselves
+STAIR_WORDS = re.compile(r"TRAPP|\bSTAIR")
+LIFT_WORDS = re.compile(r"HISS|\b(LIFT|ELEVATOR)")
+SHAFT_WORDS = re.compile(r"SCHAKT|\bSHAFT")
+GARAGE_WORDS = re.compile(r"GARAGE|PARKERING|\b(CAR ?PARK|PARKING)\b")
+ROUTE_WORDS = re.compile(r"KORRIDOR|TRAPP|(?<!C)ENTRE(?!SOL)|PASSAGE|LOFTGANG|KOMMUNIKATION|HISS|SLUSS|\b(CORRIDOR|STAIR|ENTRANCE|LOBBY|ACCESS BALCONY|CIRCULATION|LIFT|ELEVATOR)")  # fmt: skip
+KITCHEN_WORDS = re.compile(r"\b(KOK|KOKSDEL|KITCHEN|KITCHENETTE|PENTRY)\b")
+STAIRWELL_WORDS = re.compile(r"TRAPPHUS|\bSTAIR ?WELL")
+CORRIDOR_WORDS = re.compile(r"KORRIDOR|LOFTGANG|\b(CORRIDOR|ACCESS BALCONY)\b")
+ONE_ROOM_HOMES = re.compile(r"\b\d\s*(ROK|RK|RUM OCH KOK)\b|\b\d[\s-]*BED(ROOM)?S?[\s-]+(FLAT|APARTMENT|HOME)\b")
+"""One room for the whole apartment, as in an early volume model: "3 ROK", "2-bedroom flat"."""
+
+# What a room is used for, as rooms/rooms_core.py writes it, and its English word there
+STAIRWELL_USE = ("Trapphus", "Stairwell")
+GARAGE_USE = ("Garage",)
+SHAFT_USE = ("Schakt", "Shaft")
+ROUTE_USE = ("Korridor", "Passage", "Entré", "Vindfång", "Corridor", "Entrance", "Vestibule")
+KITCHEN_USE = ("Kök", "Kitchen")
+UNSTAYED = ("Förråd", "Teknik", "Fläktrum", "Elcentral", "Schakt", "Storage", "Technical Room", "Fan Room", "Electrical Room", "Shaft")  # fmt: skip
+"""Rooms where nobody stays (in Sweden 7 kap. 11 § 7: personer vistas inte varaktigt)."""
 
 
 def plain(text: str) -> str:
@@ -73,40 +99,50 @@ class Cell:
 
 
 def is_stair(room: Info) -> bool:
-    text = plain(room.name)
-    return room.function == "Trapphus" or "TRAPP" in text
+    return room.function in STAIRWELL_USE or bool(STAIR_WORDS.search(plain(room.name)))
 
 
 def is_garage(room: Info) -> bool:
-    text = plain(room.name)
-    return room.function == "Garage" or "GARAGE" in text or "PARKERING" in text
+    return room.function in GARAGE_USE or bool(GARAGE_WORDS.search(plain(room.name)))
 
 
-def kind_of(room: Info, use: str, house: bool) -> str:
+def looks_like_a_house(rooms: list[Info]) -> bool:
+    """A one- or two-family house, as well as the rooms can say: no apartments, no stairwell or corridor, and at most two kitchens."""
+    names = [(r, plain(r.name)) for r in rooms]
+    if not rooms or any(r.home is not None or ONE_ROOM_HOMES.search(text) for r, text in names):
+        return False
+    if any(r.function in (*STAIRWELL_USE, "Korridor", "Corridor") or STAIRWELL_WORDS.search(text) or CORRIDOR_WORDS.search(text) for r, text in names):  # fmt: skip
+        return False
+    return sum(r.function in KITCHEN_USE or bool(KITCHEN_WORDS.search(text)) for r, text in names) <= 2
+
+
+def kind_of(room: Info, use, house: bool) -> str:
+    """use: the Use of the building (rules/__init__.py)."""
     text = plain(room.name)
-    if is_garage(room) and room.home is None or room.function == "Garage":
+    if is_garage(room) and room.home is None or room.function in GARAGE_USE:
         return GARAGE
     if room.home is not None:
         return ACTIVITY if room.premises else HOME
-    if _ROK.search(text):  # one room for the whole apartment, as in an early volume model
+    if ONE_ROOM_HOMES.search(text):
         return HOME
     if house:
         return HOME
-    if room.function == "Schakt" or "SCHAKT" in text:
-        return SHAFT if "HISS" not in text else ESCAPE
-    if is_stair(room) or "HISS" in text:
+    if room.function in SHAFT_USE or SHAFT_WORDS.search(text):
+        return ESCAPE if LIFT_WORDS.search(text) else SHAFT
+    if is_stair(room) or LIFT_WORDS.search(text):
         return ESCAPE
-    if use in (*HOMES, "4", "5B") and (room.function in ("Korridor", "Passage", "Entré", "Vindfång") or any(w in text for w in ROUTES)):  # fmt: skip
+    if use.routes and (room.function in ROUTE_USE or ROUTE_WORDS.search(text)):
         return ESCAPE
-    if use in HOMES:
+    if use.home:
         return OTHER
     return ACTIVITY
 
 
-def propose(rooms: list[Info], joined=(), touching=(), stacked=(), use: str = "3A", house: bool = False) -> list[Cell]:
+def propose(rooms: list[Info], joined=(), touching=(), stacked=(), rules=None, use: str = "", house: bool = False) -> list[Cell]:  # fmt: skip
     """joined: pairs of rooms with a door or an opening between them, touching: pairs without a wall between them,
-    stacked: pairs that lie above each other."""
-    kinds = {r.key: kind_of(r, use, house) for r in rooms}
+    stacked: pairs that lie above each other. rules: a RuleSet, use: one of its uses."""
+    whole = rules.uses[use]
+    kinds = {r.key: kind_of(r, whole, house) for r in rooms}
     info = {r.key: r for r in rooms}
     parent = {r.key: r.key for r in rooms}
 
@@ -150,20 +186,20 @@ def propose(rooms: list[Info], joined=(), touching=(), stacked=(), use: str = "3
         count[kind] = count.get(kind, 0) + 1
         lead = members[0]
         if lead.given is not None:
-            name = lead.given_name or f"Brandcell {len(cells) + 1}"
+            name = lead.given_name or f"Fire compartment {len(cells) + 1}"
         elif kind == HOME:
-            name = "Bostad" if house and lead.home is None else f"Lägenhet {lead.home_name or lead.name or count[kind]}"
+            name = "House" if house and lead.home is None else f"Dwelling {lead.home_name or lead.name or count[kind]}"
         elif kind == ACTIVITY and lead.home is not None:
-            name = f"Lokal {lead.home_name or count[kind]}"
+            name = f"Premises {lead.home_name or count[kind]}"
         elif kind == ESCAPE:
-            name = f"{'Trapphus' if any(is_stair(r) for r in members) else 'Utrymningsväg'} {count[kind]}"
+            name = f"{'Stairwell' if any(is_stair(r) for r in members) else 'Escape route'} {count[kind]}"
         else:
-            name = f"{WORDS[kind]} {count[kind]}"
+            name = f"{WORDS[kind][0].capitalize()} {count[kind]}"
         if kind == HOME:
-            its = use if use in (*HOMES, "5B") else "3A"
+            its = use if whole.home or whole.care_home else rules.dwelling
         elif kind == ACTIVITY:
-            its = "2A" if lead.premises else use if use not in HOMES else "1"
+            its = rules.premises if lead.premises else use if not whole.home else rules.elsewhere
         else:
-            its = "1"
+            its = rules.elsewhere
         cells.append(Cell(len(cells), kind, name, its, [r.key for r in members], lead.given is not None, {r.level for r in members}, sum(r.area for r in members)))  # fmt: skip
     return cells

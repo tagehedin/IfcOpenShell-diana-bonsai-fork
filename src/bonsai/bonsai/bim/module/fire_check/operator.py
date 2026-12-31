@@ -15,7 +15,7 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""The buttons of the fire check: work it out, and write the demands to the walls. What is worked out is kept in the IFC as AS_Brand."""
+"""The buttons of the fire check: work it out, and write the demands to the walls. What is worked out is kept in the IFC as AS_Fire."""
 
 from __future__ import annotations
 
@@ -26,24 +26,28 @@ import numpy as np
 
 import bonsai.tool as tool
 from bonsai.bim.module.analysis import answer
-from bonsai.bim.module.fire_check import check, rules
-from bonsai.bim.module.fire_check.read import Building, Source
+from bonsai.bim.module.fire_check import arithmetic, check, compartments, rules
+from bonsai.bim.module.fire_check.read import Building, Source, rooms_only
 
-PSET = "AS_Brand"
+PSET = "AS_Fire"
 """On rooms, walls, doors, windows: the result. On the building: the settings and the building class."""
 SETTINGS = {
-    "use": "Verksamhetsklass",
-    "house": "En- eller tvåbostadshus",
-    "above": "Plan ovan mark, angivet",
-    "below": "Plan under mark, angivet",
-    "persons": "Personantal",
-    "sprinkler": "Sprinkler för personskydd",
-    "rescue": "Räddningstjänstassisterad utrymning",
-    "stair": "Trapphustyp",
+    "rules": "Rules",
+    "use": "OccupancyClass",
+    "house": "IsOneOrTwoFamilyHouse",
+    "above": "StoreysAboveGroundTyped",
+    "below": "StoreysBelowGroundTyped",
+    "persons": "Persons",
+    "sprinkler": "HasSprinklers",
+    "rescue": "FireBrigadeHelpsThroughWindows",
+    "stair": "StairwellType",
 }
-DEMAND = "Föreslaget brandkrav"
+DEMAND = "RequiredFireClass"
+ORDINARY = "Ordinary"
 CLASSES = "IFCWALL|IFCWALLSTANDARDCASE|IFCCURTAINWALL|IFCSPACE|IFCDOOR|IFCDOORSTANDARDCASE|IFCWINDOW|IFCWINDOWSTANDARDCASE|IFCSTAIR|IFCSTAIRFLIGHT|IFCGEOGRAPHICELEMENT"  # fmt: skip
-STATE_WORDS = {"OK": "Klarar", "CLOSE": "Nära gränsen", "BAD": "Klarar inte", "MISSING": "Uppgift saknas", "FACT": ""}
+STATE_WORDS = {"OK": "Holds", "CLOSE": "Close to the limit", "BAD": "Does not hold", "MISSING": "Not known", "FACT": ""}
+WINDOW_WORDS = {"SELF": "Yes", "RESCUE": "With the help of the fire brigade", "": "No"}
+MEASURE = "Perhaps: measure the clear opening"
 MOVED = ("IfcWall", "IfcSpace", "IfcDoor", "IfcWindow", "IfcOpeningElement", "IfcStair", "IfcStairFlight", "IfcSlab")
 
 _result: check.Result | None = None
@@ -105,10 +109,21 @@ def stored(ifc_file) -> dict:
     element = _settings_element(ifc_file)
     found = (ifcopenshell.util.element.get_pset(element, PSET, should_inherit=False) or {}) if element else {}
     out = {key: found[name] for key, name in SETTINGS.items() if found.get(name) is not None}
-    if out.get("use") not in rules.USES:
+    known = rules.every()
+    if out.get("rules") not in known:  # another file, or another tool: begin again
+        out.pop("rules", None)
         out.pop("use", None)
-    out["stair"] = {"Tr1": "Tr1", "Tr2": "Tr2"}.get(out.get("stair"), "NONE")
+    chosen = rules.get(out.get("rules", rules.DEFAULT))
+    if out.get("use") not in chosen.uses:
+        out.pop("use", None)
+    if "stair" in out and out["stair"] not in (s.key for s in chosen.stairwells):
+        out["stair"] = ORDINARY
     return out
+
+
+def guess_house() -> bool:
+    """The first time in a project: does it look like a one- or two-family house? Reads the names of the rooms, also in links."""
+    return compartments.looks_like_a_house(rooms_only(sources()[0]))
 
 
 # --- writing
@@ -125,7 +140,7 @@ def _write(ifc_file, element, properties: dict) -> None:
 
 
 def _own_psets(ifc_file) -> dict:
-    """element id -> element, of everything that has AS_Brand in the file."""
+    """element id -> element, of everything that has AS_Fire in the file."""
     out = {}
     for pset in ifc_file.by_type("IfcPropertySet"):
         if pset.Name == PSET:
@@ -138,6 +153,7 @@ def _own_psets(ifc_file) -> dict:
 def write_result(result: check.Result) -> int:
     """Writes to the open file; linked files are not ours to write in. Returns how many results lie in linked files."""
     ifc_file, elsewhere = tool.Ifc.get(), 0
+    judged = result.kind is not None
     before = _own_psets(ifc_file)
     wanted: dict[int, tuple] = {}
 
@@ -153,21 +169,23 @@ def write_result(result: check.Result) -> int:
         put(
             room,
             {
-                "Brandcell": room.cell.name,
-                "Verksamhetsklass": room.cell.use,
-                "Avstånd för utrymning (m)": round(float(found.way.total), 1) if known else None,
-                "Sammanfallande väg (m)": round(float(found.way.shared), 1) if known else None,
-                "Bedömning": STATE_WORDS[found.state] or None,
+                "FireCompartment": room.cell.name,
+                "OccupancyClass": room.cell.use,
+                "WayOut": round(float(found.way.total), 1) if known else None,
+                "WayOutShared": round(float(found.way.shared), 1) if known else None,
+                "Assessment": STATE_WORDS[found.state] or None,
             },
         )
     for room in result.building.rooms:
         if room not in result.rooms:
-            put(room, {"Brandcell": room.cell.name, "Verksamhetsklass": room.cell.use})
+            put(room, {"FireCompartment": room.cell.name, "OccupancyClass": room.cell.use})
     for demand in (*result.walls, *result.doors, *result.floors):
-        put(demand.item, {DEMAND: demand.text, "Brandcellsgräns": demand.cells, "Bedömning": STATE_WORDS[demand.state]})
+        put(
+            demand.item, {DEMAND: demand.text, "BoundaryBetween": demand.cells, "Assessment": STATE_WORDS[demand.state]}
+        )
     for w in result.windows:
-        word = {"SELF": "Ja" if w.sure else "Kanske, mät fri öppning", "RESCUE": "Med räddningstjänstens hjälp"}.get(w.way, "Nej")  # fmt: skip
-        put(w.hole, {"Utrymningsfönster": word, "Underkant över mark (m)": round(float(w.above_ground), 2)})
+        word = WINDOW_WORDS[w.way] if w.sure or w.way != "SELF" else MEASURE
+        put(w.hole, {"SillAboveGround": round(float(w.above_ground), 2)} | ({"EscapeWindow": word} if judged else {}))
     for key, element in before.items():
         if key not in wanted:  # no longer a part of any boundary
             pset = ifcopenshell.util.element.get_pset(element, PSET, should_inherit=False)
@@ -180,10 +198,13 @@ def write_result(result: check.Result) -> int:
     element = _settings_element(ifc_file)
     if element is not None:
         s = result.settings
-        values = {name: getattr(s, key) for key, name in SETTINGS.items()}
-        values["Trapphustyp"] = s.stair or "Vanligt"
-        values |= {"Byggnadsklass": f"Br{result.br}", "Regler": "BFS 2024:7 med ändringar till och med BFS 2025:10"}
-        values["Bedömning"] = STATE_WORDS[result.answer.state] or "Klarar"
+        values = {name: getattr(s, key) for key, name in SETTINGS.items() if key != "rules"}
+        values["Rules"] = result.rules.key
+        values["StairwellType"] = s.stair or ORDINARY
+        values["BuildingClass"] = result.br or None
+        values["Assessment"] = STATE_WORDS[result.answer.state] or None
+        if not result.building.rooms:  # nobody has seen yet whether it is a house: guess again when there are rooms
+            values["IsOneOrTwoFamilyHouse"] = None
         _write(ifc_file, element, values)
     return elsewhere
 
@@ -212,51 +233,84 @@ def forget(*_args) -> None:
 def card(element) -> str | None:
     """What the card of one object says. Read from the IFC, quick."""
     found = ifcopenshell.util.element.get_pset(element, PSET, should_inherit=False)
+    if not found:
+        return None
+    said = found.get("Assessment")
     if element.is_a("IfcSpace"):
-        if not found:
-            return None
-        way, words = found.get("Avstånd för utrymning (m)"), {"Klarar inte": ", too far", "Nära gränsen": ", close to the limit"}  # fmt: skip
+        way, words = found.get("WayOut"), {STATE_WORDS["BAD"]: ", too far", STATE_WORDS["CLOSE"]: ", close to the limit"}  # fmt: skip
         if way is None:
-            return "No way out found" if found.get("Bedömning") == "Uppgift saknas" else found.get("Brandcell")
-        return f"{way:.0f} m to the way out{words.get(found.get('Bedömning'), '')}"
+            return "No way out found" if said == STATE_WORDS["MISSING"] else found.get("FireCompartment")
+        return f"{way:.0f} m to the way out{words.get(said, '')}"
     if element.is_a("IfcWindow") or element.is_a("IfcDoor") or element.is_a("IfcWall") or element.is_a("IfcSlab"):
-        if not found:
-            return None
         if found.get(DEMAND):
-            return f"{found[DEMAND]} needed{ {'Klarar inte': ', does not manage', 'Uppgift saknas': ', class not known'}.get(found.get('Bedömning'), '') }"  # fmt: skip
-        return {"Ja": "Escape window", "Nej": "No escape window", "Med räddningstjänstens hjälp": "Escape with the fire brigade"}.get(found.get("Utrymningsfönster"), "Escape window? Measure")  # fmt: skip
-    if element.is_a("IfcBuilding") and found and found.get("Byggnadsklass"):
-        return f"{found['Byggnadsklass']}, Vk {found.get('Verksamhetsklass', '')}"
+            return f"{found[DEMAND]} needed" + {STATE_WORDS["BAD"]: ", does not manage", STATE_WORDS["MISSING"]: ", class not known"}.get(said, "")  # fmt: skip
+        words = {WINDOW_WORDS["SELF"]: "Escape window", WINDOW_WORDS[""]: "No escape window", WINDOW_WORDS["RESCUE"]: "Escape with the fire brigade", MEASURE: "Escape window? Measure"}  # fmt: skip
+        return words.get(found.get("EscapeWindow"))
+    if element.is_a("IfcBuilding") and found.get("BuildingClass"):
+        chosen = rules.get(found.get("Rules"))
+        return f"{found['BuildingClass']}, {chosen.use_prefix}{found.get('OccupancyClass', '')}"
     return None
 
 
 # --- buttons
 
 
+_lists: dict[str, list] = {}  # Blender keeps no copy of what an items function returns
+
+
+def _rule_items(self, context):
+    _lists["rules"] = [(r.key, r.name, r.law or "Distances and compartments, but nothing is judged", i) for i, r in enumerate(rules.every().values())]  # fmt: skip
+    return _lists["rules"]
+
+
+def _use_items(self, context):
+    key, chosen = f"uses {self.rules}", rules.get(self.rules)
+    _lists[key] = [(k, f"{chosen.use_prefix}{k}  {u.name}" if chosen.use_prefix else u.name, u.about, i) for i, (k, u) in enumerate(chosen.uses.items())]  # fmt: skip
+    return _lists[key]
+
+
+def _stair_items(self, context):
+    key, chosen = f"stairs {self.rules}", rules.get(self.rules)
+    kinds = [(s.key, s.key, s.about, i + 1) for i, s in enumerate(reversed(chosen.stairwells))]
+    _lists[key] = [(ORDINARY, "Ordinary", "Two ways out are needed", 0), *kinds]
+    return _lists[key]
+
+
+def _rules_changed(self, context):
+    """What was chosen from the other rules' lists means nothing here."""
+    self.use, self.stair = next(iter(rules.get(self.rules).uses)), ORDINARY
+
+
 class FireCheck(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_fire_check"
     bl_label = "Fire Check"
     bl_description = (
-        "Hold the drawing against the simple fire rules (BFS 2024:7): fire compartments, ways out, escape windows. "
+        "Hold the drawing against the simple fire rules: fire compartments, ways out, escape windows. "
         "A check, never an approval"
     )
     bl_options = {"REGISTER", "UNDO"}
 
-    use: bpy.props.EnumProperty(name="Use", description="Verksamhetsklass", items=[(k, f"{k}  {name}", about) for k, (name, about) in rules.USES.items()], default="3A")  # fmt: skip
+    rules: bpy.props.EnumProperty(name="Rules", description="Which country's rules. Without rules: distances and compartments, but nothing is judged", items=_rule_items, update=_rules_changed)  # fmt: skip
+    use: bpy.props.EnumProperty(
+        name="Use", description="Occupancy class: how people use the building", items=_use_items
+    )
     house: bpy.props.BoolProperty(name="One- or Two-Family House", description="Also a terraced house. Without it the dwellings are taken as flats", default=False)  # fmt: skip
     above: bpy.props.IntProperty(name="Storeys Above Ground", description="0: counted in the model", default=0, min=0, max=60)  # fmt: skip
     below: bpy.props.IntProperty(name="Storeys Below Ground", description="-1: counted in the model", default=-1, min=-1, max=10)  # fmt: skip
     persons: bpy.props.IntProperty(name="Persons", description="In the largest shop, office or hall. 0: not known", default=0, min=0, soft_max=2000)  # fmt: skip
     sprinkler: bpy.props.BoolProperty(name="Sprinklers", description="Sprinklers for people's safety: longer ways are allowed", default=False)  # fmt: skip
-    rescue: bpy.props.BoolProperty(name="Fire Brigade Helps Through Windows", description="Tick this when the fire brigade has said that it can. For buildings in Br 1", default=False)  # fmt: skip
-    stair: bpy.props.EnumProperty(name="Stairwell", items=(("NONE", "Ordinary", "Two ways out are needed"), ("Tr2", "Tr2", "May be the only way out from flats in up to 16 storeys"), ("Tr1", "Tr1", "Safer still, with overpressure")), default="NONE")  # fmt: skip
+    rescue: bpy.props.BoolProperty(name="Fire Brigade Helps Through Windows", description="Tick this when the fire brigade has said that it can. For high buildings (Br1 in Sweden)", default=False)  # fmt: skip
+    stair: bpy.props.EnumProperty(name="Stairwell", description="How well the stairwells are kept free from smoke", items=_stair_items)  # fmt: skip
 
     @classmethod
     def poll(cls, context):
         return tool.Ifc.get() is not None
 
     def invoke(self, context, event):
-        for key, value in stored(tool.Ifc.get()).items():
+        found = stored(tool.Ifc.get())
+        if "house" not in found:
+            found["house"] = guess_house()
+        for key, value in found.items():  # the rules first: the lists of the others follow them
             try:
                 setattr(self, key, value)
             except TypeError:  # another tool has written something else there
@@ -264,28 +318,34 @@ class FireCheck(bpy.types.Operator, tool.Ifc.Operator):
         return context.window_manager.invoke_props_dialog(self, width=420, title="Fire Check", confirm_text="Check")
 
     def draw(self, context):
-        layout = self.layout
+        layout, home, chosen = self.layout, self._is_home(), rules.get(self.rules)
+        layout.prop(self, "rules")
         layout.prop(self, "use")
-        if self.use[0] == "3":
+        if home:
             layout.prop(self, "house")
         else:
             layout.prop(self, "persons")
         row = layout.row(align=True)
         row.prop(self, "above")
         row.prop(self, "below")
-        if not (self.house and self.use[0] == "3"):
-            layout.prop(self, "stair")
-            layout.prop(self, "rescue")
+        if not (self.house and home):
+            if chosen.stairwells:
+                layout.prop(self, "stair")
+            if any(k.rescue for k in chosen.classes.values()):
+                layout.prop(self, "rescue")
         layout.prop(self, "sprinkler")
         layout.label(text="A check of the drawing. A fire engineer decides.", icon="INFO")
+
+    def _is_home(self) -> bool:
+        return rules.get(self.rules).uses[self.use].home
 
     def _execute(self, context):
         global _result
         ifc_file = tool.Ifc.get()
         _commit_moved(ifc_file)
-        chosen = check.Settings(self.use, self.house and self.use[0] == "3", self.above, self.below, self.persons, self.sprinkler, self.rescue, "" if self.stair == "NONE" else self.stair)  # fmt: skip
+        chosen = check.Settings(self.use, self.house and self._is_home(), self.above, self.below, self.persons, self.sprinkler, self.rescue, "" if self.stair == ORDINARY else self.stair)  # fmt: skip
         found, faults = sources()
-        _result = check.run(Building(found, chosen.use, chosen.house), chosen)
+        _result = check.run(Building(found, rules.get(self.rules), chosen.use, chosen.house), chosen)
         elsewhere = write_result(_result)
         kept = _result.answer
         if elsewhere:
@@ -317,7 +377,7 @@ class WriteFireDemands(bpy.types.Operator, tool.Ifc.Operator):
             if not wanted:
                 continue
             own = ifcopenshell.util.element.get_pset(wall, "Pset_WallCommon", should_inherit=False) or {}
-            if rules.manages(own.get("FireRating"), rules.parse_class(wanted)[1]):
+            if arithmetic.manages(own.get("FireRating"), arithmetic.parse_class(wanted)[1]):
                 kept += 1
                 continue
             pset = ifc_file.by_id(own["id"]) if own else ifcopenshell.api.pset.add_pset(ifc_file, product=wall, name="Pset_WallCommon")  # fmt: skip

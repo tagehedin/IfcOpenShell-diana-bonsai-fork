@@ -17,7 +17,8 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 """The rules held against the model. Reads a Building (read.py), writes nothing: the operator does that.
 
-A check of the drawing for an architect, never an approval. What only a fire engineer can decide stands in ENGINEER."""
+A check of the drawing for an architect, never an approval. It knows no country: limits, classes and paragraphs come from the RuleSet of the
+Building (rules/). Where that has no limit the row is a figure (FACT) and not a verdict."""
 
 from __future__ import annotations
 
@@ -27,40 +28,19 @@ import numpy as np
 import shapely
 
 from bonsai.bim.module.analysis.answer import Answer, Row
+from bonsai.bim.module.fire_check import arithmetic as ar
 from bonsai.bim.module.fire_check import compartments as cp
-from bonsai.bim.module.fire_check import rules, walking
+from bonsai.bim.module.fire_check import walking
 from bonsai.bim.module.fire_check.read import Building, Hole, Room
+from bonsai.bim.module.fire_check.rules import BuildingClass, RuleSet
 
 CLOSE = 0.9  # over this share of a limit the answer is "close"
-ENGINEER = (
-    (
-        "Whether this is enough",
-        "This is a check of the drawing, not an approval and not a brandskyddsdokumentation (1 kap. 20 §)",
-    ),
-    (
-        "Other solutions than these rules",
-        "Also everything in building class 0 or occupancy class 0: analytical design (1 kap. 12 §)",
-    ),
-    (
-        "Fire load and load-bearing",
-        "How much there is to burn, and whether the structure really has its R class (3 kap.)",
-    ),
-    (
-        "Stairwells and the fire brigade's way in",
-        "Whether they meet Tr1 or Tr2, smoke vents, dry risers, fire lifts (2 kap. 23-24 §§, 8 kap.)",
-    ),
-    ("Help out through windows", "Whether the fire brigade has the time and the equipment (7 kap. 15 §)"),
-    (
-        "Facades, attics, eaves, shafts and ducts",
-        "How fire is kept from passing the compartments there; windows at an angle or facing each other (5 kap. 32-48 §§)",
-    ),
-    ("Sprinklers, alarms, and those who cannot use stairs", "7 kap. 31-32 and 43-48 §§"),
-)
 
 
 @dataclass
 class Settings:
-    use: str = "3A"
+    use: str = ""
+    """A key of RuleSet.uses."""
     house: bool = False
     """One- or two-family house (detached, or a terraced house in its own building)."""
     above: int = 0
@@ -72,7 +52,7 @@ class Settings:
     rescue: bool = False
     """The fire brigade can help through windows."""
     stair: str = ""
-    """"" ordinary, "Tr2", "Tr1"."""
+    """"" ordinary, else a key of RuleSet.stairwells."""
 
 
 @dataclass
@@ -112,8 +92,9 @@ class WindowResult:
 
 @dataclass
 class Result:
-    br: int
-    br_why: str
+    kind: BuildingClass | None
+    """None: the rules have no building classes."""
+    why: str
     above: int
     below: int
     footprint: float
@@ -124,7 +105,17 @@ class Result:
     doors: list[Demand] = field(default_factory=list)
     floors: list[Demand] = field(default_factory=list)
     windows: list[WindowResult] = field(default_factory=list)
+    waiting: list[str] = field(default_factory=list)
+    """GlobalIds of rooms whose way out passes storeys that have no rooms."""
     answer: Answer | None = None
+
+    @property
+    def rules(self) -> RuleSet:
+        return self.building.rules
+
+    @property
+    def br(self) -> str:
+        return self.kind.key if self.kind else ""
 
 
 def metres(value: float, digits: int = 1) -> str:
@@ -140,7 +131,9 @@ def _worst(states) -> str:
     return max(states, key=order.index, default="FACT")
 
 
-def _held(value: float, limit: float) -> str:
+def _held(value: float, limit: float | None) -> str:
+    if limit is None:
+        return "FACT"
     return "BAD" if value > limit + 1e-6 else "CLOSE" if value > CLOSE * limit else "OK"
 
 
@@ -156,16 +149,17 @@ def run(building: Building, settings: Settings) -> Result:
     n_below = settings.below if settings.below >= 0 else len(below)
     bodies = building.bodies()
     footprint = max((b.area for b in bodies), default=0.0)
-    br, why = rules.building_class(n_above, n_below, footprint, settings.house)
-    result = Result(br, why, n_above, n_below, footprint, building, settings)
+    kind, why = ar.building_class(building.rules, n_above, n_below, footprint, settings.house)
+    result = Result(kind, why, n_above, n_below, footprint, building, settings)
     rows, left_out = [], []
-    rows += _class_rows(result, bool(settings.above), empty)
     _walls(result)
     _doors(result)
     _slabs(result)
+    rows += _class_rows(result, bool(settings.above), empty)
     rows += _boundary_rows(result)
     result.windows = [w for h in building.holes if (w := _window(result, h))]
     rows += _gather(_ways(result))
+    rows[:0] = _place_rooms(result)
     rows += _facade_rows(result)
     rows += _neighbour_rows(result, bodies)
     rows += _reminders(result)
@@ -177,32 +171,59 @@ def run(building: Building, settings: Settings) -> Result:
 # --- building
 
 
-def _class_rows(result: Result, typed: bool, empty: bool) -> list[Row]:
-    s, group = result.settings, "Building"
-    if result.br == 0:
-        return [Row("Building class", "Br 0", "MISSING", f"{result.br_why}: the simple rules do not hold, a fire engineer has to design it", group=group)]  # fmt: skip
-    where = "typed in" if typed else "counted in the model" + (", the top storey left out because nobody stays there" if empty else "")  # fmt: skip
-    rows = [
+def _place_rooms(result: Result) -> list[Row]:
+    """Said once, before everything else, instead of in every compartment."""
+    missing = _roomless(result.building)
+    if not missing or not result.building.rooms:
+        return []
+    note = "Nothing was checked there"
+    if result.waiting:
+        note = "The way out passes there: no way was found from the rooms above until they are placed"
+    return [
         Row(
-            "Building class",
-            f"Br {result.br}",
-            "FACT",
-            f"{result.br_why[0].upper()}{result.br_why[1:]} (storeys {where}). BFS 2024:7 2 kap. 5-8 §§",
-            group=group,
-        ),  # fmt: skip
-        Row("Occupancy class", f"Vk {s.use}", "FACT", f"{rules.USES[s.use][0]}. 2 kap. 10-20 §§", group=group),
+            f"Place rooms on {_and(missing)} first",
+            "",
+            "MISSING",
+            note,
+            list(dict.fromkeys(result.waiting)),
+            "Do this first",
+        )
     ]
-    r = rules.bearing_r(result.br, result.above, s.use)
-    note = "Main load-bearing system, 3 kap. 9-17 §§."
-    if result.above > 4 and result.br == 1:
-        note += " Floors R 60 up to eight storeys."
-    if any(d.minutes >= 60 for d in result.walls + result.floors) and (r or 0) < 60 or (s.use in rules.SLEEPING and len(_homes(result)) > 1 and (r or 0) < 60):  # fmt: skip
-        note += " What carries an EI 60 boundary has to stand as long: R 60 there (3 kap. 8 §)."
+
+
+def _and(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _class_rows(result: Result, typed: bool, empty: bool) -> list[Row]:
+    s, group, rules = result.settings, "Building", result.rules
+    where = "typed in" if typed else "counted in the model" + (", the top storey left out because nobody stays there" if empty else "")  # fmt: skip
+    use = Row(
+        "Occupancy class", f"{rules.use_prefix}{s.use}", "FACT", rules.cited(rules.uses[s.use].name, "use"), group=group
+    )
+    if result.kind is None:
+        use.name, use.value, use.note = "Use", rules.uses[s.use].name, ""
+        storeys = Row(
+            "Storeys", f"{result.above} above ground, {result.below} below", "FACT", where.capitalize(), group=group
+        )
+        return [storeys, use, Row("Footprint", f"{result.footprint:.0f} m²", "FACT", "The largest building in the model", group=group)]  # fmt: skip
+    if result.kind.designed:
+        return [Row("Building class", result.br, "MISSING", rules.cited(f"{result.why}: the simple rules do not hold, a fire engineer has to design it", "building_class"), group=group)]  # fmt: skip
+    note = rules.cited(f"{result.why[0].upper()}{result.why[1:]}, storeys {where}", "building_class")
+    rows = [Row("Building class", result.br, "FACT", note, group=group), use]
+    r, more = ar.bearing_r(rules, result.kind, result.above, s.use) or (0, "")
+    note = rules.cited("Main load-bearing system", "bearing") + (f". {more}" if more else "")
+    most = max((d.minutes for d in result.walls + result.floors), default=0)
+    homes = _homes(result)
+    if len(homes) > 1:  # also before the walls between them are drawn
+        most = max(most, ei_between(result, homes[0], homes[1]) or 0)
+    if most > r:
+        note += rules.cited(f". What carries an EI {most} boundary has to stand as long: R {most} there", "bearing_boundary")  # fmt: skip
     rows.append(Row("Load-bearing structure", f"R {r}" if r else "No class", "FACT", note, group=group))
-    kind = rules.stairwell(result.above)
-    if kind:
-        ok = s.stair == kind or s.stair == "Tr1"
-        rows.append(Row("Stairwell", kind, "OK" if ok else "BAD", f"Needed above {8 if kind == 'Tr2' else 16} storeys, 5 kap. 40 §", group=group))  # fmt: skip
+    stair = ar.stairwell(rules, result.above)
+    if stair:
+        safer = [x.key for x in rules.stairwells[: rules.stairwells.index(stair) + 1]]
+        rows.append(Row("Stairwell", stair.key, "OK" if s.stair in safer else "BAD", rules.cited(f"Needed above {stair.above:.0f} storeys", "stairwell"), group=group))  # fmt: skip
     return rows
 
 
@@ -213,30 +234,35 @@ def _homes(result: Result) -> list[cp.Cell]:
 # --- walls, doors and floors between compartments
 
 
-def ei_between(result: Result, a: cp.Cell, b: cp.Cell) -> int:
+def ei_between(result: Result, a: cp.Cell, b: cp.Cell) -> int | None:
     s = result.settings
     garage = s.house and {a.kind, b.kind} == {cp.HOME, cp.GARAGE} and len(_homes(result)) == 1
-    return rules.compartment_ei(result.br or 1, a.use if a.kind != cp.ESCAPE else "", b.use if b.kind != cp.ESCAPE else "", garage)  # fmt: skip
+    return ar.compartment_ei(result.rules, result.kind, a.use if a.kind != cp.ESCAPE else "", b.use if b.kind != cp.ESCAPE else "", garage)  # fmt: skip
 
 
-def _judge(item, minutes: int, insulated: bool, is_wall: bool) -> tuple[str, str]:
+def _judge(item, minutes: int, insulated: bool, smoke: str = "", is_wall: bool = False) -> tuple[str, str]:
     """(state, what to do). On a wall the value on the wall itself is the demand at that place (cad2/fire_lines.py) and the value on its type is
     what it can do. On a door the value on the door goes before its type's: a door is ordered with its class."""
     own, kind = item.own_class(), item.type_class()
     if is_wall:
-        can = rules.manages(kind, minutes, insulated)
+        can = ar.manages(kind, minutes, insulated)
         if can is False:
             return "BAD", f"The type manages {kind}: choose a type that manages it"
-        asked = rules.manages(own, minutes, insulated)
+        asked = ar.manages(own, minutes, insulated)
         if asked is False:
-            return "BAD", f"The wall asks for {own}, too little" if own else ""
+            return "BAD", f"The wall asks for {own}, too little"
         if can is None:
             return "MISSING", "The type does not say what it manages" + ("" if asked else ", and the demand is not written on the wall")  # fmt: skip
         return ("OK", "") if asked else ("CLOSE", "The type manages it, but the demand is not written on the wall")
-    can = rules.manages(own or kind, minutes, insulated)
+    stated = own if ar.parse_class(own) else kind
+    can = ar.manages(stated, minutes, insulated)
     if can is None:
         return "MISSING", "The door does not say its fire class"
-    return ("OK", "") if can else ("BAD", f"The door says {own or kind}")
+    if not can:
+        return "BAD", f"The door says {stated}"
+    if ar.smoke_rank(stated) < ar.smoke_rank(smoke):
+        return "CLOSE", f"The door says {stated}, but not that it keeps smoke out ({smoke})"
+    return "OK", ""
 
 
 def _walls(result: Result) -> None:
@@ -244,8 +270,10 @@ def _walls(result: Result) -> None:
     for wall in result.building.walls:
         if not wall.between:
             continue
-        ei, pair = max((ei_between(result, cells[a], cells[b]), (a, b)) for a, b in wall.between)
-        state, note = _judge(wall, ei, True, True)
+        ei, pair = max((ei_between(result, cells[a], cells[b]) or 0, (a, b)) for a, b in wall.between)
+        if not ei:
+            continue
+        state, note = _judge(wall, ei, True, is_wall=True)
         names = " / ".join(cells[k].name for k in pair)
         result.walls.append(Demand(wall, f"EI{ei}", ei, True, state, note, names))
 
@@ -256,13 +284,15 @@ def _doors(result: Result) -> None:
             continue
         a, b = hole.rooms[0].cell, hole.rooms[1].cell
         ei, names = ei_between(result, a, b), f"{a.name} / {b.name}"
+        if not ei:
+            continue
         if hole.kind == "opening":
             result.doors.append(Demand(hole, f"EI{ei}", ei, True, "BAD", "An opening with nothing in it between two compartments", names))  # fmt: skip
             continue
         kinds = {a.kind, b.kind}
         stair = any(cp.is_stair(r.info) for r in hole.rooms if r.cell.kind == cp.ESCAPE)
-        demand = rules.door_demand(ei, cp.ESCAPE in kinds, kinds == {cp.ESCAPE}, stair, cp.HOME in kinds and cp.GARAGE not in kinds)  # fmt: skip
-        state, note = _judge(hole, demand.minutes, demand.insulated, False)
+        demand = ar.door_demand(result.rules, ei, cp.ESCAPE in kinds, kinds == {cp.ESCAPE}, stair, cp.HOME in kinds and cp.GARAGE not in kinds)  # fmt: skip
+        state, note = _judge(hole, demand.minutes, demand.insulated, demand.smoke)
         result.doors.append(Demand(hole, demand.text, demand.minutes, demand.insulated, state, note, names))
 
 
@@ -271,33 +301,36 @@ def _slabs(result: Result) -> None:
     cells = result.building.cells
     for slab, (a, b) in result.building.floors:
         ei = ei_between(result, cells[a], cells[b])
+        if not ei:
+            continue
         if id(slab) not in worst or ei > worst[id(slab)][1]:
             worst[id(slab)] = slab, ei, f"{cells[a].name} / {cells[b].name}"
     for slab, ei, names in worst.values():
-        can = rules.manages(slab.type_class() or slab.own_class(), ei)
+        can = ar.manages(slab.type_class() or slab.own_class(), ei)
         state = "MISSING" if can is None else "OK" if can else "BAD"
         note = {"MISSING": "The floor does not say its fire class", "BAD": f"The floor says {slab.type_class() or slab.own_class()}"}.get(state, "")  # fmt: skip
         result.floors.append(Demand(slab, f"EI{ei}", ei, True, state, note, names))
 
 
 def _boundary_rows(result: Result) -> list[Row]:
-    group, rows, cells = "Fire compartments", [], result.building.cells
-    by_kind: dict[str, list] = {}
+    group, rows, cells, rules = "Fire compartments", [], result.building.cells, result.rules
+    count: dict[str, int] = {}
     for c in cells:
-        by_kind.setdefault(c.kind, []).append(c)
-    words = {cp.HOME: "dwellings", cp.ACTIVITY: "activities", cp.ESCAPE: "escape routes", cp.GARAGE: "garages", cp.SHAFT: "shafts", cp.OTHER: "common rooms"}  # fmt: skip
+        count[c.kind] = count.get(c.kind, 0) + 1
     if cells:
         said = sum(c.given for c in cells)
-        note = ", ".join(f"{len(v)} {words[k] if len(v) > 1 else words[k][:-3] + 'y' if words[k].endswith('ies') else words[k][:-1]}" for k, v in by_kind.items()) + ". 5 kap. 25-26 §§. " + (f"{said} of them are given in the model, the rest are a proposal" if said else "A proposal from the rooms' names and apartments")  # fmt: skip
+        note = (
+            rules.cited(", ".join(f"{k} {cp.WORDS[kind][k > 1]}" for kind, k in count.items()), "compartments") + ". "
+        )
+        note += f"{said} of them are given in the model, the rest are a proposal" if said else "A proposal from the rooms' names and apartments"  # fmt: skip
         rows.append(Row("Compartments", str(len(cells)), "FACT", note, [r.guid for r in result.building.rooms], group))
     for what, demands in (("Walls", result.walls), ("Doors", result.doors), ("Floors", result.floors)):
         found: dict = {}
         for d in demands:
             found.setdefault((d.text, d.state, d.note), []).append(d)
         for (text, state, note), those in sorted(found.items(), key=lambda f: (("BAD", "MISSING", "CLOSE", "OK").index(f[0][1]), f[0][0])):  # fmt: skip
-            where = _some([d.cells for d in those], 2)
-            rule = "5 kap. 43-45 §§" if what == "Doors" else "5 kap. 28-30 §§"
-            rows.append(Row(f"{what} that need {_spaced(text)}", str(len(those)), state, ". ".join(t for t in (note, f"{where} ({rule})") if t), [d.item.guid for d in those], group))  # fmt: skip
+            where = rules.cited(_some([d.cells for d in those], 2), "doors" if what == "Doors" else "boundaries")
+            rows.append(Row(f"{what} that need {_spaced(text)}", str(len(those)), state, ". ".join(t for t in (note, where) if t), [d.item.guid for d in those], group))  # fmt: skip
     gaps = result.building.open_between
     if len(cells) > 1 and not result.building.walls:
         rows.append(Row("Walls", "None", "MISSING", "There are no walls in the model yet: only the rooms were read", group=group))  # fmt: skip
@@ -308,11 +341,13 @@ def _boundary_rows(result: Result) -> list[Row]:
     else:
         for (a, b), (size, first, second) in gaps.items():
             rows.append(Row("No wall between compartments", metres(size), "BAD", f"{cells[a].name} / {cells[b].name}: {first.label} and {second.label}", [first.guid, second.guid], group))  # fmt: skip
+    storeys, area = rules.n("cell_storeys"), rules.n("cell_area")
     for c in cells:
-        if c.kind in (cp.ACTIVITY, cp.OTHER, cp.GARAGE) and len(c.levels) > rules.n("cell_storeys"):
-            rows.append(Row(c.name, f"{len(c.levels)} storeys", "BAD", "A compartment has at most two storeys, 5 kap. 24 §", [r.guid for r in c.rooms], group))  # fmt: skip
-        if c.kind != cp.ESCAPE and c.area > rules.n("cell_area") and not result.settings.sprinkler:
-            rows.append(Row(c.name, f"{c.area:.0f} m²", "BAD", "More than 1250 m² has to be a fire section or have sprinklers, 5 kap. 27 § (fire load 250-800 MJ/m²)", [r.guid for r in c.rooms], group))  # fmt: skip
+        ids = [r.guid for r in c.rooms]
+        if storeys and c.kind in (cp.ACTIVITY, cp.OTHER, cp.GARAGE) and len(c.levels) > storeys:
+            rows.append(Row(c.name, f"{len(c.levels)} storeys", "BAD", rules.cited(f"A compartment has at most {storeys:.0f} storeys", "cell_storeys"), ids, group))  # fmt: skip
+        if area and c.kind != cp.ESCAPE and c.area > area and not result.settings.sprinkler:
+            rows.append(Row(c.name, f"{c.area:.0f} m²", "BAD", rules.cited(f"More than {area:.0f} m² has to be a fire section or have sprinklers", "cell_area"), ids, group))  # fmt: skip
     return rows
 
 
@@ -337,8 +372,8 @@ def _window(result: Result, hole: Hole) -> WindowResult | None:
         width, height = width / across, height / up
     sill = max(hole.low - room.low, 0.0)
     over = max(hole.low, room.low) - ground
-    way, why = rules.window_height(over, use, result.br or 1, result.settings.rescue)
-    size = rules.window_size(width, height, sill if hole.kind == "window" else 0.0)
+    way, why = ar.window_height(result.rules, over, use, result.kind, result.settings.rescue)
+    size = ar.window_size(result.rules, width, height, sill if hole.kind == "window" else 0.0)
     sure = size.sure
     if fixed:
         way, why, sure = "", "It can not be opened", True
@@ -377,7 +412,7 @@ def _plan(result: Result, cell: cp.Cell) -> walking.Plan:
     for stair in b.stairs:
         for (low, x, y, z), (high, x2, y2, z2) in zip(stair.landings, stair.landings[1:]):
             flights.append(walking.Flight((x, y), (x2, y2), low, high, z2 - z))
-    return walking.Plan(areas, passages, flights, b.direction)
+    return walking.Plan(areas, passages, flights, b.direction, stairs=b.rules.n("stair_factor", 4.0))
 
 
 def _through(hole: Hole):
@@ -398,7 +433,7 @@ def _ways(result: Result) -> list[Row]:
         if cell.kind == cp.ESCAPE:
             rows += _inside_route(result, cell, plan)
         else:
-            rows += _cell_way(result, cell, plan, rules.reach(cell.use, result.settings.sprinkler))
+            rows += _cell_way(result, cell, plan, ar.reach(result.rules, cell.use, result.settings.sprinkler))
     return rows
 
 
@@ -434,20 +469,21 @@ def _line(result: Result, way: walking.Way) -> list:
     return out
 
 
-def _cell_way(result: Result, cell: cp.Cell, plan: walking.Plan, limit: rules.Reach) -> list[Row]:
-    group = "Ways out"
+def _cell_way(result: Result, cell: cp.Cell, plan: walking.Plan, limit: ar.Reach) -> list[Row]:
+    group, rules = "Ways out", result.rules
     exits = _exits(result, cell)
     ids = [r.guid for r in cell.rooms]
-    ways = plan.ways(exits, rules.n("independent"))
+    ways = plan.ways(exits, rules.n("independent", 0.0))
     windows = [w for w in result.windows if w.hole.room.cell is cell]
     good = [w for w in windows if w.way == "SELF"]
     unstayed = cell.kind == cp.GARAGE or all(r.info.function in cp.UNSTAYED for r in cell.rooms)
     if not exits:
         reason = "No door leads out of it to the open or to a stairwell. Is a door or a room missing, or does the ground lie elsewhere?"  # fmt: skip
-        if _roomless(result.building):
-            reason = "The way out passes storeys that have no rooms yet. Place rooms there"
         for r in cell.rooms:
             result.rooms[r] = RoomResult(ways[r], "no way out", "MISSING")
+        if _waits(result, cell):
+            result.waiting += ids
+            return []
         return [Row(cell.name, "No way out found", "MISSING", reason, ids, group)]
     states, lost = [], []
     near_window = None
@@ -458,7 +494,7 @@ def _cell_way(result: Result, cell: cp.Cell, plan: walking.Plan, limit: rules.Re
             result.rooms[room] = RoomResult(way, "no way out", "MISSING")
             continue
         state = _worst([_held(way.total, limit.total), _held(way.shared, limit.shared)])
-        if state == "BAD" and good:  # 7 kap. 19 §: to a window, at most 15 m
+        if state == "BAD" and good and rules.n("to_window"):  # to a window instead
             if near_window is None:
                 near_window = plan.ways([walking.Exit(w.hole, w.hole.room, w.hole.shape) for w in good], 0.0)
             if near_window[room].total <= rules.n("to_window"):
@@ -470,86 +506,111 @@ def _cell_way(result: Result, cell: cp.Cell, plan: walking.Plan, limit: rules.Re
     if found:
         far = max(found, key=lambda r: ways[r].total)
         shared = max(found, key=lambda r: ways[r].shared)
-        old, old_limit = rules.old_distance(cell.use, ways[far].total, ways[far].shared, 0.0, _count_apart(exits) < 2)
-        note = f"From {far.label}, at most {limit.total:.0f} m; the part with one way only {metres(ways[shared].shared)}, at most {limit.shared:.0f} m (7 kap. 19-22 §§). Older BBR: {old:.0f} of {old_limit:.0f} m"  # fmt: skip
-        if limit.shared < ways[shared].shared and _worst(states) == "CLOSE":
-            note += ". It holds only because an escape window is within 15 m"
+        most = lambda metre: "" if metre is None else f", at most {metre:g} m"
+        note = rules.cited(f"From {far.label}{most(limit.total)}; the part with one way only {metres(ways[shared].shared)}{most(limit.shared)}", "way")  # fmt: skip
+        alone = _count_apart(exits, rules) < 2
+        old = ar.old_distance(rules, cell.use, ways[far].total, ways[far].shared, alone, result.settings.sprinkler)
+        if old:
+            note += f". {rules.older}: {old[0]:.0f} of {old[1]:.0f} m"
+        over = any(
+            _held(v, m) == "BAD" for v, m in ((ways[far].total, limit.total), (ways[shared].shared, limit.shared))
+        )
+        if over and _worst(states) == "CLOSE":
+            note += f". It holds only because an escape window is within {rules.n('to_window'):.0f} m"
         rows.append(Row(f"{cell.name}: longest way", metres(ways[far].total), _worst(states), note, [far.guid], group))
-    if lost:
+    if lost and _waits(result, cell):
+        result.waiting += [r.guid for r in lost]
+    elif lost:
         rows.append(Row(f"{cell.name}: rooms with no way out", str(len(lost)), "MISSING", f"{_some([r.label for r in lost])}. A door or a stair is missing, or does not reach the room", [r.guid for r in lost], group))  # fmt: skip
-    rows += _second_way(result, cell, exits, good, windows, unstayed)
+    if ar.doors_needed(rules, 0):
+        rows += _second_way(result, cell, exits, good, windows, unstayed)
     rows += _door_rows(result, cell, exits)
     return rows
 
 
-def _count_apart(exits: list[walking.Exit]) -> int:
+def _count_apart(exits: list[walking.Exit], rules: RuleSet) -> int:
     """How many of the doors do not depend on each other."""
     kept: list[walking.Exit] = []
     for e in exits:
-        if all((e.group is None or e.group != k.group) and (e.room.level != k.room.level or e.shape.centroid.distance(k.shape.centroid) >= rules.n("independent")) for k in kept):  # fmt: skip
+        if all((e.group is None or e.group != k.group) and (e.room.level != k.room.level or e.shape.centroid.distance(k.shape.centroid) >= rules.n("independent", 0.0)) for k in kept):  # fmt: skip
             kept.append(e)
     return len(kept)
 
 
 def _second_way(result: Result, cell: cp.Cell, exits, good, windows, unstayed: bool) -> list[Row]:
-    """Are there two ways out, and one from every storey? 7 kap. 9-16 §§."""
-    s, group, ids = result.settings, "Two ways out", [r.guid for r in cell.rooms]
+    """Are there two ways out, and one from every storey?"""
+    s, group, ids, rules = result.settings, "Two ways out", [r.guid for r in cell.rooms], result.rules
+    use = rules.uses[cell.use]
     if unstayed:
         return []
     persons = s.persons if cell.kind == cp.ACTIVITY else 0
-    need = rules.doors_needed(persons)
-    apart = _count_apart(exits)
+    need = ar.doors_needed(rules, persons)
+    apart = _count_apart(exits, rules)
     to_open = [e for e in exits if e.group is None]
     routes = {e.group for e in exits if e.group is not None}
     rescue = [w for w in windows if w.way == "RESCUE"]
     sure = [w for w in good if w.sure]
+    largest, brigade_reach = rules.n("rescue_area", np.inf), rules.n("ground_rescue", 0.0)
     rows = []
     if apart >= need:
-        state, value, note = "OK", f"{apart} doors", f"{need} are needed, at least 5 m apart (7 kap. 9 §)"
+        state, value = "OK", f"{apart} doors"
+        note = rules.cited(f"{need} are needed, at least {rules.n('independent', 0.0):.0f} m apart", "number_of_doors")
     elif need > 2:
-        state, value, note = "BAD", f"{apart} doors", f"{need} doors are needed for {persons} persons (7 kap. 9 §)"
-    elif to_open and rules.one_door_out(cell.use, persons):
-        most = rules.n("one_door_sleeping" if cell.use in rules.KNOWS else "one_door_other")
+        state, value = "BAD", f"{apart} doors" if apart > 1 else "1 door"
+        note = rules.cited(f"{need} doors are needed for {persons} persons", "number_of_doors")
+    elif to_open and ar.one_door_out(rules, cell.use, persons):
         state = "OK" if cell.kind == cp.HOME or persons else "CLOSE"
-        value, note = "1 door to the open", f"Enough for up to {most:.0f} persons (7 kap. 11 §)"
-    elif routes and s.stair and rules.one_stair(cell.use, result.above, s.stair):
-        state, value, note = "CLOSE", f"1 door to a {s.stair} stairwell", "Enough if the stairwell is built as one (2 kap. 23-24 §§, 7 kap. 11 §)"  # fmt: skip
-    elif any(_route_doors(result, g) >= 2 for g in routes) and cell.use not in ("2B", "2C"):
-        state, value, note = "CLOSE", "1 door to a shared route", "Enough if that route leads two independent ways out and is shut off from the stairs (7 kap. 12 §)"  # fmt: skip
+        value, note = "1 door to the open", rules.cited(f"Enough for up to {use.one_door} persons", "one_door")
+    elif routes and s.stair and ar.one_stair(rules, cell.use, result.above, s.stair):
+        state, value = "CLOSE", f"1 door to a {s.stair} stairwell"
+        note = rules.cited("Enough if the stairwell is built as one", "stairwell_kinds", "one_door")
+    elif use.one_door and any(_route_doors(result, g) >= 2 for g in routes):
+        state, value = "CLOSE", "1 door to a shared route"
+        note = rules.cited("Enough if that route leads two independent ways out and is shut off from the stairs", "shared_route")  # fmt: skip
     elif sure:
-        state, value, note = "OK", "1 door and a window", f"{_windows(len(sure))} big enough and low enough (2 kap. 26 §, 7 kap. 13-14 §§)"  # fmt: skip
+        state, value = "OK", "1 door and a window"
+        note = rules.cited(f"{_windows(len(sure))} big enough and low enough", "escape_window", "windows_out")
     elif good:
-        state, value, note = "CLOSE", "1 door and a window", f"The window is on the limit: {good[0].note}. Measure the clear opening"  # fmt: skip
-    elif rescue and cell.area <= rules.n("rescue_area"):
-        state, value, note = "CLOSE", "1 door and the fire brigade", "Ask the fire brigade: at most 23 m up, 15 persons, 9 m from the house (7 kap. 15 §)"  # fmt: skip
+        state, value = "CLOSE", "1 door and a window"
+        note = f"The window is on the limit: {good[0].note}. Measure the clear opening"
+    elif rescue and cell.area <= largest:
+        state, value = "CLOSE", "1 door and the fire brigade"
+        limits = [f"{rules.n(code):.0f} {what}" for code, what in (("ground_rescue", "m up"), ("rescue_persons", "persons"), ("rescue_reach", "m from the house")) if rules.n(code)]  # fmt: skip
+        note = rules.cited(f"Ask the fire brigade: at most {', '.join(limits)}", "rescue")
     else:
         state, value = "BAD", "1 way out"
-        note = "One more is needed: another stairwell, a Tr2 stairwell" + (", or a window for escape" if cell.use in rules.KNOWS else "") + " (7 kap. 9-15 §§)"  # fmt: skip
+        others = ["another stairwell"]
+        others += [f"a {rules.stairwells[-1].key} stairwell"] if rules.stairwells and use.one_stair else []
+        others += ["a window for escape"] if use.windows else []
+        note = rules.cited(f"One more is needed: {' or '.join(others)}", "second_way")
         if rescue:
-            note = f"The fire brigade can only help from compartments of at most 200 m², this is {cell.area:.0f} (7 kap. 15 §)"  # fmt: skip
-        elif windows and result.br == 1 and not s.rescue and any(w.above_ground <= 23 for w in windows):
+            note = rules.cited(f"The fire brigade can only help from compartments of at most {largest:.0f} m², this is {cell.area:.0f}", "rescue")  # fmt: skip
+        elif use.windows and result.kind and result.kind.rescue and not s.rescue and any(w.above_ground <= brigade_reach for w in windows):  # fmt: skip
             note += ". With the help of the fire brigade the windows may do: ask them, and tick it here"
     rows.append(Row(cell.name, value, state, note, ids, group))
     levels = sorted(cell.levels)
-    for level in levels:  # 16 §: a way out from every storey
+    for level in levels:  # a way out from every storey
         rooms = [r for r in cell.rooms if r.level == level]
         area = sum(r.outline.area for r in rooms)
         if any(e.room.level == level for e in exits) or all(r.info.function in cp.UNSTAYED for r in rooms):
             continue
-        if area <= rules.n("same_storey") and any(e.room.level in (level - 1, level + 1) for e in exits):
+        if area <= rules.n("same_storey", np.inf) and any(e.room.level in (level - 1, level + 1) for e in exits):
             continue
         here = [w for w in windows if w.hole.room.level == level]
         fine = [w for w in here if w.way]
         storey = next((r.storey.Name for r in rooms if r.storey is not None), "") or f"storey {level + 1}"
         name = f"{cell.name}: {storey}"
         if not here:
-            rows.append(Row(name, "No way out", "BAD", "There must be a door out or an escape window on every storey over 25 m² (7 kap. 16 §)", [r.guid for r in rooms], group))  # fmt: skip
+            rows.append(Row(name, "No way out", "BAD", rules.cited(f"There must be a door out or an escape window on every storey over {rules.n('same_storey', 0.0):.0f} m²", "every_storey"), [r.guid for r in rooms], group))  # fmt: skip
         elif not fine:
-            rows.append(Row(name, "No escape window", "BAD", f"No window there will do: {_some([w.note for w in here], 2)} (7 kap. 16 §)", [w.hole.guid for w in here], group))  # fmt: skip
+            rows.append(Row(name, "No escape window", "BAD", rules.cited(f"No window there will do: {_some([w.note for w in here], 2)}", "every_storey"), [w.hole.guid for w in here], group))  # fmt: skip
         else:
             sure_here = [w for w in fine if w.sure and w.way == "SELF"]
             best = min(fine, key=lambda w: (not w.sure, w.above_ground))
-            note = f"{metres(best.above_ground)} above the ground" + ("" if result.building.has_terrain else " (the ground is a guess)") + ". The room must have a door that shuts (7 kap. 14, 16 §§)"  # fmt: skip
+            note = f"{metres(best.above_ground)} above the ground" + (
+                "" if result.building.has_terrain else " (the ground is a guess)"
+            )
+            note += ". " + rules.cited("The room must have a door that shuts", "window_room", "every_storey")
             if not sure_here:
                 note = f"On the limit: {best.note}. " + note
             rows.append(Row(name, f"{len(fine)} escape window{'s' if len(fine) > 1 else ''}", "OK" if sure_here else "CLOSE", note, [w.hole.guid for w in fine], group))  # fmt: skip
@@ -559,7 +620,7 @@ def _second_way(result: Result, cell: cp.Cell, exits, good, windows, unstayed: b
 def _route_doors(result: Result, no: int) -> int:
     """How many independent ways lead out of an escape route: doors to the open far apart, and separate stairs."""
     cell = result.building.cells[no]
-    out = _count_apart(_exits(result, cell))
+    out = _count_apart(_exits(result, cell), result.rules)
     stairs = [st for st in result.building.stairs if any(r.outline.buffer(0.2).contains(shapely.Point(x, y)) for lv, x, y, _z in st.landings for r in cell.rooms if r.level == lv)]  # fmt: skip
     spots: list = []
     for st in stairs:
@@ -570,29 +631,32 @@ def _route_doors(result: Result, no: int) -> int:
 
 
 def _door_rows(result: Result, cell: cp.Cell, exits) -> list[Row]:
-    persons = result.settings.persons if cell.kind == cp.ACTIVITY else 0
-    need, bad, close = rules.door_width(persons), [], []
+    persons, rules = result.settings.persons if cell.kind == cp.ACTIVITY else 0, result.rules
+    need, bad, close = ar.door_width(rules, persons), [], []
+    if need is None:
+        return []
     for e in exits:
         hole = e.key
         if hole.width < need - 1e-6:
             bad.append(hole)
-        elif rules.clear_door(hole.width) < need - 1e-6:
+        elif ar.clear_door(rules, hole.width) < need - 1e-6:
             close.append(hole)
     rows, group = [], "Doors out"
     if bad and len(bad) == len(exits):
-        rows.append(Row(cell.name, f"{len(bad)} too narrow", "BAD", f"The hole is {_some([metres(h.width, 2) for h in bad])}, the clear width must be {need:.2f} m (7 kap. 27 §)", [h.guid for h in bad], group))  # fmt: skip
+        rows.append(Row(cell.name, f"{len(bad)} too narrow", "BAD", rules.cited(f"The hole is {_some([metres(h.width, 2) for h in bad])}, the clear width must be {need:.2f} m", "door_width"), [h.guid for h in bad], group))  # fmt: skip
     elif close and len(bad) + len(close) == len(exits):
-        rows.append(Row(cell.name, "On the limit", "CLOSE", f"The hole is {_some([metres(h.width, 2) for h in close])}; with a frame the clear width may be less than {need:.2f} m (7 kap. 27 §)", [h.guid for h in close], group))  # fmt: skip
-    if persons > 50:
-        widths = [max(rules.clear_door(e.key.width), 0.0) for e in exits]
-        whole, blocked, ok = rules.total_width(persons, widths)
-        rows.append(Row(f"{cell.name}: all doors together", f"{sum(widths):.2f} m", "OK" if ok else "BAD", f"{persons} persons need {whole:.2f} m, and {blocked:.2f} m with the widest door blocked (7 kap. 29 §)", [e.key.guid for e in exits], group))  # fmt: skip
+        rows.append(Row(cell.name, "On the limit", "CLOSE", rules.cited(f"The hole is {_some([metres(h.width, 2) for h in close])}; with a frame the clear width may be less than {need:.2f} m", "door_width"), [h.guid for h in close], group))  # fmt: skip
+    together = ar.total_width(rules, persons, [max(ar.clear_door(rules, e.key.width), 0.0) for e in exits]) if persons > 50 else None  # fmt: skip
+    if together:
+        whole, blocked, ok = together
+        wide = sum(max(ar.clear_door(rules, e.key.width), 0.0) for e in exits)
+        rows.append(Row(f"{cell.name}: all doors together", f"{wide:.2f} m", "OK" if ok else "BAD", rules.cited(f"{persons} persons need {whole:.2f} m, and {blocked:.2f} m with the widest door blocked", "total_width"), [e.key.guid for e in exits], group))  # fmt: skip
     return rows
 
 
 def _inside_route(result: Result, cell: cp.Cell, plan: walking.Plan) -> list[Row]:
-    """From the doors of the flats to the stair or out, 7 kap. 23-25 §§."""
-    b, group = result.building, "Ways out"
+    """From the doors of the flats to the stair or out."""
+    b, group, rules = result.building, "Ways out", result.rules
     spots = [walking.Exit(h, h.room, h.shape) for h in b.holes if h.room in cell.rooms and b.leads_out(h)]
     for st in b.stairs:
         for level, x, y, _z in st.landings:
@@ -621,24 +685,26 @@ def _inside_route(result: Result, cell: cp.Cell, plan: walking.Plan) -> list[Row
         stair = cp.is_stair(room.info)
         limit = rules.n("in_stairwell") if stair else rules.n("passage_two") if two else rules.n("passage_one")
         length = round((steps + 1) * plan.step, 1)
-        if worst is None or length / limit > worst[0] / worst[1]:
+        if worst is None or length / (limit or 1.0) > worst[0] / (worst[1] or 1.0):
             worst = length, limit, h, stair
     if worst is None:
         return [Row(cell.name, "No way through", "MISSING", "No way was found from the doors to a stair or out", [r.guid for r in cell.rooms], group)]  # fmt: skip
     length, limit, h, stair = worst
-    rule = "7 kap. 23 §" if stair else "7 kap. 24-25 §§; 15 m in an open gallery with one way out"
-    return [Row(f"{cell.name}: from door to stair or out", metres(length), _held(length, limit), f"At most {limit:.0f} m ({rule})", [h.guid], group)]  # fmt: skip
+    note = rules.cited(f"At most {limit:.0f} m", "route_stairwell" if stair else "route") if limit else ""
+    if not stair and not two and rules.n("gallery_one"):
+        note += f"; {rules.n('gallery_one'):.0f} m in an open gallery"
+    return [Row(f"{cell.name}: from door to stair or out", metres(length), _held(length, limit), note, [h.guid], group)]  # fmt: skip
 
 
 # --- outside
 
 
 def _facade_rows(result: Result) -> list[Row]:
-    """Windows of two compartments above each other, 5 kap. 32 §."""
+    """Windows of two compartments above each other."""
     holes = [h for h in result.building.holes if h.kind != "opening" and h.outside and h.room is not None]
-    if len(result.building.cells) < 2 or not holes:
+    rules, near, close = result.rules, result.rules.n("facade_vertical"), []
+    if len(result.building.cells) < 2 or not holes or not near:
         return []
-    close, near = [], rules.n("facade_vertical")
     tree = shapely.STRtree([h.shape.buffer(0.3) for h in holes])
     for i, low in enumerate(holes):
         for j in tree.query(low.shape):
@@ -650,65 +716,75 @@ def _facade_rows(result: Result) -> list[Row]:
                 if min(a.max(), b.max()) - max(a.min(), b.min()) > 0.0:
                     close.append((gap, holes[i], high))
     if not close:
-        return [Row("Windows above each other", f"at least {near:.1f} m", "OK", "Between compartments. 5 kap. 32 §", group="Facade")]  # fmt: skip
+        return [Row("Windows above each other", f"at least {near:.1f} m", "OK", rules.cited("Between compartments", "facade_windows"), group="Facade")]  # fmt: skip
     least = min(c[0] for c in close)
-    return [Row("Windows above each other", metres(least, 2), "BAD", f"{len(close)} pairs in different compartments have less than {near:.1f} m between them: more wall, or fire-rated glass in one of them (5 kap. 32 §)", list(dict.fromkeys(h.guid for c in close for h in c[1:])), "Facade")]  # fmt: skip
+    return [Row("Windows above each other", metres(least, 2), "BAD", rules.cited(f"{len(close)} {'pair' if len(close) == 1 else 'pairs'} in different compartments with less than {near:.1f} m between them: more wall, or fire-rated glass in one of them", "facade_windows"), list(dict.fromkeys(h.guid for c in close for h in c[1:])), "Facade")]  # fmt: skip
 
 
 def _neighbour_rows(result: Result, bodies) -> list[Row]:
-    group, least = "Other buildings", rules.n("between")
-    pairs = []
-    small = 0
-    for i, a in enumerate(bodies):
-        for b in bodies[i + 1 :]:
-            distance = a.distance(b)
-            if distance >= least:
-                continue
-            if result.settings.house and min(a.area, b.area) <= rules.n("between_small"):
-                small += 1
-                continue
-            pairs.append((distance, a, b))
+    group, rules, name = "Other buildings", result.rules, "Between the buildings in the model"
+    least = rules.n("between")
+    pairs = [(a.distance(b), a, b) for i, a in enumerate(bodies) for b in bodies[i + 1 :]]
+    if least is None:
+        return [Row(name, metres(min(p[0] for p in pairs)), "FACT", "The shortest distance", group=group)] if pairs else []  # fmt: skip
+    near = [p for p in pairs if p[0] < least]
+    small = [p for p in near if result.settings.house and min(p[1].area, p[2].area) <= rules.n("between_small", 0.0)]
+    near = [p for p in near if p not in small]
     rows = []
-    if pairs:
-        distance = min(p[0] for p in pairs)
-        rows.append(Row("Between the buildings in the model", metres(distance), "BAD", f"Less than 8 m. {rules.facing_buildings(distance, result.br, result.br)} (6 kap. 5-7 §§). Not needed if both could be one compartment, such as a house and its shed", group=group))  # fmt: skip
+    if near:
+        distance = min(p[0] for p in near)
+        if result.kind and not result.kind.designed:
+            what = rules.cited(ar.facing_buildings(rules, distance, result.kind, result.kind), "between_all") + ". "
+        else:
+            what = ""
+        rows.append(Row(name, metres(distance), "BAD", f"Less than {least:.0f} m. {what}Not needed if both could be one compartment, such as a house and its shed", group=group))  # fmt: skip
     elif len(bodies) > 1:
-        rows.append(Row("Between the buildings in the model", "8 m or more", "OK", "6 kap. 5 §" + (". Sheds of at most 15 m² may stand closer (10 §)" if small else ""), group=group))  # fmt: skip
-    rows.append(Row("Neighbours outside the model", "Not known", "MISSING", "Measure to the buildings around: 8 m, or one of the facing walls in the class of the compartments (6 kap. 5 §)", group=group))  # fmt: skip
+        sheds = ". " + rules.cited(f"Sheds of at most {rules.n('between_small', 0.0):.0f} m² may stand closer", "between_small") if small else ""  # fmt: skip
+        rows.append(Row(name, f"{least:.0f} m or more", "OK", rules.cite("between") + sheds, group=group))
+    rows.append(Row("Neighbours outside the model", "Not known", "MISSING", rules.cited(f"Measure to the buildings around: {least:.0f} m, or one of the facing walls in the class of the compartments", "between"), group=group))  # fmt: skip
     return rows
 
 
 def _reminders(result: Result) -> list[Row]:
-    rows = [Row(name, "", "FACT", f"{text}. {source}", group="Surfaces") for name, text, source in rules.surfaces(result.br)] if result.br else []  # fmt: skip
-    homes = [c for c in _homes(result) if c.use in ("3A", "3C")]
-    if homes:
-        each = [rules.smoke_alarms([sum(r.outline.area for r in c.rooms if r.level == lv) for lv in c.levels]) for c in homes]  # fmt: skip
+    rules, s = result.rules, result.settings
+    rows = [Row(name, "", "FACT", rules.cited(text, about), group="Surfaces") for name, text, about in (result.kind.surfaces if result.kind else ())]  # fmt: skip
+    homes = [c for c in _homes(result) if rules.uses[c.use].alarms]
+    if homes and rules.n("alarm_area"):
+        each = [ar.smoke_alarms(rules, [sum(r.outline.area for r in c.rooms if r.level == lv) for lv in c.levels]) for c in homes]  # fmt: skip
         span = f"{min(each)}" if min(each) == max(each) else f"{min(each)} to {max(each)}"
-        rows.append(Row("Smoke alarms", f"at least {span} per dwelling", "FACT", "One per storey and per 60 m², in or outside every bedroom, and above stairs (2 kap. 35 §, 7 kap. 47 §)", group="Alarm"))  # fmt: skip
-    if result.settings.use == "3C":
-        rows.append(Row("Sprinklers", "Needed" if not result.settings.sprinkler else "Yes", "OK" if result.settings.sprinkler else "BAD", "Homes in 3C must have them, 7 kap. 48 §", group="Alarm"))  # fmt: skip
-    if result.settings.use in ("5B", "5C") and not result.settings.sprinkler:
-        rows.append(Row("Sprinklers", "Needed", "BAD", "7 kap. 48 §", group="Alarm"))
+        rows.append(Row("Smoke alarms", f"at least {span} per dwelling", "FACT", rules.cited(f"One per storey and per {rules.n('alarm_area'):.0f} m², in or outside every bedroom, and above stairs", "alarm_place", "alarms"), group="Alarm"))  # fmt: skip
+    what = rules.uses[s.use].sprinklers
+    if what:
+        rows.append(Row("Sprinklers", "Yes" if s.sprinkler else "Needed", "OK" if s.sprinkler else "BAD", rules.cited(f"In this use {what} must have them", "sprinklers"), group="Alarm"))  # fmt: skip
     return rows
 
 
-def _roomless(building: Building) -> list[float]:
-    """The heights of the storeys that have doors but no rooms."""
+def _roomless(building: Building) -> list[str]:
+    """The names of the storeys that have doors but no rooms, from below."""
+    return [building.name_of(z) for z in _empty_heights(building)]
+
+
+def _empty_heights(building: Building) -> list[float]:
     above, below = building.storeys()
-    return [z for z in (*above, *below) if not any(abs(z - lv) < 1.5 for lv in building.level_z)]
+    return [z for z in (*below, *above) if not any(abs(z - lv) < 1.5 for lv in building.level_z)]
+
+
+def _waits(result: Result, cell: cp.Cell) -> bool:
+    """Does a storey without rooms lie between this compartment and the ground?"""
+    b = result.building
+    heights = [b.level_z[lv] for lv in cell.levels]
+    low, high = min(min(heights), b.entry_z) - 0.5, max(max(heights), b.entry_z) + 0.5
+    return any(low <= z <= high for z in _empty_heights(b))
 
 
 def _left_out(result: Result) -> list[Row]:
     b, out = result.building, []
     unknown = [h for h in b.holes if h.kind == "door" and h.room is not None and None in h.rooms and not h.outside]
     if unknown:
-        out.append(Row("Doors to a place without a room", str(len(unknown)), "MISSING", "Place a room there, or the way out is not seen. A closed courtyard also ends up here: it is no safe place (1 kap. 4 §)", [h.guid for h in unknown]))  # fmt: skip
+        out.append(Row("Doors to a place without a room", str(len(unknown)), "MISSING", result.rules.cited("Place a room there, or the way out is not seen. A closed courtyard also ends up here: it is no safe place", "safe_place"), [h.guid for h in unknown]))  # fmt: skip
     alone = [h for h in b.holes if h.kind == "door" and h.room is None]
     if alone:
         out.append(Row("Doors with no room on either side", str(len(alone)), "MISSING", "Place rooms there", [h.guid for h in alone]))  # fmt: skip
-    roomless = _roomless(b)
-    if roomless:
-        out.append(Row("Storeys without rooms", str(len(roomless)), "MISSING", "Nothing was checked there. Place rooms first"))  # fmt: skip
     if b.no_shape:
         out.append(Row("Without a shape that could be read", str(len(b.no_shape)), "MISSING", _some([i.name for i in b.no_shape]), [i.guid for i in b.no_shape]))  # fmt: skip
     blind = [s for s in b.stairs if len(s.landings) < 2]
@@ -716,38 +792,48 @@ def _left_out(result: Result) -> list[Row]:
         out.append(Row("Stairs that do not reach two storeys with rooms", str(len(blind)), "MISSING", _some([s.name for s in blind]), [s.guid for s in blind]))  # fmt: skip
     if b.demolished:
         out.append(Row("Demolished parts", str(b.demolished), "FACT", "Left out"))
-    out += [Row(name, "", "FACT", text, group="Only a fire engineer can decide") for name, text in ENGINEER]
+    out += [Row(name, "", "FACT", result.rules.cited(text, *about.split()), group="Only a fire engineer can decide") for name, text, about in result.rules.engineer]  # fmt: skip
     return out
 
 
 def _answer(result: Result, rows: list[Row], left_out: list[Row]) -> Answer:
-    b, s = result.building, result.settings
+    b, s, rules = result.building, result.settings, result.rules
+    use, roomless = rules.uses[s.use], _roomless(b)
     if not b.rooms:
         headline, state = "There are no rooms in the model: place rooms first", "MISSING"
-    elif result.br == 0:
-        headline, state = f"Br 0, {result.br_why}: a fire engineer has to design it", "MISSING"
+    elif result.kind is not None and result.kind.designed:
+        headline, state = f"Building class {result.br}, {result.why}: a fire engineer has to design it", "MISSING"
     else:
-        bad, missing = [r for r in rows if r.state == "BAD"], [r for r in rows if r.state == "MISSING" and r.group != "Other buildings"]  # fmt: skip
+        bad, missing = [r for r in rows if r.state == "BAD"], [r for r in rows if r.state == "MISSING" and r.group not in ("Other buildings", "Do this first")]  # fmt: skip
         close = [r for r in rows if r.state == "CLOSE"]
-        state = "BAD" if bad else "MISSING" if missing else "CLOSE" if close else "OK"
+        state = "BAD" if bad else "MISSING" if missing or roomless else "CLOSE" if close else "OK"
         count = lambda k, one, many: f"{k} {one if k == 1 else many}"
-        words = [count(len(bad), "thing does not hold", "things do not hold")] if bad else []
-        words += [count(len(missing), "is missing", "are missing")] if missing else []
+        words = [f"place rooms on {_and(roomless)} first"] if roomless else []
+        words += [count(len(bad), "thing does not hold", "things do not hold")] if bad else []
+        words += [count(len(missing), "thing is missing", "things are missing")] if missing else []
         words += [f"{len(close)} close to the limit"] if close and not bad else []
-        headline = f"Br {result.br}, Vk {s.use}: " + (", ".join(words) if words else "nothing found that breaks the simple rules")  # fmt: skip
+        if result.kind is None:
+            state = "MISSING" if missing or roomless else "FACT"
+            ways = [v.way.total for v in result.rooms.values() if v.way.found]
+            words = words or ([f"the longest way out is {metres(max(ways))}"] if ways else ["figures only"])
+            headline = "No rules chosen: " + ", ".join(words)
+        else:
+            headline = f"Building class {result.br}, {rules.called(s.use)}: " + (", ".join(words) if words else "nothing found that breaks the simple rules")  # fmt: skip
     rests = [
-        "BFS 2024:7 with the changes in BFS 2025:10, the simple rules (preciserade krav). It holds for work applied for from 1 July 2026; older BBR only for what came in before",  # fmt: skip
+        rules.law or "No rule set: the figures are measured, nothing is judged",
         f"The ground: {'a terrain in the model' if b.has_terrain else f'level with {b.entry_why}'}",
-        "Ways are measured with right-angled turns along the building's main direction, on a grid of 0.1 m, without furniture. A stair counts four times its height",  # fmt: skip
+        f"Ways are measured with right-angled turns along the building's main direction, on a grid of 0.1 m, without furniture. A stair counts {rules.n('stair_factor', 4.0):g} times its height",  # fmt: skip
         "The part with only one way: as far as the shortest ways to two doors can run together",
-        f"Frame and casement take {rules.n('frame_side') * 1000:.0f} mm on each side of windows and doors (guess). Windows are taken to be openable unless the file says fixed",  # fmt: skip
-        "Fire load at most 800 MJ/m², so EI 60 in Br 1 (homes, offices, schools, hotels: 600 MJ/m², 2 kap. 3 §)",
+        *rules.assumed,
         "On a wall the fire class is the demand at that place, on its type what it manages",
+        "Fire classes: EI 60 keeps flames and heat back for 60 minutes, R 60 carries its load as long, E only stops flames. On doors S stands for tight against smoke and C for a door closer",  # fmt: skip
     ]
-    if any(c.kind == cp.ACTIVITY and not c.given and s.use not in cp.HOMES for c in b.cells):
+    if rules.n("frame_side"):
+        rests.append(f"Frame and casement take {rules.n('frame_side') * 1000:.0f} mm on each side of windows and doors (guess). Windows are taken to be openable unless the file says fixed")  # fmt: skip
+    if any(c.kind == cp.ACTIVITY and not c.given and not use.home for c in b.cells):
         rests.append("Every storey is taken as one activity, unless the rooms are gathered in zones")
-    if any(c.kind == cp.ACTIVITY and c.use == "2A" and s.use != "2A" for c in b.cells):
-        rests.append("Premises among the apartments are taken as Vk 2A")
+    if result.kind and any(c.kind == cp.ACTIVITY and c.use == rules.premises != s.use for c in b.cells):
+        rests.append(f"Premises among the apartments are taken as {rules.called(rules.premises)}")
     if s.stair:
         rests.append(f"The stairwells are {s.stair}, as chosen here")
     if s.rescue:
