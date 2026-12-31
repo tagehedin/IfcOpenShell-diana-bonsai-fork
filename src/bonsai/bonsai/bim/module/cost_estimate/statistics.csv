@@ -1,0 +1,15 @@
+﻿Hustyp;Region;År;Byggnadspris kr/m² inkl. moms, utan mark;Antal projekt;Källa
+Flerbostadshus;Riket;2025;47148;138;SCB TAB1626, bruttopris per m² lägenhetsarea
+Flerbostadshus;Stor-Stockholm;2025;51733;43;SCB TAB1626, bruttopris per m² lägenhetsarea
+Flerbostadshus;Stor-Göteborg;2025;43205;15;SCB TAB1626, bruttopris per m² lägenhetsarea
+Flerbostadshus;Stor-Malmö;2025;46590;17;SCB TAB1626, bruttopris per m² lägenhetsarea
+Flerbostadshus;Norra Sverige;2025;48929;9;SCB TAB1626, bruttopris per m² lägenhetsarea
+Flerbostadshus;Mellansverige;2025;43689;42;SCB TAB1626, bruttopris per m² lägenhetsarea
+Flerbostadshus;Södra Sverige;2025;34183;12;SCB TAB1626, bruttopris per m² lägenhetsarea
+Småhus;Riket;2025;34437;176;SCB TAB5383, bruttopris per m² bostadsarea
+Småhus;Stor-Stockholm;2025;37003;27;SCB TAB5383, bruttopris per m² bostadsarea
+Småhus;Stor-Göteborg;2025;34705;22;SCB TAB5383, bruttopris per m² bostadsarea
+Småhus;Stor-Malmö;2025;36370;18;SCB TAB5383, bruttopris per m² bostadsarea
+Småhus;Norra Sverige;2025;33736;21;SCB TAB5383, bruttopris per m² bostadsarea
+Småhus;Mellansverige;2025;31910;58;SCB TAB5383, bruttopris per m² bostadsarea
+Småhus;Södra Sverige;2025;29425;30;SCB TAB5383, bruttopris per m² bostadsarea

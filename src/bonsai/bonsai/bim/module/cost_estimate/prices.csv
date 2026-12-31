@@ -1,0 +1,47 @@
+﻿Byggdel;Typ eller littera;Kod;Skikt;Benämning;Enhet;Pris kr;Varav stommens material kr;Uppskattat;Källa;Datum
+YTTERVÄGG;;;betong;Yttervägg betong, isolerad, med ytskikt;m²;3600;700;ja;Egen bedömning, inte ett publicerat pris;2026-12
+YTTERVÄGG;;;tegel;Yttervägg tegelfasad, isolerad, med ytskikt;m²;4200;350;ja;Egen bedömning, inte ett publicerat pris;2026-12
+YTTERVÄGG;;;regel;Yttervägg trästomme, isolerad, med ytskikt;m²;2900;300;ja;Egen bedömning, inte ett publicerat pris;2026-12
+YTTERVÄGG;;;kl-trä;Yttervägg KL-trä, isolerad, med ytskikt;m²;3800;1000;ja;Egen bedömning, inte ett publicerat pris;2026-12
+YTTERVÄGG;;;;Yttervägg, okänd uppbyggnad;m²;3200;300;ja;Egen bedömning, inte ett publicerat pris;2026-12
+BEKLÄDNAD;;;;Fristående panel, skärm;m²;1200;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+INNERVÄGG;;;betong;Innervägg betong, målad;m²;2000;600;ja;Egen bedömning, inte ett publicerat pris;2026-12
+INNERVÄGG;;;gips;Innervägg gips på reglar, målad;m²;1050;90;ja;Egen bedömning, inte ett publicerat pris;2026-12
+INNERVÄGG;;;gyproc;Innervägg gips på reglar, målad;m²;1050;90;ja;Egen bedömning, inte ett publicerat pris;2026-12
+INNERVÄGG;;;;Innervägg, okänd uppbyggnad;m²;1150;90;ja;Egen bedömning, inte ett publicerat pris;2026-12
+BJÄLKLAG;;;betong;Betongbjälklag med golv och målat tak;m²;2700;750;ja;Egen bedömning, inte ett publicerat pris;2026-12
+BJÄLKLAG;;;regel;Träbjälklag med golv och undertak;m²;2300;400;ja;Egen bedömning, inte ett publicerat pris;2026-12
+BJÄLKLAG;;;;Bjälklag, okänd uppbyggnad, med golv och undertak;m²;2600;500;ja;Egen bedömning, inte ett publicerat pris;2026-12
+TAK;;;sedum, betong;Sedumtak på betong, isolerat;m²;3900;750;ja;Egen bedömning, inte ett publicerat pris;2026-12
+TAK;;;betong;Betongtak, isolerat, med tätskikt;m²;3400;750;ja;Egen bedömning, inte ett publicerat pris;2026-12
+TAK;;;regel;Tak av trä, isolerat, med taktäckning;m²;2900;400;ja;Egen bedömning, inte ett publicerat pris;2026-12
+TAK;;;;Tak, okänd uppbyggnad, isolerat, med taktäckning;m²;2900;400;ja;Egen bedömning, inte ett publicerat pris;2026-12
+PLATTA PÅ MARK;;;;Platta på mark, isolerad, med markarbete;m²;2000;;;Offerta riktpris platta på mark per m² 1 500–4 000 kr inkl. moms, mitt i spannet, /1,25 moms /1,10 arvode (offerta.se/guider/tomt-och-markarbeten/vad-kostar-en-grundgjutning);2026-12
+GRUND;;;;Grundsula, grundbalk av betong;m³;5500;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+ALTAN;;;;Trall på reglar;m²;1500;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+FÖNSTER;;;;Fönster, 3-glas, monterat;m²;7000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+FASADPARTI;*gallerdurk*;;;Skärm av gallerdurk, monterad;m²;3500;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+FASADPARTI;*glasbetong*;;;Vägg av glasblock, murad;m²;7000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+FASADPARTI;;;;Glasat fasadparti, monterat;m²;8000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+YTTERDÖRR;*glasparti*;;;Glasat parti med dörr, utvändigt;m²;8500;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+YTTERDÖRR;;;;Ytterdörr av standardtyp, monterad;st;10900;;;Offerta riktpris ytterdörr med montering 8 000–22 000 kr inkl. moms, mitt i spannet, /1,25 moms /1,10 arvode (offerta.se/guider/bygg-och-renovering/vad-kostar-det-att-byta-ytterdorr);2026-12
+INNERDÖRR;*glasparti*;;;Glasat parti med dörr, invändigt;m²;5500;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+INNERDÖRR;*lägenhetsdörr*;;;Lägenhetsdörr, brand- och ljudklassad;st;14000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+INNERDÖRR;*tamburdörr*;;;Lägenhetsdörr, brand- och ljudklassad;st;14000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+INNERDÖRR;*lucka*;;;Lucka;st;3500;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+INNERDÖRR;;;;Innerdörr med karm och foder, monterad;st;5000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+TRAPPA;;;betong;Betongtrappa, ett plan;st;60000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+TRAPPA;*rak*;;;Rak trätrappa, ett plan;st;23600;;;Offerta riktpris rak trätrappa 15 000–50 000 kr inkl. moms, mitt i spannet, /1,25 moms /1,10 arvode (offerta.se/guider/bygg-och-renovering/vad-kostar-trappor);2026-12
+TRAPPA;;;;L- eller U-trappa av trä med räcke, ett plan;st;40000;;;Offerta riktpris L- eller U-trappa 30 000–80 000 kr inkl. moms, mitt i spannet, /1,25 moms /1,10 arvode (offerta.se/guider/bygg-och-renovering/vad-kostar-trappor);2026-12
+RAMP;;;;Ramp;m²;2500;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+RÄCKE;*glas*;;;Glasräcke, monterat;m;6000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+RÄCKE;;;;Räcke, monterat;m;3500;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+KÖK;;;;Köksinredning per meter bänk- och högskåp, med överskåp, bänkskiva och vitvaror;m;20000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+KÖK;;;;Kök, när skåpen inte är ritade;st;118600;;;"Kalkylio Hantverksbarometern 2026-10-02: byta kök 12 m², standard, 163 125 kr före ROT, /1,25 moms /1,10 arvode; rivning ingår (kalkylio.se)";2026-12
+GARDEROB;;;;Garderob, monterad;st;3500;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+BADRUM;;;;Badrum, tätskikt, kakel, porslin och rör;st;87300;;;"Offerta riktpris normalstort badrum, ca 5 m² 80 000–160 000 kr inkl. moms, mitt i spannet, /1,25 moms /1,10 arvode (offerta.se/guider/bygg-och-renovering/vad-kostar-det-att-renovera-badrummet); rivning ingår";2026-12
+WC;;;;WC-rum, ytskikt, porslin och rör;st;40000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+TVÄTT;;;;Tvättrum, tätskikt, rör och maskiner;st;45000;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+PELARE;;;;Pelare;m;1800;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+BALK;;;;Balk;m;1800;;ja;Egen bedömning, inte ett publicerat pris;2026-12
+INSTALLATIONER;;;;Värme, vatten, avlopp, ventilation och el, utöver badrum och kök;m² BTA;3800;;ja;Egen bedömning, inte ett publicerat pris;2026-12

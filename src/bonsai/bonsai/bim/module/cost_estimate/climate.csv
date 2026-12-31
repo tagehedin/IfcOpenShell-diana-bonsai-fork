@@ -1,0 +1,65 @@
+﻿Ord i skiktets namn;Resurs-ID;Produkt;Andel av skiktet;Densitet;Enhet;A1-A3 konservativt kg CO2e/kg;A4 kg CO2e/kg;A5 spill kg CO2e/kg;Uppskattat;Källa
+gyproc stålregel;6000000152;Lättreglar av stål, primär;0,0027;7850;kg/m³;3,01;0,036;0,061;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+gyproc stålregel;6000000001;Glasull, skivor och rullar;1;18,7;kg/m³;1,11;0,045;0,081;;Boverket, klimatdatabas version 02.07.000
+stålregel;6000000152;Lättreglar av stål, primär;0,0027;7850;kg/m³;3,01;0,036;0,061;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+stålregel;6000000001;Glasull, skivor och rullar;1;18,7;kg/m³;1,11;0,045;0,081;;Boverket, klimatdatabas version 02.07.000
+träregel;6000000192;Hyvlat virke, u 16 %, barrträ;0,1;455;kg/m³;0,0919;0,0225;0,0114;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+träregel;6000000001;Glasull, skivor och rullar;0,9;18,7;kg/m³;1,11;0,045;0,081;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+regel;6000000192;Hyvlat virke, u 16 %, barrträ;0,1;455;kg/m³;0,0919;0,0225;0,0114;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+regel;6000000001;Glasull, skivor och rullar;0,9;18,7;kg/m³;1,11;0,045;0,081;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+lättbetong;6000000096;Gasbetongblock;1;400;kg/m³;0,539;0,0989;0,0319;;Boverket, klimatdatabas version 02.07.000
+lättklinker;6000000086;Lättklinkerblock, 10-14 % cement (700-770 kg/m³);1;750;kg/m³;0,243;0,036;0,0139;;Boverket, klimatdatabas version 02.07.000
+lecablock;6000000086;Lättklinkerblock, 10-14 % cement (700-770 kg/m³);1;750;kg/m³;0,243;0,036;0,0139;;Boverket, klimatdatabas version 02.07.000
+kl-trä;6000000167;Korslimmat trä, u 12 %, barrträ;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, klimatdatabas version 02.07.000
+klt;6000000167;Korslimmat trä, u 12 %, barrträ;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, klimatdatabas version 02.07.000
+korslimmat;6000000167;Korslimmat trä, u 12 %, barrträ;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, klimatdatabas version 02.07.000
+limträ;6000000168;Limträ, u 12 %, gran;1;434;kg/m³;0,133;0,045;0,00888;;Boverket, klimatdatabas version 02.07.000
+betongpann;6000000079;Betongtakpannor;1;2400;kg/m³;0,225;0,0629;0,0144;;Boverket, klimatdatabas version 02.07.000
+takpann;6000000081;Tegeltakpannor;1;1800;kg/m³;0,27;0,0629;0,0166;;Boverket, klimatdatabas version 02.07.000
+betong;6000000029;Fabriksbetong, husbyggnad C25/30;1;2350;kg/m³;0,129;0,00472;0,004;;Boverket, klimatdatabas version 02.07.000
+betong;6000000154;Armeringsstål, obearbetad, 100 % skrotbaserad exkl legering;0,0127;7850;kg/m³;0,745;0,0989;0,076;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+fasadtegel;6000000083;Tegelsten, frostbeständigt, hårdbränd;1;1800;kg/m³;0,544;0,0629;0,0303;;Boverket, klimatdatabas version 02.07.000
+tegel;6000000082;Tegelsten;1;1800;kg/m³;0,314;0,0629;0,0188;;Boverket, klimatdatabas version 02.07.000
+kalksand;6000000084;Kalksandsten;1;1800;kg/m³;0,158;0,0809;0,0119;;Boverket, klimatdatabas version 02.07.000
+vindskydd;6000000015;Gipsskiva, vindsskyddsskiva;1;760;kg/m³;0,333;0,0315;0,0437;;Boverket, klimatdatabas version 02.07.000
+våtrumsskiva;6000000018;Gipsskiva, våtrumsskiva;1;760;kg/m³;0,325;0,0315;0,0428;;Boverket, klimatdatabas version 02.07.000
+glasroc;6000000015;Gipsskiva, vindsskyddsskiva;1;760;kg/m³;0,333;0,0315;0,0437;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+fibergips;6000000022;Fibergipsskiva med cellulosafiber;1;1180;kg/m³;0,495;0,0989;0,0713;;Boverket, klimatdatabas version 02.07.000
+gips;6000000020;Gipsskiva, standardskiva;1;710;kg/m³;0,284;0,0315;0,0378;;Boverket, klimatdatabas version 02.07.000
+gyproc;6000000020;Gipsskiva, standardskiva;1;710;kg/m³;0,284;0,0315;0,0378;;Boverket, klimatdatabas version 02.07.000
+cellplast;6000000131;EPS, expanderad polystyren;1;20;kg/m³;4;0,045;0,283;ja;"Boverket, klimatdatabas version 02.07.000; densiteten är antagen"
+eps;6000000131;EPS, expanderad polystyren;1;20;kg/m³;4;0,045;0,283;ja;"Boverket, klimatdatabas version 02.07.000; densiteten är antagen"
+xps;6000000132;XPS, extruderad polystyren;1;33;kg/m³;4,5;0,045;0,455;ja;"Boverket, klimatdatabas version 02.07.000; densiteten är antagen"
+pir;6000000213;Polyisocyanurat (PIR) värmeisolering;1;32;kg/m³;4,4;0,0989;0,225;;Boverket, klimatdatabas version 02.07.000
+stenull;6000000123;Stenull, skivor och rullar;1;29;kg/m³;1,6;0,045;0,115;;Boverket, klimatdatabas version 02.07.000
+mineralull;6000000001;Glasull, skivor och rullar;1;18,7;kg/m³;1,11;0,045;0,081;;Boverket, klimatdatabas version 02.07.000
+glasull;6000000001;Glasull, skivor och rullar;1;18,7;kg/m³;1,11;0,045;0,081;;Boverket, klimatdatabas version 02.07.000
+cellulosa;6000000138;Cellulosafiber, återvunnet papper, lösull;1;45;kg/m³;0,2;0,045;0,00245;ja;"Boverket, klimatdatabas version 02.07.000; densiteten är antagen"
+träfiber;6000000136;Träfiber, primar råvara, skivor;1;50;kg/m³;0,371;0,045;0,0291;;Boverket, klimatdatabas version 02.07.000
+isol;6000000123;Stenull, skivor och rullar;1;29;kg/m³;1,6;0,045;0,115;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+fibercement;6000000182;Fibercementskivor, fasadskiva, ≤ 85 vikt-% cement;1;1950;kg/m³;1,69;0,0989;0,179;;Boverket, klimatdatabas version 02.07.000
+osb;6000000024;OSB;1;607;kg/m³;0,448;0,0809;0,0528;;Boverket, klimatdatabas version 02.07.000
+plywood;6000000023;Plywood;1;460;kg/m³;0,448;0,0539;0,0501;;Boverket, klimatdatabas version 02.07.000
+spånskiva;6000000000;Spånskiva;1;700;kg/m³;0,488;0,0629;0,055;;Boverket, klimatdatabas version 02.07.000
+puts;6000000092;Mur- och putsbruk C (CS II);1;1600;kg/m³;0,203;0,036;0,0119;;Boverket, klimatdatabas version 02.07.000
+bruk;6000000092;Mur- och putsbruk C (CS II);1;1600;kg/m³;0,203;0,036;0,0119;;Boverket, klimatdatabas version 02.07.000
+avjämning;6000000098;Avjämningsmassor < 17 % cement;1;1750;kg/m³;0,195;0,036;0,0116;;Boverket, klimatdatabas version 02.07.000
+gjutgolv;6000000098;Avjämningsmassor < 17 % cement;1;1750;kg/m³;0,195;0,036;0,0116;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+fasadplåt;6000000153;Tunnplåt för beklädnad, 80 % primär;1;4,7;kg/m²;3,24;0,0989;0,167;ja;"Boverket, klimatdatabas version 02.07.000; 0,6 mm tjock plåt är antagen"
+plåt;6000000153;Tunnplåt för beklädnad, 80 % primär;1;4,7;kg/m²;3,24;0,0989;0,167;ja;"Boverket, klimatdatabas version 02.07.000; 0,6 mm tjock plåt är antagen"
+takpapp;6000000141;Takpapp, enskiktstätning;1;5,5;kg/m²;0,813;0,045;0,0429;;Boverket, klimatdatabas version 02.07.000
+tätskikt;6000000141;Takpapp, enskiktstätning;1;5,5;kg/m²;0,813;0,045;0,0429;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+papp;6000000140;Underlagspapp;1;4;kg/m²;0,85;0,045;0,0448;;Boverket, klimatdatabas version 02.07.000
+kl vägg;6000000167;Korslimmat trä, u 12 %, barrträ;1;465;kg/m³;0,12;0,045;0,00825;;Boverket, klimatdatabas version 02.07.000
+protect f;6000000016;Gipsskiva, brandskiva;1;830;kg/m³;0,32;0,0315;0,0422;;Boverket, klimatdatabas version 02.07.000
+trall;6000000192;Hyvlat virke, u 16 %, barrträ;0,9;455;kg/m³;0,0919;0,0225;0,0114;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+träpanel;6000000192;Hyvlat virke, u 16 %, barrträ;1;455;kg/m³;0,0919;0,0225;0,0114;;Boverket, klimatdatabas version 02.07.000
+panel;6000000192;Hyvlat virke, u 16 %, barrträ;1;455;kg/m³;0,0919;0,0225;0,0114;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+råspont;6000000192;Hyvlat virke, u 16 %, barrträ;1;455;kg/m³;0,0919;0,0225;0,0114;;Boverket, klimatdatabas version 02.07.000
+läkt;6000000192;Hyvlat virke, u 16 %, barrträ;0,1;455;kg/m³;0,0919;0,0225;0,0114;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+massivt trä;6000000192;Hyvlat virke, u 16 %, barrträ;1;455;kg/m³;0,0919;0,0225;0,0114;;Boverket, klimatdatabas version 02.07.000
+trä;6000000192;Hyvlat virke, u 16 %, barrträ;1;455;kg/m³;0,0919;0,0225;0,0114;ja;"Boverket, klimatdatabas version 02.07.000; andelen eller valet av produkt är antaget"
+#FÖNSTER;6000000106;Fönster, trä/aluminium, inåtgående, 3-glas;1;40,2;kg/m²;2,5;0,0539;0;ja;"Boverket, klimatdatabas version 02.07.000; produkten är antagen"
+#YTTERDÖRR;6000000118;Ytterdörr utan glas, trä;1;27,7;kg/m²;1,88;0,0539;0;ja;"Boverket, klimatdatabas version 02.07.000; produkten är antagen"
+#INNERDÖRR;6000000121;Innerdörr utan glas, slät eller spegeldörr, oklassad;1;16,5;kg/m²;1,79;0,0539;0;ja;"Boverket, klimatdatabas version 02.07.000; produkten är antagen"
+#FASADPARTI;6000000110;Fönster, trä/aluminium, fast, 3-glas;1;35,5;kg/m²;2,25;0,0539;0;ja;"Boverket, klimatdatabas version 02.07.000; produkten är antagen"
