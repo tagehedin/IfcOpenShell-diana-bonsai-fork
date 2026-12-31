@@ -96,6 +96,11 @@ FIELDS = {
         "coil": ("Coils", 20, 500, "Height of the coil at both ends. Never wider than the bars are apart"),
         "turns": ("Turns", 0.5, 4),
         "lean": ("Leans", int, -3, 3, "How many openings its upper end stands to the side of its lower one"),
+        "same": (
+            "Same Bar on Stairs",
+            bool,
+            "Every bar is the same product, moved up from step to step. Off: the bars are bent to follow the slope",
+        ),
         "group_gap": ("Between Them", 1, 500),
         "thickness": ("Thickness", 0.5, 200),
         "panel": ("At Most Wide", 100, 10000),
@@ -479,7 +484,7 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
             return 1 + 7 * len(p.handrails)
         if p.tab == "EDGE":
             return 7 if p.edge.on else 1
-        return {"NONE": 1, "BALUSTERS": 8, "BARS": 7, "SCROLLS": 9}.get(p.infill.kind, 9)
+        return {"NONE": 1, "BALUSTERS": 8, "BARS": 7, "SCROLLS": 10}.get(p.infill.kind, 9)
 
     @staticmethod
     def draw_type(layout, p) -> None:
@@ -551,7 +556,7 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
             size = ("width",) if g.shape == "ROUND" else ("width", "depth")
             self._rows(layout, g, ("shape",), size, ("gap",))
             if g.kind == "SCROLLS":
-                self._rows(layout, g, ("coil", "turns"), ("lean",))
+                self._rows(layout, g, ("coil", "turns"), ("lean", "same"))
             if g.kind == "BALUSTERS":
                 self._rows(layout, g, ("group", *(("group_gap",) if g.group > 1 else ())))
         else:
