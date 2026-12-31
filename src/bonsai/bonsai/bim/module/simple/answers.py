@@ -53,6 +53,10 @@ MARKS = {
 }
 FOLDS = {"RESTS": "What it rests on", "LEFT": "Not counted"}
 
+# the key of a change is a uuid and then the class of the operator that made it
+WRITERS = {"Daylight": "DAYLIGHT", "Energy": "ENERGY", "FireCheck": "FIRE", "CostEstimate": "COST"}
+RESTS_ON = {"ENERGY": ("DAYLIGHT",)}  # the LT that daylight asks for
+_changed: dict[str, tuple] = {}  # kind: ((since, until), whether the model has changed between them)
 _on_card: tuple = (None, [])
 
 
@@ -99,7 +103,7 @@ _file = None  # the model that all of it is about
 
 def forget() -> None:
     global _lines, _followed, _on_card
-    for kept in (first, _shown, _unfolded, _seen, _window, _most, _picked):
+    for kept in (first, _shown, _unfolded, _seen, _changed, _window, _most, _picked):
         kept.clear()
     _lines, _followed, _on_card = (None, []), ("", ""), (None, [])
     answer.forget()
@@ -126,9 +130,24 @@ def is_built(kind: str) -> bool:
 
 
 def is_stale(kind: str) -> bool:
-    """The model has been changed since."""
+    """The model has been changed since. That another calculation has written down its answer is no change."""
     seen = _seen.get(kind)
-    return seen is not None and seen[1] != IfcStore.last_transaction
+    if seen is None or seen[1] == IfcStore.last_transaction:
+        return False
+    what = (seen[1], IfcStore.last_transaction)
+    if _changed.get(kind, (None,))[0] != what:
+        _changed[kind] = (what, _has_changed(kind, seen[1]))
+    return _changed[kind][1]
+
+
+def _has_changed(kind: str, since: str) -> bool:
+    for step in reversed(IfcStore.history):
+        if step["key"] == since:
+            return False
+        maker = WRITERS.get(step["key"][36:])
+        if maker is None or maker in RESTS_ON.get(kind, ()):
+            return True
+    return bool(since)  # undone further back than that
 
 
 def notice(mode: str) -> str:
