@@ -235,7 +235,7 @@ class _Builder:
                     here = here.difference(lower.warm.buffer(0.3, join_style="mitre"))
             if rooms and not here.is_empty:
                 roomed = _close(unary_union(rooms), 0.3).buffer(0.05, join_style="mitre")
-                bare = [p for p in pieces(_open(here.difference(roomed), 0.3)) if p.area > BALCONY and self.outdoors(p, here)]  # fmt: skip
+                bare = [p for p in pieces(_open(here.difference(roomed), 0.3)) if p.area > BALCONY and self.outdoors(p, here) and not self.open_air(p, s, i)]  # fmt: skip
                 if bare:
                     self.out.roomless[s.name] = sum(p.area for p in bare)
                     here = here.difference(unary_union(bare).buffer(0.01, join_style="mitre"))
@@ -254,6 +254,15 @@ class _Builder:
                 if s.name not in self.out.leaking:
                     self.out.leaking.append(s.name)
         return here
+
+    def open_air(self, piece, s: Storey, i: int) -> bool:
+        """The upper part of a high room: rooms end where their floor ends, but it is as warm as the room below. A terrace
+        over that room has a floor or a roof under it."""
+        below = next((o for o in self.out.storeys[:i][::-1] if o.warm is not None and s.z - o.z >= HEADROOM and piece.intersection(o.warm).area > 0.7 * piece.area), None)  # fmt: skip
+        if below is None:
+            return False
+        between = [d.shape for d in self.decks if below.z + 1.0 < d.high < s.z + LOOK and d.shape.intersects(piece)]
+        return unary_union([Polygon(), *between]).intersection(piece).area < 0.3 * piece.area
 
     @staticmethod
     def outdoors(piece, whole) -> bool:
