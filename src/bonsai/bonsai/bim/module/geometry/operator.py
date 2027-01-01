@@ -1022,6 +1022,14 @@ class CopyRepresentation(bpy.types.Operator, tool.Ifc.Operator):
                 )
 
 
+def _is_room_in_spaces(context: bpy.types.Context, element: ifcopenshell.entity_instance) -> bool:
+    """fork: rooms are locked so that they are not deleted by mistake with other things. In Simple's tab for rooms they
+    are what one works with."""
+    from bonsai.bim.module.simple import modes
+
+    return element.is_a("IfcSpace") and modes.mode_of(context.workspace) == "SPACES"
+
+
 def lock_error_message(name: str) -> str:
     return f"'{name}' is locked. Unlock it via the Spatial panel in the Project Overview tab."
 
@@ -1177,7 +1185,7 @@ class OverrideDelete(bpy.types.Operator):
 
             element = tool.Ifc.get_entity(obj)
             if element:
-                if tool.Geometry.is_locked(element):
+                if tool.Geometry.is_locked(element) and not _is_room_in_spaces(context, element):
                     if obj == context.view_layer.objects.active:
                         clear_active_object = False
                     self.report({"ERROR"}, lock_error_message(obj.name))
