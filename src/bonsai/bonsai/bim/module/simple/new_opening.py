@@ -222,12 +222,11 @@ def draw(layout, thing: str) -> None:
         row.prop(p, "cover_above")
         row = box.row(align=True)
         row.prop(p, "leaf", expand=True)
-        if p.leaf != "BOARD":
-            row = box.row(align=True)
-            row.prop(p, "glass_frame")
-            row.prop(p, "glass_below")
-            if p.leaf == "TWO":
-                row.prop(p, "glass_rail")
+        row = box.row(align=True)  # always there: a window that grows moves the other fields from under the mouse
+        for key, kinds in (("glass_frame", "ONE TWO"), ("glass_below", "ONE TWO"), ("glass_rail", "TWO")):
+            part = row.row(align=True)
+            part.enabled = p.leaf in kinds.split()
+            part.prop(p, key)
     if thing == "WINDOW":
         box.prop(p, "arch")
     if tool.Ifc.get_schema() != "IFC2X3":  # has no material for each part
@@ -245,7 +244,15 @@ def _divide(now, width: float, height: float) -> None:
         now.first_transom_offset, now.second_transom_offset = (part * height for part in above)
 
 
-def write(thing: str, element_type, context) -> bool:
+def twin_of(thing: str, element_type):
+    """The same door hung on its other side is a type of its own in the file, but for the user it is the same door."""
+    from bonsai.bim.module.model import door_hinge
+
+    data = door_hinge.data_of(element_type) if thing == "DOOR" else None
+    return door_hinge.find_twin(element_type) if data and door_hinge.other_side(data["door_type"]) else None
+
+
+def write(thing: str, element_type, context, is_twin: bool = False) -> bool:
     """The type and all that have it get the size and shape in the window."""
     from bonsai.bim.module.model.data import AuthoringData
 
@@ -259,6 +266,10 @@ def write(thing: str, element_type, context) -> bool:
         resized = abs(now.overall_width - width) > 1e-6 or abs(now.overall_height - height) > 1e-6
         if thing == "DOOR":
             kinds = next(d[3:] for d in DOORS if d[0] == p.door)
+            if is_twin:
+                if not kinds[1]:  # nothing to the left or right any more: the twin stays what it was
+                    return False
+                kinds = kinds[::-1]
             if now.door_type not in kinds:
                 now.door_type = kinds[0]
             if abs(now.lining_thickness - p.jamb / 1000) > 1e-5:  # the leaf stands inside the frame asked for

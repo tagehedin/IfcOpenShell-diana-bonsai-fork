@@ -41,7 +41,7 @@ from bonsai.bim.module.layered_type import logic
 from bonsai.bim.module.littera import auto
 from bonsai.bim.module.littera import logic as marks
 from bonsai.bim.module.material import material_styles
-from bonsai.bim.module.model import slab, wall
+from bonsai.bim.module.model import door_hinge, slab, wall
 
 from . import new_opening
 
@@ -655,7 +655,8 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
         layout.prop(p, "name", placeholder=full_name())
         layout.prop(p, "mark")
         if element_type is not None:
-            count = len(ifcopenshell.util.element.get_types(element_type))
+            twin = new_opening.twin_of(p.thing, element_type)
+            count = sum(len(ifcopenshell.util.element.get_types(t)) for t in (element_type, twin) if t)
             text = f"{count} in this file {'has' if count == 1 else 'have'} this type and will change with it"
             layout.label(text=text if count else "Nothing in this file has this type yet", icon="INFO")
         if layered:
@@ -781,11 +782,13 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
         self.report({"INFO"}, f"{element_type.Name} is made")
         return {"FINISHED"}
 
-    def write_opening(self, element_type, p) -> None:
+    def write_opening(self, element_type, twin, p) -> None:
         """Size and shape. YDS9-1 made 1000 wide becomes YDS10-1, unless a mark was typed too."""
         follows = auto.is_on(bpy.context) and p.mark.strip() == p.mark_was
-        before = {element_type: auto.module(tool.Ifc.get(), element_type)} if follows else {}
+        before = {t: auto.module(tool.Ifc.get(), t) for t in (element_type, twin) if t} if follows else {}
         if new_opening.write(p.thing, element_type, bpy.context):
+            if twin is not None:
+                new_opening.write(p.thing, twin, bpy.context, is_twin=True)
             auto.widths_after(self, before)
 
     @staticmethod
@@ -802,30 +805,36 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
 
     def save(self, ifc_file, element_type):
         p, layer_set, old_name = props(), _layer_set(element_type), element_type.Name
+        twin = new_opening.twin_of(p.thing, element_type)  # before anything makes them differ
         element_type.Name = full_name()
+        if twin is not None and element_type.Name != old_name:
+            twin.Name = door_hinge.twin_name(element_type.Name)
         _write_mark(ifc_file, element_type)
         if layer_set is not None and layer_set.LayerSetName == old_name:
             layer_set.LayerSetName = element_type.Name
         if p.thing in new_opening.PSETS:
-            self.write_opening(element_type, p)
+            self.write_opening(element_type, twin, p)
         values = {v.name: v.value() for v in p.values if v.shown() != v.was}
         if p.kind_was and p.kind != p.kind_was:
             of_class, predefined, values["IsExternal"] = logic.KINDS[p.kind]
             if not (ifc_file.schema == "IFC2X3" and of_class == "IfcWallType"):
                 element_type.PredefinedType = predefined
-        if values:
-            pset_name = _pset_of(p.thing, element_type).Name
-            found = ifcopenshell.util.element.get_pset(element_type, pset_name)
+        for changed in (element_type, twin) if values else ():
+            if changed is None:
+                continue
+            pset_name = _pset_of(p.thing, changed).Name
+            found = ifcopenshell.util.element.get_pset(changed, pset_name)
             if found:
                 pset = ifc_file.by_id(found["id"])
             else:
-                pset = ifcopenshell.api.pset.add_pset(ifc_file, product=element_type, name=pset_name)
-            ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties=values)
+                pset = ifcopenshell.api.pset.add_pset(ifc_file, product=changed, name=pset_name)
+            ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties=dict(values))
         if len(p.layers) and layer_set is not None and _write_layers(ifc_file, layer_set, _write_materials(ifc_file)):
             slab.DumbSlabPlaner().regenerate_from_layer_set(layer_set)
             wall.DumbWallPlaner().regenerate_from_layer_set(layer_set)
-        if obj := tool.Ifc.get_object(element_type):
-            tool.Root.set_object_name(obj, element_type)
+        for changed in (element_type, twin):
+            if changed is not None and (obj := tool.Ifc.get_object(changed)):
+                tool.Root.set_object_name(obj, changed)
         self.offer(element_type)
         self.report({"INFO"}, f"{element_type.Name} is saved")
         return {"FINISHED"}
