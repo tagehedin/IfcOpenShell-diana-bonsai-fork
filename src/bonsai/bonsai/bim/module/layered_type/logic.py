@@ -32,8 +32,11 @@ import ifcopenshell.util.unit
 NUMBER = r"\d+(?:[.,]\d+)?"
 FIRST = re.compile(rf"^({NUMBER})\s*(?:mm)?\s+(.+)$")
 LAST = re.compile(rf"^(.+?)\s+({NUMBER})\s*(?:mm)?$")
-# a comma between two digits is a decimal comma: 12,5 Gips
-SEPARATOR = re.compile(r"\s*(?:[|;/\n]|,(?!\d)|(?<!\d),)\s*")
+# a comma between two digits is a decimal comma: 12,5 Gips. A slash between two belongs to the name: Betong C30/37
+SEPARATOR = re.compile(r"\s*(?:[|;\n]|[,/](?!\d)|(?<!\d)[,/])\s*")
+# a colour that is told by its blackness, chromaticness and hue: S 4040-Y70R, S 0500-N
+TOLD = re.compile(r"\b(\d\d)(\d\d)-(N|[YRBG](?:\d\d[YRBG])?)\b")
+ELEMENTARY = {"Y": (1.0, 0.83, 0.0), "R": (0.77, 0.0, 0.2), "B": (0.0, 0.53, 0.74), "G": (0.0, 0.62, 0.42)}
 
 # word in the material's name: colour. The first that fits is used, so colour words stand before materials.
 COLOURS = (
@@ -135,6 +138,11 @@ KINDS = {
 }
 
 
+def as_text(layers) -> str:
+    """What parse() reads: 12.5 Gips / 70 Regel"""
+    return " / ".join(f"{round(thickness, 3):g} {name}".strip() for thickness, name in layers)
+
+
 def parse(text: str) -> tuple[list[tuple[float, str]], list[str]]:
     """([(thickness in mm, material)], [what could not be read])"""
     layers, wrong = [], []
@@ -171,7 +179,24 @@ def transparency(name: str) -> float:
     return next((much for word, much in SEE_THROUGH.items() if word in name.casefold()), 0.0)
 
 
+def told_colour(name: str) -> tuple[float, float, float] | None:
+    """Near enough to tell colours apart on a facade: so much white, so much black and the rest the pure colour."""
+    if (told := TOLD.search(name)) is None:
+        return None
+    black, strong, hue = int(told[1]) / 100, int(told[2]) / 100, told[3]
+    if black + strong > 1:
+        return None
+    pure = (0.0, 0.0, 0.0)
+    if hue != "N":
+        share = int(hue[1:3]) / 100 if len(hue) == 4 else 0
+        pure = [a * (1 - share) + b * share for a, b in zip(ELEMENTARY[hue[0]], ELEMENTARY[hue[-1]])]
+    seen = [1 - black - strong + strong * c for c in pure]
+    return tuple(round(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4, 4) for c in seen)  # linear
+
+
 def colour(name: str) -> tuple[float, float, float]:
+    if told := told_colour(name):
+        return told
     lowered = name.casefold()
     for word, rgb in COLOURS:
         if re.search(rf"\b{word}", lowered) if word in SHORT else word in lowered:

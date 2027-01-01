@@ -195,6 +195,26 @@ def _kinds(self, context):
     return _kind_items
 
 
+def _layers_as_text(self) -> str:
+    return self.not_read or logic.as_text((layer.thickness, layer.material.strip()) for layer in self.layers)
+
+
+def _layers_from_text(self, text: str) -> None:
+    """Layers that are the same as before, at the same place, stay as they are: with their look and their id."""
+    new, wrong = logic.parse(text)
+    self.not_read = text if wrong else ""  # stays in the row to be corrected; the layers are as they were
+    if wrong or not new:
+        return
+    for i, (thickness, material) in enumerate(new):
+        layer = self.layers[i] if i < len(self.layers) else self.layers.add()
+        if abs(layer.thickness - thickness) > 1e-4:
+            layer.thickness = thickness
+        if layer.material.strip() != material:
+            layer.material = material
+    while len(self.layers) > len(new):
+        self.layers.remove(len(self.layers) - 1)
+
+
 class NewTypeProps(bpy.types.PropertyGroup):
     thing: bpy.props.StringProperty()
     kind: bpy.props.EnumProperty(name="Kind", items=_kinds)
@@ -208,6 +228,14 @@ class NewTypeProps(bpy.types.PropertyGroup):
     mark_was: bpy.props.StringProperty()
     type_id: bpy.props.IntProperty()  # the type that is edited, 0 for a new one
     layers: bpy.props.CollectionProperty(type=Layer)
+    in_one_line: bpy.props.StringProperty(
+        name="In One Line",
+        description="All layers as text: write them, or copy the line from another type and paste it here. "
+        "For example 12.5 Gypsum / 70 Stud / 12.5 Gypsum",
+        get=_layers_as_text,
+        set=_layers_from_text,
+    )
+    not_read: bpy.props.StringProperty()  # what was written there, when it could not be read
     values: bpy.props.CollectionProperty(type=Value)
     unfinished: bpy.props.BoolProperty()  # something was wrong: the window opens as it was left
 
@@ -340,6 +368,9 @@ def problems() -> list[str]:
             and (why := marks.problem(ifc_file, element_type, mark))
         ):
             found.append(f"Type Mark: {why}")
+    if p.not_read:
+        wrong = ", ".join(logic.parse(p.not_read)[1])
+        found.append(f"Not a layer: {wrong}. Write a thickness and a material, with / between the layers")
     if not p.layers and element_type is None and p.thing in KINDS:
         found.append("Add at least one layer")
     if any(not layer.material.strip() for layer in p.layers):
@@ -651,6 +682,9 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
             box.label(
                 text=f"{sharing} more {'type has' if sharing == 1 else 'types have'} these layers and will change too"
             )
+        line = box.row()
+        line.alert = bool(p.not_read)
+        line.prop(p, "in_one_line", text="", icon="TEXT", placeholder="12.5 Gypsum / 70 Stud / 12.5 Gypsum")
         for i, layer in enumerate(p.layers):
             row = box.row(align=True)
             number = row.row(align=True)
