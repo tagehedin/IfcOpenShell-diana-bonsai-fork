@@ -38,7 +38,8 @@ import bonsai.core.drawing
 import bonsai.tool as tool
 
 MARGIN = 1.0  # metres around the building: room for grid bubbles and dimensions
-PAPER_MARGIN = 0.028  # a plan's margin is at least this on paper: a sheet number fits beside a section line's end
+PAPER_MARGIN = 0.036  # a plan's margin is at least this on paper: two rows of dimensions, the elevations' marks, and a
+# sheet number beside a section line's end
 LEVEL_MARGIN = 0.038  # m on paper beside a section or elevation: the level lines stop 15 mm short, their text is 20 mm
 renew_marks = False  # True: section lines get their full length again, also those shortened by hand
 GROUND_BEYOND = 3.0  # m past the walls and columns: such a slab is a lawn or a street, not a floor or a terrace

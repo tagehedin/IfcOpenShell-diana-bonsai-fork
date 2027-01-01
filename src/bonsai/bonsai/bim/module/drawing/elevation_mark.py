@@ -17,7 +17,7 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 """Where an elevation's mark stands in the plans (fork, 2027-01-01).
 
-In front of its facade, at least 10 mm from it on paper, and it goes along when the elevation is framed again. A mark the
+In front of its facade, outside the dimensions there, and it goes along when the elevation is framed again. A mark the
 user has moved stays where it was put: the place we chose is remembered on the mark, and when it stands somewhere else it
 is not ours any more.
 """
@@ -25,7 +25,9 @@ is not ours any more.
 from __future__ import annotations
 
 import json
+import time
 
+import bpy
 import ifcopenshell.api.geometry
 import ifcopenshell.api.pset
 import ifcopenshell.util.element
@@ -38,6 +40,7 @@ import bonsai.bim.module.drawing.view_framing as view_framing
 import bonsai.core.geometry
 import bonsai.tool as tool
 
+FRONT = 0.026  # m on paper from the facade: a dimension chain stands 8 mm from it, the whole length 6 mm further out
 TIP = 0.0071  # m on paper from the mark's middle to the tip of its arrow
 SAME = 0.001  # m
 
@@ -58,17 +61,38 @@ def seen_from(elevation, matrix: Matrix) -> Matrix:
     return obj.matrix_world.normalized() if obj is not None else matrix
 
 
+_box: tuple = (None, 0.0, None)  # of which model, when, what
+
+
+def _building():
+    """The corners of everything built. Each mark asks for it, and in a large model it takes a while."""
+    global _box
+    model = (id(tool.Ifc.get()), len(bpy.data.objects))
+    if _box[0] != model or time.monotonic() - _box[1] > 2.0:
+        _box = (model, time.monotonic(), view_framing._corners(None))
+    return _box[2]
+
+
+def _indoors(at: Matrix, points) -> bool:
+    """An elevation of a room, its camera put there by hand: the mark stays where it is seen from."""
+    x, y = at.translation.xy
+    low, high = points[:, :2].min(0), points[:, :2].max(0)
+    return low[0] < x < high[0] and low[1] < y < high[1]
+
+
 def wanted(camera, elevation, matrix: Matrix) -> Matrix:
     """The mark's place in the plan of this camera. matrix: the elevation's own."""
     at = seen_from(elevation, matrix).copy()
-    if never_framed(elevation) and (points := view_framing._corners(None)) is not None:
+    points = _building()
+    if points is not None and never_framed(elevation):
         axes = np.array(at.to_3x3()).T
         along = points @ axes.T
         low, high = along.min(0), along.max(0)
         x, y = (low[:2] + high[:2]) / 2
         at.translation = x * axes[0] + y * axes[1] + (high[2] + view_framing.OUTSIDE) * axes[2]
-    if ratio := view_framing._paper_ratio(camera):
-        at.translation += at.col[2].to_3d().normalized() * max(0.0, view_framing.MARK / ratio - view_framing.OUTSIDE)
+    ratio = view_framing._paper_ratio(camera)
+    if ratio and points is not None and not _indoors(at, points):
+        at.translation += at.col[2].to_3d().normalized() * max(0.0, FRONT / ratio - view_framing.OUTSIDE)
     return view_framing.clear_spot(camera, tool.Drawing.get_default_annotation_matrix(camera, matrix_world=at))
 
 

@@ -90,6 +90,23 @@ def chain(wall_poly, o, d, openings: list, others: list) -> list[float]:
     return merged
 
 
+def whole(wall_poly, o, d, others: list) -> tuple[float, float] | None:
+    """The building's length along this wall: the wall with those that meet it at right angles, where one of them may
+    take the corner."""
+    ext = _extent(wall_poly, o, d)
+    if ext is None:
+        return None
+    low, high = ext
+    grown = wall_poly.buffer(MERGE_M)
+    for poly in others:
+        if poly is None or not poly.intersects(grown):
+            continue
+        e, across = _extent(poly, o, d), _extent(poly, o, np.array([-d[1], d[0]]))
+        if e and across and e[1] - e[0] < across[1] - across[0]:
+            low, high = min(low, e[0]), max(high, e[1])
+    return low, high
+
+
 def line_points(wall_poly, o, d, ts: list[float], centre, offset: float) -> list[tuple[float, float]]:
     """World xy of the chain points, on the outer side of the wall at offset from its face."""
     n = np.array([-d[1], d[0]])
@@ -102,4 +119,33 @@ def line_points(wall_poly, o, d, ts: list[float], centre, offset: float) -> list
     outward = -1.0 if (np.asarray(centre) - mid) @ n > 0 else 1.0
     face = s.max() if outward > 0 else s.min()
     base = face + outward * offset
-    return [tuple(o + d * t + n * base) for t in ts]
+    points = [tuple(o + d * t + n * base) for t in ts]
+    return points if reads_well(points) else points[::-1]
+
+
+def reads_well(points) -> bool:
+    """Left to right, or upwards: the text then stands on its feet, seen from below or from the right."""
+    (x1, y1), (x2, y2) = points[0], points[-1]
+    return x2 > x1 if abs(x2 - x1) > abs(y2 - y1) * 1e-3 else y2 > y1
+
+
+def same_line(a, b) -> bool:
+    """Two chains on the same line that cover the same stretch of it: one is the other, made again."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    d = a[-1] - a[0]
+    d = d / (np.linalg.norm(d) or 1.0)
+    if np.abs((b - a[0]) @ np.array([-d[1], d[0]])).max() > MERGE_M:
+        return False
+    s, t = (a - a[0]) @ d, (b - a[0]) @ d
+    return bool(min(s.max(), t.max()) - max(s.min(), t.min()) > MERGE_M)
+
+
+def same_length(a, b) -> bool:
+    """Two dimensions of the same length of the building, one on each side of it."""
+    a, b = np.asarray(a)[[0, -1]], np.asarray(b)[[0, -1]]
+    d = a[1] - a[0]
+    d = d / (np.linalg.norm(d) or 1.0)
+    across = np.array([-d[1], d[0]])
+    if abs((b[1] - b[0]) @ across) > MERGE_M:
+        return False
+    return bool(np.allclose(np.sort((a - a[0]) @ d), np.sort((b - a[0]) @ d), atol=MERGE_M))

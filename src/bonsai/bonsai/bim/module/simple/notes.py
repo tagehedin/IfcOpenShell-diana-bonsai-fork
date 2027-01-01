@@ -48,7 +48,7 @@ GROUPS = (
         (
             ("TEXT", "Text", "A text. Edit Text on its card changes it", [[(5, 5), (19, 5)], [(12, 5), (12, 19)]]),
             ("TEXT_LEADER", "Leader", "A text with a line to what it is about", [[(3, 20), (10, 9), (21, 9)], [(12, 5), (20, 5)]]),
-            ("tags", "Tags", "Mark doors, windows, rooms and walls with what the model says. Press again after changes", [[(5, 7), (14, 7), (20, 12), (14, 17), (5, 17), (5, 7)]]),
+            ("tags", "Tags", "Mark doors, windows, rooms and walls with what the model says: choose which. Press again after changes", [[(5, 7), (14, 7), (20, 12), (14, 17), (5, 17), (5, 7)]]),
             ("callout", "Callout", "Draw a frame round a part and get it as a drawing in a larger scale", [[(4, 4), (15, 4), (15, 13), (4, 13), (4, 4)], [(15, 13), (21, 20)]]),
         ),
     ),
@@ -108,7 +108,7 @@ def start(context, key: str, operator) -> None:
         operator.report({"WARNING"}, "Open the drawing to write on first")
         return
     menus.show(drawing_menu.MODE, "")
-    names = {"chain": "fork_dimension_chain", "grid": "fork_dimension_grid", "walls": "dimension_to_walls", "tags": "tag_drawing", "callout": "fork_callout_frame", "DIMENSION": "fork_draw_dimension"}  # fmt: skip
+    names = {"chain": "fork_dimension_chain", "grid": "fork_dimension_grid", "walls": "dimension_to_walls", "tags": "fork_simple_tags", "callout": "fork_callout_frame", "DIMENSION": "fork_draw_dimension"}  # fmt: skip
     if key in names:
         getattr(bpy.ops.bim, names[key])("INVOKE_DEFAULT", True)
         return

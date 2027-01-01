@@ -31,7 +31,7 @@ new_type.py  Edit and the plus on the row of types: a type in one window
 more.py     More and All IFC Data on that card
 welcome.py  New Project and Open IFC, while there is none
 links.py    Links: the list of linked models; links_menu.py what can be done with them, on the bar
-notes.py    the window with dimensions, texts and lines in Drawings
+notes.py    the window with dimensions, texts and lines in Drawings; tags.py asks which tags a drawing has
 answers.py  Analysis and Cost Estimation: the window with what a calculation says; analysis_menu.py and costs_menu.py their bars
 issues.py   the window with the BCF issues in Clashes: the list, and everything in the chosen one
 find.py     Do Anything (Ctrl F): a search over all of the above
@@ -82,6 +82,7 @@ from . import (
     storey_edit,
     storeys,
     tab_through,
+    tags,
     to_storey,
     view_card,
     welcome,
@@ -136,6 +137,7 @@ classes = (
     *answers.CLASSES,
     sheet_set.ViewsOnSheets,
     drawing_menu.UpdateDrawings,
+    tags.Tags,
     drawing_menu.DrawingRow,
     drawing_menu.DrawingDetailsProps,
     drawing_menu.DrawingDetails,

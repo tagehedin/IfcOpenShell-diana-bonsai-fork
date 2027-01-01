@@ -90,6 +90,7 @@ class Options:
     fill_type_marks: bool = True
     calculate_room_areas: bool = True
     own_marks: bool = False
+    take_away: bool = False  # fork: the kinds not wanted are removed from the drawing (simple/tags.py)
 
 
 @dataclass
@@ -108,6 +109,7 @@ class Report:
     moved: int = 0
     kept_hand_moved: int = 0
     removed: int = 0
+    taken_away: int = 0
     skipped_hand_tagged: int = 0
     no_littera: list = field(default_factory=list)
     filled_type_marks: list = field(default_factory=list)
@@ -124,8 +126,10 @@ class Report:
             names = {LITTERA: "type mark", ROOM: "room", WALL: "wall type", FIRE: "fire class"}
             detail = ", ".join(f"{n} {names[c]}" for c, n in self.created.items() if n)
             parts.append(f"Added {made} tags ({detail}).")
-        else:
+        elif not self.taken_away:
             parts.append("No new tags were needed.")
+        if self.taken_away:
+            parts.append(f"Took {self.taken_away} tags away.")
         if self.updated_text:
             parts.append(f"Updated the text rule of {self.updated_text} tags.")
         if self.moved:
@@ -737,9 +741,18 @@ def create_tag(
     tool.Ifc.run("type.assign_type", related_objects=[element], relating_type=style_type)
     tool.Ifc.run("drawing.assign_product", relating_product=target.product, related_object=element)
     write_placement(element, obj.matrix_world)
-    tool.Collector.assign(obj, should_clean_users_collection=True)
     refresh_text_display(obj)
     return element
+
+
+def show_in_drawing(camera: bpy.types.Object, tags: list) -> None:
+    """Into the drawing's collection: it is found by the group, so the tags must be in that first. Before 2027-01-01
+    they came in the hidden "Unsorted" and were seen on paper only."""
+    home = tool.Blender.get_object_bim_props(camera).collection
+    for tag in tags:
+        obj = tool.Ifc.get_object(tag)
+        if isinstance(obj, bpy.types.Object) and (home is None or obj.name not in home.objects):
+            tool.Collector.assign(obj, should_clean_users_collection=True)
 
 
 # --------------------------------------------------------------------------------------------
@@ -947,10 +960,13 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
         target = by_key.get(key)
         if target is None:
             # A category switched off this run is left alone; one that no longer applies goes.
-            if wanted.get(key[1]):
+            if wanted.get(key[1]) or options.take_away:
                 for annotation in annotations:
                     remove_tag(annotation)
-                    report.removed += 1
+                    if wanted.get(key[1]):
+                        report.removed += 1
+                    else:
+                        report.taken_away += 1
             continue
         keep, extra = annotations[0], annotations[1:]
         for annotation in extra:  # never two tags of one kind for one element
@@ -989,6 +1005,9 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
         report.created[target.category] += 1
     if new_elements:
         tool.Ifc.run("group.assign_group", group=group, products=new_elements)
+    show_in_drawing(
+        camera, [e for e in tool.Drawing.get_group_elements(group) if e.is_a("IfcAnnotation") and tag_category(e)]
+    )
     # fork review: say so when the drawing can show linked models, whose elements cannot carry our tags
     links = [link.name for link in tool.Project.get_project_props().links if link.is_loaded and not link.is_hidden]
     if links:
