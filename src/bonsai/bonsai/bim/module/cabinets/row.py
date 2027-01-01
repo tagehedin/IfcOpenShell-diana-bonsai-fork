@@ -211,7 +211,7 @@ def sizes(pieces: list[Piece], settings: dict, on_wall: bool) -> None:
             _, p.height, p.depth = logic.usual(p.kind)
         elif (alike := known.get(run)) is not None:
             p.depth, p.height, p.plinth = alike.depth, alike.height, alike.plinth
-        elif settings.get("run") == run:
+        elif {settings.get("run"), run} <= {"TALL", "WARDROBE"} or settings.get("run") == run:
             p.depth, p.height = settings["depth"], settings["height"]
             p.plinth = settings.get("plinth", logic.PLINTH)
         else:

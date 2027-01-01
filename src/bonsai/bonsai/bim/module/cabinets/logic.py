@@ -349,16 +349,36 @@ def set_out(pieces: list[Piece]) -> None:
         x += piece.width
 
 
-def read_list(text: str) -> list[tuple[str, float]]:
-    """ "FILLER 150, DRAWERS 800" -> [(kind, width)]"""
+def write_list(pieces: list) -> str:
+    """The row as text: Filler 150, Drawers 800. It can be copied to another row (read_list)."""
+    return ", ".join(f"{name_of(kind).replace(',', '')} {width:g}" for kind, width in pieces)
+
+
+def _kind_called(name: str, among: list[str] | None) -> str:
+    """A kind by its key, by what the list calls it, or by the beginning of that when only one begins so."""
+    kinds = among or [*KINDS, *LOOSE]
+    if name in kinds:
+        return name
+    names = {kind: name_of(kind).replace(",", "").lower() for kind in kinds}
+    name = name.lower()
+    same = [k for k, n in names.items() if n == name] or [k for k, n in names.items() if name and n.startswith(name)]
+    if not same and name.upper() in (*KINDS, *LOOSE):
+        return name.upper()  # one of another row: whoever asked says so
+    if len(same) > 1:
+        raise CabinetError(f"{name} can be {' or '.join(name_of(k) for k in same[:4])}.")
+    if not same:
+        raise CabinetError(f"There is no piece called {name}.")
+    return same[0]
+
+
+def read_list(text: str, among: list[str] | None = None) -> list[tuple[str, float]]:
+    """ "Filler 150, Drawers 800" or "FILLER 150, DRAWERS 800" -> [(kind, width)]. among: the kinds there can be."""
     out = []
     for word in filter(None, (w.strip() for w in text.split(","))):
         kind, _, width = word.rpartition(" ")
-        kind = kind.strip().upper()
         try:
-            out.append((kind, float(width)))
+            width = float(width)
         except ValueError:
-            raise CabinetError(f"{word}: write a kind and a width, such as DRAWERS 800.") from None
-        if kind not in KINDS and kind not in LOOSE:
-            raise CabinetError(f"There is no piece called {kind}.")
+            raise CabinetError(f"{word}: write a kind and a width, such as Drawers 800.") from None
+        out.append((_kind_called(kind.strip(), among), width))
     return out

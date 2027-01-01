@@ -56,14 +56,15 @@ def new_origin(context: bpy.types.Context, name: str, role: str, world: Matrix) 
 
 
 def rest_of_copies(objs) -> list[bpy.types.Object]:
-    """What is missing among objs of the copies whose origins are: rooms, which are locked and can't be picked, and
-    anything that is hidden. What is done with a whole copy is done with all of it."""
+    """What is missing among objs of the copies whose origins are: anything that is hidden, and the rooms, also those
+    that are picked: the lock would stop them. What is done with a whole copy is done with all of it."""
     chosen = set(objs)
     anchors = [o for o in chosen if o.get("bim_block_role") in guard.ANCHOR_ROLES and not guard.is_being_edited(o)]
     if not anchors:
         return []
     tree = nested.Tree()
-    rest = {o for a in anchors for o in [*tree.all_elements(a), *tree.all_inner(a)]} - chosen
+    of_them = {o for a in anchors for o in [*tree.all_elements(a), *tree.all_inner(a)]}
+    rest = [o for o in of_them if o not in chosen or ((e := tool.Ifc.get_entity(o)) and e.is_a("IfcSpace"))]
     return sorted(rest, key=lambda o: o.name)
 
 
@@ -218,10 +219,20 @@ def place(
     return anchor, copies, skipped
 
 
+def _stands_at_a_wall(element) -> bool:
+    from bonsai.bim.module.cabinets import builder
+
+    return element.is_a("IfcSanitaryTerminal") or element.is_a("IfcElectricAppliance") or bool(builder.data_of(element))
+
+
 def corner_of(objs: list[bpy.types.Object]) -> Matrix | None:
     """The point and the direction a block of these objects is best held by: the lower left corner round its walls, along
-    the longest of them. None without walls."""
-    walls = [o for o in objs if (e := tool.Ifc.get_entity(o)) is not None and e.is_a("IfcWall") and o.type == "MESH"]
+    the longest of them. A bathroom or a kitchen without its walls stands in a corner too: round all of it then. None
+    for loose things, such as a table with its chairs."""
+    solid = [(o, e) for o in objs if o.type == "MESH" and (e := tool.Ifc.get_entity(o)) is not None]
+    walls = [o for o, e in solid if e.is_a("IfcWall")]
+    if not walls and any(_stands_at_a_wall(e) for _, e in solid):
+        walls = [o for o, _ in solid]
     if not walls:
         return None
     longest = max(walls, key=lambda o: max(c[0] for c in o.bound_box) - min(c[0] for c in o.bound_box))

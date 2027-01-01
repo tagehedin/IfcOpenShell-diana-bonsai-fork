@@ -27,6 +27,7 @@ class _Now:
 
     row: row.Row | None = None
     settings: dict = {}
+    wrong = ""  # with the row that was typed as text
 
 
 def _items(self, context):
@@ -35,21 +36,55 @@ def _items(self, context):
 
 def _kind_changed(self, context) -> None:
     """A width that the new kind cannot have is not kept: an end panel of 600, an oven of 16."""
+    _Now.wrong = ""
     if self.kind.startswith("PANEL"):
         self.width = logic.PANEL_WIDTH
     elif self.kind in logic.KINDS and self.width < 100:
         self.width = logic.MODULES[0]
 
 
+def _width_changed(self, context) -> None:
+    _Now.wrong = ""  # the list is edited by hand instead of the text that could not be read
+
+
 class CabinetRowPiece(bpy.types.PropertyGroup):
     kind: bpy.props.EnumProperty(name="Piece", items=_items, update=_kind_changed)
     width: bpy.props.FloatProperty(
-        name="Width (mm)", default=600, min=1, soft_max=1200, max=5000, precision=0, step=1000
+        name="Width (mm)",
+        default=600,
+        min=1,
+        soft_max=1200,
+        max=5000,
+        precision=0,
+        step=1000,
+        update=_width_changed,
     )
     index: bpy.props.IntProperty(default=-1)  # which of the pieces that stand there, -1 for a new one
 
 
+def _as_text(self) -> str:
+    return logic.write_list([(line.kind, line.width) for line in self.pieces])
+
+
+def _from_text(self, text: str) -> None:
+    if _Now.row is None or text == _as_text(self):
+        return
+    try:
+        EditRow._take(logic.read_list(text, logic.can_stand_in(self.on_wall, self.above_fridge)))
+        _Now.wrong = ""
+    except logic.CabinetError as error:
+        _Now.wrong = str(error)
+
+
 class CabinetRowProps(bpy.types.PropertyGroup):
+    text: bpy.props.StringProperty(
+        name="As Text",
+        description="The row in one line, such as Filler 150, Drawers 800, Oven 600. Type it, or copy it from one kitchen "
+        "(Ctrl C) and paste it in the next (Ctrl V). The beginning of a name is enough",
+        get=_as_text,
+        set=_from_text,
+        options={"SKIP_SAVE"},
+    )
     pieces: bpy.props.CollectionProperty(type=CabinetRowPiece)
     on_wall: bpy.props.BoolProperty()
     above_fridge: bpy.props.BoolProperty()
@@ -80,12 +115,12 @@ def props() -> CabinetRowProps:
     return bpy.context.window_manager.fork_cabinet_row
 
 
-def start(found: row.Row, pieces: list[Piece], settings: dict, worktop: bool) -> None:
-    """Fill the window with a row."""
-    _Now.row, _Now.settings = found, settings
+def start(found: row.Row, pieces: list[Piece], settings: dict, worktop: bool, high: bool = False) -> None:
+    """Fill the window with a row. high: it hangs where cabinets over a fridge do."""
+    _Now.row, _Now.settings, _Now.wrong = found, settings, ""
     p = props()
     p.on_wall, p.worktop = found.on_wall, worktop
-    p.above_fridge = found.on_wall and any(piece.kind == "ABOVE_FRIDGE" for piece in pieces)
+    p.above_fridge = found.on_wall and (high or any(piece.kind == "ABOVE_FRIDGE" for piece in pieces))
     p.pieces.clear()
     for i, piece in enumerate(pieces):
         line = p.pieces.add()
@@ -143,6 +178,7 @@ class EditPieces(bpy.types.Operator):
         }[properties.what]
 
     def execute(self, context):
+        _Now.wrong = ""
         p = props()
         pieces = p.pieces
         if self.what == "FIT":
@@ -231,6 +267,7 @@ class EditRow(bpy.types.Operator, tool.Ifc.Operator):
     def invoke(self, context, event):
         if not self.new and not self._read(context):
             return {"CANCELLED"}
+        _Now.wrong = ""
         title = "New Row of Cabinets" if self.new else "Edit Row"
         return context.window_manager.invoke_props_dialog(self, width=520, title=title, confirm_text="Build the Row")
 
@@ -267,6 +304,9 @@ class EditRow(bpy.types.Operator, tool.Ifc.Operator):
                 cell.enabled = on
                 op = cell.operator(EditPieces.bl_idname, text="", icon=icon)
                 op.what, op.index = what, i
+        layout.prop(p, "text")
+        if _Now.wrong:
+            layout.label(text=_Now.wrong, icon="ERROR")
         left = p.length - total()
         foot = box.row()
         foot.label(text=f"{total():.0f} of {p.length:.0f} mm")
@@ -291,6 +331,11 @@ class EditRow(bpy.types.Operator, tool.Ifc.Operator):
                 return {"CANCELLED"}
         elif _Now.row is None or not len(props().pieces):
             self.report({"ERROR"}, "Select a cabinet of the row first")
+            return {"CANCELLED"}
+        elif _Now.wrong:  # Enter right after a text that could not be read: not the row that was there before
+            self.report({"ERROR"}, f"{_Now.wrong} Nothing was built")
+            if self.new:
+                open_soon()
             return {"CANCELLED"}
         p = props()
         if self.length:
@@ -353,7 +398,8 @@ def begin(run: str, start_point, finish, room_on_right: bool, settings: dict) ->
         pieces = [new, *pieces] if to_the_left else [*pieces, new]
     matrix.translation.z += underside / 1000
     found = row.Row(matrix, run == "WALL", [], container=tool.Root.get_default_container())
-    start(found, pieces, {**settings, "run": run}, run == "BASE" and settings["worktop"])
+    high = underside >= logic.USUAL["ABOVE_FRIDGE"][0] - 100
+    start(found, pieces, {**settings, "run": run}, run == "BASE" and settings["worktop"], high)
     props().length = round(length, 1)
     props().rest_to = "LEFT" if to_the_left else "RIGHT"
 

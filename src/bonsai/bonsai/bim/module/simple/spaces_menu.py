@@ -245,7 +245,9 @@ def enter(context, always: bool = False) -> None:
         if not rows:
             return
         tool.Spatial.set_default_container(tool.Ifc.get().by_id(rows[-1][0]))
-    _keep({"rooms": tool.Spatial.get_spatial_props().is_visible, "storeys": None})
+    before = _kept()  # a file that was saved here, or one that comes from Analysis: the rooms are seen because of us
+    rooms_seen = before.get("rooms") if before else tool.Spatial.get_spatial_props().is_visible
+    _keep({"rooms": rooms_seen, "storeys": before.get("storeys")})
     _show_it()
     look_again()
     keep_cut(context.region_data)

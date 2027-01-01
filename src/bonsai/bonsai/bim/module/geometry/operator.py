@@ -1508,7 +1508,7 @@ class OverrideDuplicateMove(bpy.types.Operator):
                 operator.report({"ERROR"}, f"Linked model '{obj.name}' not duplicated.")
                 continue
 
-            if tool.Geometry.is_locked(element):
+            if tool.Geometry.is_locked(element) and obj not in of_copies:  # fork: the rooms of a whole copy go with it
                 objects_to_remove.add(obj)
                 operator.report({"ERROR"}, lock_error_message(obj.name))
 

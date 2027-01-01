@@ -17,6 +17,7 @@ from bonsai.bim.module.model.polyline import PolylineOperator
 
 WALLS = ("IfcWall", "IfcPlate", "IfcMember", "IfcColumn", "IfcCovering")  # what a cabinet can stand against
 FLOORS = ("IfcSlab", "IfcCovering", "IfcRoof")
+FLOOR_FINISH = 0.06  # the thickest one that a linked slab is taken to lie under (m)
 
 
 def _usual_sizes(self, context):
@@ -194,11 +195,22 @@ def lay_out(context, start: Vector, finish: Vector, other_side: bool = False) ->
 
 
 def floor_under(context, point: Vector, below: float = 0.8) -> float | None:
-    """Height of the floor at a point given at the storey's level: floors a step up or down count too."""
+    """Height of the floor at a point given at the storey's level: floors a step up or down count too.
+
+    A slab in a linked file is the structure, and the storey's level is the finished floor: where the slab lies only a
+    floor finish below the level, things stand on the level, also before that finish is drawn."""
     top = point + Vector((0.0, 0.0, 0.8))
     objects = _surfaces(context, FLOORS, *_around([top, point - Vector((0.0, 0.0, below))], 0.0))
     found = _cast(objects, top, Vector((0.0, 0.0, -1.0)), 0.8 + below)
-    return round(found[0].z, 5) if found and found[1].z > 0.99 else None  # without the ray's own noise
+    if not found or found[1].z <= 0.99:
+        return None
+    height = round(found[0].z, 5)  # without the ray's own noise
+    if 0.0 < point.z - height <= FLOOR_FINISH:
+        own = [obj for obj in objects if not isinstance(obj, linked.Faces)]
+        ours = _cast(own, top, Vector((0.0, 0.0, -1.0)), 0.8 + below)
+        if not ours or ours[0].z < found[0].z - 1e-4:
+            return round(point.z, 5)
+    return height
 
 
 def selected_cabinets(context) -> list:
