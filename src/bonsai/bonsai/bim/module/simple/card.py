@@ -44,7 +44,7 @@ from bonsai.bim.module.curtain_wall import operator as glass
 from bonsai.bim.module.frame import operator as frames
 from bonsai.bim.module.railing import operator as railings
 
-from . import build, build_here, cabinet_card, explore_menu, modes
+from . import block_card, build, build_here, cabinet_card, explore_menu, modes
 
 NUMBER = "NUMBER"  # a length: a click opens it for typing
 CHOICE = "CHOICE"  # a text: a click does something about it
@@ -776,6 +776,19 @@ SEEN = "Look at the building. Nothing in the project changes"
 # as often as they are used
 PANE_ORDER = ("GLASS", "DOOR", "DOUBLE_DOOR", "WINDOW", "SOLID", "FROSTED", "SOLID_DOOR", "OPEN", "BLOCKS", "GRATING")
 ITEMS = {
+    "BLOCK_NAME": Item("Block", CHOICE, None, lambda: block_card.rename(), "Give it another name. Every copy follows"),
+    "BLOCK_COPIES": Item("Used", CHOICE, None, _run("select_block_copies"), "Select every copy of it"),
+    "BLOCK_INSIDE": Item("In Block", FACT, None),
+    "BLOCK_LIES": Item("Lies", FACT, None),
+    "BLOCK_EDIT": Item("Edit Block", BUTTON, None, _run("enter_block_edit"), "Change this copy with the usual tools. Every copy follows when you finish (Tab)"),
+    "BLOCK_MIRROR": Item("Mirror", BUTTON, None, _run("mirror_block_instance"), "Turn the copy into its mirror image, where it stands"),
+    "BLOCK_TURN": Item("Turn 90", BUTTON, None, _run("fork_block_turn"), "A quarter about the point it is held by"),
+    "BLOCK_ANOTHER": Item("Put Down Another", BUTTON, None, lambda: block_card.another(), "Take the Block tool with this one, turned and mirrored as it is here"),
+    "BLOCK_UNIQUE": Item("Make Unique", BUTTON, None, _run("make_block_copy_unique"), "Make a block of its own of this copy. The others stay as they are"),
+    "BLOCK_ORIGIN": Item("Move Origin", BUTTON, None, _run("fork_block_origin"), "Click the point it is held by when it is put down. Nothing that is built moves"),
+    "BLOCK_DISSOLVE": Item("Dissolve", BUTTON, None, _run("dissolve_block"), "Make ordinary things of this copy. They no longer follow the others"),
+    "BLOCK_LEAVE_OUT": Item("Leave Out Here", BUTTON, None, _run("exclude_from_block_copy"), "Take it away in this copy only. The other copies keep it"),
+    "BLOCK_MAKE": Item("Make Block", BUTTON, None, _run("create_block", at_corner=True), "Keep them together, to be repeated. Change one copy and all follow"),
     "LENGTH": Item("Length", NUMBER, _wall_length, _set_wall_length),
     "HEIGHT": Item("Height", NUMBER, _wall_height, _set_wall_height),
     "COLUMN_HEIGHT": Item("Height", NUMBER, _profile_length, _set_profile_length),
@@ -1128,7 +1141,7 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
     if len({e.is_a() for e in elements}) == 1:
         keys.insert(0 if not keys or keys[0] != "FLOOR_WITHIN" else 1, "TYPE")
     keys.insert(keys.index("TYPE") + 1 if "TYPE" in keys else len(keys), "STOREY")
-    keys += ["COPY", *(() if thing else ("HIDE",))]
+    keys += ["COPY", *(() if thing else ("BLOCK_MAKE", "HIDE"))]
     return title, [(k, ITEMS[k]) for k in keys]
 
 
@@ -1222,13 +1235,15 @@ def _shown(context) -> Card | None:
 
         if (room := spaces_menu.shown(context)) or now == "SPACES":
             return room
+    if block := block_card.shown(context):
+        return block
     if not (found := subjects(context)):
         return None
     if len(found) == 1 and (picking := panes(found[0][1])):
         return picking
     ids = tuple(sorted(element.id() for _obj, element in found))
     one = found[0][1] if len(found) == 1 and found[0][1].is_a("IfcElement") else None
-    return Card([obj for obj, _element in found], ids, *rows(*found[0], tuple(found[1:])), one)
+    return block_card.inside(context, Card([o for o, _e in found], ids, *rows(*found[0], tuple(found[1:])), one))
 
 
 def forget() -> None:
@@ -1259,6 +1274,7 @@ def do(context, key: str) -> None:
     elif item.do:
         item.do()
     _seen = (None, 0.0, None)
+    block_card.forget()
 
 
 # --- operators -------------------------------------------------------------------------------------------------
@@ -1474,12 +1490,12 @@ class Hide(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return bool(subjects(context))
+        return bool(subjects(context) or block_card.shown(context))
 
     def execute(self, context):
         from bonsai.bim.module.project import hidden_list
 
-        elements = [e for _o, e in subjects(context)]
+        elements = [e for _o, e in subjects(context)] or block_card.elements(context)
         element = elements[0]
         if len(elements) > 1 and not self.whole_class:
             what = f"{len(elements)} objects"

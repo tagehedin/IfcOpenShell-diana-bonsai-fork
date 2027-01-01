@@ -42,6 +42,7 @@ from bonsai.bim.module.town import reach
 from . import (
     analysis_menu,
     answers,
+    block_card,
     build,
     build_here,
     card,
@@ -80,7 +81,7 @@ LIGHT = (0.93, 0.94, 0.93, 1.0)
 DARK = (0.0, 0.0, 0.0, 1.0)
 HOT = (0.95, 0.31, 0.12, 1.0)
 DRAWING = ("draw", "place", "polyline", "occurrence", "measure", "dimension", "add_opening", "move_pattern",
-           "laser", "create_clipping", "slide_filling", "cut_hole", "crop_view", "simple_pick", "dim_tool", "xyz_tool", "z_tool")  # fmt: skip
+           "laser", "create_clipping", "slide_filling", "cut_hole", "crop_view", "simple_pick", "dim_tool", "xyz_tool", "z_tool", "block_origin")  # fmt: skip
 
 _buttons: dict[int, list[tuple]] = {}  # region: (x0, y0, x1, y1, action)
 _hover: tuple | None = None
@@ -403,7 +404,12 @@ def _draw_find(s: _Sheet, context, least: float, y0: float, y1: float) -> None:
         _write(key, x1 - 8 * u - _width(key, size), y0 + 9 * u, size, DIM)
     if flat_view.offered(context):
         flat_view.draw(s, context, x1, y0 - 9 * u)
-    if frame_operator.alone(context):  # the way back when only the frames are seen
+    if words := block_card.finish_words():
+        wide, top = _width(words, 11 * u) + 20 * u, y0 - (44 if flat_view.offered(context) else 9) * u
+        _card(x1 - wide - 3 * u, top - 29 * u, x1 + 3 * u, top + 3 * u, CARD, 8 * u)
+        s.button(x1 - wide, top - 26 * u, x1, top, ("finish_block",), HOT)
+        _write(words, x1 - wide + 10 * u, top - 17 * u, 11 * u, DARK)
+    elif frame_operator.alone(context):  # the way back when only the frames are seen
         words = "Show Building"
         wide, top = _width(words, 11 * u) + 20 * u, y0 - (44 if flat_view.offered(context) else 9) * u
         _card(x1 - wide - 3 * u, top - 29 * u, x1 + 3 * u, top + 3 * u, CARD, 8 * u)
@@ -759,6 +765,8 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
             chips.append(("On Every Crossing", ("crossings",), False))
         if thing == "RAILING" and build.own_railing(chosen):
             chips.append(("Along Edges", ("railing_edges",), False))
+    if thing == "BLOCK" and not pieces.of(thing):
+        chips = [("No blocks yet. Select what belongs together, then Make Block", ("nothing",), False)]
     values = next_values.of_thing(thing) if chosen or not build.ALL[thing][2] else ()
     parts = [(v, f"{v.label} " if v.label else "", next_values.shown(v)) for v in values]
     room = sum(_width(label + value, size) + 20 * u for _v, label, value in parts)
@@ -1426,6 +1434,8 @@ class Press(bpy.types.Operator):
             return notes.about(_hover)
         if _hover and _hover[0] == "flat":
             return flat_view.about(context)
+        if _hover and _hover[0] == "finish_block":
+            return "Every copy of the block gets the changes"
         if _hover and _hover[0] == "frames":
             return "Show the whole building again, not only its frames"
         if _hover and _hover[0] == "tile":
@@ -1559,6 +1569,8 @@ class Press(bpy.types.Operator):
             return {"FINISHED"}
         elif what == "flat":
             flat_view.press(context)
+        elif what == "finish_block":
+            bpy.ops.bim.exit_block_edit("INVOKE_DEFAULT")
         elif what == "frames":
             bpy.ops.bim.fork_frame_show("INVOKE_DEFAULT")
         elif what == "find":

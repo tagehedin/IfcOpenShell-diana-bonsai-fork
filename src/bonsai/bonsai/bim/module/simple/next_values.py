@@ -44,6 +44,7 @@ class Next(NamedTuple):
     turns_off: str = ""  # what would give another value than the typed one
     distances: bool = False  # several of them, as 6000, 2x5400: kept as they are written
     words: bool = False  # a name, kept as it is written
+    degrees: bool = False  # an angle: counted as the millimetres are, and shown with its fractions
 
     def holder(self):
         return getattr(bpy.context.window_manager, self.of) if self.of else tool.Model.get_model_props()
@@ -79,6 +80,23 @@ WORKTOP = Next(
     of="fork_cabinets",
 )
 VALUES = {
+    "BLOCK": (
+        Next(
+            "Turned",
+            "angle",
+            -1000.0,
+            "How far the next one is turned, in degrees (R while it is put down)",
+            of="fork_block",
+            degrees=True,
+        ),
+        Next(
+            "",
+            "mirrored",
+            about="Whether the next one is the mirror image (M while it is put down)",
+            choices=((False, "Not Mirrored"), (True, "Mirrored")),
+            of="fork_block",
+        ),
+    ),
     "GRID": (
         Next(
             "Between 01, 02 …",
@@ -253,6 +271,8 @@ VAULTS = {
 
 def of_thing(thing: str) -> tuple:
     """The values of the next one. Those of a town depend on what is drawn of it."""
+    if thing == "BLOCK" and not pieces.of(thing):
+        return ()
     if thing == "UNDERLAY":
         return PICTURE.get(pieces.chosen(thing), ()) if pieces.picture.pictures() else ()
     if thing == "CABINETS" and pieces.chosen(thing) == "BASE":
@@ -315,6 +335,8 @@ def shown(value: Next) -> str:
         return dict(value.choices).get(getattr(value.holder(), value.prop), "")
     if typing == value.prop:
         return f"{text}|"
+    if value.degrees:
+        return f"{round(value.read(), 3):g}°"
     if value.distances or value.words:
         return getattr(value.holder(), value.prop)
     return f"{value.read():.0f}"

@@ -23,12 +23,13 @@ takes over (hand_over), and when the last copy goes the block is gone."""
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Iterable
 from typing import Optional
 
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.block import guard, ifc_store, nested
@@ -215,6 +216,54 @@ def place(
     copies, skipped = copy_into(context, original, anchor, elements, inner, tree)
     mirror_to(anchor, ["x"] if mirrored else [])
     return anchor, copies, skipped
+
+
+def corner_of(objs: list[bpy.types.Object]) -> Matrix | None:
+    """The point and the direction a block of these objects is best held by: the lower left corner round its walls, along
+    the longest of them. None without walls."""
+    walls = [o for o in objs if (e := tool.Ifc.get_entity(o)) is not None and e.is_a("IfcWall") and o.type == "MESH"]
+    if not walls:
+        return None
+    longest = max(walls, key=lambda o: max(c[0] for c in o.bound_box) - min(c[0] for c in o.bound_box))
+    way = longest.matrix_world.col[0]
+    angle = math.atan2(way.y, way.x)
+    angle -= round(angle / (math.pi / 2)) * math.pi / 2  # the quarter that is nearest to straight
+    back = Matrix.Rotation(-angle, 4, "Z")
+    points = [back @ o.matrix_world @ v.co for o in walls for v in o.data.vertices]
+    corner = Vector((min(p.x for p in points), min(p.y for p in points), 0.0))
+    return Matrix.Rotation(angle, 4, "Z") @ Matrix.Translation(corner)
+
+
+def move_origin(context: bpy.types.Context, anchor: bpy.types.Object, world: Matrix) -> None:
+    """Hold a block by another point: anchor's origin comes to world, and that of every other copy to the same point in
+    it. Nothing that is built moves."""
+    name = anchor.get("bim_block") or ""
+    tree = nested.Tree()
+    edited = guard.edited_anchor()
+    if edited is not None and any(edited is a or edited in tree.all_inner(a) for a in tree.copies(name)):
+        raise BlockError(f"Finish editing block '{edited.get('bim_block')}' first.")
+    context.view_layer.update()
+
+    def flip(one: bpy.types.Object) -> Matrix:
+        axes = block_mirror.mirror_axes(one)
+        return Matrix.Diagonal((-1.0 if "x" in axes else 1.0, -1.0 if "y" in axes else 1.0, 1.0, 1.0))
+
+    step = flip(anchor) @ anchor.matrix_world.inverted() @ world.normalized() @ flip(anchor)
+    places = {one: one.matrix_world @ flip(one) @ step @ flip(one) for one in tree.copies(name)}
+    kept = {o: o.matrix_world.copy() for one in places for o in (*tree.elements(one), *tree.inner(one))}
+    for one, place in places.items():
+        outer = nested.outer_of(one)
+        if outer is None:
+            one.matrix_world = place
+        else:  # the one round it is another block: that one stays
+            one.matrix_basis = outer.matrix_world.inverted() @ place
+    for obj, was in kept.items():
+        local = places[obj.parent].inverted() @ was
+        obj.matrix_parent_inverse = Matrix.Identity(4)
+        obj.matrix_basis = local
+        if obj.get("bim_block_role") not in guard.ANCHOR_ROLES:
+            obj["bim_block_offset"] = list(local.translation)
+    context.view_layer.update()
 
 
 def mirror_to(anchor: bpy.types.Object, axes: list[str]) -> dict[str, int]:

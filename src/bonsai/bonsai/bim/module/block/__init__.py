@@ -18,7 +18,7 @@
 
 import bpy
 
-from . import ifc_store, manage, operator, prop, selection, ui
+from . import draw_tool, ifc_store, manage, operator, prop, selection, ui
 
 classes = (
     operator.CreateBlock,
@@ -38,6 +38,10 @@ classes = (
     manage.RenameBlock,
     manage.DuplicateBlock,
     manage.MakeBlockCopyUnique,
+    draw_tool.ForkBlockProperties,
+    draw_tool.DrawBlock,
+    draw_tool.MoveOrigin,
+    draw_tool.TurnBlock,
     prop.BIMBlockDefinition,
     prop.BIMBlockProperties,
     ui.BIM_PT_blocks,
@@ -47,6 +51,7 @@ classes = (
 
 def register():
     bpy.types.Scene.BIMBlockProperties = bpy.props.PointerProperty(type=prop.BIMBlockProperties)
+    bpy.types.WindowManager.fork_block = bpy.props.PointerProperty(type=draw_tool.ForkBlockProperties)
     # Blocks are stored in the IFC: restore them when a .blend with an IFC project is opened.
     # (Opening an .ifc is handled at the end of bim.load_project_elements.)
     bpy.app.handlers.load_post.append(ifc_store.load_post)
@@ -66,4 +71,6 @@ def unregister():
     if _subscribe_selection in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_subscribe_selection)
     selection.unsubscribe()
+    draw_tool.stop_showing()
+    del bpy.types.WindowManager.fork_block
     del bpy.types.Scene.BIMBlockProperties

@@ -604,15 +604,27 @@ class CreateBlock(bpy.types.Operator, tool.Ifc.Operator):
     bl_label = "Create Block"
     bl_options = {"REGISTER", "UNDO"}
     block_name: bpy.props.StringProperty(name="Name", default="Block")
+    at_corner: bpy.props.BoolProperty(
+        name="Held by a Corner",
+        default=False,
+        description="The origin comes in the corner of its walls, along them, and not in the middle",
+        options={"SKIP_SAVE"},
+    )
 
     if TYPE_CHECKING:
         block_name: str
+        at_corner: bool
 
     def invoke(self, context, event):
-        return context.window_manager.invoke_props_dialog(self)
+        taken = {b.name for b in _get_block_props(context).block_definitions}
+        if not self.properties.is_property_set("block_name") or self.block_name in taken:
+            number = next(i for i in range(1, len(taken) + 2) if f"Block {i}" not in taken)
+            self.block_name = f"Block {number}"
+        return context.window_manager.invoke_props_dialog(self, confirm_text="Make Block")
 
     def draw(self, context):
-        self.layout.prop(self, "block_name", text="Block Name")
+        self.layout.activate_init = True
+        self.layout.prop(self, "block_name", text="Name")
 
     def _execute(self, context):
         _repair_block_identities(self)
@@ -713,7 +725,11 @@ class CreateBlock(bpy.types.Operator, tool.Ifc.Operator):
         centroid.z = min(p.z for p in positions)
         ifc_objects += rooms  # after the origin: a room added or not does not move it
 
-        anchor = block_copies.new_origin(context, self.block_name, "definition_anchor", Matrix.Translation(centroid))
+        place = Matrix.Translation(centroid)
+        corner = block_copies.corner_of(ifc_objects) if self.at_corner else None
+        if corner is not None:
+            place = Matrix.Translation((0, 0, centroid.z)) @ corner
+        anchor = block_copies.new_origin(context, self.block_name, "definition_anchor", place)
         context.view_layer.update()
         for obj in ifc_objects:
             local = anchor.matrix_world.inverted() @ obj.matrix_world
@@ -737,7 +753,7 @@ class CreateBlock(bpy.types.Operator, tool.Ifc.Operator):
             {"INFO"},
             f"Block '{self.block_name}' created from {len(ifc_objects)} objects"
             + (f" and {len(inner)} cop{'ies' if len(inner) > 1 else 'y'} of other blocks" if inner else "")
-            + ". Use Edit Block (or Tab) to change it; Place Block puts a copy at the 3D cursor.",
+            + ". Tab changes it, in every copy; the Block tool puts down another.",
         )
         return {"FINISHED"}
 

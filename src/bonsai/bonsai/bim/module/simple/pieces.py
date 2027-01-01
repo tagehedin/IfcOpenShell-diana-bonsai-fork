@@ -22,6 +22,7 @@ as types do for walls. A click draws with it; Ctrl and the wheel, or All Pieces,
 import bpy
 
 import bonsai.tool as tool
+from bonsai.bim.module.block import draw_tool as blocks
 from bonsai.bim.module.cabinets.logic import RUNS
 from bonsai.bim.module.furniture import foliage, logic
 from bonsai.bim.module.terrain import builder as terrain
@@ -58,6 +59,7 @@ _latest: dict[str, list[str]] = {}  # thing: what was taken outside the first on
 FIRST = {
     "FURNITURE": ("CHAIR", "TABLE", "SOFA", "BED", "WC"),
     "PLANTS": ("TREE", "BUSH", "PLANT", "CONIFER", "PERSON"),
+    "BLOCK": (),
 }
 GROUND = {"LINE": "Height Line", "AREA": "Level Ground", "STREAM": "Stream", "GROUND": "New Ground"}
 _ground = "LINE"  # what is drawn on the ground
@@ -70,6 +72,8 @@ _asked = ""  # the thing whose pieces the menu shows
 
 def of(thing: str) -> list[tuple[str, str]]:
     """[(kind, name)] of what this tool can place."""
+    if thing == "BLOCK":
+        return [(name, name) for name in blocks.names()]
     if thing == "GROUND":
         return [(k, name) for k, name in GROUND.items() if k == "GROUND" or terrain.terrains()]
     if thing == "TOWN":
@@ -97,6 +101,8 @@ def props():
 
 
 def chosen(thing: str) -> str:
+    if thing == "BLOCK":
+        return blocks.chosen()
     if thing == "GROUND":
         return _ground if terrain.terrains() else "GROUND"
     if thing == "TOWN":
@@ -122,7 +128,7 @@ def grouped(thing: str) -> list[tuple[str, list[tuple[str, str]]]]:
     """[(heading, pieces)] of the menu. A new kind that nobody has put in a group is shown too."""
     names = dict(of(thing))
     groups = [(title, [(k, names.pop(k)) for k in kinds if k in names]) for title, kinds in GROUPS.get(thing, ())]
-    return [*groups, *([("Other", list(names.items()))] if names else [])]
+    return [*groups, *([("Blocks" if thing == "BLOCK" else "Other", list(names.items()))] if names else [])]
 
 
 def remember(thing: str, kind: str) -> None:
@@ -136,6 +142,10 @@ def choose(thing: str, kind: str = "") -> None:
     """A piece of this tool, with its usual size. Without a kind: the one before, or the first."""
     global _ground, _town, _underlay, _vaults
     kind = kind or chosen(thing) or of(thing)[0][0]
+    if thing == "BLOCK":
+        blocks.choose(kind)
+        remember(thing, kind)
+        return
     if thing == "TOWN":
         _town = kind
         return

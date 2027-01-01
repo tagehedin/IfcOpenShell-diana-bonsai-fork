@@ -49,6 +49,7 @@ class DrawOutline(PolylineOperator):
     rounds = True  # points to whole steps, as walls
     asks = "Click a Corner"
     mends = False  # build() can do with an outline that crosses itself
+    more_steps: dict = {}  # shown in the status bar
 
     def __init__(self, *args, **kwargs):
         bpy.types.Operator.__init__(self, *args, **kwargs)
@@ -92,7 +93,7 @@ class DrawOutline(PolylineOperator):
         steps = {self.asks: {"icons": True, "keys": ["MOUSE_LMB"]}}
         if len(self._points()) >= 3:
             steps["Done"] = {"icons": True, "keys": ["EVENT_SPACEKEY", "EVENT_RETURN"]}
-        self.handle_instructions(context, steps, [])
+        self.handle_instructions(context, {**steps, **self.more_steps}, [])
         self.handle_mouse_move(context, event, should_round=self.rounds)
         self.choose_axis(event)
         self.handle_snap_selection(context, event)
