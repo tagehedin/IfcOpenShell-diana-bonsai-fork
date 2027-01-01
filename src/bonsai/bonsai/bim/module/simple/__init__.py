@@ -155,6 +155,7 @@ classes = (
     pick_in_plan.PickInPlan,
     tab_through.TabThrough,
     storey_edit.AddStorey,
+    storey_edit.RemoveStorey,
     storey_edit.EditStorey,
     storey_edit.StoreyText,
     storey_edit.LockStoreys,

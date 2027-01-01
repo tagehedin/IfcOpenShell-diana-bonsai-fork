@@ -472,6 +472,7 @@ def _draw_welcome(s: _Sheet) -> None:
 
 
 PLUS = [[(12, 5), (12, 19)], [(5, 12), (19, 12)]]
+MINUS = [[(5, 12), (19, 12)]]
 PADLOCK = [[(5, 11), (19, 11), (19, 21), (5, 21), (5, 11)]]
 OPEN = PADLOCK + [[(8, 11), (8, 6), (10, 3), (14, 3), (16, 6), (16, 7)]]
 SHUT = PADLOCK + [[(8, 11), (8, 6), (10, 3), (14, 3), (16, 6), (16, 11)]]
@@ -550,7 +551,7 @@ def _draw_ladder(s: _Sheet, scene, rows) -> None:
     if not rows:
         return
     u, size, small, high = s.u, 12 * s.u, 10 * s.u, 38 * s.u
-    wide = min(190 * u, max([_width(r[1], size) for r in rows] + [_width("Whole Building", size) + 14 * u]) + 44 * u)
+    wide = min(190 * u, max([_width(r[1], size) for r in rows] + [_width("Whole Building", size) + 36 * u]) + 44 * u)
     under = s.bottom + s.files  # above the clash files
     room = s.top - under - 190 * u
     fit = max(3, int((room - 60 * u) // high))
@@ -573,6 +574,8 @@ def _draw_ladder(s: _Sheet, scene, rows) -> None:
     _write("Whole Building", x0 + 10 * u, y - 17 * u, size, TEXT if everything else DIM)
     locked = storey_edit.is_locked(scene)
     small_buttons = [(("lock",), SHUT if locked else OPEN)] + ([] if locked else [(("add_storey",), PLUS)])
+    if not locked and len(rows) > 1 and any(r[3] for r in rows):
+        small_buttons.append((("remove_storey",), MINUS))
     for i, (action, mark) in enumerate(small_buttons):
         right = x0 + wide - 2 * u - i * 22 * u
         s.button(right - 21 * u, y - 24 * u, right, y - 2 * u, action)
@@ -1451,6 +1454,7 @@ class Press(bpy.types.Operator):
             "find": "Type what you want to do: a tool, a type, a storey, a drawing, or something with what is selected",
             "lock": "Lock the storeys, or open them for changes: add one, or double click a name or a height",
             "add_storey": "Add a storey",
+            "remove_storey": "Delete the storey you are on. If something is on it you are asked where that goes",
             "scroll": "Show more storeys",
             "scroll_files": "Show more files",
             "dock": "Keep the card at the right edge, or let it open beside what is selected",
@@ -1563,6 +1567,8 @@ class Press(bpy.types.Operator):
             bpy.ops.bim.fork_simple_lock_storeys()
         elif what == "add_storey":
             bpy.ops.bim.fork_simple_add_storey("INVOKE_DEFAULT")
+        elif what == "remove_storey":
+            bpy.ops.bim.fork_simple_remove_storey("INVOKE_DEFAULT", True)
         elif what == "scroll":
             key = id(tool.Ifc.get())
             _first_row[key] = _first_row.get(key, 0) + 3 * rest[0]

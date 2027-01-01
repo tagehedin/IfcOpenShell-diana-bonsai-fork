@@ -74,6 +74,7 @@ from bonsai.bim.module.project import (
     clipping_plane_fill,
     default_units,
     hidden_list,
+    link_in_view,
     link_storeys,
     link_visibility,
     mep_sizes,
@@ -1719,6 +1720,8 @@ class LinkIfc(bpy.types.Operator, ImportHelper, tool.Ifc.Operator):
                 query=self.query,
                 detect_pipe_duct_profiles=self.detect_pipe_duct_profiles,
             )
+            # diana-bonsai-fork: a model can lie far from where one looks
+            link_in_view.look_at(context, tool.Project.get_link_empty_handle(props.links[-1]))
 
 
 class UnlinkIfc(bpy.types.Operator, tool.Ifc.Operator):

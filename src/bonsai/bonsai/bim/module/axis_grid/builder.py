@@ -106,8 +106,9 @@ def _add(grid, which: str, tag: str, line, frame: Matrix):
     return axis
 
 
-def create(origin, angle: float, along: list[float], across: list[float]):
+def create(origin, angle: float, along: list[float], across: list[float], first: tuple[str, str] = ("01", "A")):
     """The numbered axes stand along the direction of the angle, the lettered ones to the left of it."""
+    numbered, lettered = logic.layout(along, across, first)
     frame = Matrix.Translation(Vector(origin)) @ Matrix.Rotation(angle, 4, "Z")
     obj = bpy.data.objects.new("Grid", None)
     obj.matrix_world = frame
@@ -118,7 +119,6 @@ def create(origin, angle: float, along: list[float], across: list[float]):
     bpy.context.view_layer.update()
     bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj)
     obj.empty_display_size = 0.2
-    numbered, lettered = logic.layout(along, across)
     for which, axes in (("UAxes", lettered), ("VAxes", numbered)):
         for tag, start, end in axes:
             _add(grid, which, tag, (start, end), frame)
@@ -177,6 +177,45 @@ def set_distance(axis, metres: float) -> None:
         return {i: p + by if p > places[at] + logic.SAME else p for i, p in places.items()}
 
     _rearranged(axis, change)
+
+
+def past(axis) -> list[tuple[str, float] | None]:
+    """[(name, metres)] for its start and its end: how far it goes on past the last axis that crosses it there."""
+    if not is_straight(axis):
+        return [None, None]
+    grid = grid_of(axis)
+    mine, frame = list_of(axis)[1], frame_of(grid)
+    others = [a for a in all_of(grid) if a not in mine and is_straight(a)]
+    found = logic.past(line_of(axis, frame), [line_of(a, frame) for a in others])
+    return [(others[f[0]].AxisTag or "-", f[1]) if f else None for f in found]
+
+
+def set_past(axis, at_end: bool, metres: float, alone: bool = False) -> int:
+    """Those beside it that end at the same place go along, as they stand in line on a drawing."""
+    now = past(axis)[at_end]
+    if now is None:
+        raise logic.GridError("No axis crosses it")
+    grid = grid_of(axis)
+    frame, count = frame_of(grid), 0
+    line = line_of(axis, frame)
+    dx, dy = logic.direction(line)
+    place = lambda p: p[0] * dx + p[1] * dy
+    for other in [axis] if alone else list_of(axis)[1]:
+        if not is_straight(other):
+            continue
+        its = line_of(other, frame)
+        ex, ey = logic.direction(its)
+        if abs(dx * ey - dy * ex) > 1e-3:
+            continue
+        end = at_end if dx * ex + dy * ey > 0 else not at_end
+        if abs(place(its[end]) - place(line[at_end])) > 0.005:
+            continue
+        by = metres - now[1]
+        if math.dist(*its) + by < 0.5:
+            raise logic.GridError(f"Axis {other.AxisTag} would be gone")
+        _write(other, logic.longer(its, end, by), frame)
+        count += 1
+    return count
 
 
 def add_after(axis):

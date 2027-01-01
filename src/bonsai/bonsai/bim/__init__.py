@@ -138,6 +138,7 @@ modules = {
     "terrain": None,  # fork: ground from height lines, streams, waterfalls and strewn nature (bim/module/terrain)
     "pool": None,  # fork: pools (basin, water and the hole for them), holes in floors (bim/module/pool)
     "town": None,  # fork: town plans, blocks, roads, parks, sea and old town (bim/module/town)
+    "base_point": None,  # fork: the slice of pie in the origin that shows that models lie right (bim/module/base_point)
     "axis_grid": None,  # fork: grids that are clicked out and changed axis by axis (bim/module/axis_grid)
     "vaulted_roof": None,  # fork: vaults between roof lines, arches, branched columns (bim/module/vaulted_roof)
     "parallax": None,  # fork: the view follows the head, seen by the web camera (bim/module/parallax)

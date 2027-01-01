@@ -39,6 +39,8 @@ def assign_scene_units(ifc: type[tool.Ifc], unit: type[tool.Unit]) -> None:
                 units.append(ifc.run("unit.add_conversion_based_unit", name=name))
     units.extend(unit.add_structural_units())
     if units:
+        # fork: a project that does not say that its angles are radians gets arcs turned the wrong way
+        units.append(ifc.run("unit.add_si_unit", unit_type="PLANEANGLEUNIT"))
         ifc.run("unit.assign_unit", units=units)
 
 

@@ -44,6 +44,19 @@ class ForkGridProperties(bpy.types.PropertyGroup):
         name="Across", default="2x6000", description=f"Distances between the lettered axes. {ABOUT}"
     )
 
+    along_first: bpy.props.StringProperty(
+        name="First Along", default="01", description="Name of the first numbered axis, such as 01 or B1"
+    )
+    across_first: bpy.props.StringProperty(
+        name="First Across", default="A", description="Name of the first lettered axis, such as A or A1"
+    )
+
+    def first(self) -> tuple[str, str]:
+        names = self.along_first.strip() or "01", self.across_first.strip() or "A"
+        if any("/" in name for name in names):
+            raise logic.GridError("Write the names without /")
+        return names
+
     def to_places(self) -> tuple[list[float], list[float]]:
         out = []
         for text in (self.along, self.across):
@@ -112,9 +125,9 @@ def _draw_names() -> None:
     blf.disable(0, blf.SHADOW)
 
 
-def _show(along: list[float], across: list[float]) -> None:
+def _show(along: list[float], across: list[float], first: tuple[str, str]) -> None:
     stop_showing()
-    numbered, lettered = logic.layout(along, across)
+    numbered, lettered = logic.layout(along, across, first)
     _axes[:] = numbered + lettered
     add = bpy.types.SpaceView3D.draw_handler_add
     _handles.append(add(_draw_lines, (), "WINDOW", "POST_VIEW"))
@@ -142,11 +155,13 @@ class DrawGrid(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
     def _invoke(self, context, event):
         try:
             self.places = context.window_manager.fork_grid.to_places()
+            self.first = context.window_manager.fork_grid.first()
+            logic.layout(*self.places, self.first)
         except logic.GridError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         result = super()._invoke(context, event)
-        _show(*self.places)
+        _show(*self.places, self.first)
         return result
 
     def cleanup(self, context):
@@ -172,7 +187,7 @@ class DrawGrid(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
         self.tool_state.plane_method = None
         self.cleanup(context)
         storey = tool.Root.get_default_container_elevation()
-        grid = builder.create((*points[0], storey), angle, *self.places)
+        grid = builder.create((*points[0], storey), angle, *self.places, self.first)
         for obj in context.selected_objects:
             obj.select_set(False)
         self.report({"INFO"}, f"{len(builder.all_of(grid))} axes. Click the letter or number of one to change it")
@@ -228,12 +243,25 @@ class ChangeAxis(OfAxis, bpy.types.Operator):
     bl_label = "Change Axis"
     bl_options = {"REGISTER", "UNDO", "INTERNAL"}
 
-    what: bpy.props.EnumProperty(items=[("DISTANCE", "Distance", ""), ("ADD", "Add", ""), ("REMOVE", "Remove", "")])
+    what: bpy.props.EnumProperty(
+        items=[
+            ("DISTANCE", "Distance", ""),
+            ("START", "Past the First", ""),
+            ("END", "Past the Last", ""),
+            ("ADD", "Add", ""),
+            ("REMOVE", "Remove", ""),
+        ]
+    )
     value: bpy.props.FloatProperty(description="mm")
 
     def change(self, context, axis):
         if self.what == "DISTANCE":
             builder.set_distance(axis, round(self.value / 1000, 6))
+            return
+        if self.what in ("START", "END"):
+            count = builder.set_past(axis, self.what == "END", round(self.value / 1000, 6))
+            if count > 1:
+                self.report({"INFO"}, f"{count} axes that ended in line end in line still")
             return
         if self.what == "ADD":
             axis = builder.add_after(axis)

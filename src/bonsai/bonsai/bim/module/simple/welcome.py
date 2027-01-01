@@ -22,6 +22,8 @@ import bpy
 
 import bonsai.tool as tool
 
+from . import storey_edit
+
 RECENT = 5
 NEW = "fork_simple_new_project"  # on the scene: begun here, so the first save makes a .blend beside the IFC too
 
@@ -86,6 +88,8 @@ class NewProject(bpy.types.Operator, tool.Ifc.Operator):
                 if obj := tool.Ifc.get_object(element):
                     tool.Root.set_object_name(obj, element)
                     tool.Collector.assign(obj)
+        for storey in ifc_file.by_type("IfcBuildingStorey"):
+            storey_edit.write_elevation(storey)
         tool.Spatial.import_spatial_decomposition()  # its list still has the names from before
         return {"FINISHED"}
 

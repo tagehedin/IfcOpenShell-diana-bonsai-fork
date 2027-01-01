@@ -651,6 +651,35 @@ def _choose_colour() -> None:
     bpy.context.window_manager.popup_menu(draw, title="Colour of the Tiles")
 
 
+def _base_point(element) -> dict | None:
+    from bonsai.bim.module.base_point import builder
+
+    return builder.data_of(element)
+
+
+def _choose_discipline() -> None:
+    from bonsai.bim.module.base_point import logic
+
+    def draw(menu, context):
+        for letter, (about, _eighth, _colour) in logic.DISCIPLINES.items():
+            menu.layout.operator("bim.fork_base_point", text=f"{letter}  {about}").discipline = letter
+
+    bpy.context.window_manager.popup_menu(draw, title="Whose Model")
+
+
+def _renew_base_point() -> None:
+    _obj, element = subject(bpy.context)
+    bpy.ops.bim.fork_base_point("EXEC_DEFAULT", True, discipline=_base_point(element)["Discipline"])
+
+
+def _of_base_point(key: str, form: str = "{}") -> Callable:
+    def read(obj, element) -> str | None:
+        found = (_base_point(element) or {}).get(key)
+        return None if found is None else form.format(found)
+
+    return read
+
+
 def _axis_name(obj, element) -> str:
     return element.AxisTag or "-"
 
@@ -665,6 +694,33 @@ def _axis_distance(way: int) -> Callable:
         return found[0] if found and found[1] == way else None
 
     return read
+
+
+def _axis_past(end: int) -> Callable:
+    def read(obj, element) -> float | None:
+        from bonsai.bim.module.axis_grid import builder
+
+        found = builder.past(element)[end]
+        return found[1] if found else None
+
+    return read
+
+
+def _axis_past_name(end: int) -> Callable:
+    def read(obj, element) -> str:
+        from bonsai.bim.module.axis_grid import builder
+
+        found = builder.past(element)[end]
+        return f"Past {found[0]}" if found else "Past"
+
+    return read
+
+
+_AXIS_ENDS = {"AXIS_START": 0, "AXIS_END": 1}
+
+
+def _set_axis_past(what: str) -> Callable:
+    return lambda metres: bpy.ops.bim.fork_grid_change("EXEC_DEFAULT", True, what=what, value=metres * 1000)
 
 
 def _change_axis(what: str) -> Callable:
@@ -800,9 +856,18 @@ ITEMS = {
     "ARCH_SPAN": Item("Span", FACT, lambda obj, element: f"{(_vaulted(element) or {}).get('span', 0) * 1000:.0f}"),
     "ARCH_RISE": Item("Rise", NUMBER, _of_vaulted("rise"), _change_vaulted("rise"), "From the feet to the top", 0.2),
     "ARCH_DEPTH": Item("Depth", NUMBER, _of_vaulted("deep"), _change_vaulted("deep"), "Between its two pipes", 0.2),
+    "BASE_DISCIPLINE": Item("Discipline", CHOICE, _of_base_point("Discipline"), _choose_discipline, "Whose model this is. Each has its own eighth of the pie"),
+    "BASE_DATE": Item("Date", FACT, _of_base_point("Date")),
+    "BASE_EAST": Item("East", FACT, _of_base_point("Easting", "{:.3f}")),
+    "BASE_NORTH": Item("North", FACT, _of_base_point("Northing", "{:.3f}")),
+    "BASE_TURN": Item("Turned", FACT, _of_base_point("North", "{:.2f}°")),
+    "BASE_MAP": Item("Place on the Map", BUTTON, None, _run("fork_base_point_map"), "Where on the map the origin is, and where north is"),
+    "BASE_RENEW": Item("Bring Up to Date", BUTTON, None, _renew_base_point, "Today's date, and north and the place on the map as the project has them now"),
     "AXIS_NAME": Item("Name", CHOICE, _axis_name, _run("fork_grid_rename"), "Change its name, here and in the drawings"),
     "AXIS_NEXT": Item("To Next", NUMBER, _axis_distance(1), _set_axis_distance, "Between this axis and the next. Those after it move along. Walls and columns stay"),
     "AXIS_BEFORE": Item("To Previous", NUMBER, _axis_distance(-1), _set_axis_distance, "Between this axis and the one before it. Walls and columns stay"),
+    "AXIS_START": Item("Past the First", NUMBER, _axis_past(0), _set_axis_past("START"), "How far it goes on past the first axis that crosses it. Those beside it that end in line go along", 0.0),
+    "AXIS_END": Item("Past the Last", NUMBER, _axis_past(1), _set_axis_past("END"), "How far it goes on past the last axis that crosses it. Those beside it that end in line go along", 0.0),
     "AXIS_ADD": Item("Add Axis", BUTTON, None, _change_axis("ADD"), "One more after this one: half way to the next, or as far on as the one before"),
     "AXIS_COLUMNS": Item("Add Columns", BUTTON, None, lambda: bpy.ops.bim.fork_grid_columns("EXEC_DEFAULT", True), "Place the column type that was chosen last wherever this grid's axes cross"),
     "AXIS_REMOVE": Item("Take Axis Away", BUTTON, None, _change_axis("REMOVE"), "Only this one"),
@@ -866,7 +931,18 @@ BLOCK = ("BLOCK_PATTERN", "BLOCK_HEIGHT", "BLOCK_DEPTH", "BLOCK_CORNER")
 VAULTS = ("VAULT_LINE", "VAULT_START", "VAULT_MIDDLE", "VAULT_END", "VAULT_RISE", "VAULT_CURVE", "VAULT_MOSAIC",
           "VAULT_COLOUR", "VAULT_TILE", "VAULT_THICKNESS", "VAULT_RIBS", "VAULT_BEAMS", "VAULT_REMOVE")  # fmt: skip
 ARCH = ("ARCH_RISE", "ARCH_DEPTH", "ARCH_SPAN", "ABOVE", "COPY")
-AXIS = ("AXIS_NAME", "AXIS_NEXT", "AXIS_BEFORE", "AXIS_ADD", "AXIS_REMOVE", "GRID_REMOVE", "GRID_READ")
+AXIS = (
+    "AXIS_NAME",
+    "AXIS_NEXT",
+    "AXIS_BEFORE",
+    "AXIS_START",
+    "AXIS_END",
+    "AXIS_ADD",
+    "AXIS_REMOVE",
+    "GRID_REMOVE",
+    "GRID_READ",
+)
+BASE_POINT = ("BASE_DISCIPLINE", "BASE_DATE", "BASE_EAST", "BASE_NORTH", "BASE_TURN", "BASE_MAP", "BASE_RENEW")
 GROUND = ("GROUND_LINE", "GROUND_AREA", "GROUND_STREAM", "GROUND_TREE", "GROUND_FIT")
 CARDS = (
     (
@@ -1070,6 +1146,8 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
             alone = element.ObjectType == "BUILDING"
             title = "Building" if alone else "Block"
             keys = [k for k in (*BLOCK, "COPY") if not (alone and k == "BLOCK_PATTERN")]
+        elif _base_point(element):
+            title, keys = "Base Point", list(BASE_POINT)
         elif flat := _flat(element):
             title, keys = FLATS[flat["role"]], list(FLAT)
         elif vaulted := _vaulted(element):
@@ -1098,6 +1176,8 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
                 break
         if None in values:
             continue
+        if key in _AXIS_ENDS:
+            item = item._replace(label=_axis_past_name(_AXIS_ENDS[key])(obj, element))
         same = all(abs(v - values[0]) < 1e-5 if isinstance(v, float) else v == values[0] for v in values)
         found.append((key, item, values[0] if same else "differs"))
     result = (title or _plain_name(element), found)

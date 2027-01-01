@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
 from functools import partial
 from typing import Any, Literal, get_args
@@ -27,6 +27,7 @@ import ifcopenshell.api.geometry
 import ifcopenshell.api.owner.settings
 import ifcopenshell.api.project
 import ifcopenshell.api.type
+import ifcopenshell.api.unit
 import ifcopenshell.ifcopenshell_wrapper as W
 import ifcopenshell.util.element
 import ifcopenshell.util.geolocation
@@ -206,6 +207,10 @@ class Usecase:
     assume_asset_uniqueness_by_name: bool
     whitelisted_inverse_attributes: dict[str, list[str]]
 
+    _angle_factor: float | None = None
+    _has_angle_unit: bool | None = None
+    _profile_names: Counter | None = None
+
     added_elements: dict[int, ifcopenshell.entity_instance]
     """Elements added with ``add_element``."""
 
@@ -225,6 +230,7 @@ class Usecase:
         self.added_elements: dict[int, ifcopenshell.entity_instance] = {}
         self.reuse_identities = reuse_identities
         self.whitelisted_inverse_attributes = {}
+        self._shapes: dict[tuple, tuple] = {}
         self.base_material_class = "IfcMaterial" if self.file.schema == "IFC2X3" else "IfcMaterialDefinition"
         self.assume_asset_uniqueness_by_name = assume_asset_uniqueness_by_name
 
@@ -340,10 +346,7 @@ class Usecase:
             return None
 
         elif element.is_a("IfcProfileDef"):
-            profile_name = element.ProfileName
-            if profile_name is None:
-                return None
-            return next((e for e in self.file.by_type("IfcProfileDef") if e.ProfileName == profile_name), None)
+            return self.reuse_identities.get(element.identity()) or self.find_profile(element)
         elif element.is_a("IfcPresentationStyle"):
             name = element.Name
             if name is None:
@@ -365,6 +368,53 @@ class Usecase:
 
         else:
             return None
+
+    def find_profile(self, element: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance | None:
+        """fork: the project's own profile of this name. A name alone is not enough: Revit gives every profile of an
+        object the same one, and then each letter of a sign took the shape of the first."""
+        if (name := element.ProfileName) is None:
+            return None
+        if not (found := [e for e in self.file.by_type("IfcProfileDef") if e.ProfileName == name]):
+            return None
+        shape = self.shape_of(element, self.library)
+        for candidate in found:
+            if self.shape_of(candidate, self.file) == shape:
+                return candidate
+        if element.is_a("IfcArbitraryClosedProfileDef") or element.is_a("IfcArbitraryOpenProfileDef"):
+            return None  # its shape is drawn, and not given by what it is called
+        if self._profile_names is None:
+            self._profile_names = Counter(p.ProfileName for p in self.library.by_type("IfcProfileDef"))
+        # one that has a name of its own, such as HEA200: the project may have changed it on purpose
+        return found[0] if len(found) == 1 and self._profile_names[name] == 1 else None
+
+    def shape_of(self, entity: ifcopenshell.entity_instance, file: ifcopenshell.file) -> tuple:
+        """fork: all that decides its shape, in metres and radians, to compare it with one from another file."""
+        if (key := (file is self.library, entity.id())) in self._shapes:
+            return self._shapes[key]
+        length = ifcopenshell.util.unit.calculate_unit_scale(file)
+        angle = ifcopenshell.util.unit.calculate_unit_scale(file, "PLANEANGLEUNIT")
+
+        def plain(value: Any, scale: float) -> Any:
+            if isinstance(value, ifcopenshell.entity_instance):
+                if value.id():
+                    return self.shape_of(value, file)
+                value = value.wrappedValue
+            if isinstance(value, tuple):
+                return tuple(plain(v, scale) for v in value)
+            return round(value * scale, 6) if isinstance(value, float) else value
+
+        on_circle = entity.is_a("IfcTrimmedCurve") and entity.BasisCurve.is_a("IfcConic")
+        parts: list[Any] = [entity.is_a()]
+        for attribute, value in zip(entity.declaration.all_attributes(), entity):
+            if attribute.name() == "ProfileName":
+                continue
+            kind = str(attribute.type_of_attribute())
+            scale = length if "LengthMeasure: " in kind else angle if "PlaneAngleMeasure: " in kind else 1.0
+            if on_circle and attribute.name() in ("Trim1", "Trim2"):
+                scale = angle
+            parts.append(plain(value, scale))
+        self._shapes[key] = tuple(parts)
+        return self._shapes[key]
 
     def append_material(self, element: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance | None:
         self.whitelisted_inverse_attributes = {
@@ -418,6 +468,8 @@ class Usecase:
             "IfcProductDefinitionShape": ["HasShapeAspects"],
             "IfcRepresentationMap": ["HasShapeAspects"],
         }
+        if existing := self.by_guid(element.GlobalId):  # fork: taken in before: it stopped halfway with an error
+            return existing
         self.existing_contexts = list(self.file.by_type("IfcGeometricRepresentationContext"))
         new_element = self.add_element(element)
         self.reuse_existing_contexts()
@@ -672,7 +724,14 @@ class Usecase:
             # file.add doesn't convert units for IfcLengthMeasure entities.
             if element.is_a("IfcLengthMeasure"):
                 return ifc_file.create_entity(element.is_a(), element.wrappedValue * get_conversion_factor())
-            return ifc_file.add(element)
+            # fork: and not for angles either
+            if element.id() == 0 or self.angles_are_the_same():
+                return ifc_file.add(element)
+            last = ifc_file.get_max_id()
+            new = ifc_file.add(element)
+            for entity in [e for e in ifc_file.traverse(new) if e.id() > last]:
+                self.convert_angles(entity)
+            return new
 
         reuse_identities = self.reuse_identities
         element_identity = element.identity()
@@ -716,14 +775,10 @@ class Usecase:
         # if some class is present here but not in `get_existing_element`,
         # then it might create duplicated subelements.
         if element.is_a("IfcProfileDef"):
-            profile_name = element.ProfileName
-            if profile_name is not None:
-                existing_profile = next(
-                    (e for e in ifc_file.by_type("IfcProfileDef") if e.ProfileName == profile_name), None
-                )
-                if existing_profile is not None:
-                    reuse_identities[element_identity] = existing_profile
-                    return existing_profile
+            existing_profile = self.find_profile(element)
+            if existing_profile is not None:
+                reuse_identities[element_identity] = existing_profile
+                return existing_profile
 
         elif element.is_a("IfcMaterial"):
             material_name = element.Name
@@ -833,4 +888,57 @@ class Usecase:
         for attr_index, attr_value in attrs.items():
             new[attr_index] = attr_value
 
+        if not self.angles_are_the_same():
+            self.convert_angles(new)
         return new
+
+    def angle_factor(self) -> float:
+        """fork: from the library's unit for angles to the project's. Revit writes degrees, a new project here has radians."""
+        if self._angle_factor is None:
+            scales = [
+                ifcopenshell.util.unit.calculate_unit_scale(f, "PLANEANGLEUNIT") for f in (self.library, self.file)
+            ]
+            factor = scales[0] / scales[1]
+            self._angle_factor = 1.0 if abs(factor - 1.0) < 1e-9 else factor
+        return self._angle_factor
+
+    def angles_are_the_same(self) -> bool:
+        """fork: nothing to do for angles"""
+        if self._has_angle_unit is None:
+            self._has_angle_unit = bool(ifcopenshell.util.unit.get_project_unit(self.file, "PLANEANGLEUNIT"))
+        return self._has_angle_unit and self.angle_factor() == 1.0
+
+    def say_angle_unit(self) -> None:
+        """fork: angles are turned the wrong way in a project that does not say which unit they have."""
+        if not self._has_angle_unit:
+            unit = ifcopenshell.api.unit.add_si_unit(self.file, unit_type="PLANEANGLEUNIT")
+            ifcopenshell.api.unit.assign_unit(self.file, units=[unit])
+            self._has_angle_unit = True
+
+    def convert_angles(self, entity: ifcopenshell.entity_instance) -> None:
+        """fork: what was copied as it stands: angles, and the places on a circle where an arc starts and ends."""
+        factor = self.angle_factor()
+        if entity.is_a("IfcTrimmedCurve"):
+            if entity.BasisCurve.is_a("IfcConic"):
+                self.say_angle_unit()
+                for name in ("Trim1", "Trim2"):
+                    trims = [
+                        self.file.create_entity("IfcParameterValue", t.wrappedValue * factor)
+                        if t.is_a("IfcParameterValue")
+                        else t
+                        for t in getattr(entity, name)
+                    ]
+                    setattr(entity, name, trims)
+            return
+        for index, attribute in enumerate(entity.declaration.all_attributes()):
+            value = entity[index]
+            if isinstance(value, float) and "PlaneAngleMeasure: " in str(attribute.type_of_attribute()):
+                self.say_angle_unit()
+                entity[index] = value * factor
+            elif (
+                isinstance(value, ifcopenshell.entity_instance)
+                and value.is_a() in ("IfcPlaneAngleMeasure", "IfcPositivePlaneAngleMeasure")
+                and not getattr(entity, "Unit", None)
+            ):
+                self.say_angle_unit()
+                entity[index] = self.file.create_entity(value.is_a(), value.wrappedValue * factor)

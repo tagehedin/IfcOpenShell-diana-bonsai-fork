@@ -23,6 +23,7 @@ from typing import NamedTuple
 import bpy
 
 import bonsai.tool as tool
+from bonsai.bim.module.base_point import logic as base_point
 from bonsai.bim.module.model import value_live
 from bonsai.bim.module.model.grid import parse_spacings
 from bonsai.bim.module.town import logic as town
@@ -40,6 +41,7 @@ class Next(NamedTuple):
     of: str = ""  # a group of the window manager instead, which counts in mm
     turns_off: str = ""  # what would give another value than the typed one
     distances: bool = False  # several of them, as 6000, 2x5400: kept as they are written
+    words: bool = False  # a name, kept as it is written
 
     def holder(self):
         return getattr(bpy.context.window_manager, self.of) if self.of else tool.Model.get_model_props()
@@ -83,6 +85,7 @@ VALUES = {
             of="fork_grid",
             distances=True,
         ),
+        Next("From", "along_first", about="Name of the first of these axes: 01, or B1", of="fork_grid", words=True),
         Next(
             "Between A, B …",
             "across",
@@ -90,6 +93,7 @@ VALUES = {
             of="fork_grid",
             distances=True,
         ),
+        Next("From", "across_first", about="Name of the first of these axes: A, or A1", of="fork_grid", words=True),
     ),
     "WALL": (HEIGHT, Next("Base", "rl1", about="How high above the storey the next one starts"), LINE),
     "FLOOR": (Next("Level", "rl_slab", about="Height of the next floor's top above the storey"),),
@@ -138,6 +142,15 @@ VALUES = {
             0.1,
             "The panes are equally wide, and no wider than this",
             of="fork_curtain_wall",
+        ),
+    ),
+    "BASE_POINT": (
+        Next(
+            "Discipline",
+            "discipline",
+            about="Whose model this is. Each has its own eighth of the pie",
+            choices=tuple((k, f"{k} {about}") for k, (about, _eighth, _colour) in base_point.DISCIPLINES.items()),
+            of="fork_base_point",
         ),
     ),
     "POOL": (
@@ -300,7 +313,7 @@ def shown(value: Next) -> str:
         return dict(value.choices).get(getattr(value.holder(), value.prop), "")
     if typing == value.prop:
         return f"{text}|"
-    if value.distances:
+    if value.distances or value.words:
         return getattr(value.holder(), value.prop)
     return f"{value.read():.0f}"
 
@@ -346,6 +359,9 @@ class TypeNext(bpy.types.Operator):
         global wrong
         if text:
             value = next(v for v in of_thing(self.thing) if v.prop == typing)
+            if value.words:
+                setattr(value.holder(), value.prop, " ".join(text.split()))
+                return True
             if value.distances:
                 wrong = not parse_spacings(text)
                 if not wrong:
@@ -359,9 +375,13 @@ class TypeNext(bpy.types.Operator):
         return True
 
     def typed(self, context, event) -> str:
-        if not next(v.distances for v in of_thing(self.thing) if v.prop == typing):
-            return card.typed(context, event)
+        value = next(v for v in of_thing(self.thing) if v.prop == typing)
         pasted = event.type == "V" and (event.ctrl or event.oskey)
+        if value.words:
+            new = context.window_manager.clipboard[:20] if pasted else event.unicode
+            return new if new.isprintable() and "/" not in new and len(text) + len(new) <= 20 else ""
+        if not value.distances:
+            return card.typed(context, event)
         new = " ".join(context.window_manager.clipboard.split())[:200] if pasted else event.ascii.lower()
         return new if all(c in "0123456789.,;x m" for c in new) else ""
 

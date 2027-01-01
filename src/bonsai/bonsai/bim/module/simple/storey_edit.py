@@ -25,7 +25,7 @@ import ifcopenshell.util.unit
 from mathutils import Matrix
 
 import bonsai.tool as tool
-from bonsai.bim.module.spatial import next_storey, storey_field, storey_order
+from bonsai.bim.module.spatial import container_delete, next_storey, storey_field, storey_order
 
 from . import card, storeys
 
@@ -67,6 +67,13 @@ def _refusal(name: str, but: int = 0) -> str:
     return ""
 
 
+def write_elevation(storey) -> None:
+    """Other programs read the height there, and not from where the storey is placed."""
+    height = round(ifcopenshell.util.placement.get_storey_elevation(storey), 6)
+    if storey.Elevation is None or abs(storey.Elevation - height) > 1e-6:
+        tool.Ifc.run("attribute.edit_attributes", product=storey, attributes={"Elevation": height})
+
+
 class AddStorey(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_simple_add_storey"
     bl_label = "New Storey"
@@ -105,6 +112,43 @@ class AddStorey(bpy.types.Operator, tool.Ifc.Operator):
             level=self.height,
             has_level=True,
         )
+        write_elevation(next(s for s in tool.Ifc.get().by_type("IfcBuildingStorey") if s.Name == self.name.strip()))
+        return {"FINISHED"}
+
+
+class RemoveStorey(bpy.types.Operator, tool.Ifc.Operator):
+    """The storey that is drawn on. What is on it: Bonsai's own window asks whether it moves or goes too."""
+
+    bl_idname = "bim.fork_simple_remove_storey"
+    bl_label = "Delete Storey"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return tool.Ifc.get() is not None and not is_locked(context.scene)
+
+    def invoke(self, context, event):
+        storey = tool.Root.get_default_container()
+        if storey is None or not storey.is_a("IfcBuildingStorey"):
+            self.report({"ERROR"}, "Click the storey first")
+            return {"CANCELLED"}
+        tree = container_delete.get_container_tree(storey)
+        if len(tree) > 1 or container_delete.get_contents(tree):
+            bpy.ops.bim.delete_container("INVOKE_DEFAULT", container=storey.id())
+            return {"CANCELLED"}  # that one is a step of its own to undo
+        return self.execute(context)
+
+    def _execute(self, context):
+        storey, name = tool.Root.get_default_container(), ""
+        others = [s for s in tool.Ifc.get().by_type("IfcBuildingStorey") if s != storey]
+        if storey is None or not storey.is_a("IfcBuildingStorey") or not others:
+            return {"CANCELLED"}
+        name, height = storey.Name, ifcopenshell.util.placement.get_storey_elevation(storey)
+        nearest = min(others, key=lambda s: abs(ifcopenshell.util.placement.get_storey_elevation(s) - height))
+        bpy.ops.bim.delete_container(container=storey.id())
+        tool.Spatial.set_default_container(nearest)
+        storey_field.sort_list_soon()
+        self.report({"INFO"}, f"{name} is deleted. Nothing was on it")
         return {"FINISHED"}
 
 
@@ -186,9 +230,7 @@ def move_storey(context, storey, up: float) -> int:
     for element in [storey, *contents]:
         if isinstance(obj := tool.Ifc.get_object(element), bpy.types.Object):
             tool.Geometry.record_object_position(obj)
-    if storey.Elevation is not None:
-        elevation = storey.Elevation + up / unit
-        tool.Ifc.run("attribute.edit_attributes", product=storey, attributes={"Elevation": elevation})
+    write_elevation(storey)
     return count
 
 

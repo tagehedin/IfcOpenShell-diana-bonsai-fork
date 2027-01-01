@@ -65,6 +65,7 @@ OTHERS = {
     "CABLE_CARRIER": ("Cable Carrier", "bim.cable_carrier_tool", "IfcCableCarrierSegmentType", "", "", [[(2, 8), (22, 8)], [(2, 16), (22, 16)], [(5, 8), (5, 16)], [(9.5, 8), (9.5, 16)], [(14, 8), (14, 16)], [(18.5, 8), (18.5, 16)]]),
     "VAULTS": ("Vaulted Roof", "builtin.select_box", None, "fork_vaulted_roof_draw", "BIM_PT_fork_vaulted_roof", [[(2, 16), (4, 10), (7, 8), (10, 11), (12, 16)], [(12, 16), (14, 7), (17, 4), (20, 8), (22, 16)], [(2, 20), (22, 20)]]),
     "TOWN": ("Town", "builtin.select_box", None, "fork_town_draw", "BIM_PT_fork_town", [[(3, 3), (10, 3), (10, 10), (3, 10), (3, 3)], [(14, 3), (21, 3), (21, 10), (14, 10), (14, 3)], [(3, 14), (10, 14), (10, 21), (3, 21), (3, 14)], [(14, 21), (21, 21), (21, 14), (14, 21)]]),
+    "BASE_POINT": ("Base Point", "builtin.select_box", None, "fork_base_point", "", [[(12, 12), (3, 12), (4, 7.5), (6, 5), (12, 12)], [(12, 3), (12, 21)], [(12, 12), (21, 12)]]),
 }  # fmt: skip
 ALL = {**THINGS, **OTHERS}
 MANAGE = "MANAGE"

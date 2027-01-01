@@ -45,11 +45,24 @@ def number_of(tag: str) -> int:
     return number - 1
 
 
-def layout(along: list[float], across: list[float]) -> tuple[list, list]:
-    """(numbered, lettered) axes, each [(name, start, end)]. along: where the numbered ones stand, across: the lettered."""
-    numbered = [(str(i + 1).zfill(2), (x, across[0] - BEYOND), (x, across[-1] + BEYOND)) for i, x in enumerate(along)]
-    lettered = [(letters(i), (along[0] - BEYOND, y), (along[-1] + BEYOND, y)) for i, y in enumerate(across)]
-    return numbered, lettered
+def names(first: str, count: int) -> list[str]:
+    """The first and those after it: 01, 02 …; A, B …; B1, B2 …"""
+    out = [first]
+    while len(out) < count:
+        out.append(next_name(out[-1], set(out), False))
+    return out
+
+
+def layout(along: list[float], across: list[float], first: tuple[str, str] = ("01", "A")) -> tuple[list, list]:
+    """(numbered, lettered) axes, each [(name, start, end)]. along: where the numbered ones stand, across: the lettered.
+    first: what the first of each is called."""
+    numbered, lettered = names(first[0], len(along)), names(first[1], len(across))
+    if same := set(numbered) & set(lettered):
+        raise GridError(f"Two axes would be called {min(same)}. Give the first ones other names")
+    return (
+        [(n, (x, across[0] - BEYOND), (x, across[-1] + BEYOND)) for n, x in zip(numbered, along)],
+        [(n, (along[0] - BEYOND, y), (along[-1] + BEYOND, y)) for n, y in zip(lettered, across)],
+    )
 
 
 def direction(line) -> tuple[float, float]:
@@ -113,6 +126,29 @@ def next_name(tag: str, taken: set[str], between: bool) -> str:
     else:
         options = (f"{tag}{i}" for i in range(1, 700))
     return next(o for o in options if o not in taken)
+
+
+def past(line, others: list) -> tuple[tuple[int, float] | None, tuple[int, float] | None]:
+    """How far the line goes on past the outermost of the lines that cross it: (which, metres) at its start and end."""
+    dx, dy = direction(line)
+    found = []
+    for i, other in enumerate(others):
+        ex, ey = direction(other)
+        if abs(d := dx * ey - dy * ex) > 0.02:
+            (x0, y0), (x1, y1) = line[0], other[0]
+            found.append((((x1 - x0) * ey - (y1 - y0) * ex) / d, i))
+    if not found:
+        return None, None
+    (low, first), (high, last) = min(found), max(found)
+    return (first, low), (last, math.dist(*line) - high)
+
+
+def longer(line, at_end: bool, by: float) -> tuple:
+    dx, dy = direction(line)
+    start, end = line
+    if at_end:
+        return start, (end[0] + dx * by, end[1] + dy * by)
+    return (start[0] - dx * by, start[1] - dy * by), end
 
 
 def crossing(a, b) -> tuple[float, float] | None:
