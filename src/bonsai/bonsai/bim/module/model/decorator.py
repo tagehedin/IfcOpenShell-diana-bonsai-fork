@@ -1676,6 +1676,12 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
             return {"verts": [tuple(combined_m @ v) for v in flat["raw_verts"]], "edges": flat["edges"], "tris": []}
         combined_m = translate_mouse @ rot_mat @ translate_rl @ self.obj_matrix_i
         data["verts"] = [tuple(combined_m @ v) for v in data["raw_verts"]]
+        if relating_type.is_a("IfcDoorType") or relating_type.is_a("IfcDoorStyle"):  # fork: which way it will open
+            if swing := fork_new_shape.lines(relating_type, [("Plan", "Body", "PLAN_VIEW")]):
+                at, first = translate_mouse @ rot_mat @ translate_rl, len(data["verts"])
+                edges = [(a + first, b + first) for a, b in swing["edges"]]
+                verts = data["verts"] + [tuple(at @ v) for v in swing["raw_verts"]]
+                return {"verts": verts, "edges": [*data["edges"], *edges], "tris": data["tris"]}
         return data
 
 

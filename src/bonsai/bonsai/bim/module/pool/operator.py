@@ -21,6 +21,7 @@ import shapely
 
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
+from bonsai.bim.module.model import fork_start_from
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 from bonsai.bim.module.model.slab import outline_is_closed
@@ -63,6 +64,8 @@ class DrawOutline(PolylineOperator):
 
     def _points(self) -> list:
         """The corners, each once, in metres."""
+        if fork_start_from.waiting():
+            return []
         data, points = tool.Model.get_polyline_props().insertion_polyline, []
         for p in data[0].polyline_points if data else ():
             if not points or abs(p.x - points[-1][0]) + abs(p.y - points[-1][1]) > 0.001:

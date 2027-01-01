@@ -328,6 +328,11 @@ class Polyline(bonsai.core.tool.Polyline):
             if (towards := fork_side_view.towards_viewer(context, tool_state)) is not None:  # fork
                 before = second_to_last_point if len(polyline_points) > 1 else None
                 rot_vector = fork_side_view.direction(towards, last_point, before, math.degrees(angle))
+            elif max(abs(second_to_last_point.z - last_point.z), abs(snap_vector.z - last_point.z)) < 1e-5:
+                # fork: in the plan a typed angle counts anticlockwise, wherever the mouse is. The way below finds that
+                # out from the mouse, and a typed 90 was 0 when the mouse was still on the last point or in line with it
+                before = (second_to_last_point - last_point).normalized()
+                rot_vector = Matrix.Rotation(angle, 3, "Z") @ before
             elif round(abs(angle), 4) == round(math.pi, 4):
                 # 180 degrees is straight on: the continuation of the previous leg. Rotating by it
                 # is ill-defined when the mouse sits on that leg's line (no rotation axis), so use
@@ -589,6 +594,10 @@ class Polyline(bonsai.core.tool.Polyline):
             total_length += dim
         total_length = tool.Polyline.format_input_ui_units(total_length)
         polyline_data.total_length = total_length
+
+        from bonsai.bim.module.model import fork_start_from  # fork: B, start at a distance from something
+
+        fork_start_from.drop()
 
     @classmethod
     def clear_polyline(cls) -> None:

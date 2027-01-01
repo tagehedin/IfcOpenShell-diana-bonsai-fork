@@ -26,6 +26,7 @@ from mathutils import Matrix
 
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
+from bonsai.bim.module.model import fork_start_from
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 from bonsai.bim.module.ramp import builder, logic
@@ -157,6 +158,8 @@ class DrawRamp(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         PolylineOperator.__init__(self)
 
     def _points(self):
+        if fork_start_from.waiting():
+            return []
         data = tool.Model.get_polyline_props().insertion_polyline
         return [(p.x, p.y) for p in data[0].polyline_points] if data else []
 

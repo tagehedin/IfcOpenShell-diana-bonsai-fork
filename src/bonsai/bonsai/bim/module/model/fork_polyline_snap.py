@@ -47,6 +47,7 @@ from bonsai.bim.module.model import (
     fork_snap_choice,
     fork_snap_switch,
     fork_space_ends,
+    fork_start_from,
 )
 from bonsai.bim.module.model.decorator import PolylineDecorator
 
@@ -68,6 +69,8 @@ def _guard_modal(modal_step):
             elif event.value == "RELEASE" and getattr(self, "_fork_ended_by", None) != event.type:
                 return {"RUNNING_MODAL"}
         try:
+            if fork_start_from.read(self, event):
+                return {"RUNNING_MODAL"}
             return modal_step(self, context, event)
         except Exception:
             bonsai.last_error = traceback.format_exc()

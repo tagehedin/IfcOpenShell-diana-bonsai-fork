@@ -135,9 +135,10 @@ def start(thing: str, element_type, is_new: bool) -> None:
 
 
 def size_text() -> str:
-    """9x21, as the marks count: in modules of 100 mm."""
+    """9x21, as the marks count: in modules of 100 mm. The hole for a 9 is 910: a module and 10 mm to work with."""
     p = props()
-    return f"{p.width / 100:g}x{p.height / 100:g}"
+    modules = [round(mm / 100) if 0 <= mm - 100 * round(mm / 100) <= 10 else mm / 100 for mm in (p.width, p.height)]
+    return f"{modules[0]:g}x{modules[1]:g}"
 
 
 def draw(layout, thing: str) -> None:

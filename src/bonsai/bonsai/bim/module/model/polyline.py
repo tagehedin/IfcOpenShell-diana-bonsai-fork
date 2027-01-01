@@ -26,6 +26,7 @@ import ifcopenshell.util.unit
 from mathutils import Vector
 
 import bonsai.tool as tool
+from bonsai.bim.module.model import fork_start_from  # fork
 from bonsai.bim.module.model.decorator import GpuSnapDecorator, PolylineDecorator, ProductDecorator
 from bonsai.bim.module.model.fork_polyline_snap import ForkPolylineSnap
 
@@ -97,6 +98,7 @@ class PolylineOperator(ForkPolylineSnap):
             "Close Polyline": {"icons": True, "keys": ["EVENT_C"]},
             "Offset": {"icons": True, "keys": ["EVENT_O"]},
             "Remove Point": {"icons": True, "keys": ["EVENT_BACKSPACE"]},
+            **fork_start_from.HINT,  # fork
         }
 
         self.info = [

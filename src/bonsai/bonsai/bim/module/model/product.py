@@ -19,6 +19,7 @@
 # pyright: reportUnnecessaryTypeIgnoreComment=error
 
 import json
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import bmesh
@@ -50,7 +51,7 @@ from bonsai.bim.module.model.decorator import PolylineDecorator, ProductDecorato
 from bonsai.bim.module.model.fill_rehost import wall_frame
 from bonsai.bim.module.model.polyline import PolylineOperator
 
-from . import fork_against_wall, mep, profile, slab, wall
+from . import fork_against_wall, fork_fill_place, mep, profile, slab, wall
 
 
 class AddEmptyType(bpy.types.Operator, AddObjectHelper):
@@ -224,7 +225,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         # to a corner, midpoint or edge. A grid line has no object: a wall that stands on it is still a wall
         if event.ctrl and snapped["type"] != "Face" and snapped.get("object") is not None:
             return
-        from bonsai.bim.module.model import plan_host
+        from bonsai.bim.module.model import curved_wall, plan_host
 
         if plan_host.is_open_plan(context):
             if (found := plan_host.wall_at(context, event)) is None:
@@ -241,29 +242,30 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             if element is None or not element.is_a("IfcWall"):
                 return
             local = obj.matrix_world.inverted() @ location
-        local.x = self._within_wall(obj, local, round(local.x, 2))  # 10 mm steps from the start of the wall
+        frame, type_obj, text = wall_frame(obj), tool.Ifc.get_object(self.relating_type), None
+        if frame is None or type_obj is None or curved_wall.is_curved(tool.Ifc.get_entity(obj)):
+            local.x = round(local.x, 2)  # 10 mm steps from the start of the wall
+        else:
+            within = partial(self._within_wall, frame, type_obj, fork_fill_place.turned(frame, local))
+            local.x, text = fork_fill_place.place(context, frame, local, self.relating_type, type_obj, within)
         location = obj.matrix_world @ local
         self.wall_hit = (obj.name, location)
         points[0].x, points[0].y, points[0].z = location
         points[0].snap_object = obj.name
-        PolylineDecorator.wall_text = self._wall_distances(obj, local)
+        PolylineDecorator.wall_text = self._wall_distances(obj, local) if text is None else text
 
     FLUSH = 0.03  # m: this close to an end it stands exactly at the end
 
-    def _within_wall(self, wall_obj, local, x: float) -> float:
-        """x, moved so the door or window stops at the wall's ends (as with Slide): beside a corner it used to be cut
-        into the crossing wall as well. One that is wider than the wall stays where it was aimed."""
-        from bonsai.bim.module.model import curved_wall
-
-        frame, type_obj = wall_frame(wall_obj), tool.Ifc.get_object(self.relating_type)
-        if frame is None or type_obj is None or curved_wall.is_curved(tool.Ifc.get_entity(wall_obj)):
-            return x
+    def _within_wall(self, frame, type_obj, turned: bool, x: float, left: float, right: float) -> float:
+        """x, moved so the door or window stops at the corners, or else at the wall's ends (as with Slide): beside a
+        corner it used to be cut into the crossing wall as well. One that is wider than that stays where it was aimed."""
         xs = [corner[0] for corner in type_obj.bound_box]
-        turned = abs(local.y - frame.base_y) > abs(local.y - frame.side_y)
         low, high = (-max(xs), -min(xs)) if turned else (min(xs), max(xs))
-        if high - low > frame.x1 - frame.x0 + 1e-6:
+        if high - low > right - left + 1e-6:
+            left, right = frame.x0, frame.x1
+        if high - low > right - left + 1e-6:
             return x
-        ends = (frame.x0 - low, frame.x1 - high)
+        ends = (left - low, right - high)
         near = min(ends, key=lambda end: abs(end - x))
         return near if abs(near - x) < self.FLUSH else min(max(x, ends[0]), ends[1])
 
@@ -281,27 +283,45 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         )
 
     def _wall_distances(self, wall_obj, local) -> tuple[str, ...]:
-        """How far the door or window will stand from both ends of the wall, for the label at the mouse."""
+        """How far the door or window will stand from both ends of a curved wall, for the label at the mouse."""
         from bonsai.bim.module.model import curved_wall
 
-        frame, type_obj = wall_frame(wall_obj), tool.Ifc.get_object(self.relating_type)
-        if type_obj is not None and curved_wall.is_curved(tool.Ifc.get_entity(wall_obj)):
-            centre = curved_wall._local_centre(type_obj)
-            aimed = curved_wall.aimed_matrix(wall_obj, wall_obj.matrix_world @ local, centre)
-            gaps = curved_wall.distances(wall_obj, aimed, centre)
-            return tuple(f"{n}: {tool.Polyline.format_input_ui_units(g)}" for n, g in zip(("To start", "To end"), gaps))
-        if frame is None or type_obj is None:
+        type_obj = tool.Ifc.get_object(self.relating_type)
+        if type_obj is None or not curved_wall.is_curved(tool.Ifc.get_entity(wall_obj)):
             return ()
-        width = type_obj.dimensions.x
-        # Pointing at the far side turns the element round, so it extends towards the wall's start (as when placed).
-        x = local.x if abs(local.y - frame.base_y) <= abs(local.y - frame.side_y) else local.x - width
-        gaps = (x - frame.x0, frame.x1 - x - width)
-        text = [f"{end}: {tool.Polyline.format_input_ui_units(gap)}" for end, gap in zip(("To start", "To end"), gaps)]
-        return (*text, "Outside the wall") if min(gaps) < -0.001 else tuple(text)
+        centre = curved_wall._local_centre(type_obj)
+        aimed = curved_wall.aimed_matrix(wall_obj, wall_obj.matrix_world @ local, centre)
+        gaps = curved_wall.distances(wall_obj, aimed, centre)
+        return tuple(f"{n}: {tool.Polyline.format_input_ui_units(g)}" for n, g in zip(("To start", "To end"), gaps))
+
+    def _read_place(self, context, event) -> bool:
+        """fork: the distance to the corner, typed, and F for the other hinge side. Was the event one of these?"""
+        if event.type == "F" and not (event.ctrl or event.alt or event.oskey):
+            if event.value == "PRESS" and not event.is_repeat and "Door" in self.relating_type.is_a():
+                if (twin := fork_fill_place.other_hand(self.relating_type)) is None:
+                    self.report({"INFO"}, "This door has no hinge side")
+                else:
+                    tool.Model.get_model_props().relating_type_id = str(twin.id())
+                    self.relating_type = twin
+                    ProductDecorator.install(context)
+                    self._aim_at_wall(context, event)
+            return True
+        if not (what := fork_fill_place.read(event)):
+            return False
+        if what == "PLACE":
+            self._place_in_wall(context, event)
+        else:
+            self._aim_at_wall(context, event)
+        return True
+
+    def _place_in_wall(self, context, event) -> None:
+        self.create_occurrence(context, event)
+        fork_fill_place.typed = ""
 
     def cleanup(self, context) -> None:
         PolylineDecorator.wall_text = ()
         fork_against_wall.aimed = None
+        fork_fill_place.typed = ""
         super().cleanup(context)
 
     def _create_in_wall(self, context) -> None:
@@ -414,8 +434,14 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             return {"PASS_THROUGH"}
 
         turns = fork_against_wall.is_for(self.relating_type)
-        self.handle_instructions(context, {"Turn": {"icons": True, "keys": ["EVENT_R"]}} if turns else {})
+        hints = {"Turn": {"icons": True, "keys": ["EVENT_R"]}} if turns else {}
+        if self._needs_wall():
+            hints = {"Type the Distance to the Corner": {"icons": False, "keys": [""]}}
+            hints |= {"Hinge Side": {"icons": True, "keys": ["EVENT_F"]}} if "Door" in self.relating_type.is_a() else {}
+        self.handle_instructions(context, hints)
         self.handle_mouse_move(context, event)
+        if self._needs_wall() and self._read_place(context, event):
+            return {"RUNNING_MODAL"}
         if turns and event.type == "R" and event.value == "PRESS" and not self.tool_state.is_input_on:
             if getattr(self, "against", None) is None:
                 self.against = fork_against_wall.Aim()
@@ -440,7 +466,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             self.handle_keyboard_input(context, event)
 
         if not self.tool_state.is_input_on and event.value == "RELEASE" and event.type == "LEFTMOUSE":
-            self.create_occurrence(context, event)
+            self._place_in_wall(context, event)
 
         cancel = self.handle_cancelation(context, event)
         if cancel is not None:

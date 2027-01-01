@@ -11,6 +11,7 @@ from mathutils.bvhtree import BVHTree
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.cabinets import builder, linked, logic, preview
+from bonsai.bim.module.model import fork_start_from
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 
@@ -206,6 +207,8 @@ class TwoClicks(PolylineOperator):
         return context.space_data is not None and context.space_data.type == "VIEW_3D"
 
     def _points(self):
+        if fork_start_from.waiting():
+            return []
         data = tool.Model.get_polyline_props().insertion_polyline
         return [Vector((p.x, p.y, 0.0)) for p in data[0].polyline_points] if data else []
 

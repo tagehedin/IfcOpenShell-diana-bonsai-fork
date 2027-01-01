@@ -118,9 +118,22 @@ def all_types(thing: str) -> list[tuple[int, str]]:
     )
 
 
+def _one_hand(found: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """A door and its mirrored twin are one thing to choose: F turns it over at the mouse."""
+    from bonsai.bim.module.model import door_hinge
+
+    chosen, by_name, out = chosen_type(), {name: i for i, name in found}, []
+    for i, name in found:
+        twin = by_name.get(door_hinge.twin_name(name)) if door_hinge.MARK in door_hinge.twin_name(name) + name else None
+        # of two, the one that is chosen, else the one that is not called mirrored
+        if twin is None or i == chosen or (twin != chosen and not name.endswith(f"({door_hinge.MARK})")):
+            out.append((i, name))
+    return out
+
+
 def types(thing: str) -> list[tuple[int, str]]:
     """The types to offer above the bar. The row moves along, no further than needed, to keep the chosen one in it."""
-    found = all_types(thing)
+    found = _one_hand(all_types(thing)) if thing == "DOOR" else all_types(thing)
     if len(found) <= ALL_CHIPS:
         return found
     ids, chosen = [i for i, _name in found], chosen_type()
@@ -358,7 +371,7 @@ class StepType(bpy.types.Operator):
             pieces.step(current, self.step)
             context.area.tag_redraw()
             return {"FINISHED"}
-        ids = [i for i, _name in all_types(current)]
+        ids = [i for i, _name in (_one_hand(all_types(current)) if current == "DOOR" else all_types(current))]
         if not ids:
             return {"CANCELLED"}
         for obj in context.selected_objects:  # the choice is for what is drawn next, not for what is selected

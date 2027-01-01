@@ -25,6 +25,7 @@ import numpy as np
 
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
+from bonsai.bim.module.model import fork_start_from
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 from bonsai.bim.module.terrain import builder, logic
@@ -226,6 +227,8 @@ class DrawTerrain(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         PolylineOperator.__init__(self)
 
     def _points(self) -> list:
+        if fork_start_from.waiting():
+            return []
         data = tool.Model.get_polyline_props().insertion_polyline
         points = [(p.x, p.y) for p in data[0].polyline_points] if data else []
         return [

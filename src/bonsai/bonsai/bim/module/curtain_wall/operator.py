@@ -27,7 +27,7 @@ import ifcopenshell.util.element
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.curtain_wall import builder, logic, panels
-from bonsai.bim.module.model import arc_drawing
+from bonsai.bim.module.model import arc_drawing, fork_start_from
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 
@@ -266,6 +266,8 @@ class DrawCurtainWall(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         PolylineOperator.__init__(self)
 
     def _points(self):
+        if fork_start_from.waiting():
+            return []
         data = tool.Model.get_polyline_props().insertion_polyline
         points = list(data[0].polyline_points) if data else []
         return arc_drawing.chords(points, logic.first_bay(settings_of(bpy.context).to_dict()) / 1000)
