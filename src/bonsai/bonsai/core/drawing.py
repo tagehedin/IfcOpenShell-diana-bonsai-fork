@@ -605,6 +605,10 @@ def sync_references(
 
         if (obj := ifc.get_object(element)) and ifc.is_moved(obj):
             drawing_tool.sync_object_placement(obj)
+        if drawing_tool.is_kept_mark(element) and (
+            drawing_tool.get_assigned_product(element) not in potential_reference_elements
+        ):
+            continue  # fork: placed or changed by hand
         if not (reference_element := drawing_tool.get_assigned_product(element)):
             if obj := ifc.get_object(element):
                 drawing_tool.delete_object(obj)

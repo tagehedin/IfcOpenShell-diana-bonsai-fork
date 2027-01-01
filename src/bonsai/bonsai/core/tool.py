@@ -369,6 +369,7 @@ class Drawing:
     def get_annotation_drawing(cls, element): pass
     def get_annotation_representation(cls, element): pass
     def get_assigned_product(cls, element): pass
+    def is_kept_mark(cls, element): pass
     def get_assigned_product_workaround(cls, element): pass
     def get_body_context(cls): pass
     def get_default_drawing_path(cls, name): pass

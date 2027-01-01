@@ -444,7 +444,9 @@ class SvgWriter:
             projected_points_svg = [(offset + p.xy * Vector((1, -1))) * self.svg_scale for p in projected_points]
             d = " ".join(["L {} {}".format(*p) for p in projected_points_svg])
             d = "M{}".format(d[1:])
-            path = self.svg.add(self.svg.path(d=d, class_=" ".join(classes)))
+            # fork: written on the line, because a project keeps its own copy of the style sheet
+            style = "stroke-width: 0.18; stroke-dasharray: none"
+            path = self.svg.add(self.svg.path(d=d, class_=" ".join(classes), style=style))
             text_position = projected_points_svg[0] - Vector((0, base_offset_y))
             vector = projected_points_svg[0] - projected_points_svg[1]
             angle = math.degrees(vector.angle_signed(Vector((1, 0))))

@@ -274,6 +274,7 @@ def ghosts(finished: np.ndarray, without: np.ndarray, everything: np.ndarray, fa
 def lighten_lines(root, look: int = PAINTED) -> None:
     """The drawing's groups of lines: what is seen gets a lighter pen than what is cut."""
     from bonsai.bim.module.cad2 import engraving
+    from bonsai.bim.module.cad2.layer_keys import GROUND_STEM
     from bonsai.bim.module.surface_pattern import draw as surface_patterns
 
     for group in root.iter("{http://www.w3.org/2000/svg}g"):
@@ -299,7 +300,7 @@ def lighten_lines(root, look: int = PAINTED) -> None:
                 group.set("opacity", "0" if joints else "0.3")
             else:
                 group.set("opacity", JOINT_PEN if joints else PROJECTION_PEN)
-        elif "cut" in words and words[0].startswith("IfcGeographicElement"):
+        elif "cut" in words and words[0].startswith("IfcGeographicElement") and GROUND_STEM not in words[0]:
             group.set("opacity", "0.6")
         elif "cut" in words and look == COMPETITION and words[0].startswith(THIN):  # its colour is to be seen
             group.set("opacity", "0.3")

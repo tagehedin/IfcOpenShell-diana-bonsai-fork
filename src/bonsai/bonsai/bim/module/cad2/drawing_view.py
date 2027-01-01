@@ -52,10 +52,21 @@ import bpy
 import gpu
 import ifcopenshell.util.element
 import numpy as np
+import shapely
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import above_cut, fire_lines, layer_keys, plot_styles, presentation, wall_layers
+from bonsai.bim.module.cad2 import (
+    above_cut,
+    fire_lines,
+    ground_line,
+    layer_keys,
+    plan_floor,
+    plot_styles,
+    presentation,
+    wall_joints,
+    wall_layers,
+)
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 from bonsai.bim.module.furniture import symbols as furniture_symbols
 from bonsai.bim.module.surface_pattern import draw as surface_patterns
@@ -141,13 +152,15 @@ def _hidden_above_candidates(depsgraph):
     drawing activation hides them and they are not in the depsgraph. They are still drawn dash-dotted above the
     cut (as the Revit plans do), so look at hidden IFC objects of those classes too. Objects hidden in the
     viewport (monitor icon) or excluded collections stay out: only the eye toggle is ignored here."""
+    from bonsai.bim.module.frame import builder as frames
+
     view_layer = depsgraph.view_layer
     for obj in view_layer.objects:
         if obj.type != "MESH" or not obj.hide_get(view_layer=view_layer) or obj.hide_viewport:
             continue
         entity = tool.Ifc.get_entity(obj)
-        if entity is not None and above_cut.is_drawn_above(entity):
-            yield _HiddenInstance(obj)
+        if entity is not None and above_cut.is_drawn_above(entity) and not frames.is_part(entity):
+            yield _HiddenInstance(obj)  # the joists in a floor are hidden because nobody sees them: they stay hidden
 
 
 def _layer_of_entity(entity) -> str | None:
@@ -1111,6 +1124,7 @@ def feature_edges(
     view: np.ndarray,
     smooth: np.ndarray | None = None,
     rings_out: list | None = None,
+    faces_out: list | None = None,
 ) -> tuple[np.ndarray, np.ndarray] | tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Edges worth drawing of a triangle mesh in world space: (segments (S,2,3), element per segment).
 
@@ -1118,7 +1132,10 @@ def feature_edges(
     face; without welding every triangle diagonal would look like an open border.
 
     rings_out: if given (a list), the pipe-end rings of smooth elements are found too: the ring data
-    dict is appended to it and a third array is returned, the ring id per segment (-1: not a ring)."""
+    dict is appended to it and a third array is returned, the ring id per segment (-1: not a ring).
+
+    faces_out: if given (a list), (S,2,3) is appended to it: the outward directions of the two faces at each edge, NaN
+    where there is none or more than two."""
     a, b, c = wco[tris[:, 0]], wco[tris[:, 1]], wco[tris[:, 2]]
     n = np.cross(b - a, c - a)
     area = np.linalg.norm(n, axis=1)
@@ -1128,6 +1145,8 @@ def feature_edges(
         if rings_out is not None:
             rings_out.append(_rings(wco, np.empty(0, np.int64), np.empty((0, 2), np.int64), np.empty(0, np.int64))[1])
             return np.empty((0, 2, 3)), np.empty(0, np.int64), np.empty(0, np.int64)
+        if faces_out is not None:
+            faces_out.append(np.empty((0, 2, 3)))
         return np.empty((0, 2, 3)), np.empty(0, np.int64)
     corner_v = tris.reshape(-1)
     q = np.round(wco * WELD_PER_M).astype(np.int64)
@@ -1158,7 +1177,11 @@ def feature_edges(
     s1, s2 = n1 @ view, n2 @ view
     s1 = np.where(np.abs(s1) < 1e-6, 0.0, np.sign(s1))
     s2 = np.where(np.abs(s2) < 1e-6, 0.0, np.sign(s2))
-    picked.append(i1[sharp | (s1 != s2)])
+    picked.append(i1[drawn := sharp | (s1 != s2)])
+    if faces_out is not None:
+        lone = np.full((len(picked[0]) + len(picked[1]), 2, 3), np.nan)
+        lone[: len(border), 0] = n[face[border]]
+        faces_out.append(np.concatenate((lone, np.stack((n1[drawn], n2[drawn]), axis=1))))
     sel = np.concatenate(picked)
     ends = edges[sel]
     seg = np.stack((wco[vert_of[ends[:, 0]]], wco[vert_of[ends[:, 1]]]), axis=1)
@@ -1250,6 +1273,30 @@ def clip_to_depth(
     return out, keep
 
 
+def _cut_faces(wco: np.ndarray, tris: np.ndarray, normal: np.ndarray) -> np.ndarray:
+    """(T,1,3): which way each cut face looks, in the plane of the cut."""
+    a, b, c = wco[tris[:, 0]], wco[tris[:, 1]], wco[tris[:, 2]]
+    n = np.cross(b - a, c - a)
+    n -= np.outer(n @ normal, normal)
+    return (n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None])[:, None]
+
+
+def _without_joints(parts: list, axis_x: np.ndarray, axis_y: np.ndarray):
+    """(layer, lines) of the walls in parts, without the lines where two of a kind meet (wall_joints.py)."""
+    if not parts:
+        return
+    sizes = [len(p[1]) for p in parts]
+    kinds = {k: i for i, k in enumerate(dict.fromkeys((p[0], p[3]) for p in parts))}
+    wall = np.repeat(np.arange(len(parts)), sizes)
+    kind = np.repeat([kinds[(p[0], p[3])] for p in parts], sizes)
+    seg, source = wall_joints.without(
+        np.concatenate([p[1] for p in parts]), np.concatenate([p[2] for p in parts]), wall, kind, axis_x, axis_y
+    )
+    of = wall[source]
+    for i in np.unique(of):
+        yield parts[i][0], seg[of == i]
+
+
 def compute_drawing_lines(
     camera: bpy.types.Object,
     triangles_out: list | None = None,
@@ -1287,6 +1334,13 @@ def compute_drawing_lines(
     drawing = tool.Ifc.get_entity(camera) if tool.Ifc.get() else None
     # fork: False on the wall views of a room sheet, where what stands behind the viewer only hides the wall
     in_front = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "LinesInFront") if drawing else None
+    if in_front is None:
+        # fork 2027-01-01: dash-dotted is for what hangs over a plan. In a section it is the half of the house that was
+        # cut away: a beam or a cupboard behind the viewer, drawn across the rooms
+        in_front = abs(normal[2]) > 0.5
+    target = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "TargetView") if drawing else None
+    floor = plan_floor.of(camera)
+    earths: list | None = [] if target == "ELEVATION_VIEW" and abs(normal[2]) < 0.01 else None
     link_settings = _link_drawing_settings()
     silhouette_links = _link_silhouettes()
     n_silhouette = 0
@@ -1309,6 +1363,11 @@ def compute_drawing_lines(
             per_layer.setdefault(name, []).append(seg.reshape(-1, 3).astype(np.float32))
             if sil and silhouette_keys_out is not None:
                 silhouette_keys_out.add(name)  # the export cleans these layers up (one line per profile)
+
+    wall_parts = {
+        "cut": [],
+        "projection": [],
+    }  # fork: (layer, lines, faces at them, signature) per wall (wall_joints.py)
 
     def furniture_lines(entity, mesh, matrix):
         """fork: the silhouette of a piece of furniture or a plant; what it hides goes into the triangles."""
@@ -1431,6 +1490,8 @@ def compute_drawing_lines(
                     else:
                         n_objects += 1
                         for stem, seg in parts:
+                            if floor is not None and stem.startswith("IfcDoor"):  # like own doors, by height only
+                                seg = seg[seg[:, :, 2].min(axis=1) >= floor.level - plan_floor.REACH]
                             add(f"{stem}-projection", seg - normal * PROJECTION_LIFT)
                     continue
                 # Polygon index where each element's faces end (cumulative, as written by LoadLink).
@@ -1458,6 +1519,8 @@ def compute_drawing_lines(
                     add(f"{stems[0]}-projection", drawn[0])
                     n_objects += 1
                 elif not is_link_chunk and len(mesh.edges):
+                    if not plan_floor.shows(floor, entity, matrix[2, 3]):
+                        continue
                     kind = "-cut" if _symbol_is_cut(entity, lo) else "-projection"
                     if blocks_out is not None:
                         blocks_out.append(
@@ -1504,14 +1567,27 @@ def compute_drawing_lines(
                 co, matrix = wco, np.eye(4)  # the boxes are built in world space
             # fork: ground and water have no corners to draw: height curves in plans, their outline in other views
             curves = _link_terrain(list(obj["guids"]), obj["db"], cons) if is_link_chunk else [terrain_curves(entity)]
+            wall_kind = wall_joints.signature(entity) if not is_link_chunk and entity.is_a("IfcWall") else None
             if lo < 0 < hi:
                 seg, tri_idx = slice_mesh(co, tris, matrix, point, normal)
                 tri_elem = elem[tri_idx]
                 for e in np.unique(tri_elem):
-                    add(f"{stems[e]}-cut", seg[tri_elem == e], sil=bool(as_silhouette))
+                    whole = None  # in an elevation: the earth without the holes for floors and pavings
+                    if curves[e] is not None and curves[e] >= 0 and stems[e]:
+                        own = {} if is_link_chunk else ground_line.data_of(entity)
+                        if earths is not None and (earth := ground_line.earth(own, matrix, point, axis_x, half_x)):
+                            earths.append(earth)
+                            whole = ground_line.outline(earth, point, axis_x)
+                        line = ground_line.surface(seg[tri_elem == e], wco[tris[tri_idx[tri_elem == e]]], own, matrix)
+                        add(f"{layer_keys.GROUND_STEM}{stems[e][stems[e].find(layer_keys.TAG) :]}-cut", line)
+                    elif wall_kind is None:
+                        add(f"{stems[e]}-cut", seg[tri_elem == e], sil=bool(as_silhouette))
+                    else:
+                        wall_parts["cut"].append((stems[0], seg, _cut_faces(wco, tris[tri_idx], normal), wall_kind))
                     if curves[e] is not None and curves[e] >= 0:
                         # fork: the cut took the ground's front away: what stands in the earth behind is still hidden
-                        earth = cut_face(seg[tri_elem == e], point + normal * EARTH_BEHIND, normal, axis_x, axis_y)
+                        ground = seg[tri_elem == e] if whole is None else whole
+                        earth = cut_face(ground, point + normal * EARTH_BEHIND, normal, axis_x, axis_y)
                         all_triangles.append(earth)
                         if triangles_out is not None:
                             triangles_out.append(earth)
@@ -1557,6 +1633,12 @@ def compute_drawing_lines(
                 edge_tris, edge_elem = edge_tris[edge_elem != e], edge_elem[edge_elem != e]
             if not len(edge_tris):
                 continue
+            if wall_kind is not None:
+                faces: list[np.ndarray] = []
+                seg, _ = feature_edges(wco, edge_tris, edge_elem, normal, faces_out=faces)
+                wall_parts["projection"].append((stems[0], seg, faces[0], wall_kind))
+                n_elems += len(stems) + 1
+                continue
             rings: list[dict] = []
             seg, seg_elem, seg_ring = feature_edges(wco, edge_tris, edge_elem, normal, smooth, rings_out=rings)
             sil_job = (
@@ -1576,6 +1658,12 @@ def compute_drawing_lines(
                 for e in np.unique(seg_elem):
                     add(f"{stems[e]}-projection", seg[seg_elem == e])
             n_elems += len(stems) + 1
+        suffix = ""
+        for name, parts in wall_parts.items():
+            for stem, seg in _without_joints(parts, axis_x, axis_y):
+                if name == "projection":
+                    seg = clip_to_depth(seg, point, normal, depth)[0] - normal * PROJECTION_LIFT
+                add(f"{stem}-{name}", seg)
         if any(p[5] is not None for p in pending):
             # Silhouettes from visible faces only: one hidden-line image of everything drawn.
             from bonsai.bim.module.cad2.drawing_export import DepthImage
@@ -1678,6 +1766,12 @@ def compute_drawing_lines(
         for con in cons.values():
             con.close()
     result = {name: np.concatenate(parts) for name, parts in per_layer.items()}
+    if earths:  # fork 2027-01-01: the view stands in front of the house, and may cut a paving there: not its underside
+        under = shapely.union_all(earths)
+        for k, lines in result.items():
+            stem = split_layer_key(k)[0]
+            if stem.endswith(("-cut", "-projection")) and not stem.startswith(layer_keys.GROUND_STEM):
+                result[k] = ground_line.in_the_open(lines, under, point, axis_x).reshape(-1, 3)
     fire_keys = [k for k in result if fire_lines.ei_of_key(k)]
     if fire_keys:
         wall_cuts = [a for k, a in result.items() if split_layer_key(k)[0].startswith("IfcWall") and k.endswith("-cut")]

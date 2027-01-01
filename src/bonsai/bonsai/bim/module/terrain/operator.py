@@ -433,7 +433,7 @@ class FitTerrain(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_terrain_fit"
     bl_label = "Fit to the Building"
     bl_description = (
-        "The ground goes in under the floors instead of up through them, with an upright edge along the building. "
+        "The ground goes in under the floors and walls instead of up through them, with an upright edge along the building. "
         "Press again when the building has changed"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -448,12 +448,12 @@ class FitTerrain(bpy.types.Operator, tool.Ifc.Operator):
         cuts = builder.cuts_for_building(terrain)
         if cuts == data["cuts"]:
             self.report(
-                {"INFO"}, "Nothing to change: the ground does not reach any floor" if not cuts else "Fits already"
+                {"INFO"}, "Nothing to change: the ground does not reach the building" if not cuts else "Fits already"
             )
             return {"CANCELLED"}
         builder.rebuild(terrain, dict(data, cuts=cuts))
         self.report(
-            {"INFO"}, f"The ground goes in under {len(cuts)} floors" if cuts else "No floor reaches the ground now"
+            {"INFO"}, "The ground goes in under the building" if cuts else "The building does not reach the ground now"
         )
         return {"FINISHED"}
 

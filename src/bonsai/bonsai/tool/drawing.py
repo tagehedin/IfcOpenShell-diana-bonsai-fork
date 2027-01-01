@@ -1636,7 +1636,12 @@ class Drawing(bonsai.core.tool.Drawing):
         elements = []
         if ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "AutomaticMarks") is False:
             return elements  # fork: a view on a room sheet has no section, grid or level marks
-        in_plan = tool.Drawing.get_drawing_target_view(drawing) in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW")
+        shown = tool.Drawing.get_drawing_target_view(drawing)
+        in_plan = shown in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW")
+        # fork 2027-01-01: where a section is cut is told in the plans, its line went across the rooms and the facades
+        no_sections = shown in ("SECTION_VIEW", "ELEVATION_VIEW") and not ifcopenshell.util.element.get_pset(
+            drawing, "EPset_Drawing", "SectionMarks"
+        )
         existing_references = set(cls.get_group_elements(cls.get_drawing_group(drawing)))
         if exclude := ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Exclude"):
             existing_references.update(ifcopenshell.util.selector.filter_elements(tool.Ifc.get(), exclude))
@@ -1649,6 +1654,8 @@ class Drawing(bonsai.core.tool.Drawing):
                 pset = ifcopenshell.util.element.get_psets(element).get("EPset_Drawing", {})
                 if pset.get("TargetView", None) == "ELEVATION_VIEW" and not in_plan:
                     continue  # fork: where an elevation is seen from is told in the plans, not across other facades
+                if pset.get("TargetView", None) == "SECTION_VIEW" and no_sections:
+                    continue
                 if pset.get("TargetView", None) in ("SECTION_VIEW", "ELEVATION_VIEW") and pset.get(
                     "GlobalReferencing", False
                 ):
@@ -1676,6 +1683,14 @@ class Drawing(bonsai.core.tool.Drawing):
     @classmethod
     def is_auto_annotation(cls, element: ifcopenshell.entity_instance):
         return element.is_a("IfcAnnotation") and element.ObjectType in ("GRID", "SECTION", "ELEVATION", "SECTION_LEVEL")
+
+    @classmethod
+    def is_kept_mark(cls, element: ifcopenshell.entity_instance) -> bool:
+        """fork 2027-01-01: a mark the user placed or changed by hand stays when nothing in the model asks for it."""
+        if not cls.get_assigned_product(element):  # placed with the tool: it is named after its kind
+            return bool(re.fullmatch(rf"{element.ObjectType}(\.\d+)?", element.Name or ""))
+        psets = ifcopenshell.util.element.get_psets(element)
+        return element.ObjectType == "SECTION" and ("BBIM_Section" in psets or "EPset_Annotation" in psets)
 
     @classmethod
     def get_drawing_reference_annotation(
@@ -1767,7 +1782,11 @@ class Drawing(bonsai.core.tool.Drawing):
         if y < ymin or y > ymax:
             return
 
-        return (Vector((xmax, y, 0.0)), Vector((xmin, y, 0.0)))
+        from bonsai.bim.module.drawing import view_framing  # fork: beside the building, not across it
+
+        ratio = view_framing._paper_ratio(camera)
+        end = max(xmin, xmax - view_framing.LEVEL_LINE / ratio) if ratio else xmin
+        return (Vector((xmax, y, 0.0)), Vector((end, y, 0.0)))
 
     @classmethod
     def generate_storey_annotation(
@@ -1826,7 +1845,10 @@ class Drawing(bonsai.core.tool.Drawing):
             existing_verts = sorted(existing_verts, key=lambda v: v.x)
             xmin, xmax = [v.x for v in existing_verts]
             y = points[0].y
-            if view_framing.renew_marks:
+            # fork: one from before 2027-01-01 went from border to border, across the building
+            left, right = bonsai.bim.module.drawing.helper.ortho_view_frame(camera.data)[:2]
+            whole = xmin < left + 0.01 and xmax > right - 0.01 and xmin < points[1].x - 0.01
+            if view_framing.renew_marks or whole:
                 new_points = points
             elif not tool.Cad.is_x(y, existing_verts[0].y) or not tool.Cad.is_x(y, existing_verts[1].y):
                 new_points = (Vector((xmax, y, 0.0)), Vector((xmin, y, 0.0)))
@@ -2005,7 +2027,7 @@ class Drawing(bonsai.core.tool.Drawing):
         elevation: ifcopenshell.entity_instance,
         context: ifcopenshell.entity_instance,
     ) -> ifcopenshell.entity_instance:
-        from bonsai.bim.module.drawing import view_framing
+        from bonsai.bim.module.drawing import elevation_mark
 
         camera = tool.Ifc.get_object(drawing)
         if camera.data.type != "ORTHO":
@@ -2013,15 +2035,18 @@ class Drawing(bonsai.core.tool.Drawing):
         settings = ifcopenshell.geom.settings()
         shape = ifcopenshell.geom.create_shape(settings, elevation)
         m = Matrix(ifcopenshell.util.shape.get_shape_matrix(shape))
-        if cls.is_matrix_perpendicular(camera.matrix_world, m) and cls.does_shape_intersect_camera(shape, camera):
+        # fork: one not opened since the building came still stands where the cursor was, perhaps outside this plan
+        in_view = cls.does_shape_intersect_camera(shape, camera) or elevation_mark.never_framed(elevation)
+        if cls.is_matrix_perpendicular(camera.matrix_world, m) and in_view:
             obj = bpy.data.objects.new(elevation.Name or "Unnamed", None)
             obj.empty_display_size = 0.1
-            obj.matrix_world = cls.get_default_annotation_matrix(camera, matrix_world=m)
-            view_framing.clear_spot(camera, obj)  # fork
+            obj.matrix_world = elevation_mark.wanted(camera, elevation, m)  # fork: in front of its facade
             element = cls.run_root_assign_class(
                 obj=obj, ifc_class="IfcAnnotation", predefined_type="ELEVATION", should_add_representation=False
             )
             element.Name = elevation.Name or "Unnamed"
+            elevation_mark.place(element, obj.matrix_world.copy())
+            elevation_mark.remember(element)
             return element
 
     @classmethod
@@ -2032,24 +2057,19 @@ class Drawing(bonsai.core.tool.Drawing):
         elevation: ifcopenshell.entity_instance,
         context: ifcopenshell.entity_instance,
     ) -> ifcopenshell.entity_instance:
+        from bonsai.bim.module.drawing import elevation_mark
+
         camera = tool.Ifc.get_object(drawing)
         if camera.data.type != "ORTHO":
             return
         settings = ifcopenshell.geom.settings()
         shape = ifcopenshell.geom.create_shape(settings, elevation)
         m = Matrix(ifcopenshell.util.shape.get_shape_matrix(shape))
-        if cls.is_matrix_perpendicular(camera.matrix_world, m) and cls.does_shape_intersect_camera(shape, camera):
-            existing_matrix = Matrix(ifcopenshell.util.placement.get_placement(annotation.ObjectPlacement))
+        # fork: one not opened since the building came still stands where the cursor was, perhaps outside this plan
+        in_view = cls.does_shape_intersect_camera(shape, camera) or elevation_mark.never_framed(elevation)
+        if cls.is_matrix_perpendicular(camera.matrix_world, m) and in_view:
             # The user is allowed to shift the elevation, but not rotate it
-            if not np.allclose(np.array(m.to_3x3()), np.array(existing_matrix.to_3x3()), atol=1e-4):
-                mw = cls.get_default_annotation_matrix(camera, matrix_world=m)
-                if obj := tool.Ifc.get_object(annotation):
-                    obj.matrix_world = mw
-                    bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
-                else:
-                    ifcopenshell.api.geometry.edit_object_placement(
-                        tool.Ifc.get(), product=annotation, matrix=np.array(mw)
-                    )
+            elevation_mark.renew(camera, annotation, elevation, m)  # fork: one not shifted goes with its elevation
             annotation.Name = elevation.Name or "Unnamed"
             return annotation
 
@@ -2506,6 +2526,10 @@ class Drawing(bonsai.core.tool.Drawing):
         from bonsai.bim.module.status import phase as status_phase
 
         elements = status_phase.filter_elements(drawing, elements, ifc_file)
+        if pset.get("TargetView") == "PLAN_VIEW" and ifc_file is tool.Ifc.get():
+            from bonsai.bim.module.cad2 import plan_floor  # fork: not the door swings of the storey below
+
+            elements = plan_floor.without_those_below(tool.Ifc.get_object(drawing), elements)
         # fork: studs and joists inside walls and floors are only drawn when the drawing asks for them
         if not pset.get("Stomme"):
             from bonsai.bim.module.frame import builder as frames

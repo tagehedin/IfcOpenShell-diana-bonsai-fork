@@ -31,6 +31,8 @@ CLEARANCE_STEM = "IfcClearanceZone"
 CLEARANCE_OBJECT_TYPES = frozenset({"betjäningsarea", "friyta"})
 # Built-in furniture (Pset_FurnitureTypeCommon.IsBuiltIn) apart from loose furniture.
 BUILT_IN_FURNITURE_STEM = "IfcFurnitureBuiltIn"
+# The line of the ground in sections and elevations (cad2/ground_line.py), apart from trees and plants.
+GROUND_STEM = "IfcGeographicElementTerrain"
 
 # IFC Pset_*Common.Status -> one letter in the layer key.
 STATUS_CODES = {"NEW": "N", "EXISTING": "E", "DEMOLISH": "R", "TEMPORARY": "T"}

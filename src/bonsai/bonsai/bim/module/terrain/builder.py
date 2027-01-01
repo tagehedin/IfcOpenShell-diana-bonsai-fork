@@ -202,12 +202,13 @@ def building_shapes(terrain) -> list[tuple]:
 
 
 def cuts_for_building(terrain) -> list[dict]:
-    """The ground goes in under every floor instead of up through it. Only where the ground reaches the floor."""
+    """The ground goes in under every floor and wall instead of up through them. Only where it reaches them."""
     ground = logic.Ground(dict(data_of(terrain), cuts=[]))
     out = []
     for shape, low, _, ifc_class in building_shapes(terrain):
-        if ifc_class not in ("IfcSlab", "IfcFooting"):
+        if ifc_class not in ("IfcSlab", "IfcFooting", "IfcWall"):
             continue
+        reach = low + 1 if ifc_class == "IfcWall" else low - 20  # a wall that stands on the ground is left alone
         inside = shape.intersection(shapely.box(0, 0, *ground.data["size"]))
         for polygon in shapely.get_parts(inside):
             if polygon.geom_type != "Polygon" or polygon.area < 1e4:
@@ -217,7 +218,7 @@ def cuts_for_building(terrain) -> list[dict]:
             gx, gy = np.meshgrid(np.arange(x0, x1 + step, step), np.arange(y0, y1 + step, step))
             grid = np.column_stack((gx.ravel(), gy.ravel()))
             grid = np.vstack((grid[shapely.intersects(polygon, shapely.points(grid))], polygon.exterior.coords[:]))
-            if (ground.heights(grid) > low - 20).any():
+            if (ground.heights(grid) > reach).any():
                 polygon = polygon.simplify(5.0)
                 out.append(
                     {

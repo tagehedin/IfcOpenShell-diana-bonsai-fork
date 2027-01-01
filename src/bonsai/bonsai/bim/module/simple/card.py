@@ -811,7 +811,7 @@ ITEMS = {
     "GROUND_LINE": Item("Height Line", BUTTON, None, _on_ground("LINE"), "Draw a line where the ground has the height in the row"),
     "GROUND_AREA": Item("Level Ground", BUTTON, None, _on_ground("AREA"), "Draw round a level piece: a street, a lawn, a terrace"),
     "GROUND_STREAM": Item("Stream", BUTTON, None, _on_ground("STREAM"), "Draw water that runs over the ground"),
-    "GROUND_FIT": Item("Fit to Building", BUTTON, None, lambda: bpy.ops.bim.fork_terrain_fit("INVOKE_DEFAULT", True), "The ground goes in under the floors instead of up through them"),
+    "GROUND_FIT": Item("Fit to Building", BUTTON, None, lambda: bpy.ops.bim.fork_terrain_fit("INVOKE_DEFAULT", True), "The ground goes in under the building instead of up through its floors"),
     "GROUND_TREE": Item("Plant a Tree", BUTTON, None, _plant, "Put trees on the ground. The row above the bar has the other plants"),
     "ANOTHER": Item("Another", BUTTON, _can_have_another, _another, "Take the tool that makes it, with the same type, and start"),
     "ALIKE": Item("Select Alike", BUTTON, _has_alike, _select_alike, "Select all of the same type, to change them together"),

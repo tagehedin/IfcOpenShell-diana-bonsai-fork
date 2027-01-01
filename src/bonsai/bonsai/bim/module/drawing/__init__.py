@@ -22,7 +22,19 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import decoration, fork_cut_fresh, gizmos, handler, operator, prop, ui, view_framing, wall_dimension, workspace
+from . import (
+    decoration,
+    fork_cut_fresh,
+    gizmos,
+    handler,
+    operator,
+    prop,
+    section_line,
+    ui,
+    view_framing,
+    wall_dimension,
+    workspace,
+)
 
 classes = (
     operator.ActivateDrawing,
@@ -34,6 +46,7 @@ classes = (
     operator.AddAnnotationType,
     operator.AddDrawing,
     view_framing.FitDrawingToModel,  # fork
+    section_line.SectionFollows,  # fork
     operator.AddDrawingStyle,
     operator.AddDrawingToSheet,
     operator.AddReference,

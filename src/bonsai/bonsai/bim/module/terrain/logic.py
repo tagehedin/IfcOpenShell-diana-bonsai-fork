@@ -283,6 +283,8 @@ class Ground:
         shapes = [(a[0], 1.0) for a in self.areas] + [(s.outline(), 1.0) for s in self.streams]
         shapes += [(shapely.union_all([c[0] for c in self.cuts]).buffer(d, join_style="mitre"), 1.0)
                    for d in (-LIP, LIP)] if self.cuts else []  # fmt: skip
+        if len({level for _, level in self.cuts}) > 1:  # a paving beside a wall: an upright edge between them too
+            shapes += [(c[0].buffer(-LIP, join_style="mitre"), 1.0) for c in self.cuts]
         out = []
         for shape, tolerance in shapes:
             inside = shape.simplify(tolerance).intersection(frame.buffer(-LIP * 2))

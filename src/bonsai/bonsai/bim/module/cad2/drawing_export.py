@@ -55,6 +55,7 @@ MIN_PIXEL = 0.005  # m: never finer than 5 mm
 # m: a line this close behind the nearest surface still counts as on it. It was 20 mm, and then a column behind
 # 15 mm of plaster (or a stud behind a plasterboard) was drawn through the facade.
 VISIBILITY_TOLERANCE = 0.003
+SPECK = 0.15e-3  # m on paper, as wide as a thin pen: what is left of a line whose rest is hidden is a leak at a corner
 SYMBOL_COVER = 1.5  # m: a plan symbol this far under a surface is on a storey below; a worktop is lower than that
 MAX_SAMPLES_PER_LINE = 4000
 
@@ -100,6 +101,9 @@ class DepthImage:
         self.half_x = max(abs(v.x) for v in frame)
         self.half_y = max(abs(v.y) for v in frame)
         self.pixel = max(MIN_PIXEL, 2 * max(self.half_x, self.half_y) / MAX_IMAGE_SIZE)
+        scale = tool.Drawing.get_diagram_scale(camera)
+        ratio = tool.Drawing.get_scale_ratio(scale["Scale"]) if scale else 0
+        self.speck = SPECK / ratio if ratio else 0.0
         self.width = max(1, int(np.ceil(2 * self.half_x / self.pixel)))
         self.height = max(1, int(np.ceil(2 * self.half_y / self.pixel)))
         self.image = self._render(triangles)
@@ -184,7 +188,9 @@ class DepthImage:
         t0 = np.clip(t[starts] - step, 0, 1)
         t1 = np.clip(t[ends] + step, 0, 1)
         ids = seg_id[starts]
-        keep = t1 > t0
+        # fork 2027-01-01: no specks at the corners of what hides a line
+        part = (starts > first[starts]) | (ends < first[ends] + counts[ids] - 1)
+        keep = (t1 > t0) & ~(part & ((ends - starts + 1) * self.pixel <= self.speck))
         ids, t0, t1 = ids[keep], t0[keep], t1[keep]
         out_a = a[ids] + (b - a)[ids] * t0[:, None]
         out_b = a[ids] + (b - a)[ids] * t1[:, None]

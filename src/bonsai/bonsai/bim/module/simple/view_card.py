@@ -235,15 +235,13 @@ class FitView(bpy.types.Operator, _OnOpenDrawing):
     draw_again: bpy.props.BoolProperty(default=True, options={"SKIP_SAVE", "HIDDEN"})
 
     def _execute(self, context):
-        import bonsai.core.drawing
-
         drawing = _open()
         view_framing.end_crop(drawing)
         view_framing.fit(drawing)
         camera = tool.Ifc.get_object(drawing)
         tool.Drawing.sync_object_placement(camera)
         bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
-        bonsai.core.drawing.sync_references(tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing)
+        view_framing.sync_marks(drawing)
         if self.draw_again:
             _again(context, self, drawing)
         see_all_of_it(context)

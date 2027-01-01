@@ -5279,6 +5279,7 @@ _LAYER_DEFAULTS: dict[str, dict] = {
         for c in ("IfcFurniture", "IfcFurnishingElement", "IfcGeographicElement")
     },
     "IfcGeographicElement-cut": {"dxf_color": 8, "line_weight": 0.13, "svg_color": "#808080"},  # cut leaves
+    "IfcGeographicElementTerrain-cut": {"dxf_color": 7, "line_weight": 0.53, "svg_color": "#000000"},  # the ground line
     "IfcSlab-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#aaaaaa"},
     "IfcFlowSegment-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#aaaaaa"},
     "IfcFlowFitting-projection": {"dxf_color": 4, "line_weight": 0.13, "svg_color": "#aaaaaa"},

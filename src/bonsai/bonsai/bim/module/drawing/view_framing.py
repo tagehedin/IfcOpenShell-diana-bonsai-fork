@@ -42,6 +42,9 @@ PAPER_MARGIN = 0.028  # a plan's margin is at least this on paper: a sheet numbe
 LEVEL_MARGIN = 0.038  # m on paper beside a section or elevation: the level lines stop 15 mm short, their text is 20 mm
 renew_marks = False  # True: section lines get their full length again, also those shortened by hand
 GROUND_BEYOND = 3.0  # m past the walls and columns: such a slab is a lawn or a street, not a floor or a terrace
+OUTSIDE = 1.0  # m in front of the outermost part: there an elevation is seen from
+LEVEL_TEXT = 0.016  # m on paper above the highest part: the top level's name and height
+LEVEL_LINE = 0.035  # m on paper: a level's line stands beside the building, not across it
 STEP = 0.1  # the frame's size is a whole number of these
 
 
@@ -130,7 +133,7 @@ def frame(camera: bpy.types.Object, target_view: str, location_hint) -> bool:
             back = middle[2]  # the cursor is beside the building: cut through its middle instead of missing it
         depth = back - low[2] + 0.5
     elif target_view == "ELEVATION_VIEW":
-        back = high[2] + 1.0
+        back = high[2] + OUTSIDE
         depth = back - low[2] + 0.5
     elif target_view == "PLAN_VIEW" and storey is not None and back > low[2]:
         depth = back - low[2]  # down to the storey's own lowest part: no doors and lamps of the storeys below
@@ -142,6 +145,7 @@ def frame(camera: bpy.types.Object, target_view: str, location_hint) -> bool:
     sides = margin
     if target_view in ("SECTION_VIEW", "ELEVATION_VIEW") and (ratio := _paper_ratio(camera)):
         sides = max(margin, LEVEL_MARGIN / ratio)  # the levels are written beside the building, not on it
+        margin = max(margin, LEVEL_TEXT / ratio)
     width, height = (math.ceil(round((s + 2 * m) / STEP, 6)) * STEP for s, m in zip((high - low)[:2], (sides, margin)))
     props = tool.Drawing.get_camera_props(camera.data)
     props.width, props.height = width, height
@@ -174,6 +178,16 @@ def remember_empty(drawing) -> None:
         ifc_file = tool.Ifc.get()
         pset = ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=PART)
         ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties={"MadeEmpty": True})
+
+
+def sync_marks(drawing) -> None:
+    """After a view got a new frame: its section and level lines start over, also those shortened by hand."""
+    global renew_marks
+    renew_marks = True
+    try:
+        bonsai.core.drawing.sync_references(tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing)
+    finally:
+        renew_marks = False
 
 
 def outgrown(drawing) -> bool:
@@ -323,12 +337,7 @@ class FitDrawingToModel(bpy.types.Operator, tool.Ifc.Operator):
             camera = tool.Ifc.get_object(drawing)
             tool.Drawing.sync_object_placement(camera)
             bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
-            global renew_marks
-            renew_marks = True
-            try:
-                bonsai.core.drawing.sync_references(tool.Ifc, tool.Collector, tool.Drawing, drawing=drawing)
-            finally:
-                renew_marks = False
+            sync_marks(drawing)
             done += 1
         self.report({"INFO"}, f"{done} view{'' if done == 1 else 's'} fitted. Create the drawings again")
 
@@ -349,18 +358,18 @@ def room_for_bubbles(camera: bpy.types.Object) -> tuple[float, ...]:
     return x0 + room, x1 - room, y0 + room, y1 - room, *rest
 
 
-def clear_spot(camera: bpy.types.Object, mark: bpy.types.Object) -> None:
-    """A new elevation mark in a plan: all of it inside the view, and beside the grid lines instead of on them."""
+def clear_spot(camera: bpy.types.Object, mark: Matrix) -> Matrix:
+    """An elevation mark's place in a plan: all of it inside the view, and beside the grid lines instead of on them."""
     from bonsai.bim.module.drawing import helper
 
     ratio = _paper_ratio(camera)
     if not ratio:
-        return
+        return mark
     room = MARK / ratio
     x0, x1, y0, y1 = helper.ortho_view_frame(camera.data)[:4]
     if 4 * room > min(x1 - x0, y1 - y0):
-        return
-    at = camera.matrix_world.inverted() @ mark.matrix_world.translation
+        return mark
+    at = camera.matrix_world.inverted() @ mark.translation
     before = at.copy()
     at.x, at.y = min(max(at.x, x0 + room), x1 - room), min(max(at.y, y0 + room), y1 - room)
     to_side = min(at.x - x0, x1 - at.x) < min(at.y - y0, y1 - at.y)  # by the left or right border: move up or down
@@ -372,9 +381,9 @@ def clear_spot(camera: bpy.types.Object, mark: bpy.types.Object) -> None:
             at[axis] = value
             break
     if (at - before).length > 1e-6:
-        matrix = mark.matrix_world.copy()
-        matrix.translation = camera.matrix_world @ at
-        mark.matrix_world = matrix
+        mark = mark.copy()
+        mark.translation = camera.matrix_world @ at
+    return mark
 
 
 def _grid_lines(camera: bpy.types.Object, axis: int) -> list[float]:
