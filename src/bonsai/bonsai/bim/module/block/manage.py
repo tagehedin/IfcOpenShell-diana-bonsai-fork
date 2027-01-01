@@ -31,7 +31,8 @@ import bpy
 from mathutils import Matrix
 
 import bonsai.tool as tool
-from bonsai.bim.module.block import guard, ifc_store
+from bonsai.bim.module.block import copies as block_copies
+from bonsai.bim.module.block import guard, ifc_store, nested
 from bonsai.bim.module.block import members as block_members
 from bonsai.bim.module.block import mirror as block_mirror
 from bonsai.bim.module.block import operator as block_operator
@@ -54,7 +55,7 @@ def _can_join(obj: bpy.types.Object) -> str | None:
     if not element.is_a("IfcElement") or element.is_a("IfcFeatureElement"):
         return "is not a building element or room"
     if obj.get("bim_block_role"):
-        return "is already in a block"
+        return "is in the block already"
     return None
 
 
@@ -134,8 +135,18 @@ class AddToBlock(bpy.types.Operator, tool.Ifc.Operator):
         member_set = set(members)
         added: list[bpy.types.Object] = []
         refused: dict[str, list[str]] = {}
+        inner: list[bpy.types.Object] = []  # whole copies of other blocks go in as they are
         for obj in context.selected_objects:
-            if obj in member_set:
+            one = guard.copy_anchor(obj)
+            if one is not None and one is not anchor and not one.get(nested.EDITED):
+                one = nested.top_of(one)
+                if one not in inner and not one.get(nested.EDITED):
+                    inner.append(one)
+        if wrong := nested.would_hold_itself(nested.Tree(), anchor.get("bim_block") or "", inner):
+            self.report({"ERROR"}, f"A block can't be part of itself: {', '.join(wrong)}.")
+            return {"CANCELLED"}
+        for obj in context.selected_objects:
+            if obj in member_set or guard.copy_anchor(obj) is not None:
                 continue
             reason = _can_join(obj)
             if reason:
@@ -163,8 +174,11 @@ class AddToBlock(bpy.types.Operator, tool.Ifc.Operator):
                 obj["bim_block_id"] = anchor.get("bim_block_id")
         for reason, names in refused.items():
             self.report({"WARNING"}, f"Not added, {len(names)} object(s) {reason}: " + ", ".join(names[:5]))
-        if not added:
-            self.report({"ERROR"}, "Select one or more elements that are not in a block yet.")
+        for one in inner:
+            one[nested.EDITED] = True
+            nested.key_of(one)
+        if not added and not inner:
+            self.report({"ERROR"}, "Select one or more elements that are not in the block yet.")
             return {"CANCELLED"}
         if orphans:
             self.report(
@@ -176,7 +190,7 @@ class AddToBlock(bpy.types.Operator, tool.Ifc.Operator):
         extra = f" (and {len(fillings)} door(s)/window(s) in them)" if fillings else ""
         self.report(
             {"INFO"},
-            f"Added {len(added)} element(s){extra} to block '{anchor.get('bim_block')}'. Every copy gets them when "
+            f"Added {len(added) + len(inner)} element(s){extra} to block '{anchor.get('bim_block')}'. Every copy gets them when "
             "you click Finish Editing Block.",
         )
         return {"FINISHED"}
@@ -205,7 +219,9 @@ class RemoveFromBlock(bpy.types.Operator, tool.Ifc.Operator):
         members = guard.copy_elements(anchor)
         member_set = set(members)
         chosen = [o for o in context.selected_objects if o in member_set]
-        if not chosen:
+        inner = nested.Tree().inner(anchor)
+        out = [one for one in inner if one in {guard.copy_anchor(o) for o in context.selected_objects}]
+        if not chosen and not out:
             self.report({"ERROR"}, "Select elements of the block you are editing.")
             return {"CANCELLED"}
         # Doors and windows in a removed wall go with it.
@@ -214,12 +230,14 @@ class RemoveFromBlock(bpy.types.Operator, tool.Ifc.Operator):
             o for o in members if o not in chosen and block_members.get_host(tool.Ifc.get_entity(o)) in chosen_elements
         ]
         removing = chosen + fillings
-        if len(removing) >= len(members):
+        if len(removing) >= len(members) and len(out) >= len(inner):
             self.report(
                 {"ERROR"},
                 "A block needs at least one element. To get rid of the whole block, use Remove Block.",
             )
             return {"CANCELLED"}
+        for one in out:
+            nested.take_out(one)
         for obj in removing:
             block_operator._strip_block_tags(obj)
             if "bim_block_member_key" in obj:
@@ -230,7 +248,7 @@ class RemoveFromBlock(bpy.types.Operator, tool.Ifc.Operator):
         extra = f" (and {len(fillings)} door(s)/window(s) in them)" if fillings else ""
         self.report(
             {"INFO"},
-            f"Took {len(chosen)} element(s){extra} out of block '{anchor.get('bim_block')}'. They stay here as "
+            f"Took {len(chosen) + len(out)} element(s){extra} out of block '{anchor.get('bim_block')}'. They stay here as "
             "ordinary elements; Finish Editing Block deletes them from the other copies.",
         )
         return {"FINISHED"}
@@ -253,7 +271,22 @@ class ExcludeFromBlockCopy(bpy.types.Operator, tool.Ifc.Operator):
         block_operator._repair_block_identities(self)
         by_anchor: dict[bpy.types.Object, list[bpy.types.Object]] = {}
         originals = []
-        for obj in context.selected_objects:
+        tree = nested.Tree()
+        active, done = context.active_object, []
+        # A copy of another block that lies in this one and is selected as a whole (its origin is active)
+        if active is not None and active.get("bim_block_role") in guard.ANCHOR_ROLES and active.select_get():
+            outer = nested.outer_of(active)
+            if outer is not None and not guard.is_being_edited(outer):
+                if outer.get("bim_block_role") == "definition_anchor":
+                    originals.append(active)
+                elif len(tree.inner(outer)) == 1 and not tree.elements(outer):
+                    self.report({"ERROR"}, f"That would leave the copy of '{outer.get('bim_block')}' empty.")
+                    return {"CANCELLED"}
+                else:
+                    done.append(f"Block {active.get('bim_block')}")
+                    guard.set_excluded_keys(outer, guard.excluded_keys(outer) + [nested.key_of(active)])
+                    block_copies.delete(context, [active])
+        for obj in [] if done or originals else context.selected_objects:
             if obj.get("bim_block_role") not in guard.ELEMENT_ROLES:
                 continue
             anchor = guard.copy_anchor(obj)
@@ -270,7 +303,7 @@ class ExcludeFromBlockCopy(bpy.types.Operator, tool.Ifc.Operator):
                 "from. Nothing can be left out of it: use Edit Block to remove an element from every copy, or "
                 "Make Copy Unique.",
             )
-        if not by_anchor:
+        if not by_anchor and not done:
             self.report(
                 {"ERROR"},
                 "Select the element(s) to leave out of a placed copy. A click selects the whole copy; click the "
@@ -278,7 +311,7 @@ class ExcludeFromBlockCopy(bpy.types.Operator, tool.Ifc.Operator):
             )
             return {"CANCELLED"}
 
-        total: list[str] = []
+        total: list[str] = done
         for anchor, chosen in by_anchor.items():
             members = guard.children_elements(anchor)
             chosen_elements = {tool.Ifc.get_entity(o) for o in chosen}
@@ -344,37 +377,11 @@ class RestoreBlockCopy(bpy.types.Operator, tool.Ifc.Operator):
         if def_anchor is None or guard.is_being_edited(def_anchor):
             self.report({"ERROR"}, f"Finish editing block '{block_name}' first.")
             return {"CANCELLED"}
-        def_by_key = block_operator._objects_by_key(def_anchor)
-        sources = [def_by_key[k] for k in keys if k in def_by_key]
-        not_loaded = [k for k in keys if k not in def_by_key and k in block_operator._protected_keys(def_anchor)]
-        gone = [k for k in keys if k not in def_by_key and k not in not_loaded]
-        if not sources:
-            guard.set_excluded_keys(anchor, not_loaded)
-            ifc_store.write_blocks()
+        copies, skipped, not_loaded = block_copies.restore(context, anchor)
+        ifc_store.write_blocks()
+        if not copies and not skipped:
             self.report({"WARNING"}, "The elements left out of this copy are no longer in the block.")
             return {"FINISHED"}
-
-        mirrored = bool(block_mirror.mirror_axes(anchor))
-        if mirrored:
-            block_mirror.unmirror(anchor)
-        copies, skipped = block_operator._copy_members_into(context, sources, def_anchor, anchor)
-        # A restored wall gets the original's wall joins with the copy's other walls (Bonsai's
-        # duplicate keeps only joins between walls copied together; review 2026-12-16). Walls whose
-        # joins changed are regenerated; in a mirrored copy remirror() regenerates every wall.
-        target_by_key = block_operator._objects_by_key(anchor)
-        joined = block_members.sync_path_joins(block_operator._objects_by_key(def_anchor), target_by_key)
-        if not mirrored:
-            for key in joined:
-                obj = target_by_key.get(key)
-                element = tool.Ifc.get_entity(obj) if obj else None
-                if element is not None and block_mirror._is_layered_wall(element):
-                    tool.Model.recreate_wall(element, obj)
-        if mirrored:
-            block_mirror.remirror(anchor)
-        restored_keys = {block_operator._source_key(src) for src in copies}
-        guard.set_excluded_keys(anchor, [k for k in keys if k not in restored_keys and k not in gone])
-        context.view_layer.update()
-        ifc_store.write_blocks(update_view_layer=False)
         self.report({"INFO"}, f"Restored {len(copies)} element(s) in this copy of '{block_name}'.")
         if skipped:
             self.report({"WARNING"}, f"{len(skipped)} element(s) could not be copied: " + _names(skipped))
@@ -423,8 +430,9 @@ class SelectBlockCopies(bpy.types.Operator):
         ]
         for obj in context.selected_objects:
             obj.select_set(False)
+        tree = nested.Tree()
         for anchor in anchors:
-            for obj in [anchor] + guard.copy_elements(anchor):
+            for obj in [anchor, *tree.all_inner(anchor), *tree.all_elements(anchor)]:
                 try:
                     obj.select_set(True)
                 except RuntimeError:
@@ -532,20 +540,21 @@ class DuplicateBlock(bpy.types.Operator, tool.Ifc.Operator):
         if _block_is_edited(old):
             self.report({"ERROR"}, f"Finish editing block '{old}' first.")
             return {"CANCELLED"}
-        def_objects = block_operator._get_definition_objects(old)
-        if not def_objects:
-            self.report({"ERROR"}, f"Block '{old}' has no elements.")
+        tree = nested.Tree()
+        if (edited := guard.edited_anchor()) is not None and edited in tree.all_inner(def_anchor):
+            self.report({"ERROR"}, f"Finish editing block '{edited.get('bim_block')}' first.")
             return {"CANCELLED"}
-        rotation = def_anchor.matrix_world.to_3x3().normalized().to_4x4()
-        anchor = bpy.data.objects.new(f"Block: {name}", None)
-        anchor.empty_display_type = "PLAIN_AXES"
-        anchor.empty_display_size = 0.5
-        anchor.matrix_world = Matrix.Translation(context.scene.cursor.location) @ rotation
-        anchor["bim_block"] = name
-        anchor["bim_block_role"] = "definition_anchor"
-        context.collection.objects.link(anchor)
+        world = (
+            Matrix.Translation(context.scene.cursor.location)
+            @ def_anchor.matrix_world.to_quaternion().to_matrix().to_4x4()
+        )
+        anchor = block_copies.new_origin(context, name, "definition_anchor", world)
+        for axis in block_mirror.mirror_axes(def_anchor):
+            anchor[f"bim_block_mirrored_{axis}"] = True
         context.view_layer.update()
-        copies, skipped = block_operator._copy_members_into(context, def_objects, def_anchor, anchor)
+        copies, skipped = block_copies.copy_into(
+            context, def_anchor, anchor, tree.elements(def_anchor), tree.inner(def_anchor), tree
+        )
         if not copies:
             bpy.data.objects.remove(anchor, do_unlink=True)
             self.report({"ERROR"}, "None of the block's elements could be copied.")
@@ -579,8 +588,8 @@ class MakeBlockCopyUnique(bpy.types.Operator, tool.Ifc.Operator):
 
     def invoke(self, context, event):
         anchor = block_operator._anchor_from_context(context)
-        if anchor is None or anchor.get("bim_block_role") != "instance":
-            self.report({"ERROR"}, "Select a placed block copy (its origin or one of its elements).")
+        if anchor is None:
+            self.report({"ERROR"}, "Select a block copy (its origin or one of its elements).")
             return {"CANCELLED"}
         self.new_name = _unique_name(anchor.get("bim_block") or "Block")
         return context.window_manager.invoke_props_dialog(self)
@@ -592,20 +601,28 @@ class MakeBlockCopyUnique(bpy.types.Operator, tool.Ifc.Operator):
         block_operator._repair_block_identities(self)
         props = context.scene.BIMBlockProperties
         anchor = block_operator._anchor_from_context(context)
-        if anchor is None or anchor.get("bim_block_role") != "instance":
-            self.report({"ERROR"}, "Select a placed block copy (its origin or one of its elements).")
+        if anchor is None:
+            self.report({"ERROR"}, "Select a block copy (its origin or one of its elements).")
             return {"CANCELLED"}
         if guard.is_being_edited(anchor):
             self.report({"ERROR"}, "Finish editing this copy first.")
             return {"CANCELLED"}
         old = anchor.get("bim_block") or ""
+        outer = nested.outer_of(anchor)
+        if outer is not None and not guard.is_being_edited(outer):
+            around = outer.get("bim_block")
+            self.report({"ERROR"}, f"This copy of '{old}' is part of block '{around}'. Edit '{around}' first.")
+            return {"CANCELLED"}
         name = _check_new_name(self, self.new_name or _unique_name(old))
         if name is None:
+            return {"CANCELLED"}
+        if anchor.get("bim_block_role") == "definition_anchor" and not block_copies.hand_over(context, anchor):
+            self.report({"INFO"}, f"It is the only copy of block '{old}', so it is its own block already.")
             return {"CANCELLED"}
         members = guard.copy_elements(anchor)
         # The copy's IFC group (and its members' records) goes; write_blocks makes the new block's.
         ifc_store.remove_instance_group(anchor.get("bim_block_id") or "")
-        for key in ("bim_block_id", "bim_block_mirrored_x", "bim_block_mirrored_y", "bim_block_excluded"):
+        for key in ("bim_block_id", "bim_block_excluded"):
             if key in anchor:
                 del anchor[key]
         anchor["bim_block"] = name

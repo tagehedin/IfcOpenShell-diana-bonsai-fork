@@ -20,8 +20,9 @@
 
 - Click an element of a block copy: the whole copy is selected (its origin active), so G/R move
   and turn the copy as one and Delete deletes the copy.
-- Click an element of that copy again: only that element is selected, to read its properties or
-  to use Exclude from This Copy. Clicks stay inside the copy until something outside it is chosen.
+- Click it again: one step in. A copy of another block in it is selected as a whole, and with the next click
+  the element alone, to read its properties or to use Exclude from This Copy. Clicks stay inside the copy until
+  something outside it is chosen.
 - Tab on a block copy opens Edit Block (tab_into_block, called by Bonsai's Tab operator).
 - While a copy is being edited, its elements behave as ordinary elements.
 - The Blocks panel has a switch to turn the whole-copy click off.
@@ -56,14 +57,26 @@ def _enabled() -> bool:
 
 
 def select_copy(anchor: bpy.types.Object, context: Optional[bpy.types.Context] = None) -> None:
-    """Select a copy's origin and elements, origin active (adds to the selection)."""
+    """Select a copy's origin and elements, and those of the copies in it, origin active (adds to the selection)."""
     context = context or bpy.context
-    for obj in [anchor] + guard.children_elements(anchor):
+    queue = [anchor]
+    while queue:
+        obj = queue.pop()
+        queue += [o for o in obj.children if o.library is None and o.get("bim_block_role")]
         try:
             obj.select_set(True)
         except RuntimeError:
             pass  # hidden, or in a collection excluded from this view layer
     context.view_layer.objects.active = anchor
+
+
+def select_whole(anchor: bpy.types.Object, context: Optional[bpy.types.Context] = None) -> None:
+    """Select a copy as a click on it does, and nothing else."""
+    context = context or bpy.context
+    for obj in context.selected_objects:
+        obj.select_set(False)
+    _state["expanded"], _state["inside"] = anchor.as_pointer(), 0
+    select_copy(anchor, context)
 
 
 def on_active_changed(*args) -> None:
@@ -86,28 +99,30 @@ def _on_active_changed() -> None:
     if anchor is None or guard.is_being_edited(anchor):
         reset()
         return
-    key = anchor.as_pointer()
-    if obj is anchor:
-        if _state["expanded"] == key or _state["inside"] == key:
-            return  # our own change of the active object, or a click on the origin
-        if not obj.select_get():
-            return
-        _state["expanded"] = key
-        _state["inside"] = 0
-        select_copy(anchor, context)
-        return
-    if _state["inside"] == key:
-        return  # picking single elements inside this copy
-    if _state["expanded"] == key:
-        # A second click on the copy that is selected as a whole: pick this element alone.
-        _state["expanded"] = 0
-        _state["inside"] = key
-        return
+    # The copies it lies in, from the outermost one to its own
+    from bonsai.bim.module.block import nested
+
+    levels, top = [anchor], nested.top_of(anchor)
+    while levels[0] is not top:
+        levels.insert(0, nested.outer_of(levels[0]))
+    keys = [a.as_pointer() for a in levels]
+    if obj is anchor and keys[-1] in (_state["expanded"], _state["inside"]):
+        return  # our own change of the active object, or a click on the origin
     if not obj.select_get():
         return  # made active by a script without selecting it
-    _state["expanded"] = key
-    _state["inside"] = 0
-    select_copy(anchor, context)
+    # How deep the clicks have gone: a click on what is selected as a whole goes one step in
+    at = 0
+    if _state["inside"] in keys:
+        at = keys.index(_state["inside"]) + 1
+    if at < len(keys) and _state["expanded"] == keys[at]:
+        at += 1
+    if at >= len(keys):  # inside its own copy: this element alone
+        _state["expanded"], _state["inside"] = 0, keys[-1]
+        if obj is anchor:
+            select_copy(anchor, context)
+        return
+    _state["expanded"], _state["inside"] = keys[at], keys[at - 1] if at else 0
+    select_copy(levels[at], context)
 
 
 def subscribe() -> None:
@@ -134,14 +149,14 @@ def tab_into_block(operator: bpy.types.Operator, context: bpy.types.Context) -> 
     active = context.active_object
     if active is not None and active not in objs and active.select_get():
         objs.append(active)
+    from bonsai.bim.module.block import nested
+
     anchors = {}
     for obj in objs:
-        if guard.is_protected(obj) or (
-            obj.get("bim_block_role") in guard.ANCHOR_ROLES and not guard.is_being_edited(obj)
-        ):
-            anchor = guard.copy_anchor(obj)
-            if anchor is not None:
-                anchors[anchor.as_pointer()] = anchor
+        anchor = guard.copy_anchor(obj)
+        if anchor is not None and not guard.is_being_edited(anchor):
+            anchor = nested.meant(anchor, active)
+            anchors[anchor.as_pointer()] = anchor
     if not anchors:
         return None
     if len(anchors) > 1:

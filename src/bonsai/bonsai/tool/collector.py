@@ -152,9 +152,13 @@ class Collector(bonsai.core.tool.Collector):
     @classmethod
     def _create_project_child_collection(cls, name: str) -> bpy.types.Collection:
         """get or create new collection inside project"""
-        if collection := bpy.data.collections.get(name):
+        collection = bpy.data.collections.get(name)
+        if collection is not None and collection.users:
             return collection
-        collection = bpy.data.collections.new(name)
+        # fork: "Reload IFC" throws the project's collection away, but this one stays in memory. Nothing shows it then,
+        # and every room and type put in it was out of reach: it has to be linked again.
+        if collection is None:
+            collection = bpy.data.collections.new(name)
         project_obj = tool.Ifc.get_object(tool.Ifc.get().by_type("IfcProject")[0])
         tool.Blender.get_object_bim_props(project_obj).collection.children.link(collection)
         if layer_collection := tool.Blender.get_layer_collection(collection):

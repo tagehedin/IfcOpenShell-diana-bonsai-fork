@@ -136,3 +136,28 @@ def new_elements(copy_objs: list[bpy.types.Object], start_id: int) -> NewElement
     result.inside = [o for o in candidates if o in inside]
     result.outside = [o for o in candidates if o not in inside]
     return result
+
+
+def new_copies(tree, anchor: bpy.types.Object, area: list[bpy.types.Object], start_id: int):
+    """Copies of other blocks that were placed in the block's area since the edit started.
+    Returns (their origins, those that lie outside the area, names of blocks that would then hold themselves)."""
+    from bonsai.bim.module.block import guard, nested
+
+    box = _world_box(area)
+    joining, outside, apart = [], [], []
+    for one in tree.anchors:
+        if one is anchor or nested.outer_of(one) is not None or guard.is_being_edited(one):
+            continue
+        elements = [e for o in tree.all_elements(one) if (e := tool.Ifc.get_entity(o)) is not None]
+        if not start_id or not elements or min(e.id() for e in elements) <= start_id:
+            continue
+        lo, hi = _world_box(tree.all_elements(one))
+        c = (lo + hi) / 2
+        if box is not None and not all(box[0][i] - MARGIN <= c[i] <= box[1][i] + MARGIN for i in range(3)):
+            outside.append(one)
+            continue
+        if nested.would_hold_itself(tree, anchor.get("bim_block") or "", [one]):
+            apart.append(one.get("bim_block") or "")
+        else:
+            joining.append(one)
+    return joining, outside, apart

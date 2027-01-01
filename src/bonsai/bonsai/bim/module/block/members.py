@@ -34,6 +34,7 @@ block with it (``adopt_hosted_fillings``), so a wall is never copied without its
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Iterable
 from typing import Optional
 
@@ -117,6 +118,21 @@ def _restore_selection(selection: tuple[list[bpy.types.Object], Optional[bpy.typ
         view_layer.objects.active = None
 
 
+@contextlib.contextmanager
+def rooms_unlocked(objs: Iterable[bpy.types.Object]):
+    """Rooms (IfcSpace) are spatial elements, which Bonsai's duplicate refuses while the spatial structure is locked
+    (the default). A room in a block is copied with it, so the lock is lifted for that copy only."""
+    props = tool.Spatial.get_spatial_props()
+    unlock = props.is_locked and any((e := tool.Ifc.get_entity(o)) is not None and e.is_a("IfcSpace") for o in objs)
+    if unlock:
+        props.is_locked = False
+    try:
+        yield
+    finally:
+        if unlock:
+            props.is_locked = True
+
+
 def duplicate(objs: list[bpy.types.Object]) -> tuple[dict[bpy.types.Object, bpy.types.Object], list[bpy.types.Object]]:
     """Copy objs together the way Bonsai's Shift+D does. Returns ({source: copy}, sources not copied).
 
@@ -127,22 +143,9 @@ def duplicate(objs: list[bpy.types.Object]) -> tuple[dict[bpy.types.Object, bpy.
     if not objs:
         return {}, []
     selection = _remember_selection()
-    # Rooms (IfcSpace) are spatial elements, which Bonsai's duplicate refuses while the spatial
-    # structure is locked (the default). A room in a block is copied with it, so the lock is
-    # lifted for this copy only (fork, blocks part 2).
-    spatial_props = tool.Spatial.get_spatial_props()
-    unlock_spatial = spatial_props.is_locked and any(
-        (e := tool.Ifc.get_entity(o)) is not None and e.is_a("IfcSpace") for o in objs
-    )
-    if unlock_spatial:
-        spatial_props.is_locked = False
-    try:
-        # One recut per wall at the end instead of one per copied door/window.
-        with tool.Geometry.batch_host_recut():
-            old_to_new, _ = tool.Geometry.duplicate_ifc_objects(objs)
-    finally:
-        if unlock_spatial:
-            spatial_props.is_locked = True
+    # One recut per wall at the end instead of one per copied door/window.
+    with rooms_unlocked(objs), tool.Geometry.batch_host_recut():
+        old_to_new, _ = tool.Geometry.duplicate_ifc_objects(objs)
     copies: dict[bpy.types.Object, bpy.types.Object] = {}
     skipped: list[bpy.types.Object] = []
     for obj in objs:
@@ -394,6 +397,11 @@ def sync_path_joins(source_by_key: dict[str, bpy.types.Object], target_by_key: d
         )
         changed.update((a, b))
     return changed
+
+
+def write_moved(objs: Iterable[bpy.types.Object]) -> None:
+    """Write the places of those of the objects that have been moved since their place was last written."""
+    write_placements([o for o in objs if tool.Ifc.get_entity(o) is not None and tool.Ifc.is_moved(o)])
 
 
 def write_placements(objs: Iterable[bpy.types.Object]) -> None:

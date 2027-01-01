@@ -18,7 +18,7 @@
 
 """Mirror a placed block copy the Bonsai way (fork, 2026-12-15, audit BLK-07/BLK-08).
 
-Nothing is ever scaled by -1, and every element keeps its type. Each member is handled by kind:
+Nothing is ever scaled by -1. Each member is handled by kind:
 
 - ``wall``: a wall with a layer set usage (IfcMaterialLayerSetUsage, AXIS2) and an axis. Its
   axis is mirrored (start stays start, so wall joins stay valid), its layers change side
@@ -27,9 +27,9 @@ Nothing is ever scaled by -1, and every element keeps its type. Each member is h
   included. The body therefore always agrees with the layer usage.
 - ``turn``: doors, windows and every element whose shape comes from its type (or a profile
   set usage: columns, beams). This is Bonsai's own "faux mirror" (bim.mirror_elements): the
-  element is moved to its mirrored place and turned, never mirrored, so it stays an instance
-  of the same type and schedules count it correctly. A door opens to the mirrored side of the
-  wall; its hinge stays on the side its type has (a mirrored hinge is another door type).
+  element is moved to its mirrored place and turned, never mirrored. That is right for what is
+  alike on both sides. Anything else - a door with hinges, a sink with its bowl to the left -
+  gets the mirrored version of its type (block/mirrored_types.py), and its own back on the way back.
 - ``flip``: elements with their own geometry (slabs, untyped objects): the geometry itself is
   mirrored (local Y negated, faces reversed) and the element's axes stay right-handed.
   An element whose geometry this module cannot mirror exactly is turned instead.
@@ -39,6 +39,9 @@ opening at its filling's placement); other openings are mirrored inside their mi
 
 Mirroring twice on the same axis gives the original back, so ``unmirror``/``remirror`` let
 Sync work on the unmirrored state of a mirrored copy (BLK-08).
+
+Copies of other blocks in the copy (block/nested.py) are mirrored with it. An inner copy standing at A, mirrored in its
+own X, and the whole reflected by M: that is a copy standing at M A Fx with its own X mirror turned on or off.
 """
 
 from __future__ import annotations
@@ -47,9 +50,11 @@ from typing import Optional
 
 import bpy
 import ifcopenshell
+import ifcopenshell.geom
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.representation
+import ifcopenshell.util.unit
 import numpy as np
 from mathutils import Matrix, Vector
 
@@ -158,7 +163,20 @@ class _Holder:
 
 
 def _shared(ifc: ifcopenshell.file, entity) -> bool:
-    return isinstance(entity, ifcopenshell.entity_instance) and ifc.get_total_inverses(entity) > 1
+    if not isinstance(entity, ifcopenshell.entity_instance) or ifc.get_total_inverses(entity) <= 1:
+        return False
+    # A colour and a layer point at the item they are of. They don't use it.
+    about = ("IfcStyledItem", "IfcPresentationLayerAssignment")
+    return sum(not any(i.is_a(c) for c in about) for i in ifc.get_inverse(entity)) > 1
+
+
+def _copy(ifc: ifcopenshell.file, entity: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance:
+    """A copy of a shape or a part of one, with its colours."""
+    made: dict = {}
+    exclude = ["IfcGeometricRepresentationContext"]
+    copy = ifcopenshell.util.element.copy_deep(ifc, entity, exclude=exclude, copied_entities=made)
+    tool.Root.copy_item_styles(made)
+    return copy
 
 
 def _own(ifc: ifcopenshell.file, owner: ifcopenshell.entity_instance, attribute: str):
@@ -169,7 +187,7 @@ def _own(ifc: ifcopenshell.file, owner: ifcopenshell.entity_instance, attribute:
     """
     value = getattr(owner, attribute, None)
     if _shared(ifc, value):
-        value = ifcopenshell.util.element.copy_deep(ifc, value, exclude=["IfcGeometricRepresentationContext"])
+        value = _copy(ifc, value)
         setattr(owner, attribute, value)
     return value
 
@@ -179,18 +197,33 @@ def _own_list(ifc: ifcopenshell.file, owner: ifcopenshell.entity_instance, attri
     changed = False
     for i, value in enumerate(values):
         if _shared(ifc, value):
-            values[i] = ifcopenshell.util.element.copy_deep(ifc, value, exclude=["IfcGeometricRepresentationContext"])
+            values[i] = _copy(ifc, value)
             changed = True
     if changed:
         setattr(owner, attribute, values)
     return values
 
 
-def _flip_y(values) -> tuple:
-    values = list(values)
-    if len(values) > 1:
-        values[1] = -values[1]
-    return tuple(values)
+class _Flip:
+    """A reflection in an element's own axes: of Y, or of X about a line."""
+
+    def __init__(self, axis: int = 1, about: float = 0.0):
+        self.axis, self.about = axis, about
+
+    def point(self, values) -> tuple:
+        values = list(values)
+        if len(values) > self.axis:
+            values[self.axis] = 2 * self.about - values[self.axis]
+        return tuple(values)
+
+    def direction(self, values) -> tuple:
+        values = list(values)
+        if len(values) > self.axis:
+            values[self.axis] = -values[self.axis]
+        return tuple(values)
+
+
+_OWN_Y = _Flip()
 
 
 def _curve_ok(curve) -> bool:
@@ -203,17 +236,17 @@ def _curve_ok(curve) -> bool:
     return False
 
 
-def _flip_curve(ifc: ifcopenshell.file, owner, attribute: str) -> None:
+def _flip_curve(ifc: ifcopenshell.file, owner, attribute: str, how: _Flip = _OWN_Y) -> None:
     curve = _own(ifc, owner, attribute)
     if curve.is_a("IfcIndexedPolyCurve"):
         points = _own(ifc, curve, "Points")
-        points.CoordList = [_flip_y(p) for p in points.CoordList]
+        points.CoordList = [how.point(p) for p in points.CoordList]
     elif curve.is_a("IfcPolyline"):
         for point in _own_list(ifc, curve, "Points"):
-            point.Coordinates = _flip_y(point.Coordinates)
+            point.Coordinates = how.point(point.Coordinates)
     elif curve.is_a("IfcCompositeCurve"):
         for segment in _own_list(ifc, curve, "Segments"):
-            _flip_curve(ifc, segment, "ParentCurve")
+            _flip_curve(ifc, segment, "ParentCurve", how)
 
 
 def _profile_ok(profile) -> bool:
@@ -228,7 +261,7 @@ def _profile_ok(profile) -> bool:
     return False  # I, L, U, T... sections are not symmetric in general
 
 
-def _flip_axis2_placement(ifc: ifcopenshell.file, owner, attribute: str) -> None:
+def _flip_axis2_placement(ifc: ifcopenshell.file, owner, attribute: str, how: _Flip = _OWN_Y) -> None:
     placement = _own(ifc, owner, attribute)
     if placement is None:
         return
@@ -237,11 +270,20 @@ def _flip_axis2_placement(ifc: ifcopenshell.file, owner, attribute: str) -> None
             continue
         value = _own(ifc, placement, name)
         if value is None:
+            if name == "RefDirection" and how.axis == 0:  # left out it means X, which is the one that turns
+                placement.RefDirection = ifc.create_entity("IfcDirection", how.direction(_unwritten_x(placement)))
             continue
         if value.is_a("IfcCartesianPoint"):
-            value.Coordinates = _flip_y(value.Coordinates)
+            value.Coordinates = how.point(value.Coordinates)
         elif value.is_a("IfcDirection"):
-            value.DirectionRatios = _flip_y(value.DirectionRatios)
+            value.DirectionRatios = how.direction(value.DirectionRatios)
+
+
+def _unwritten_x(placement) -> tuple:
+    """The X axis of a placement that leaves it out."""
+    if placement.is_a("IfcAxis2Placement2D"):
+        return (1.0, 0.0)
+    return tuple(float(v) for v in ifcopenshell.util.placement.get_axis2placement(placement)[:3, 0])
 
 
 def _flip_profile(ifc: ifcopenshell.file, owner, attribute: str) -> None:
@@ -285,7 +327,35 @@ def _item_ok(item) -> bool:
         return all(_item_ok(i) for i in item.MappingSource.MappedRepresentation.Items)
     if item.is_a("IfcPolyline") or item.is_a("IfcIndexedPolyCurve") or item.is_a("IfcCompositeCurve"):
         return _curve_ok(item)
-    return False
+    if item.is_a("IfcGeometricSet"):
+        return all(map(_curve_ok, item.Elements))
+    return item.is_a() in PLAIN_FACES and all(
+        bound.Bound.is_a("IfcPolyLoop") for face in _plain_faces(item) for bound in face.Bounds
+    )
+
+
+PLAIN_FACES = ("IfcFacetedBrep", "IfcFaceBasedSurfaceModel", "IfcShellBasedSurfaceModel")  # as Revit writes them
+
+
+def _plain_faces(item) -> list:
+    shells = {
+        "IfcFacetedBrep": "Outer",
+        "IfcFaceBasedSurfaceModel": "FbsmFaces",
+        "IfcShellBasedSurfaceModel": "SbsmBoundary",
+    }
+    found = getattr(item, shells[item.is_a()])
+    return [face for shell in (found if isinstance(found, tuple) else (found,)) for face in shell.CfsFaces]
+
+
+def _flip_faces(ifc: ifcopenshell.file, item, how: _Flip) -> None:
+    """The item is one of its own (see _own), down to its points, which faces share with each other."""
+    points = {}
+    for face in _plain_faces(item):
+        for bound in face.Bounds:
+            bound.Orientation = not bound.Orientation
+            points.update({p.id(): p for p in bound.Bound.Polygon})
+    for point in points.values():
+        point.Coordinates = how.point(point.Coordinates)
 
 
 def _is_identity(operator) -> bool:
@@ -309,47 +379,57 @@ def _is_identity_placement(placement) -> bool:
     return np.allclose(ifcopenshell.util.placement.get_axis2placement(placement), np.eye(4))
 
 
-def _flip_item(ifc: ifcopenshell.file, item) -> None:
+def _flip_item(ifc: ifcopenshell.file, item, how: _Flip = _OWN_Y) -> None:
     """Mirror one (private) representation item in local Y. _item_ok(item) must be True."""
     if item.is_a("IfcExtrudedAreaSolid"):
         # The position may be rotated (openings are extruded through the wall along a turned
         # axis). Reflecting location, Axis and RefDirection gives a frame whose own Y is
         # reversed, so the profile is mirrored in its own Y and so is the extrusion direction.
-        _flip_axis2_placement(ifc, item, "Position")
-        _flip_profile(ifc, item, "SweptArea")
+        if item.Position is None:
+            item.Position = ifc.create_entity(
+                "IfcAxis2Placement3D", ifc.create_entity("IfcCartesianPoint", (0.0, 0.0, 0.0))
+            )
+        _flip_axis2_placement(ifc, item, "Position", how)
+        _flip_profile(ifc, item, "SweptArea")  # inside that place it is always its Y that is turned
         direction = _own(ifc, item, "ExtrudedDirection")
         if direction is not None:
-            direction.DirectionRatios = _flip_y(direction.DirectionRatios)
+            direction.DirectionRatios = _OWN_Y.direction(direction.DirectionRatios)
     elif item.is_a("IfcPolygonalFaceSet"):
         points = _own(ifc, item, "Coordinates")
-        points.CoordList = [_flip_y(p) for p in points.CoordList]
+        points.CoordList = [how.point(p) for p in points.CoordList]
         for face in _own_list(ifc, item, "Faces"):
             face.CoordIndex = tuple(reversed(face.CoordIndex))
             if face.is_a("IfcIndexedPolygonalFaceWithVoids"):
                 face.InnerCoordIndices = [tuple(reversed(i)) for i in face.InnerCoordIndices]
     elif item.is_a("IfcTriangulatedFaceSet"):
         points = _own(ifc, item, "Coordinates")
-        points.CoordList = [_flip_y(p) for p in points.CoordList]
+        points.CoordList = [how.point(p) for p in points.CoordList]
         item.CoordIndex = [tuple(reversed(t)) for t in item.CoordIndex]
     elif item.is_a("IfcBooleanResult"):
         for name in ("FirstOperand", "SecondOperand"):
-            _flip_item(ifc, _own(ifc, item, name))
+            _flip_item(ifc, _own(ifc, item, name), how)
     elif item.is_a("IfcHalfSpaceSolid"):
         surface = _own(ifc, item, "BaseSurface")
-        _flip_axis2_placement(ifc, surface, "Position")
+        _flip_axis2_placement(ifc, surface, "Position", how)
     elif item.is_a("IfcBoundingBox"):
         corner = _own(ifc, item, "Corner")
-        x, y, z = corner.Coordinates
-        corner.Coordinates = (x, -(y + item.YDim), z)
+        far = list(corner.Coordinates)
+        far[how.axis] += (item.XDim, item.YDim)[how.axis]
+        corner.Coordinates = how.point(far)
     elif item.is_a("IfcSweptDiskSolid"):
-        _flip_curve(ifc, item, "Directrix")
+        _flip_curve(ifc, item, "Directrix", how)
     elif item.is_a("IfcMappedItem"):
         source = _own(ifc, item, "MappingSource")
         mapped = _own(ifc, source, "MappedRepresentation")
         for sub in _own_list(ifc, mapped, "Items"):
-            _flip_item(ifc, sub)
+            _flip_item(ifc, sub, how)
+    elif item.is_a() in PLAIN_FACES:
+        _flip_faces(ifc, item, how)
+    elif item.is_a("IfcGeometricSet"):
+        for curve in _own_list(ifc, item, "Elements"):
+            _flip_curve(ifc, _Holder(curve), "value", how)
     else:  # curves of a 2D representation
-        _flip_curve(ifc, _Holder(item), "value")
+        _flip_curve(ifc, _Holder(item), "value", how)
 
 
 def _flippable_reps(element: ifcopenshell.entity_instance) -> list:
@@ -381,8 +461,35 @@ def flip_representations(ifc: ifcopenshell.file, element: ifcopenshell.entity_in
             _flip_item(ifc, item)
 
 
-def flip_opening_body(ifc: ifcopenshell.file, opening: ifcopenshell.entity_instance) -> bool:
-    """Mirror an opening's body in its local Y. Returns False if it could not be mirrored.
+def _turn_about(middle: float) -> np.ndarray:
+    """The reflection in X about x = middle."""
+    matrix = np.diag([-1.0, 1.0, 1.0, 1.0])
+    matrix[0, 3] = 2 * middle
+    return matrix
+
+
+def _opening_middle(opening: ifcopenshell.entity_instance, known: dict[int, tuple[float, bool]]) -> tuple[float, bool]:
+    """(the middle of an opening's shape in its own X, in project units; whether it is alike on both sides of it)."""
+    from bonsai.bim.module.block import mirrored_types
+
+    body = ifcopenshell.util.representation.get_representation(opening, "Model", "Body", "MODEL_VIEW")
+    if body is None:
+        return 0.0, True
+    resolved = ifcopenshell.util.representation.resolve_representation(body)
+    if resolved.id() not in known:
+        try:
+            shape = ifcopenshell.geom.create_shape(ifcopenshell.geom.settings(), resolved)
+            points = np.array(shape.verts, dtype=np.float64).reshape(-1, 3)
+            middle = mirrored_types.middle_of(points)
+            alike = mirrored_types.same_points(points, mirrored_types.reflected(points, middle))
+            known[resolved.id()] = middle / ifcopenshell.util.unit.calculate_unit_scale(opening.file), alike
+        except RuntimeError:  # nothing in it, or a shape the kernel can't make
+            known[resolved.id()] = 0.0, True
+    return known[resolved.id()]
+
+
+def flip_opening_body(ifc: ifcopenshell.file, opening: ifcopenshell.entity_instance, how: _Flip = _OWN_Y) -> bool:
+    """Mirror an opening's body in its local Y, or as how says. Returns False if it could not be mirrored.
 
     The body is made the opening's own first: an opening copied by Bonsai's duplicate maps the
     definition opening's body.
@@ -401,7 +508,7 @@ def flip_opening_body(ifc: ifcopenshell.file, opening: ifcopenshell.entity_insta
         tool.Ifc.run("geometry.assign_representation", product=opening, representation=private)
         body = private
     for item in list(body.Items):
-        _flip_item(ifc, item)
+        _flip_item(ifc, item, how)
     return True
 
 
@@ -472,7 +579,7 @@ def _centroid(obj: bpy.types.Object) -> Vector:
     return Vector(obj.bound_box[0]).lerp(Vector(obj.bound_box[6]), 0.5)
 
 
-def _flip_blender_mesh(obj: bpy.types.Object) -> None:
+def _flip_blender_mesh(obj: bpy.types.Object, axis: int = 1, about: float = 0.0) -> None:
     import bmesh
 
     if obj.type != "MESH" or obj.data is None:
@@ -482,47 +589,46 @@ def _flip_blender_mesh(obj: bpy.types.Object) -> None:
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     for vert in bm.verts:
-        vert.co.y = -vert.co.y
+        vert.co[axis] = 2 * about - vert.co[axis]
     bmesh.ops.reverse_faces(bm, faces=bm.faces)
     bm.to_mesh(obj.data)
     bm.free()
     obj.data.update()
 
 
-def instance_members(anchor: bpy.types.Object) -> list[bpy.types.Object]:
-    from bonsai.bim.module.block import ifc_store
-
-    return [o for o in ifc_store.local_objects() if o.parent == anchor and o.get("bim_block_role") == "member"]
-
-
 def mirror_members(anchor: bpy.types.Object, axis: str, regenerate_walls: bool = True) -> dict[str, int]:
-    """Mirror every member of a block copy across the anchor's YZ ("x") or XZ ("y") plane.
+    """Mirror everything in a block copy across the anchor's YZ ("x") or XZ ("y") plane, the copies in it included.
 
     regenerate_walls=False leaves the walls' bodies to the caller (a second mirror right after,
     or a Sync that replaces them); their placement and layer side are always updated.
 
     Returns how many members were handled by each kind, plus "openings_kept" for openings whose
-    shape could not be mirrored (they are moved with their host instead).
+    shape could not be mirrored (they are moved with their host instead) and "turned_only" for things
+    that are not alike on both sides, but that no mirrored version of their type could be made of.
     """
     from bonsai.bim.module.block import members as block_members
+    from bonsai.bim.module.block import mirrored_types, nested
     from bonsai.bim.module.model import curved_wall
 
     axis = axis.lower()
     ifc = tool.Ifc.get()
     view_layer = bpy.context.view_layer
     view_layer.update()
-    members = instance_members(anchor)
+    tree = nested.Tree()
+    members, inner = tree.all_elements(anchor), tree.all_inner(anchor)
     for obj in members:
         tool.Geometry.commit_placement_if_moved(obj)
 
     elements = {obj: tool.Ifc.get_entity(obj) for obj in members}
     kinds = {obj: classify(element) for obj, element in elements.items()}
     obj_by_element = {element: obj for obj, element in elements.items() if element is not None}
-    counts = {"wall": 0, "turn": 0, "flip": 0, "openings_kept": 0}
+    counts = {"wall": 0, "turn": 0, "flip": 0, "openings_kept": 0, "turned_only": 0}
 
-    # Openings, planned in IFC coordinates before anything moves: (opening, reference element,
-    # matrix relative to the reference's NEW placement, flip body).
+    # Openings, planned in IFC coordinates before anything moves: (opening, host, matrix relative to the host's NEW
+    # placement, how its shape is mirrored if it has to be).
     plans: list[tuple] = []
+    middles: dict[int, tuple[float, bool]] = {}
+    unit = ifcopenshell.util.unit.calculate_unit_scale(ifc)
     for obj in members:
         host = elements[obj]
         if host is None:
@@ -531,41 +637,54 @@ def mirror_members(anchor: bpy.types.Object, axis: str, regenerate_walls: bool =
             opening = rel.RelatedOpeningElement
             if not opening.ObjectPlacement:
                 continue
-            opening_m = _placement(opening)
-            fillers = [r.RelatedBuildingElement for r in getattr(opening, "HasFillings", None) or []]
-            filler = next(
-                (f for f in fillers if f in obj_by_element and kinds[obj_by_element[f]] == "turn"),
-                None,
-            )
-            if filler is not None:
-                plans.append((opening, filler, np.linalg.inv(_placement(filler)) @ opening_m, False))
-            elif kinds[obj] == "turn":
-                plans.append((opening, host, np.linalg.inv(_placement(host)) @ opening_m, False))
-            else:
-                plans.append((opening, host, SY @ np.linalg.inv(_placement(host)) @ opening_m @ SY, True))
+            # Mirrored exactly: in its host as it was, turned about its own middle, or mirrored when it is not alike
+            # on both sides. (Until 2027-01 it followed its door, and a hole that was not centred on the door moved.)
+            middle, alike = _opening_middle(opening, middles)
+            turn = _turn_about(middle)
+            how_host = SY
+            if kinds[obj] == "turn":
+                how_host = _turn_about(_centroid(obj).x / unit)
+            relative = how_host @ np.linalg.inv(_placement(host)) @ _placement(opening) @ turn
+            plans.append((opening, host, relative, None if alike else _Flip(0, middle)))
 
     reflection = _reflection(anchor, axis)
     from bonsai.bim.module.curtain_wall import mirrored
 
     assemblies = mirrored.places(members)
+    places: dict[bpy.types.Object, Matrix] = {}
     for obj in members:
-        kind = kinds[obj]
-        element = elements[obj]
         world = obj.matrix_world.copy()
-        if kind == "turn":
+        if kinds[obj] == "turn":
             # Bonsai's faux mirror: the centroid goes to its mirror image, the element's Y and Z
             # are mirrored and X follows (a turn, not a reflection).
             c = _centroid(obj)
-            obj.matrix_world = reflection @ world @ Matrix.Translation(c) @ _SX_B @ Matrix.Translation(-c)
+            places[obj] = reflection @ world @ Matrix.Translation(c) @ _SX_B @ Matrix.Translation(-c)
         else:
-            obj.matrix_world = reflection @ world @ _SY_B
-            if kind == "wall":
-                flip_layer_side(ifc, element)
-                curved_wall.mirror_axis(element)
-            else:
-                flip_representations(ifc, element)
-                _flip_blender_mesh(obj)
+            places[obj] = reflection @ world @ _SY_B
+
+    # The origins of the copies in it first, from the outside in: their contents hang on them.
+    origins = {one: reflection @ one.matrix_world.normalized() @ _SX_B for one in inner}
+    for one, place in origins.items():
+        one.matrix_world = place
+        toggle_flag(one, "x")
+        view_layer.update()
+
+    swap = mirrored_types.Swap()
+    for obj in members:
+        kind = kinds[obj]
+        element = elements[obj]
+        obj.matrix_world = places[obj]
+        if kind == "turn":
+            if obj not in assemblies:
+                swap.add(obj, element)
+        elif kind == "wall":
+            flip_layer_side(ifc, element)
+            curved_wall.mirror_axis(element)
+        else:
+            flip_representations(ifc, element)
+            _flip_blender_mesh(obj)
         counts[kind] += 1
+    counts["turned_only"] = swap.run()
 
     view_layer.update()
     mirrored.mirror(assemblies, reflection)
@@ -575,11 +694,9 @@ def mirror_members(anchor: bpy.types.Object, axis: str, regenerate_walls: bool =
         obj["bim_block_offset"] = list(obj.matrix_local.translation)
     block_members.write_placements(members)
 
-    for opening, reference, relative, flip_body in plans:
-        if flip_body and not flip_opening_body(ifc, opening):
-            # Cannot mirror this opening's shape: keep its shape, move it with its host.
-            relative = SY @ relative @ SY
-            counts["openings_kept"] += 1
+    for opening, reference, relative, how in plans:
+        if how is not None and not flip_opening_body(ifc, opening, how):
+            counts["openings_kept"] += 1  # its shape can't be mirrored: it is only turned
         block_members._set_placement(opening, _placement(reference) @ relative)
     host_elements = {
         rel.RelatingBuildingElement for opening, *_ in plans for rel in getattr(opening, "VoidsElements", None) or []

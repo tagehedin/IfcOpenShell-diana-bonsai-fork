@@ -263,6 +263,10 @@ def get_filling_z(wall_obj: bpy.types.Object, relative_level: float) -> float:
 
 
 class FilledOpeningGenerator:
+    # fork: on while a block is mirrored. Its doors get the mirrored versions of their types, the same size, and their
+    # holes are mirrored as they are: also one that was made bigger or smaller than its door.
+    keeps_openings = False
+
     def generate(
         self,
         filling_obj: bpy.types.Object,
@@ -439,6 +443,8 @@ class FilledOpeningGenerator:
                 tool.Geometry.recut_host(voided_obj, representation)
 
     def regenerate_from_type(self, usecase_path: str, ifc_file: ifcopenshell.file, settings: dict[str, Any]) -> None:
+        if self.keeps_openings:
+            return
         relating_type = settings["relating_type"]
 
         # Filling type-switch on an array of fillings fans out N host recuts —

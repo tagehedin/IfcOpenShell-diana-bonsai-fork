@@ -29,6 +29,8 @@ the way Revit exports model groups:
   name, its member elements assigned to it, and a pset BBIM_BlockInstance with the definition
   group's GlobalId ("Definition"), the instance origin ("Transform"), the mirror state
   ("MirroredX", "MirroredY") and "IsEditing" (the instance was in Edit Block mode at save);
+- a copy that lies in another one (block/nested.py) has its group assigned to that one's group, and a "NestKey" in its
+  pset: which of the copies in the block it is, the same in every copy of the outer block;
 - every instance member has a pset BBIM_BlockMember whose "DefinitionElement" is the GlobalId
   of the definition element it is a copy of. That is the stable key Sync matches on.
 
@@ -173,6 +175,43 @@ def get_block_groups(ifc: ifcopenshell.file, object_type: str) -> list[ifcopensh
 
 def _pset_values(element: ifcopenshell.entity_instance, name: str) -> dict:
     return ifcopenshell.util.element.get_pset(element, name, should_inherit=False) or {}
+
+
+def nest_key(group: ifcopenshell.entity_instance) -> str:
+    """Which copy in the block around it this is, "" for a group of something else."""
+    name = {DEFINITION_TYPE: DEFINITION_PSET, INSTANCE_TYPE: INSTANCE_PSET}.get(group.ObjectType or "")
+    return (_pset_values(group, name).get("NestKey") or "") if name else ""
+
+
+def outer_group(group: ifcopenshell.entity_instance) -> Optional[ifcopenshell.entity_instance]:
+    """The group of the copy that this copy lies in."""
+    for rel in group.HasAssignments or []:
+        if rel.is_a("IfcRelAssignsToGroup") and rel.RelatingGroup.ObjectType in (DEFINITION_TYPE, INSTANCE_TYPE):
+            return rel.RelatingGroup
+    return None
+
+
+def _put_in_groups(ifc: ifcopenshell.file, groups: dict[int, ifcopenshell.entity_instance], anchors: list) -> int:
+    """Assign the group of every copy to the group of the copy it lies in. groups: by the origin's pointer."""
+    from bonsai.bim.module.block import nested
+
+    changes = 0
+    for anchor in anchors:
+        group, outer = groups.get(anchor.as_pointer()), nested.outer_of(anchor)
+        if group is None:
+            continue
+        wanted, now = groups.get(outer.as_pointer()) if outer is not None else None, outer_group(group)
+        if now != wanted:
+            if now is not None:
+                ifcopenshell.api.run("group.unassign_group", ifc, products=[group], group=now)
+            if wanted is not None:
+                ifcopenshell.api.run("group.assign_group", ifc, products=[group], group=wanted)
+            changes += 1
+        key = nested.key_of(anchor) if wanted is not None else ""
+        if key or nest_key(group):
+            pset = DEFINITION_PSET if group.ObjectType == DEFINITION_TYPE else INSTANCE_PSET
+            changes += _edit_pset(ifc, group, pset, {"NestKey": key})
+    return changes
 
 
 def _edit_pset(ifc: ifcopenshell.file, element: ifcopenshell.entity_instance, name: str, values: dict) -> int:
@@ -337,6 +376,10 @@ def write_blocks(update_view_layer: bool = True) -> int:
         elif role == "member":
             members_by_id.setdefault(obj.get("bim_block_id", ""), []).append(obj)
 
+    from bonsai.bim.module.block import nested
+
+    tree = nested.Tree()
+    groups: dict[int, ifcopenshell.entity_instance] = {}  # by the origin's pointer
     changes = 0
     claimed: set[ifcopenshell.entity_instance] = set()
     props = _block_props()
@@ -353,6 +396,7 @@ def write_blocks(update_view_layer: bool = True) -> int:
             changes += 1
         claimed.add(group)
         definition_groups[name] = group
+        groups[anchor.as_pointer()] = group
         if group.Name != name:
             ifcopenshell.api.run("group.edit_group", ifc, group=group, attributes={"Name": name})
             changes += 1
@@ -363,8 +407,13 @@ def write_blocks(update_view_layer: bool = True) -> int:
         # The original being edited (Edit Block on it) is remembered like an edited copy. Written
         # only when true or already present, so files without it do not change on open.
         editing = props is not None and props.editing_instance_id == DEFINITION_EDIT_PREFIX + name
-        if editing or "IsEditing" in _pset_values(group, DEFINITION_PSET):
+        now = _pset_values(group, DEFINITION_PSET)
+        if editing or "IsEditing" in now:
             values["IsEditing"] = editing
+        for axis in ("x", "y"):
+            mirrored = bool(anchor.get(f"bim_block_mirrored_{axis}", False))
+            if mirrored or f"Mirrored{axis.upper()}" in now:
+                values[f"Mirrored{axis.upper()}"] = mirrored
         changes += _edit_pset(ifc, group, DEFINITION_PSET, values)
         desired = {e for o in definition_objects.get(name, []) if (e := block_element(o))}
         changes += _sync_membership(ifc, group, desired, strip_member_pset=False)
@@ -384,7 +433,7 @@ def write_blocks(update_view_layer: bool = True) -> int:
             continue  # no definition in this file: nothing to refer to
         old_id = anchor.get("bim_block_id", "")
         members = members_by_id.get(old_id, [])
-        if not any(block_element(m) for m in members):
+        if not any(block_element(m) for m in members) and not tree.inner(anchor):
             # No element of this copy is in the IFC (all deleted, or a .blend newer than its
             # IFC): nothing to group. An existing group is left to step 3 (removed if empty).
             continue
@@ -393,6 +442,7 @@ def write_blocks(update_view_layer: bool = True) -> int:
             group = _new_group(ifc, name, INSTANCE_TYPE, "Block instance")
             changes += 1
         claimed.add(group)
+        groups[anchor.as_pointer()] = group
         if group.Name != name:
             ifcopenshell.api.run("group.edit_group", ifc, group=group, attributes={"Name": name})
             changes += 1
@@ -429,6 +479,8 @@ def write_blocks(update_view_layer: bool = True) -> int:
             if key:
                 changes += _edit_pset(ifc, element, MEMBER_PSET, {"DefinitionElement": key})
         changes += _sync_membership(ifc, group, desired, strip_member_pset=True)
+
+    changes += _put_in_groups(ifc, groups, [*definition_anchors.values(), *instance_anchors])
 
     # Copies inherit their original's groups (root.copy_class): a placed copy lands in the
     # definition group, a Shift+D copy of a member in its instance group. _sync_membership above
@@ -488,12 +540,42 @@ def _attach(obj: bpy.types.Object, anchor: bpy.types.Object, anchor_matrix: Matr
         obj.matrix_world = world
 
 
+def _has_objects(group: ifcopenshell.entity_instance, depth: int = 0) -> bool:
+    """Whether anything of a copy, or of the copies in it, is loaded in Blender."""
+    members = ifcopenshell.util.element.get_grouped_by(group, False)
+    return any(
+        _has_objects(e, depth + 1) if e.is_a("IfcGroup") and depth < 50 else tool.Ifc.get_object(e) is not None
+        for e in members
+    )
+
+
+def _nest_origins(ifc: ifcopenshell.file, anchors: dict[str, bpy.types.Object]) -> None:
+    """Hang the origins of copies that lie in another copy on that one's origin."""
+    from bonsai.bim.module.block import guard, nested
+
+    bpy.context.view_layer.update()
+    for guid, anchor in anchors.items():
+        group = _by_guid(ifc, guid)
+        around = outer_group(group) if group is not None else None
+        outer = anchors.get(around.GlobalId) if around is not None else None
+        if outer is None:
+            continue
+        key = nest_key(group) or None
+        if guard.is_being_edited(outer):
+            anchor[nested.EDITED] = True
+            if key:
+                anchor[nested.KEY] = key
+        elif anchor.parent is not outer:
+            nested.put_in(anchor, outer, key)
+
+
 def rebuild_from_ifc() -> dict[str, int]:
     """Create the Blender side (anchors, tags, parenting) of the blocks stored in the IFC.
 
     Blocks already in Blender (a .blend reopened) are kept; only what is missing is added.
     Elements without a Blender object (filtered load) are skipped.
     """
+    from bonsai.bim.module.block import guard
     from bonsai.bim.module.block.operator import _lock_obj
 
     stats = {"definitions": 0, "instances": 0, "objects": 0}
@@ -501,6 +583,12 @@ def rebuild_from_ifc() -> dict[str, int]:
     props = _block_props()
     if not ifc or props is None:
         return stats
+
+    # Opening a file again in the same session empties the collections but leaves the old origins in memory: they can't
+    # be seen or picked, and would be taken for this file's.
+    gone = [o for o in local_objects() if o.get("bim_block_role") in guard.ANCHOR_ROLES and not o.users_collection]
+    for obj in gone:
+        bpy.data.objects.remove(obj)
 
     anchors_by_group: dict[str, bpy.types.Object] = {}
     definition_anchor_by_name: dict[str, bpy.types.Object] = {}
@@ -521,13 +609,19 @@ def rebuild_from_ifc() -> dict[str, int]:
         objects = [o for e in ifcopenshell.util.element.get_grouped_by(group, False) if (o := tool.Ifc.get_object(e))]
         anchor = anchors_by_group.get(group.GlobalId) or definition_anchor_by_name.get(name)
         if anchor is None:
-            if not objects:
+            if not _has_objects(group):
                 continue
             anchor = _new_anchor(name, _anchor_matrix(group, DEFINITION_PSET, objects))
             anchor["bim_block"] = name
             anchor["bim_block_role"] = "definition_anchor"
             stats["definitions"] += 1
         anchor["bim_block_group"] = group.GlobalId
+        anchors_by_group[group.GlobalId] = anchor
+        for axis in ("x", "y"):
+            if _pset_values(group, DEFINITION_PSET).get(f"Mirrored{axis.upper()}"):
+                anchor[f"bim_block_mirrored_{axis}"] = True
+            elif f"bim_block_mirrored_{axis}" in anchor:
+                del anchor[f"bim_block_mirrored_{axis}"]
         edit_value = DEFINITION_EDIT_PREFIX + name
         editing = bool(_pset_values(group, DEFINITION_PSET).get("IsEditing")) and props.editing_instance_id in (
             "",
@@ -565,12 +659,13 @@ def rebuild_from_ifc() -> dict[str, int]:
         objects = [o for e in ifcopenshell.util.element.get_grouped_by(group, False) if (o := tool.Ifc.get_object(e))]
         anchor = anchors_by_group.get(group.GlobalId)
         if anchor is None:
-            if not objects:
+            if not _has_objects(group):
                 continue
             anchor = _new_anchor(name, _anchor_matrix(group, INSTANCE_PSET, objects))
             anchor["bim_block"] = name
             anchor["bim_block_role"] = "instance"
             anchor["bim_block_id"] = group.GlobalId
+            anchors_by_group[group.GlobalId] = anchor
             stats["instances"] += 1
         excluded = values.get("Excluded")
         if excluded and excluded != "[]":
@@ -605,6 +700,7 @@ def rebuild_from_ifc() -> dict[str, int]:
             _attach(obj, anchor, anchor_matrix, parent=not editing)
             _lock_obj(obj, not editing)
             stats["objects"] += 1
+    _nest_origins(ifc, anchors_by_group)
     return stats
 
 

@@ -1481,6 +1481,9 @@ class OverrideDuplicateMove(bpy.types.Operator):
     @staticmethod
     def execute_ifc_duplicate_operator(operator: bpy.types.Operator, context: bpy.types.Context, linked: bool = False):
         objects_to_remove: set[bpy.types.Object] = set()
+        from bonsai.bim.module.block import copies as block_copies  # fork: a whole copy is copied whole
+
+        of_copies = block_copies.rest_of_copies(context.selected_objects)
 
         for obj in context.selected_objects:
             element = tool.Ifc.get_entity(obj)
@@ -1508,7 +1511,7 @@ class OverrideDuplicateMove(bpy.types.Operator):
         objects_to_duplicate = set(context.selected_objects) - objects_to_remove
         from bonsai.bim.module.curtain_wall import builder as curtain_wall  # fork: its doors and windows come along
 
-        expanded_objects = set(curtain_wall.with_parts(objects_to_duplicate))
+        expanded_objects = set(curtain_wall.with_parts(objects_to_duplicate)) | set(of_copies)
 
         for obj in objects_to_duplicate:
             element = tool.Ifc.get_entity(obj)
@@ -1529,11 +1532,14 @@ class OverrideDuplicateMove(bpy.types.Operator):
                 if parent_aggregate:
                     parent_aggregates[element] = parent_aggregate
 
-        old_to_new, new_active_obj = tool.Geometry.duplicate_ifc_objects(
-            expanded_objects,
-            linked=linked,
-            active_object=context.active_object,
-        )
+        from bonsai.bim.module.block import members as block_members
+
+        with block_members.rooms_unlocked(of_copies):  # fork
+            old_to_new, new_active_obj = tool.Geometry.duplicate_ifc_objects(
+                expanded_objects,
+                linked=linked,
+                active_object=context.active_object,
+            )
 
         # Restore parent aggregate relationships, but only for parents that were NOT duplicated
         for old_elem, new_elems in old_to_new.items():

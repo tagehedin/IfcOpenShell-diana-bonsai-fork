@@ -40,7 +40,8 @@ SIDES = (("vänster", "höger"), ("Vänster", "Höger"), ("left", "right"), ("Le
 
 def data_of(element_type) -> dict | None:
     text = ifcopenshell.util.element.get_pset(element_type, PSET, "Data") if element_type else None
-    return json.loads(text) if text else None
+    # doors made before there were sidelights don't say that they have none
+    return {"sidelight_side": "NONE", **json.loads(text)} if text else None
 
 
 def other_side(door_type: str) -> str | None:

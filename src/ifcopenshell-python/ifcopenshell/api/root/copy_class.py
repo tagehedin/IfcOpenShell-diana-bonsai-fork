@@ -95,7 +95,11 @@ class Usecase:
                 # Properties must not be shared between objects for convenience of authoring
                 inverse = ifcopenshell.util.element.copy(self.file, inverse)
                 inverse.RelatedObjects = [to_element]
-                pset = ifcopenshell.util.element.copy_deep(self.file, inverse.RelatingPropertyDefinition)
+                # fork: who made it is shared. Copying it copied the person and the application too, for every set
+                # of every copy, and IFC2X3 (where it is mandatory) allows an application only once.
+                pset = ifcopenshell.util.element.copy_deep(
+                    self.file, inverse.RelatingPropertyDefinition, exclude=["IfcOwnerHistory"]
+                )
                 inverse.RelatingPropertyDefinition = pset
             elif (
                 inverse.is_a("IfcRelNests")
@@ -194,5 +198,6 @@ class Usecase:
         if not element.is_a("IfcTypeObject") or not element.HasPropertySets:
             return
         element.HasPropertySets = [
-            ifcopenshell.util.element.copy_deep(self.file, pset) for pset in element.HasPropertySets
+            ifcopenshell.util.element.copy_deep(self.file, pset, exclude=["IfcOwnerHistory"])
+            for pset in element.HasPropertySets
         ]
