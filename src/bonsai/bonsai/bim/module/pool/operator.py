@@ -49,6 +49,7 @@ class DrawOutline(PolylineOperator):
 
     rounds = True  # points to whole steps, as walls
     asks = "Click a Corner"
+    least = 3  # corners
     mends = False  # build() can do with an outline that crosses itself
     more_steps: dict = {}  # shown in the status bar
 
@@ -94,7 +95,7 @@ class DrawOutline(PolylineOperator):
             self.handle_mouse_move(context, event)
             return {"PASS_THROUGH"}
         steps = {self.asks: {"icons": True, "keys": ["MOUSE_LMB"]}}
-        if len(self._points()) >= 3:
+        if len(self._points()) >= self.least:
             steps["Done"] = {"icons": True, "keys": ["EVENT_SPACEKEY", "EVENT_RETURN"]}
         self.handle_instructions(context, {**steps, **self.more_steps}, [])
         self.handle_mouse_move(context, event, should_round=self.rounds)
@@ -115,10 +116,13 @@ class DrawOutline(PolylineOperator):
 
     def _finish(self, context):
         points = self._points()
-        if len(points) < 3:
-            self.report({"INFO"}, "Click at least 3 corners")
+        if len(points) < self.least:
+            self.report(
+                {"INFO"},
+                f"Click at least {self.least} {'corners' if self.least > 2 else 'points' if self.least > 1 else 'point'}",
+            )
             return {"RUNNING_MODAL"}
-        if not self.mends and not shapely.Polygon(points).is_valid:
+        if len(points) > 2 and not self.mends and not shapely.Polygon(points).is_valid:
             self.report({"WARNING"}, "The outline crosses itself. Backspace takes the last corner away")
             return {"RUNNING_MODAL"}
         self.tool_state.plane_method = None

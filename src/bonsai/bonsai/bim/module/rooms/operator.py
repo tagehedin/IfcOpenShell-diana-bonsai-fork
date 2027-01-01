@@ -39,7 +39,7 @@ from mathutils import Matrix
 
 import bonsai.core.geometry
 import bonsai.tool as tool
-from bonsai.bim.module.rooms import open_air
+from bonsai.bim.module.rooms import linked, open_air
 from bonsai.bim.module.rooms import rooms_core as rc
 
 if TYPE_CHECKING:
@@ -129,7 +129,10 @@ class StoreyGeometry:
         # dropped when this step wrote moved objects to the IFC.
         if committed:
             tool.Spatial._geom_cache.clear()
-        self.wall_shapes = tool.Spatial.get_or_build_geom_cache()["shapes"]
+        self.wall_shapes = {
+            **tool.Spatial.get_or_build_geom_cache()["shapes"],
+            **linked.shapes(rc.storey_z(self.ifc_file, storey), rc.BOUNDING_CLASSES + rc.CEILING_CLASSES),
+        }
         # fork: with 0 in the field the walls were cut exactly at the floor, and no area was closed
         above = tool.Model.get_model_props().rl3
         self.cut_z = rc.storey_z(self.ifc_file, storey) + (above if above >= 0.3 else 1.0)
@@ -182,7 +185,7 @@ class StoreyGeometry:
             known = {
                 k: v
                 for k, v in self.wall_shapes.items()
-                if any(self.ifc_file.by_id(k).is_a(c) for c in rc.CEILING_CLASSES)
+                if any(rc.element_of(self.ifc_file, k, v).is_a(c) for c in rc.CEILING_CLASSES)
             }
             missing = [e for e in elements if e.id() not in known]
             known.update(rc.build_shapes(self.ifc_file, missing))
@@ -567,7 +570,9 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
         point = region.representative_point()
         # Height: to the underside of the slab or roof above (lowest of the measuring points),
         # otherwise the space height set in the Spatial tool.
-        slabs = {k: v for k, v in geometry.ceiling_shapes.items() if not ifc_file.by_id(k).is_a("IfcCovering")}
+        slabs = {
+            k: v for k, v in geometry.ceiling_shapes.items() if not rc.element_of(ifc_file, k, v).is_a("IfcCovering")
+        }
         triangles = rc.ceiling_triangles(ifc_file, slabs, region, base_z)
         heights = [h for h in rc.free_heights(region, base_z, triangles) if h is not None]
         height = min(heights) if heights else tool.Spatial.get_spatial_props().space_height

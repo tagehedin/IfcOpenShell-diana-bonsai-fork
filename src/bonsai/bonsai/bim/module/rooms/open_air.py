@@ -27,6 +27,8 @@ import shapely
 
 from bonsai.bim.module.areor.logic import VOID
 
+from . import rooms_core as rc
+
 LEVEL = 0.35  # m, a slab with its upper side this near the storey is its floor
 LEAST_FLOOR = 0.25  # of the area between the walls has to have a floor, else the floor is in another file, or not drawn
 SLIVER = 0.1  # half of what a slab may end before the wall
@@ -36,7 +38,7 @@ def _slabs(ifc_file, shapes: dict, low: float, high: float) -> shapely.Geometry:
     """The slabs with their upper side between two heights, seen from above."""
     parts = []
     for element_id, data in shapes.items():
-        if not low <= data["top_z"] <= high or not ifc_file.by_id(element_id).is_a("IfcSlab"):
+        if not low <= data["top_z"] <= high or not rc.element_of(ifc_file, element_id, data).is_a("IfcSlab"):
             continue
         points = np.asarray(data["verts"], dtype=float)[np.asarray(data["faces"], dtype=int)][:, :, :2]
         size = np.abs(np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]))

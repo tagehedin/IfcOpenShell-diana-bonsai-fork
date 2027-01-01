@@ -303,6 +303,44 @@ def spaces_reaching(ifc_file: ifcopenshell.file, z: float, exclude=(), shapes: O
     return result
 
 
+def element_of(ifc_file, element_id: int, data: dict):
+    """An element of this file, or the stand-in for one in a linked file (those have numbers below zero)."""
+    return data.get("element") or ifc_file.by_id(element_id)
+
+
+THICKEST = 0.8  # m: a doorway is closed in a straight wall, not between the legs of something wide
+
+
+def doorways(segments: np.ndarray) -> list:
+    """The gaps in a straight wall whose holes are cut already, which is how links show them."""
+    lines = shapely.union_all(shapely.linestrings(segments))
+    parts = shapely.get_parts(shapely.polygonize(shapely.get_parts(lines)))
+    if len(parts) < 2:
+        return []
+    whole = shapely.union_all(parts).minimum_rotated_rectangle
+    if whole.geom_type != "Polygon":
+        return []
+    corners = np.array(whole.exterior.coords)
+    sides = np.linalg.norm(np.diff(corners, axis=0), axis=1)[:2]
+    if sides.min() > THICKEST:
+        return []
+    gaps = whole.difference(shapely.union_all(parts).buffer(1e-4, join_style="mitre"))
+    return [gap for gap in shapely.get_parts(gaps) if gap.geom_type == "Polygon" and gap.area > 0.5 * sides.min() ** 2]
+
+
+def middle_line(data: dict):
+    """A virtual element that is a narrow band is a line that divides rooms: its middle. None: it isn't one."""
+    box = shapely.MultiPoint(data["verts"][:, :2]).minimum_rotated_rectangle
+    if box.geom_type == "LineString":
+        return box
+    if box.geom_type != "Polygon":
+        return None
+    a, b, c, d = (np.array(p) for p in list(box.exterior.coords)[:4])
+    if np.linalg.norm(b - a) > np.linalg.norm(c - b):
+        a, b, c, d = b, c, d, a
+    return shapely.LineString([(a + b) / 2, (c + d) / 2]) if np.linalg.norm(b - a) < 0.05 else None
+
+
 class WallRegions:
     """The closed areas of a storey's wall plan, with a spatial index."""
 
@@ -346,10 +384,29 @@ def wall_regions(ifc_file: ifcopenshell.file, wall_shapes: dict, cut_z: float, o
     lines = []
     sections = []
     hulls = {}
+
+    def close(ring: np.ndarray) -> None:
+        """A doorway counts as wall."""
+        segs = np.stack([ring[:-1], ring[1:]], axis=1)
+        sections.append((ring.min(0), ring.max(0), segs))
+        for start, end in segs:
+            d = end - start
+            n = np.linalg.norm(d)
+            if n > 1e-9:
+                u = d / n * 0.05
+                lines.append(shapely.LineString([start - u, end + u]))
+
     for element_id, data in wall_shapes.items():
-        element = ifc_file.by_id(element_id)
+        element = element_of(ifc_file, element_id, data)
         if not any(element.is_a(c) for c in BOUNDING_CLASSES):
             continue
+        if element.is_a("IfcVirtualElement") and data["bottom_z"] < cut_z and cut_z - data["bottom_z"] < 2.0:
+            if (line := middle_line(data)) is not None:  # however low it is
+                (x0, y0), (x1, y1) = line.coords
+                over = 0.05 / max(line.length, 1e-6)
+                dx, dy = (x1 - x0) * over, (y1 - y0) * over
+                lines.append(shapely.LineString([(x0 - dx, y0 - dy), (x1 + dx, y1 + dy)]))
+                continue
         rough = _cut(data, cut_z, extend=0.05, precision=3)
         if not rough:
             continue
@@ -360,6 +417,9 @@ def wall_regions(ifc_file: ifcopenshell.file, wall_shapes: dict, cut_z: float, o
             flat = segs.reshape(-1, 2)
             sections.append((flat.min(0), flat.max(0), segs))
             hulls[element_id] = shapely.MultiPoint(flat).convex_hull
+            if element_id < 0 and element.is_a("IfcWall"):
+                for gap in doorways(segs):
+                    close(np.array(gap.exterior.coords))
     for opening_id, data in (opening_shapes or {}).items():
         opening = ifc_file.by_id(opening_id)
         voids = getattr(opening, "VoidsElements", None)
@@ -373,15 +433,7 @@ def wall_regions(ifc_file: ifcopenshell.file, wall_shapes: dict, cut_z: float, o
         bridge = hull.intersection(hulls[host.id()])
         if bridge.geom_type != "Polygon" or bridge.area < 1e-6:
             continue
-        ring = np.array(bridge.exterior.coords)
-        segs = np.stack([ring[:-1], ring[1:]], axis=1)
-        sections.append((ring.min(0), ring.max(0), segs))
-        for start, end in segs:
-            d = end - start
-            n = np.linalg.norm(d)
-            if n > 1e-9:
-                u = d / n * 0.05
-                lines.append(shapely.LineString([start - u, end + u]))
+        close(np.array(bridge.exterior.coords))
     if not lines:
         return WallRegions([], [])
     merged = shapely.union_all(shapely.GeometryCollection(lines))
@@ -596,7 +648,7 @@ def ceiling_triangles(ifc_file: ifcopenshell.file, ceiling_shapes: dict, outline
     """Triangles of slabs, roofs and ceilings above the room (floor coverings are left out)."""
     result = []
     for element_id, data in ceiling_shapes.items():
-        element = ifc_file.by_id(element_id)
+        element = element_of(ifc_file, element_id, data)
         if element.is_a("IfcCovering") and element.PredefinedType in ("FLOORING", "SKIRTINGBOARD", "CLADDING"):
             continue
         if data["top_z"] <= base_z + RAY_START:

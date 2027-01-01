@@ -53,6 +53,7 @@ BAR = (
     ("APARTMENTS", "Apartments", [[(3, 11), (12, 3), (21, 11)], [(6, 9), (6, 20), (18, 20), (18, 9)], [(10, 20), (10, 14), (14, 14), (14, 20)]]),
     ("AREAS", "Areas", [[(4, 4), (20, 4), (20, 20), (4, 20), (4, 4)], [(4, 12), (12, 4)], [(4, 20), (20, 4)], [(12, 20), (20, 12)]]),
     ("PANELS", "Panels", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(9, 5), (9, 19)], [(5, 9), (7, 9)], [(5, 12), (7, 12)]]),
+    ("DIVIDE", "Divide", [[(4, 4), (20, 4), (20, 20), (4, 20), (4, 4)], [(12, 2), (12, 6)], [(12, 9), (12, 11)], [(12, 14), (12, 16)], [(12, 19), (12, 22)]]),
 )  # fmt: skip
 SHAPE = ("MOVED", "OPEN", "MERGE", "SPLIT")  # another shape than that of the walls round it
 WRONG = (*SHAPE, "NO_GEOMETRY", "ERROR", "NOTE")
@@ -343,7 +344,7 @@ def show_new() -> None:
 
 
 def ready(context, key: str) -> bool:
-    return key in ("PLACE", "DRAW", "PANELS") or bool(labels())
+    return key in ("PLACE", "DRAW", "DIVIDE", "PANELS") or bool(labels())
 
 
 def _select(space_id: int):
@@ -439,6 +440,7 @@ def press(context, key: str, operator) -> None:
         name, settings = {
             "PLACE": ("rooms_place", {}),
             "DRAW": ("fork_draw_room", {}),
+            "DIVIDE": ("fork_draw_room_line", {}),
             "NUMBER": ("rooms_number", {}),
             "UPDATE": ("rooms_update", {"scope": "STOREY"}),
         }[key]
@@ -452,10 +454,12 @@ class DrawRoom(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_draw_room"
     bl_label = "Draw a Room"
     bl_description = (
-        "Click round it, for a room that is open to the next one. Walls and other rooms are left out.\n"
+        "Click once between walls and press Space: the room fills the space between them. Or click round it, for a "
+        "room that is open to the next one. Walls and other rooms are left out.\n"
         "Snapping is on from the start; Ctrl turns it off and on"
     )
     snaps_from_the_start = True
+    least = 1
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -474,15 +478,28 @@ class DrawRoom(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
         x1, y1, _z = rooms.ifc_to_blender(1.0, 0.0, 0.0)
         along = Vector((x1 - x0, y1 - y0))
         back = [((x - x0) * along.x + (y - y0) * along.y, (y - y0) * along.x - (x - x0) * along.y) for x, y in points]
-        left = shapely.Polygon(back).difference(shapely.union_all([*taken, *map(_outline, geometry.regions.sections)]))
-        parts = [p for p in shapely.get_parts(left) if p.geom_type == "Polygon"]
-        region = max(parts, key=lambda p: p.area, default=None)
+        if len(back) == 2:
+            self.report({"INFO"}, "Click once between walls, or click round the room")
+            return {"CANCELLED"}
+        if filled := len(back) == 1:
+            inside = [p for p in geometry.regions.rooms() if p.contains(shapely.Point(back[0]))]
+            if not inside:
+                self.report({"WARNING"}, "There are not walls or lines all round here. Click round the room instead")
+                return {"CANCELLED"}
+            full = any(inside[0].intersection(t).area > 0.5 * inside[0].area for t in taken)
+            region = None if full else inside[0]
+        else:
+            walls = map(_outline, geometry.regions.sections)
+            left = shapely.Polygon(back).difference(shapely.union_all([*taken, *walls]))
+            parts = [p for p in shapely.get_parts(left) if p.geom_type == "Polygon"]
+            region = max(parts, key=lambda p: p.area, default=None)
         if region is None or region.area < rc.MIN_ROOM_AREA:
             self.report({"WARNING"}, "There is a room here already")
             return {"CANCELLED"}
         region = rc.clean_outline(region)
         space = rooms.PlaceRooms.create_room(self, geometry, region, base)
-        rc.set_follows_walls(ifc_file, space, False)  # Update must not look for walls it never had
+        if not filled:
+            rc.set_follows_walls(ifc_file, space, False)  # Update must not look for walls it never had
         geometry.spaces.append(space)
         geometry.footprints[space] = (region, base)
         code = rc.storey_code(ifc_file, at, ifc_file.by_type("IfcBuildingStorey"))
@@ -494,6 +511,45 @@ class DrawRoom(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
         tool.Spatial.set_space_visibility(True)
         look_again()
         choose(context, space.id())  # its card asks for the function
+        return {"FINISHED"}
+
+
+class DivideRoom(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_draw_room_line"
+    bl_label = "Divide a Room"
+    bl_description = (
+        "Draw a line where one room ends and the next begins without a wall. A room that is there becomes two.\n"
+        "Snapping is on from the start; Ctrl turns it off and on"
+    )
+    asks = "Click a Point of the Line"
+    least = 2
+    snaps_from_the_start = True
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return DrawRoom.poll.__func__(cls, context)
+
+    def build(self, context, points):
+        from bonsai.bim.module.rooms import divide
+
+        lines = divide.put(points, storey())
+        new = divide.split(storey(), lines)
+        bpy.ops.object.select_all(action="DESELECT")
+        if new:
+            tool.Spatial.import_spatial_decomposition()
+            tool.Spatial.set_space_visibility(True)
+            look_again()
+            choose(context, new[0].id())  # its card asks for the function
+            self.report(
+                {"INFO"},
+                f"Divided: {', '.join(rooms.room_label(s) for s in new)} {'is' if len(new) == 1 else 'are'} new",
+            )
+        elif labels():
+            self.report(
+                {"INFO"},
+                "The line is there, but it doesn't divide a room yet: it has to reach a wall or another line at both ends",
+            )
         return {"FINISHED"}
 
 
@@ -644,4 +700,4 @@ class RoomText(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
-CLASSES = (DrawRoom, FunctionMenu, RoomText)
+CLASSES = (DrawRoom, DivideRoom, FunctionMenu, RoomText)
