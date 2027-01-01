@@ -865,6 +865,14 @@ class Spatial(bonsai.core.tool.Spatial):
     # HERE STARTS SPATIAL TOOL
 
     @classmethod
+    def element_deleted(cls, element: ifcopenshell.entity_instance) -> None:
+        """fork: nothing in Blender tells that an object is gone, so the shapes of deleted walls and room lines were
+        still used: rooms were made round them, or stopped with an error."""
+        global _GEOM_CACHE_TOKEN
+        if not (element.is_a("IfcSpace") or element.is_a("IfcAnnotation")):
+            _GEOM_CACHE_TOKEN += 1
+
+    @classmethod
     def get_or_build_geom_cache(cls) -> dict:
         """Build or return a cached dict of IFC element shapes for space generation.
 

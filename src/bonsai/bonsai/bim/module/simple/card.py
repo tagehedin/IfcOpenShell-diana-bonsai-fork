@@ -1043,9 +1043,25 @@ wrong: bool = False
 _seen: tuple = (None, 0.0, None)
 
 
+def own_selection(context) -> tuple[list[bpy.types.Object], bpy.types.Object | None]:
+    """(what is selected, the active one of it). A linked model that came along with a box or a Shift click is left
+    out: nothing here is done to it."""
+    selected, active = context.selected_objects, context.active_object
+    if len(selected) < 2 or len(selected) > 500:
+        return selected, active
+
+    def is_link(obj) -> bool:
+        return obj.type == "EMPTY" and (e := tool.Ifc.get_entity(obj)) is not None and e.is_a("IfcDocumentReference")
+
+    own = [o for o in selected if not is_link(o)]
+    if not own or len(own) == len(selected):
+        return selected, active
+    return own, active if active in own else own[0]
+
+
 def subjects(context) -> list[tuple[bpy.types.Object, Any]]:
     """What is selected, the active one first, when all of it is part of the building. In Drawings: one note."""
-    selected, active = context.selected_objects, context.active_object
+    selected, active = own_selection(context)
     if context.mode != "OBJECT" or not 1 <= len(selected) <= 500 or active not in selected:
         return []
     found = []

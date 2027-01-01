@@ -230,7 +230,12 @@ def draw(layout, thing: str) -> None:
     if thing == "WINDOW":
         box.prop(p, "arch")
     if tool.Ifc.get_schema() != "IFC2X3":  # has no material for each part
-        box.prop(p, "frame", icon="MATERIAL", placeholder="White paint, or what the name says")
+        row = box.row(align=True)
+        row.prop(p, "frame", icon="MATERIAL", placeholder="White paint, or what the name says")
+        if (name := p.frame.strip()) and name not in _material_names(None, None, ""):
+            new = row.row()  # Enter in the list keeps what is typed, be it half a name
+            new.ui_units_x = 6
+            new.label(text="A new material", icon="ADD")
 
 
 def _divide(now, width: float, height: float) -> None:

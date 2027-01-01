@@ -28,6 +28,7 @@ from bonsai.bim import fork_halo
 from . import modes
 
 MARK = "fork_light_view"  # on a screen: 1 it has been given this look, 0 somebody wants Blender's own
+CALM = "fork_no_lines_to_parents"  # on a screen: a block no longer has a dashed line to each of its parts
 RICH = "fork_light_view_rich"  # on a screen: edges and shadows are on
 SMALL = 300_000  # faces, up to which there are edges and shadows
 EVERY = 2.0  # s
@@ -133,6 +134,10 @@ def look() -> None:
             lighten(screen)
         elif screen[MARK] and bool(screen.get(RICH)) != small:
             _enrich(screen, small)
+        if CALM not in screen:
+            for space in _spaces(screen):
+                space.overlay.show_relationship_lines = False
+            screen[CALM] = 1
     for scene in bpy.data.scenes:
         if MARK not in scene:
             scene.display.light_direction = SUN

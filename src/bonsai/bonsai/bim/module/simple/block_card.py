@@ -50,7 +50,9 @@ def wanted(context) -> bool:
 
 def chosen(context) -> tuple[list[bpy.types.Object], list[bpy.types.Object]]:
     """(copies selected as wholes, other elements that are selected)."""
-    selected, active = context.selected_objects, context.active_object
+    from . import card
+
+    selected, active = card.own_selection(context)
     if len(selected) > LARGEST or active not in selected:
         return [], []
     picked = set(selected)
@@ -82,7 +84,7 @@ def shown(context):
     global _seen
     from . import card
 
-    active, selected = context.active_object, context.selected_objects
+    selected, active = card.own_selection(context)
     if not selected or active not in selected or not wanted(context):
         return None
     if guard.copy_anchor(active) is None and not any(o.type == "EMPTY" for o in selected):

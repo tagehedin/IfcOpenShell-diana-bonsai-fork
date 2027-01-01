@@ -658,6 +658,8 @@ class CreateBlock(bpy.types.Operator, tool.Ifc.Operator):
                 continue
             # Storeys, buildings and types are not things you place repeatedly. Rooms
             # (IfcSpace) are: an apartment block carries its rooms.
+            if element.is_a("IfcDocumentReference"):
+                continue  # a linked model that came along with the box
             if (
                 guard.is_protected(obj)
                 or (element.is_a("IfcSpatialElement") and not element.is_a("IfcSpace"))
@@ -748,6 +750,10 @@ class CreateBlock(bpy.types.Operator, tool.Ifc.Operator):
         entry.name = self.block_name
         props.active_block_index = len(props.block_definitions) - 1
         ifc_store.write_blocks()
+        if edited is None:
+            from bonsai.bim.module.block import selection
+
+            selection.select_whole(anchor, context)  # its card comes up: Put Down Another, Edit Block
 
         self.report(
             {"INFO"},

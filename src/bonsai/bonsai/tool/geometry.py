@@ -537,6 +537,7 @@ class Geometry(bonsai.core.tool.Geometry):
         element = tool.Ifc.get_entity(obj)
         if not element:
             return
+        tool.Spatial.element_deleted(element)  # fork
         # Cascade connection-rel teardown — symmetric to bim.disconnect_elements.
         # When a slab connected to a wall via IfcRelConnectsElements(TOP) is deleted,
         # the wall's trim booleans + BBIM_Boolean pset would otherwise be orphaned.
