@@ -40,6 +40,7 @@ from mathutils import Vector, geometry
 
 import bonsai.bim.module.drawing.helper as helper
 import bonsai.tool as tool
+from bonsai.bim.module.drawing import dimension_row  # fork
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
 
 
@@ -1585,6 +1586,7 @@ class SvgWriter:
         assert isinstance(obj.data, bpy.types.Curve)
         for spline in obj.data.splines:
             points = self.get_spline_points(spline)
+            places = self.dimension_places([matrix_world @ p.co.xyz for p in points], dimension_text, dimension_data)
             for i in range(len(points) - 1):
                 v0_global = matrix_world @ points[i].co.xyz
                 v1_global = matrix_world @ points[i + 1].co.xyz
@@ -1599,7 +1601,27 @@ class SvgWriter:
                     text_suffix=dimension_data["text_suffix"],
                     fill_bg=dimension_data["fill_bg"],
                     custom_unit=dimension_data["custom_unit"],
+                    place=places[i],
                 )
+
+    def dimension_places(self, points: list[Vector], description, dimension_data) -> list[tuple[float, int]]:
+        """fork: where the texts of a chain go, see dimension_row.py."""
+        on_paper = [self.project_point_onto_camera(p).xy * self.svg_scale for p in points]
+        lengths, widths = [], []
+        for i, (a, b) in enumerate(zip(on_paper, on_paper[1:])):
+            text = helper.format_distance(
+                (points[i + 1] - points[i]).length,
+                precision=self.precision,
+                decimal_places=self.decimal_places,
+                suppress_zero_inches=dimension_data["suppress_zero_inches"],
+                custom_unit=dimension_data["custom_unit"],
+            )
+            text = dimension_data["text_prefix"] + str(text) + dimension_data["text_suffix"]
+            if dimension_data["show_description_only"]:
+                text = description or ""
+            lengths.append((b - a).length)
+            widths.append(max(dimension_row.width(text), dimension_row.width(description or "")))
+        return dimension_row.places(lengths, widths)
 
     def draw_measureit_arch_dimension_annotations(self) -> None:
         try:
@@ -1626,6 +1648,7 @@ class SvgWriter:
         text_suffix="",
         fill_bg=False,
         custom_unit=None,
+        place=None,
     ) -> None:
         offset = Vector([self.raw_width, self.raw_height]) / 2
         v0 = self.project_point_onto_camera(v0_global)
@@ -1644,6 +1667,8 @@ class SvgWriter:
 
         # if annotation can't fit offset text to the right of marker
         text_position = mid if sheet_dimension > 5 else (end + (3 * vector.normalized()))
+        if place:  # fork: from dimension_places
+            text_position = start + vector.normalized() * place[0] + perpendicular * place[1] * dimension_row.ROW
         angle = math.degrees(vector.angle_signed(Vector((1, 0))))
 
         line = self.svg.line(start=start, end=end, class_=" ".join(classes))

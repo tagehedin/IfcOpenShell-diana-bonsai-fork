@@ -42,7 +42,10 @@ from mathutils import Matrix, Vector
 import bonsai.bim.module.drawing.helper as helper
 import bonsai.tool as tool
 from bonsai.bim.fork_halo import halo
-from bonsai.bim.module.drawing import cut_decorator_batches  # fork: cached CutDecorator batches
+from bonsai.bim.module.drawing import (
+    cut_decorator_batches,  # fork: cached CutDecorator batches
+    dimension_row,  # fork
+)
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
 from bonsai.bim.module.drawing.helper import format_distance
 from bonsai.bim.module.drawing.shaders import add_offsets, add_verts_sequence
@@ -782,8 +785,9 @@ class DimensionDecorator(BaseDecorator):
         text_suffix = dimension_data["text_suffix"]
         viewportDrawingScale = self.get_viewport_drawing_scale(context)
         text_offset_value = viewportDrawingScale * 3
+        places = self.get_text_places(context, vertices, indices, description, dimension_data)
 
-        for i0, i1 in indices:
+        for place, (i0, i1) in zip(places, indices):
             v0 = Vector(vertices[i0])
             v1 = Vector(vertices[i1])
             p0 = location_3d_to_region_2d(region, region3d, v0)
@@ -803,6 +807,11 @@ class DimensionDecorator(BaseDecorator):
                 "font_size_mm": 1.8,  # diana-bonsai-fork: as printed (default.css text.DIMENSION, 1.8 mm)
             }
             base_pos = p0 + text_dir * 0.5
+            if place:  # fork: as on paper
+                along, row = place
+                base_pos = p0 + (
+                    text_dir.normalized() * along + perpendicular * row * dimension_row.ROW
+                ) * self._mm_to_px(context)
 
             if not show_description_only:
                 length = (v1 - v0).length
@@ -832,6 +841,32 @@ class DimensionDecorator(BaseDecorator):
                 self.draw_label(
                     text=description, pos=base_pos - text_offset, box_alignment="top-middle", **common_label_attrs
                 )
+
+    def get_text_places(self, context, vertices, indices, description, dimension_data) -> list:
+        """fork: where the texts of a chain go, the same rule as on paper (dimension_row.py)."""
+        nowhere = [None] * len(indices)
+        mm_to_px = self._mm_to_px(context)
+        if isinstance(self, DiameterDecorator) or not mm_to_px:
+            return nowhere
+        lengths, widths = [], []
+        for i0, i1 in indices:
+            v0, v1 = Vector(vertices[i0]), Vector(vertices[i1])
+            p0 = location_3d_to_region_2d(context.region, context.region_data, v0)
+            p1 = location_3d_to_region_2d(context.region, context.region_data, v1)
+            if not p0 or not p1:
+                return nowhere
+            text = description or ""
+            if not dimension_data["show_description_only"]:
+                value = self.format_value(
+                    context,
+                    (v1 - v0).length,
+                    suppress_zero_inches=dimension_data["suppress_zero_inches"],
+                    custom_unit=dimension_data["custom_unit"],
+                )
+                text += "\n" + dimension_data["text_prefix"] + value + dimension_data["text_suffix"]
+            lengths.append((p1 - p0).length / mm_to_px)
+            widths.append(dimension_row.width(text))
+        return dimension_row.places(lengths, widths)
 
 
 class AngleDecorator(BaseDecorator):

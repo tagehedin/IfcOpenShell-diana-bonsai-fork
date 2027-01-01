@@ -77,8 +77,9 @@ def glazed_filling_at(context, event) -> bpy.types.Object | None:
 
 
 def cut_at(context, event) -> bpy.types.Object | None:
-    """What the open drawing cuts where one points; the smallest if there are several. Lines and texts near the
-    pointer lie on top of it: then Blender's own click chooses."""
+    """What the open drawing cuts where one points; the smallest if there are several. The drawing's lines and texts
+    near the pointer lie on top of it: then Blender's own click chooses. Furniture beside the wall does not, and may
+    belong to the storey below, unseen: until 2027-01-01 it made the click take the wall of that storey."""
     from bonsai.bim.module.drawing import fork_cut_near
     from bonsai.bim.module.drawing.data import DecoratorData
 
@@ -98,9 +99,10 @@ def cut_at(context, event) -> bpy.types.Object | None:
         size = float(np.prod(np.ptp(seen, axis=0)))
         if size < best[0]:
             best = (size, obj)
-    return best[1] if best[1] is not None and not tab_through._thin(context, mouse) else None
+    return best[1] if best[1] is not None and not tab_through._thin(context, mouse, ON_LINE) else None
 
 
+ON_LINE = 2.0  # px: a symbol drawn in the wall itself
 _added = 0.0  # when Shift added or took away one: a press is followed by a click
 
 

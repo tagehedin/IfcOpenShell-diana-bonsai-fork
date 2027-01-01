@@ -86,7 +86,8 @@ def _outline(obj) -> tuple[np.ndarray, np.ndarray] | None:
     return None
 
 
-def _thin(context, mouse: np.ndarray) -> list[bpy.types.Object]:
+def _thin(context, mouse: np.ndarray, others: float = NEAR_PX) -> list[bpy.types.Object]:
+    """Lines and texts near the pointer. ``others``: how near those that are not the drawing's own must be."""
     near = []
     for obj in context.visible_objects:
         if obj.library or obj.type not in {"MESH", "CURVE", "EMPTY"} or not tool.Ifc.get_entity(obj):
@@ -100,7 +101,7 @@ def _thin(context, mouse: np.ndarray) -> list[bpy.types.Object]:
             matrix = np.array(obj.matrix_world)
             seen = _seen(context, lines[0] @ matrix[:3, :3].T + matrix[:3, 3])
             far = _line_distance(seen, lines[1], mouse) if seen is not None else 1e9
-        if far <= NEAR_PX:
+        if far <= NEAR_PX and (far <= others or tool.Ifc.get_entity(obj).is_a("IfcAnnotation")):
             near.append((far, obj))
     return [obj for _far, obj in sorted(near, key=lambda n: n[0])]
 

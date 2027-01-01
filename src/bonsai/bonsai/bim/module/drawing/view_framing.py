@@ -412,7 +412,7 @@ def _grid_lines(camera: bpy.types.Object, axis: int) -> list[float]:
 
 
 def _section_ends(camera: bpy.types.Object, axis: int, room: float) -> list[float]:
-    """The same for section lines: the line, and the places its text and arrow take on the side one looks towards."""
+    """The same for section lines: the line, its text on the side one looks towards, and its arrow on the other."""
     out, inverse = [], camera.matrix_world.inverted()
     unit = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
     for section in tool.Ifc.get().by_type("IfcAnnotation"):
@@ -428,7 +428,7 @@ def _section_ends(camera: bpy.types.Object, axis: int, room: float) -> list[floa
         if abs(look[axis]) < 0.99:
             continue
         at = (inverse @ Vector(place[:3, 3] * unit if here is None else here[:3, 3]))[axis]
-        out += [at + math.copysign(room, look[axis]) * i for i in (0, 1, 2)]
+        out += [at + math.copysign(room, look[axis]) * i for i in (-1, 0, 1, 2)]
     return out
 
 
