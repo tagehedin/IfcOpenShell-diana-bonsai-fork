@@ -30,6 +30,7 @@ import shapely
 from mathutils import Vector
 
 import bonsai.tool as tool
+from bonsai.bim.module.apartment import core as apartments
 from bonsai.bim.module.pool.operator import DrawOutline
 from bonsai.bim.module.rooms import operator as rooms
 from bonsai.bim.module.rooms import rooms_core as rc
@@ -361,12 +362,14 @@ def choose(context, space_id: int, more: bool = False) -> None:
     if not more:
         for obj in context.selected_objects:
             obj.select_set(False)
+    label.obj.hide_select = False  # rooms are locked against clicks in the model, but here one works with them
     label.obj.select_set(True)
     context.view_layer.objects.active = label.obj
 
 
 def _all(context, operator) -> None:
     for label in labels():
+        label.obj.hide_select = False
         label.obj.select_set(True)
         context.view_layer.objects.active = label.obj
 
@@ -389,6 +392,7 @@ def tiles(context, key: str) -> list[Tile]:
         return out
     if key == "APARTMENTS":
         return [
+            Tile("Find on This Storey", _run("apartment_find"), "rooms with doors between"),
             Tile("New from Selected Rooms", _run("apartment_new")),
             Tile("Number", _run("apartment_number")),
             Tile("Check", _run("apartment_check")),
@@ -580,6 +584,11 @@ def _height(obj, element) -> str | None:
     return f"{height * rc.unit_scale(tool.Ifc.get()) * 1000:.0f}" if height else None
 
 
+def _apartment(obj, element) -> str | None:
+    zone = apartments.apartment_of(element)
+    return None if zone is None else apartments.number_of(zone) or zone.Name or "No number"
+
+
 def _selected() -> list:
     return rooms.selected_spaces(bpy.context)
 
@@ -603,7 +612,8 @@ ITEMS = {
     "ROOM_AREA": card.Item("Area", card.FACT, _area),
     "ROOM_HEIGHT": card.Item("Free Height", card.FACT, _height),
     "ROOM_FINISH": card.Item("Finishes", card.BUTTON, None, lambda: bpy.ops.bim.fork_room_finish("INVOKE_DEFAULT", True), "Paint, tiles, flooring or a ceiling in the selected rooms"),
-    "ROOM_APARTMENT": card.Item("New Apartment", card.BUTTON, None, lambda: bpy.ops.bim.apartment_new("INVOKE_DEFAULT", True), "The selected rooms are an apartment"),
+    "ROOM_LGH": card.Item("Apartment", card.CHOICE, _apartment, lambda: bpy.ops.bim.apartment_write_number("INVOKE_DEFAULT", True), "The apartment it belongs to. Type its number, or let Apartments, Number give all of them one"),
+    "ROOM_APARTMENT": card.Item("New Apartment", card.BUTTON, lambda o, e: None if _apartment(o, e) else True, lambda: bpy.ops.bim.apartment_new("INVOKE_DEFAULT", True), "The selected rooms are an apartment"),
     "ROOM_FOLLOWS": card.Item("Follow Walls", card.BUTTON, lambda o, e: None if rc.follows_walls(e) else True, _follow, "Update gives it the shape of the walls round it again"),
     "ROOM_KEEPS": card.Item("Keep Shape", card.BUTTON, lambda o, e: True if rc.follows_walls(e) else None, _follow, "Update leaves it as it is, also when the walls move"),
     "ROOM_LOCK": card.Item("Lock Number", card.BUTTON, lambda o, e: None if rc.is_number_locked(e) else True, _lock, "Number leaves it as it is"),

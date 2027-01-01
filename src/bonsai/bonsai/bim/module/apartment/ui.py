@@ -40,7 +40,8 @@ class BIM_PT_apartments(bpy.types.Panel):
         n = len(core.apartments(ifc_file))
         layout.label(text=f"{n} apartments")
         row = layout.row(align=True)
-        row.operator("bim.apartment_new", icon="ADD")
+        row.operator("bim.apartment_find", icon="VIEWZOOM")
+        row.operator("bim.apartment_new", text="", icon="ADD")
         row.operator("bim.apartment_dissolve", text="", icon="X")
         row.operator("bim.apartment_select", text="", icon="RESTRICT_SELECT_OFF")
         obj = context.active_object

@@ -25,6 +25,7 @@
   something outside it is chosen.
 - Tab on a block copy opens Edit Block (tab_into_block, called by Bonsai's Tab operator).
 - While a copy is being edited, its elements behave as ordinary elements.
+- A room is picked alone with the first click: its number, its function and its apartment are its own in every copy.
 - The Blocks panel has a switch to turn the whole-copy click off.
 
 It listens to one thing only: the active object changing (Blender's message bus, the same signal
@@ -38,6 +39,7 @@ from typing import Optional
 
 import bpy
 
+import bonsai.tool as tool
 from bonsai.bim.module.block import guard
 
 _owner = object()
@@ -97,6 +99,10 @@ def _on_active_changed() -> None:
         return
     anchor = guard.copy_anchor(obj)
     if anchor is None or guard.is_being_edited(anchor):
+        reset()
+        return
+    element = tool.Ifc.get_entity(obj)
+    if element is not None and element.is_a("IfcSpace"):
         reset()
         return
     # The copies it lies in, from the outermost one to its own

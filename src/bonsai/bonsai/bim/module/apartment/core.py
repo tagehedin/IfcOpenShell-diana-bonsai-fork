@@ -51,6 +51,7 @@ PSET = "AS_Lägenhet"
 ROOM_PSET = "AS_Rum"
 STAIR_PSET = "AS_Trapphus"
 PROJECT_PSET = "AS_Lägenhetsnumrering"
+LOCK = "Låst nummer"  # typed by somebody
 LIVING = ("Sovrum", "Vardagsrum", "Allrum", "Arbetsrum")
 DEFAULT_ARRIVAL = 90.0
 BEHIND_LEFT = 10.0
@@ -111,6 +112,32 @@ def create(ifc_file, spaces: list, name: str) -> ifcopenshell.entity_instance:
     zone.ObjectType = ZONE_TYPE
     ifcopenshell.api.group.assign_group(ifc_file, products=spaces, group=zone)
     return zone
+
+
+def add(ifc_file, spaces: list, zone) -> None:
+    """More rooms to an apartment that is there, with its number."""
+    _unassign(ifc_file, spaces)
+    ifcopenshell.api.group.assign_group(ifc_file, products=spaces, group=zone)
+    if number := number_of(zone):
+        for space in spaces:
+            _edit_pset(ifc_file, space, ROOM_PSET, {"Lägenhetsnummer": number})
+
+
+def number_of(zone) -> str:
+    return ifcopenshell.util.element.get_pset(zone, PSET, "Lägenhetsnummer") or ""
+
+
+def is_locked(zone) -> bool:
+    return bool(ifcopenshell.util.element.get_pset(zone, PSET, LOCK))
+
+
+def write_number(ifc_file, zone, number: str) -> None:
+    """A number that somebody typed: Number leaves it as it is. Empty: none, and Number gives it one again."""
+    _edit_pset(ifc_file, zone, PSET, {"Lägenhetsnummer": number or None, LOCK: True if number else None})
+    if number:
+        zone.Name = number
+    for room in rooms_of(zone):
+        _edit_pset(ifc_file, room, ROOM_PSET, {"Lägenhetsnummer": number or None})
 
 
 def dissolve(ifc_file, zone) -> None:
@@ -248,7 +275,15 @@ def plan(ifc_file, positions: dict, storey_of, codes: dict) -> list[Row]:
         centre = positions[stair_id]
         members.sort(key=lambda m: clockwise_from_left(positions[m.zone.id()], centre, arrival))
         code = codes.get(storey_id, "10")
-        for i, m in enumerate(members, start=1):
+        typed = {m.old for m in members if is_locked(m.zone)}
+        i = 0
+        for m in members:
+            if is_locked(m.zone):
+                m.new = m.old
+                continue
+            i += 1
+            while f"{code}{i:02d}" in typed:
+                i += 1
             if is_premises(m.zone):
                 m.notes.append("LOKAL: no number (intended gap)")
                 continue

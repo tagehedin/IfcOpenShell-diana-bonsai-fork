@@ -124,13 +124,19 @@ def rooms_unlocked(objs: Iterable[bpy.types.Object]):
     (the default). A room in a block is copied with it, so the lock is lifted for that copy only."""
     props = tool.Spatial.get_spatial_props()
     unlock = props.is_locked and any((e := tool.Ifc.get_entity(o)) is not None and e.is_a("IfcSpace") for o in objs)
-    if unlock:
-        props.is_locked = False
+    if not unlock:
+        yield
+        return
+    rooms = [o for e in tool.Ifc.get().by_type("IfcSpace") if (o := tool.Ifc.get_object(e)) is not None]
+    could_be_picked = [o for o in rooms if not o.hide_select]
+    props.is_locked = False
     try:
         yield
     finally:
-        if unlock:
-            props.is_locked = True
+        props.is_locked = True
+        for obj in could_be_picked:  # the switch makes none of them pickable: after that no room had its card any more
+            if tool.Blender.is_valid_data_block(obj):
+                obj.hide_select = False
 
 
 def duplicate(objs: list[bpy.types.Object]) -> tuple[dict[bpy.types.Object, bpy.types.Object], list[bpy.types.Object]]:

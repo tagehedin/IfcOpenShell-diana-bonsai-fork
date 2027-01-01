@@ -157,6 +157,72 @@ class NewApartment(bpy.types.Operator, tool.Ifc.Operator):
         self.report({"INFO"}, f"Apartment '{self.name}' with {len(spaces)} rooms.")
 
 
+class FindApartments(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.apartment_find"
+    bl_label = "Find Apartments"
+    bl_description = (
+        "Make the apartments of this storey: rooms with doors between them, or no wall, that have a kitchen and a "
+        "bathroom. Stairwells and corridors are left out. Those that are there already stay as they are"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return _poll_ifc(cls)
+
+    def _execute(self, context):
+        from bonsai.bim.module.apartment import find
+        from bonsai.bim.module.rooms import operator as rooms
+        from bonsai.bim.module.rooms import rooms_core
+
+        ifc_file, storey = tool.Ifc.get(), rooms.current_storey(context)
+        if storey is None:
+            self.report({"ERROR"}, "Go to a storey first")
+            return {"CANCELLED"}
+        spaces = rooms_core.storey_spaces(storey)
+        if not any(core.room_function(s) in find.KITCHEN for s in spaces):
+            self.report({"ERROR"}, "No room here has the function Kitchen. Give the rooms their functions first")
+            return {"CANCELLED"}
+        new, more, alone = find.find(ifc_file, storey)
+        core.apply(ifc_file, [core.Row(zone=z) for z in core.apartments(ifc_file)], _areas(ifc_file))
+        said = [f"{new} new apartments on {storey.Name}"]
+        said += [f"{more} got more rooms"] if more else []
+        said += [f"{alone} rooms belong to none"] if alone else []
+        self.report({"INFO"}, ", ".join(said))
+
+
+class WriteApartmentNumber(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.apartment_write_number"
+    bl_label = "Apartment Number"
+    bl_description = "Type the number of the selected room's apartment. Number leaves it as it is after that"
+    bl_options = {"REGISTER", "UNDO"}
+
+    number: bpy.props.StringProperty(name="Number", description="Such as 1103. Empty: Number gives it one")
+
+    @classmethod
+    def poll(cls, context):
+        return _poll_ifc(cls) and any(core.apartment_of(s) for s in _selected_spaces(context))
+
+    @staticmethod
+    def _zone(context):
+        return next(z for s in _selected_spaces(context) if (z := core.apartment_of(s)))
+
+    def invoke(self, context, event):
+        self.number = core.number_of(self._zone(context))
+        return context.window_manager.invoke_props_dialog(self, confirm_text="Done")
+
+    def draw(self, context):
+        self.layout.activate_init = True  # it can be typed at once
+        self.layout.prop(self, "number")
+
+    def _execute(self, context):
+        ifc_file, zone, number = tool.Ifc.get(), self._zone(context), self.number.strip()
+        other = next((z for z in core.apartments(ifc_file) if z != zone and core.number_of(z) == number), None)
+        if number and other is not None:
+            self.report({"WARNING"}, f"Another apartment has the number {number} too")  # at another stair it may
+        core.write_number(ifc_file, zone, number)
+
+
 class DissolveApartment(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.apartment_dissolve"
     bl_label = "Dissolve Apartment"

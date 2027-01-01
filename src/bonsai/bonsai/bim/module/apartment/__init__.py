@@ -24,6 +24,8 @@ from . import operator, prop, ui
 classes = (
     prop.BIMApartmentProperties,
     operator.NewApartment,
+    operator.FindApartments,
+    operator.WriteApartmentNumber,
     operator.DissolveApartment,
     operator.SelectApartment,
     operator.SetArrival,

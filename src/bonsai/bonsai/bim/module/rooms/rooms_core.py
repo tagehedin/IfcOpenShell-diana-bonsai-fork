@@ -1158,6 +1158,28 @@ def assign_numbers(
     return changes
 
 
+def numbers_after_apartments(spaces: list, points: dict, apartment_of) -> dict:
+    """Numbers such as 1103-1: the apartment's and a running one in it. Returns room -> number for those that change.
+    apartment_of: the number of a room's apartment, empty for a room in none."""
+    groups: dict = {}
+    for space in spaces:
+        if number := apartment_of(space):
+            groups.setdefault(number, []).append(space)
+    out = {}
+    for number, rooms in groups.items():
+        locked = {s.Name for s in rooms if is_number_locked(s)}
+        i = 0
+        for space in reading_order({s: points[s] for s in rooms}):
+            if is_number_locked(space):
+                continue
+            i += 1
+            while f"{number}-{i}" in locked:
+                i += 1
+            if space.Name != f"{number}-{i}":
+                out[space] = f"{number}-{i}"
+    return out
+
+
 def _set_highest(ifc_file: ifcopenshell.file, storey, number: str) -> None:
     pset = ifcopenshell.util.element.get_pset(storey, PSET_STOREY)
     pset_entity = (

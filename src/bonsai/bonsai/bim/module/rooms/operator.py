@@ -615,6 +615,13 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
         return space
 
 
+def _apartment_number(space) -> str:
+    from bonsai.bim.module.apartment import core
+
+    zone = core.apartment_of(space)
+    return core.number_of(zone) if zone is not None else ""
+
+
 class NumberRooms(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.rooms_number"
     bl_label = "Number Rooms"
@@ -639,9 +646,19 @@ class NumberRooms(bpy.types.Operator, tool.Ifc.Operator):
         default=False,
     )
 
+    by_apartment: bpy.props.BoolProperty(
+        name="Rooms of an Apartment after Its Number",
+        description=(
+            "Such as 1103-1, 1103-2, also for those that have another number now. Numbers that are locked stay. The "
+            "other rooms on the storey get running numbers"
+        ),
+        default=False,
+    )
+
     if TYPE_CHECKING:
         storey_code: str
         renumber_all: bool
+        by_apartment: bool
 
     @classmethod
     def poll(cls, context):
@@ -663,6 +680,8 @@ class NumberRooms(bpy.types.Operator, tool.Ifc.Operator):
         self.layout.label(text=f"Storey: {storey.Name if storey else '-'}")
         self.layout.prop(self, "storey_code")
         self.layout.prop(self, "renumber_all")
+        if storey and any(_apartment_number(s) for s in rc.storey_spaces(storey)):
+            self.layout.prop(self, "by_apartment")
         if rc.retire_numbers(tool.Ifc.get()):
             text = "Renumber all starts again at 01" if self.renumber_all else "New numbers come after the highest one"
         else:
@@ -682,9 +701,14 @@ class NumberRooms(bpy.types.Operator, tool.Ifc.Operator):
             return
         if ifcopenshell.util.element.get_pset(storey, rc.PSET_STOREY, "Våningskod") != code:
             rc.set_storey_code(ifc_file, storey, code)
-        changes = rc.assign_numbers(
-            ifc_file, storey, geometry.spaces, code, geometry.reading_points(), renumber_all=self.renumber_all
-        )
+        points, rest = geometry.reading_points(), geometry.spaces
+        changes = {}
+        if self.by_apartment:
+            rest = [s for s in rest if not _apartment_number(s)]
+            changes = rc.numbers_after_apartments(geometry.spaces, points, _apartment_number)
+            for space, number in changes.items():
+                space.Name = number
+        changes.update(rc.assign_numbers(ifc_file, storey, rest, code, points, renumber_all=self.renumber_all))
         rename_space_objects(changes)
         self.report({"INFO"}, f"{len(changes)} of {len(geometry.spaces)} rooms on {storey.Name} got a new number.")
 
