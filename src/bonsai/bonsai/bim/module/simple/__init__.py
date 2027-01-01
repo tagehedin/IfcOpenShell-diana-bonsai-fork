@@ -152,6 +152,7 @@ classes = (
     new_profile.NewProfileType,
     storeys.GoToStorey,
     cabinet_card.CabinetMenu,
+    cabinet_card.Letter,
     pick_in_plan.PickInPlan,
     tab_through.TabThrough,
     storey_edit.AddStorey,

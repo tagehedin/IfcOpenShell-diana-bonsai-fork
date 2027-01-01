@@ -15,12 +15,16 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""What a kitchen cabinet or a wardrobe is behind its front, on its card (fork)."""
+"""What a kitchen cabinet or a wardrobe is behind its front, the row it stands in, and the letter a plan writes on it
+and on other fittings, on its card (fork)."""
 
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.cabinets import builder, logic
+from bonsai.bim.module.cabinets import builder, logic, row
+from bonsai.bim.module.furniture import builder as furniture
+from bonsai.bim.module.furniture import fittings
+from bonsai.bim.module.furniture import logic as pieces
 
 
 def kind_of(_obj, element) -> str | None:
@@ -45,3 +49,70 @@ class CabinetMenu(bpy.types.Menu):
 
 def choose() -> None:
     bpy.ops.wm.call_menu(name=CabinetMenu.bl_idname)
+
+
+def is_in_a_row(_obj, element) -> bool | None:
+    return row.is_in_a_row(element) or None
+
+
+def edit_row() -> None:
+    bpy.ops.bim.fork_cabinets_row("INVOKE_DEFAULT")
+
+
+FIXED = (*fittings.KINDS, "WC", "BASIN", "BATH", "HOB")  # the card of a chair does not ask for a letter
+
+
+def _letter(element) -> str | None:
+    """None for what has no letter to change."""
+    if data := builder.data_of(element):
+        return logic.letter_of(data)
+    data = furniture.data_of(element)
+    if data is None:
+        return None
+    letter = pieces.letter_of(data)
+    return letter if letter or data["kind"] in FIXED else None
+
+
+def letter_of(_obj, element) -> str | None:
+    letter = _letter(element)
+    return None if letter is None else letter or "None"
+
+
+def write_letter() -> None:
+    bpy.ops.bim.fork_simple_letter("INVOKE_DEFAULT")
+
+
+class Letter(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_letter"
+    bl_label = "Letter on Plans"
+    bl_description = "What plans write on the selected pieces. Empty: nothing"
+    bl_options = {"REGISTER", "UNDO"}
+
+    letter: bpy.props.StringProperty(name="Letter", description="Such as K, F, DM or TM. Empty: nothing", maxlen=12)
+
+    @staticmethod
+    def elements(context) -> list:
+        found = (tool.Ifc.get_entity(obj) for obj in context.selected_objects)
+        return [e for e in found if e is not None and not e.is_a("IfcTypeObject") and _letter(e) is not None]
+
+    @classmethod
+    def poll(cls, context):
+        return tool.Ifc.get() is not None and bool(cls.elements(context))
+
+    def invoke(self, context, event):
+        self.letter = _letter(self.elements(context)[0])
+        return context.window_manager.invoke_props_dialog(self, width=260, confirm_text="Write")
+
+    def draw(self, context):
+        line = self.layout.row()
+        line.activate_init = True  # it can be typed at once
+        line.prop(self, "letter", placeholder="No letter")
+
+    def _execute(self, context):
+        letter = self.letter.strip()
+        for element in self.elements(context):
+            (builder if builder.data_of(element) else furniture).set_letter(element, letter)
+        from . import card
+
+        card.forget()
+        return {"FINISHED"}

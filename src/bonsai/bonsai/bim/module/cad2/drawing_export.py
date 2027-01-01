@@ -55,6 +55,7 @@ MIN_PIXEL = 0.005  # m: never finer than 5 mm
 # m: a line this close behind the nearest surface still counts as on it. It was 20 mm, and then a column behind
 # 15 mm of plaster (or a stud behind a plasterboard) was drawn through the facade.
 VISIBILITY_TOLERANCE = 0.003
+UNDER_A_TOP = 0.15  # m: what hides a line within this is a worktop, and the line is dashed; a floor over it is not
 SPECK = 0.15e-3  # m on paper, as wide as a thin pen: what is left of a line whose rest is hidden is a leak at a corner
 SYMBOL_COVER = 1.5  # m: a plan symbol this far under a surface is on a storey below; a worktop is lower than that
 MAX_SAMPLES_PER_LINE = 4000
@@ -584,6 +585,7 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     triangles: list[np.ndarray] = []
     silhouette_keys: set[str] = set()
     blocks: list = []
+    letters: list = []
     silhouette_image: list = []
     surfaces = None
     if surface_colours.is_shown(operator.drawing):
@@ -595,6 +597,7 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         blocks_out=blocks,
         depth_image_out=silhouette_image,
         surfaces_out=surfaces,
+        letters_out=letters,
     )
     depth = max(1e-3, camera.data.clip_end - camera.data.clip_start * drawing_view.CUT_OFFSET_FACTOR)
     tris = np.concatenate(triangles) if triangles else np.empty((0, 3, 3), np.float32)
@@ -639,6 +642,7 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
                 if drawing_view.split_layer_key(key)[0].endswith("-projection"):
                     layers[key] = _without_small(pts, SMALL_THING / svg_scale)
     n_kept = n_in = n_out = n_round_in = n_round_out = n_arcs = n_circles = n_polylines = 0
+    _point, normal = drawing_view.cut_plane(camera)
     crowded = None
     if surfaces is not None:
         seen = [
@@ -666,6 +670,13 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             n_in += len(pts) // 2
             seg = image.visible_parts(pts.reshape(-1, 2, 3))
             n_kept += len(seg)
+        elif name.endswith((layer_keys.DASHED, layer_keys.HIDDEN)):
+            # fork 2027-01-01: the swing of a shower door, and what a worktop hides of a cabinet
+            kind, stem = "dashed", name.rpartition("-")[0]
+            up = normal * (UNDER_A_TOP if name.endswith(layer_keys.HIDDEN) else 0.0)
+            seg = image.visible_parts(pts.reshape(-1, 2, 3) - up) + up
+            if name.endswith(layer_keys.HIDDEN) and len(seg):
+                seg = seg[~image.visible_points(seg.mean(axis=1))]
         else:
             continue
         if not len(seg):
@@ -699,7 +710,9 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             n_out += len(paper)
         if not (len(paper) or arcs or circles or polylines):
             continue
-        g = _layer_group(group, key, stem, kind, link_color)
+        g = _layer_group(group, key, stem, "projection" if kind == "dashed" else kind, link_color)
+        if kind == "dashed":
+            _dash(g, stem)
         if small and kind == "projection":
             g.set("style", f"stroke-width: {SMALL_PEN}")
         _write_geometry(g, paper, arcs, circles=[])
@@ -711,7 +724,6 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             poly.set("data-polyline", "1")
         _write_geometry(g, paper[:0], [], circles)
 
-    _point, normal = drawing_view.cut_plane(camera)
     blocks = [b for b in blocks if not _is_covered(image, normal, b[1], b[2])]
     n_blocks, n_inserts = _write_blocks(group, blocks, to_paper, svg_scale, operator.drawing_name)
 
@@ -735,6 +747,24 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         if n_stairs:
             print(f"[CAD2] stair symbols: {n_stairs} flights", flush=True)
     except Exception:  # a symbol must never stop a drawing
+        import traceback
+
+        traceback.print_exc()
+
+    # fork 2027-01-01: the letters of fittings, K, DM, TM (cad2/fitting_letters.py)
+    try:
+        from bonsai.bim.module.cad2 import fitting_letters
+
+        n_letters = fitting_letters.write(
+            root,
+            letters,
+            lambda places: image.visible_points(places - normal * UNDER_A_TOP),
+            to_paper,
+            operator.scale,
+        )
+        if n_letters:
+            print(f"[CAD2] letters of fittings: {n_letters}", flush=True)
+    except Exception:  # a letter must never stop a drawing
         import traceback
 
         traceback.print_exc()
@@ -851,6 +881,14 @@ def _layer_group(group, key: str, stem: str, kind: str, link_color) -> etree._El
         g.set("data-layer-weight", f"{weight:.2f}")
         g.set("style", f"stroke:{colour};stroke-width:{weight:.2f};fill:none")
     return g
+
+
+def _dash(g, stem: str) -> None:
+    """Make a group of projection lines dashed, on a layer of its own in the DXF, with the pen it has."""
+    demolished = (g.get("data-layer") or "").endswith("-DEMOLISH")
+    g.set("data-layer", f"{stem}{layer_keys.HIDDEN}{'-DEMOLISH' if demolished else ''}")
+    g.set("data-layer-aci", str(_layer_aci(f"{stem}-projection")))
+    g.set("data-layer-linetype", "DASHED")
 
 
 def _write_geometry(g, paper: np.ndarray, arcs: list, circles: list) -> None:

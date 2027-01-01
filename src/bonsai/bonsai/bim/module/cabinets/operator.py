@@ -10,7 +10,7 @@ from mathutils.bvhtree import BVHTree
 
 import bonsai.tool as tool
 from bonsai.bim.ifc import IfcStore
-from bonsai.bim.module.cabinets import builder, linked, logic, preview
+from bonsai.bim.module.cabinets import builder, linked, logic, preview, row, row_window
 from bonsai.bim.module.model import fork_start_from
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
@@ -20,7 +20,16 @@ FLOORS = ("IfcSlab", "IfcCovering", "IfcRoof")
 
 
 def _usual_sizes(self, context):
-    _, _, self.height, self.depth, _ = logic.RUNS[self.run]
+    if logic.KINDS[self.kind][0] != self.run:
+        self.kind = logic.RUNS[self.run][4]  # which sets the sizes too
+    else:
+        self.underside, self.height, self.depth = logic.usual(self.kind)
+
+
+def _kind_chosen(self, context):
+    if self.run != logic.KINDS[self.kind][0]:
+        self.run = logic.KINDS[self.kind][0]
+    self.underside, self.height, self.depth = logic.usual(self.kind)
 
 
 class ForkCabinetProperties(bpy.types.PropertyGroup):
@@ -29,8 +38,43 @@ class ForkCabinetProperties(bpy.types.PropertyGroup):
         items=[(key, value[0], f"{value[0]} cabinets") for key, value in logic.RUNS.items()],
         update=_usual_sizes,
     )
-    depth: bpy.props.FloatProperty(name="Depth (mm)", default=600, min=200, max=1200, precision=0)
-    height: bpy.props.FloatProperty(name="Height (mm)", default=870, min=300, max=3500, precision=0)
+    kind: bpy.props.EnumProperty(
+        name="Kind",
+        description="What a new run is filled with. The list of its pieces can then have others among them",
+        items=[(key, f"{logic.RUNS[value[0]][0]}: {value[1]}", value[2]) for key, value in logic.KINDS.items()],
+        default="DRAWERS",
+        update=_kind_chosen,
+    )
+    module: bpy.props.FloatProperty(
+        name="Cabinet Width (mm)",
+        description="A new run is filled with this width as often as it fits, then with 600 and 400 where they are "
+        "smaller, and the rest becomes a filler",
+        default=logic.MODULES[0],
+        min=100,
+        max=2000,
+        precision=0,
+        step=1000,
+    )
+    underside: bpy.props.FloatProperty(
+        name="Underside (mm)", description="Above the floor", default=0, min=0, max=3000, precision=0
+    )
+    plinth_height: bpy.props.FloatProperty(name="Plinth Height (mm)", default=logic.PLINTH, min=0, max=400, precision=0)
+    overhang: bpy.props.FloatProperty(
+        name="Worktop Overhang (mm)",
+        description="How far the worktop reaches in front of the cabinets. Below 0: their fronts stand out in front of it, "
+        "-26 for a worktop of 600 over cabinets of 626",
+        default=logic.WORKTOP_OVERHANG,
+        min=-200,
+        max=400,
+        precision=0,
+    )
+    list_pieces: bpy.props.BoolProperty(
+        name="List the Pieces",
+        description="Show the new run as a list before it is built, to choose the kind and width of each piece",
+        default=True,
+    )
+    depth: bpy.props.FloatProperty(name="Depth (mm)", default=600, min=100, max=1200, precision=0)
+    height: bpy.props.FloatProperty(name="Height (mm)", default=870, min=100, max=3500, precision=0)
     worktop: bpy.props.BoolProperty(name="Worktop", default=True)
     filler_at_start: bpy.props.BoolProperty(
         name="Filler at the Start",
@@ -48,6 +92,11 @@ class ForkCabinetProperties(bpy.types.PropertyGroup):
             "height": round(self.height, 1),
             "worktop": self.worktop,
             "filler_at_start": self.filler_at_start,
+            "kind": self.kind,
+            "module": round(self.module, 1),
+            "underside": round(self.underside, 1),
+            "plinth": round(self.plinth_height, 1),
+            "overhang": round(self.overhang, 1),
             "materials": {part: name.strip() or "Vit lucka" for part, name in names.items()},
         }
 
@@ -273,9 +322,10 @@ class DrawCabinets(bpy.types.Operator, TwoClicks, tool.Ifc.Operator):
     bl_idname = "bim.fork_cabinets_draw"
     bl_label = "Draw Cabinets"
     bl_description = (
-        "Click where the run starts and ends along the wall. It is filled with 600 modules, then 400, and what is left "
-        "becomes a filler. The backs go against the wall, and the orange line shows where the fronts will be. F puts "
-        "them on the other side. Ctrl turns snapping on and off, type lengths with D"
+        "Click where the run starts and ends along the wall. It is filled with cabinets of one width, and what is left "
+        "becomes a filler; then a list of the pieces opens, where each of them can be changed. The backs go against "
+        "the wall, and the orange line shows where the fronts will be. F puts them on the other side. Ctrl turns "
+        "snapping on and off, type lengths with D"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -304,8 +354,8 @@ class DrawCabinets(bpy.types.Operator, TwoClicks, tool.Ifc.Operator):
         along = (finish - start).normalized()
         room = Vector((along.y, -along.x, 0.0)) * (1 if on_right else -1)
         settings = context.window_manager.fork_cabinets
-        underside = logic.RUNS[settings.run][1] / 1000
-        joints = logic.joints((finish - start).length * 1000, settings.filler_at_start, on_right)
+        underside = settings.underside / 1000
+        joints = logic.joints((finish - start).length * 1000, settings.filler_at_start, on_right, settings.module)
         high = underside + settings.height / 1000
         preview.show(start, finish, room, settings.depth / 1000, underside, high, [x / 1000 for x in joints])
 
@@ -320,19 +370,18 @@ class DrawCabinets(bpy.types.Operator, TwoClicks, tool.Ifc.Operator):
         floor = floor_under(context, start.lerp(finish, 0.5) + room)
         if floor is not None:
             start.z = finish.z = floor
+        settings = props.to_settings()
         try:
-            elements = builder.make_run(props.run, start, finish, on_right, props.to_settings())
+            if props.list_pieces and not bpy.app.background:
+                row_window.begin(props.run, start, finish, on_right, settings)
+                row_window.open_soon()
+                return {"CANCELLED"}  # nothing is built yet: the window does it, as one step to undo
+            elements = builder.make_run(props.run, start, finish, on_right, settings)
         except logic.CabinetError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        for obj in context.selected_objects:
-            obj.select_set(False)
-        for element in elements:
-            obj = tool.Ifc.get_object(element)
-            if obj is not None and context.view_layer.objects.get(obj.name):
-                obj.select_set(True)
-                context.view_layer.objects.active = obj
-        text = logic.text((finish - start).length * 1000)
+        row_window.select(context, elements)
+        text = logic.text((finish - start).length * 1000, props.module)
         if unclear and not self.other_side:
             self.report({"WARNING"}, f"{text}. No wall found: the fronts face the right side of your line")
         else:
@@ -349,7 +398,16 @@ class ChangeCabinet(bpy.types.Operator, tool.Ifc.Operator):
     kind: bpy.props.EnumProperty(items=[(key, value[1], "") for key, value in logic.KINDS.items()])
 
     def _execute(self, context):
-        changed = sum(builder.change(element, self.kind) for element in selected_cabinets(context))
+        changed = 0
+        for obj in context.selected_objects:
+            element = tool.Ifc.get_entity(obj)
+            if element is None or element.is_a("IfcTypeObject") or not builder.data_of(element):
+                continue
+            had_bowls = builder.data_of(element)["kind"] == "SINK_BOWLS"
+            if builder.change(element, self.kind):
+                changed += 1
+                if had_bowls or self.kind == "SINK_BOWLS":
+                    row.fit_worktop(tool.Ifc.get_entity(obj))
         if not changed:
             self.report({"INFO"}, "Nothing to change among the selected cabinets")
             return {"CANCELLED"}

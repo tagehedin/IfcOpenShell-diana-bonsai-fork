@@ -31,6 +31,9 @@ CLEARANCE_STEM = "IfcClearanceZone"
 CLEARANCE_OBJECT_TYPES = frozenset({"betjäningsarea", "friyta"})
 # Built-in furniture (Pset_FurnitureTypeCommon.IsBuiltIn) apart from loose furniture.
 BUILT_IN_FURNITURE_STEM = "IfcFurnitureBuiltIn"
+# Lines of fittings that are dashed: a door that swings (-dashed), and what a worktop hides (-hidden, left out where
+# nothing hides it: there the piece's own outline is seen). They have the pen of the projection lines.
+DASHED, HIDDEN = "-dashed", "-hidden"
 # The line of the ground in sections and elevations (cad2/ground_line.py), apart from trees and plants.
 GROUND_STEM = "IfcGeographicElementTerrain"
 

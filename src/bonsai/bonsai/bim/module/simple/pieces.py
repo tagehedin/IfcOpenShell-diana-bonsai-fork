@@ -23,7 +23,7 @@ import bpy
 
 import bonsai.tool as tool
 from bonsai.bim.module.block import draw_tool as blocks
-from bonsai.bim.module.cabinets.logic import RUNS
+from bonsai.bim.module.cabinets import logic as cabinets
 from bonsai.bim.module.furniture import foliage, logic
 from bonsai.bim.module.terrain import builder as terrain
 from bonsai.bim.module.town.operator import THINGS as TOWN
@@ -37,14 +37,17 @@ LATEST = 3  # and the last ones that were taken from the menu, so that the next 
 GROUPS = {
     "FURNITURE": (
         ("Seating", ("CHAIR", "SOFA", "L_SOFA", "ARMCHAIR", "LOUNGE_CHAIR", "OTTOMAN", "STOOL", "BENCH")),
-        ("Tables", ("TABLE", "ROUND_TABLE", "FIVE_TABLE", "DESK")),
-        ("Beds and Storage", ("BED", "SHELF", "SIDEBOARD")),
-        ("Kitchen", ("HOB",)),
-        ("Bathroom", ("WC", "BASIN", "BATH")),
+        ("Tables", ("TABLE", "ROUND_TABLE", "FIVE_TABLE", "DESK", "COFFEE_TABLE")),
+        ("Living Room", ("TV", "TV_STAND", "TV_BENCH")),
+        ("Beds and Storage", ("BED", "SHELF", "SIDEBOARD", "WALL_SHELF", "COAT_SHELF", "HOOKS")),
+        ("Kitchen and Laundry", ("HOB", "WASHING_MACHINE", "DRYER")),
+        (
+            "Bathroom",
+            ("WC", "BASIN", "BATH", "SHOWER_CORNER", "SHOWER_MIXER", "MIRROR_CABINET", "TOWEL_RAIL", "PAPER_HOLDER"),
+        ),
         ("Light", ("PENDANT", "PAPER_LAMP", "FLOOR_LAMP")),
-        ("Roof", ("SOLAR_PANEL",)),
-        ("Shops", ("MARKET_STALL",)),
-        ("Rugs, Curtains, More", ("RUG", "CURTAIN", "MAILBOX", "LADDER")),
+        ("Roof and Shops", ("SOLAR_PANEL", "MARKET_STALL")),
+        ("Rugs, Curtains, More", ("RUG", "CURTAIN", "MAILBOX", "LADDER", "WHEELCHAIR", "CONSUMER_UNIT")),
     ),
     "PLANTS": (
         ("Trees", ("TREE", "SLIM_TREE", "FOREST_TREE", "CONIFER")),
@@ -52,7 +55,12 @@ GROUPS = {
         ("Large Leaves", ("PLANT", "LONG_LEAF", "BANANA", "FAN_PALM", "UPRIGHT")),
         ("People", ("PERSON",)),
     ),
+    "CABINETS": tuple(
+        (about[0], tuple(k if k != about[4] else run for k, kind in cabinets.KINDS.items() if kind[0] == run))
+        for run, about in cabinets.RUNS.items()
+    ),
 }
+# a run of ordinary cabinets has the name of the run itself; its list has the others
 CABINETS = {"BASE": "kök bänkskåp", "WALL": "kök väggskåp", "TALL": "kök högskåp", "WARDROBE": "garderob"}
 _latest: dict[str, list[str]] = {}  # thing: what was taken outside the first ones, the oldest first
 # the order they are usually wanted in; the rest follow in the menu
@@ -60,6 +68,7 @@ FIRST = {
     "FURNITURE": ("CHAIR", "TABLE", "SOFA", "BED", "WC"),
     "PLANTS": ("TREE", "BUSH", "PLANT", "CONIFER", "PERSON"),
     "BLOCK": (),
+    "CABINETS": ("BASE", "WALL", "TALL", "WARDROBE", "FRIDGE_FREEZER"),
 }
 GROUND = {"LINE": "Height Line", "AREA": "Level Ground", "STREAM": "Stream", "GROUND": "New Ground"}
 _ground = "LINE"  # what is drawn on the ground
@@ -83,7 +92,10 @@ def of(thing: str) -> list[tuple[str, str]]:
     if thing == "UNDERLAY":
         return [(k, name) for k, name in UNDERLAY.items() if k in ("PICTURE", "DXF") or picture.pictures()]
     if thing == "CABINETS":
-        return [(k, about[0]) for k, about in RUNS.items()]
+        usual = {about[4]: run for run, about in cabinets.RUNS.items()}
+        names = {k: cabinets.name_of(k) for k in cabinets.KINDS if k not in usual}
+        names.update((run, about[0]) for run, about in cabinets.RUNS.items())
+        return [(k, names.pop(k)) for k in FIRST[thing]] + list(names.items())
     if thing not in FIRST:
         return []
     kinds = [k for k in logic.KINDS if (k in foliage.KINDS) == (thing == "PLANTS")]
@@ -93,7 +105,9 @@ def of(thing: str) -> list[tuple[str, str]]:
 
 def swedish(kind: str) -> str:
     """What the type is called in the project; it finds the piece as well."""
-    return CABINETS.get(kind) or (logic.KINDS[kind][1] if kind in logic.KINDS else "")
+    if kind in CABINETS:
+        return CABINETS[kind]
+    return logic.KINDS[kind][1] if kind in logic.KINDS else cabinets.KINDS[kind][2] if kind in cabinets.KINDS else ""
 
 
 def props():
@@ -110,7 +124,8 @@ def chosen(thing: str) -> str:
     if thing == "VAULTS":
         return _vaults
     if thing == "CABINETS":
-        return bpy.context.window_manager.fork_cabinets.run
+        kind = bpy.context.window_manager.fork_cabinets.kind
+        return next((run for run, about in cabinets.RUNS.items() if about[4] == kind), kind)
     if thing == "UNDERLAY":
         return _underlay if picture.pictures() else "PICTURE"  # a picture goes on with its scale
     return props().kind if props().kind in [k for k, _name in of(thing)] else ""
@@ -153,8 +168,10 @@ def choose(thing: str, kind: str = "") -> None:
         _vaults = kind
         return
     if thing == "CABINETS":
-        if bpy.context.window_manager.fork_cabinets.run != kind:  # or a size that was typed is forgotten
-            bpy.context.window_manager.fork_cabinets.run = kind
+        wanted = cabinets.RUNS[kind][4] if kind in cabinets.RUNS else kind
+        if bpy.context.window_manager.fork_cabinets.kind != wanted:  # or a size that was typed is forgotten
+            bpy.context.window_manager.fork_cabinets.kind = wanted
+        remember(thing, kind)
         return
     if thing == "UNDERLAY":
         _underlay = kind

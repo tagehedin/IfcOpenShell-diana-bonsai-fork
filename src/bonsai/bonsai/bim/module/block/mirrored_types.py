@@ -103,6 +103,23 @@ def _plan_points(element_type) -> Optional[np.ndarray]:
     return np.array([(*p, 0.0) for p in found], dtype=np.float64) * unit if found else None
 
 
+def _drawn_points(element_type) -> Optional[np.ndarray]:
+    """What a plan draws of a fitting besides its stored symbol, in metres: a wardrobe is alike on both sides, but its
+    door is hung on one of them (furniture/symbols.py)."""
+    from bonsai.bim.module.furniture import symbols
+
+    found = [line for _style, line in symbols.more_of(element_type)] if element_type is not None else []
+    if not found:
+        return None
+    points = np.concatenate(found) / 1000
+    return np.column_stack((points, np.zeros(len(points))))
+
+
+def _drawn_is_alike(obj: Optional[bpy.types.Object], element_type) -> bool:
+    points, drawn = _points(obj), _drawn_points(element_type)
+    return points is None or drawn is None or same_points(drawn, reflected(drawn, middle_of(points)))
+
+
 def _shape_is_alike(obj: Optional[bpy.types.Object], element_type) -> bool:
     points = _points(obj)
     if points is None:
@@ -343,7 +360,8 @@ def twin_of(element_type, obj: bpy.types.Object):
     type_obj = tool.Ifc.get_object(element_type)
     swings = _other(getattr(element_type, "OperationType", None) or "")
     one_handed = bool(swings) and swings != element_type.OperationType
-    if not one_handed and _shape_is_alike(obj, element_type):
+    drawn_alike = _drawn_is_alike(obj, element_type)
+    if not one_handed and drawn_alike and _shape_is_alike(obj, element_type):
         return element_type, False
     points, own = _points(obj), _points(type_obj)
     if points is None or own is None or abs(middle_of(points) - middle_of(own)) > NEAR:
@@ -353,7 +371,8 @@ def twin_of(element_type, obj: bpy.types.Object):
         if made_from_this:
             _refresh(twin, element_type)
         return twin, True
-    return _find_shape(element_type, obj) or _make_shape(element_type, type_obj), True
+    found = _find_shape(element_type, obj) if drawn_alike else None  # another shape does not tell how its door is hung
+    return found or _make_shape(element_type, type_obj), True
 
 
 class Swap:

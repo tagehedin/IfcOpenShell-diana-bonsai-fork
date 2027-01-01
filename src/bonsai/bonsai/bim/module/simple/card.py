@@ -894,8 +894,10 @@ ITEMS = {
     "ANOTHER": Item("Another", BUTTON, _can_have_another, _another, "Take the tool that makes it, with the same type, and start"),
     "ALIKE": Item("Select Alike", BUTTON, _has_alike, _select_alike, "Select all of the same type, to change them together"),
     "CABINET": Item("Front", CHOICE, cabinet_card.kind_of, cabinet_card.choose, "Drawers, a door, a sink, an oven or open shelves"),
+    "CABINET_ROW": Item("Edit Row", BUTTON, cabinet_card.is_in_a_row, cabinet_card.edit_row, "The row it stands in as a list: kinds and widths, add, remove and move"),
+    "LETTER": Item("Letter", CHOICE, cabinet_card.letter_of, cabinet_card.write_letter, "What plans write on it: K, DM, TM. Nothing written: no letter"),
     "PIECE_WIDTH": Item("Width", NUMBER, _of_piece("width"), _change_piece("width"), least=0.02),
-    "PIECE_DEPTH": Item("Depth", NUMBER, _of_piece("depth"), _change_piece("depth"), least=0.02),
+    "PIECE_DEPTH": Item("Depth", NUMBER, _of_piece("depth"), _change_piece("depth"), least=0.01),
     "PIECE_HEIGHT": Item("Height", NUMBER, _of_piece("height"), _change_piece("height"), least=0.005),
     "GLASS_HEIGHT": Item("Height", NUMBER, _glass_height, _set_glass_height, least=0.2),
     "PANE_ALL": Item("All Panes", BUTTON, None, _all_panes, "Pick every pane of this wall (A)"),
@@ -1027,7 +1029,7 @@ CARDS = (
             "COPY",
         ),
     ),
-    ("IfcElement", "", ("CABINET", *PIECE, "TYPE", "STOREY", *OWN, "TURN", "COPY")),
+    ("IfcElement", "", ("CABINET", *PIECE, "LETTER", "TYPE", "STOREY", *OWN, "CABINET_ROW", "TURN", "COPY")),
     ("IfcGridAxis", "Grid Axis", AXIS),
     ("IfcAnnotation", "Note", ("OPEN_VIEW", "TEXT", "COPY")),
 )
@@ -1152,6 +1154,10 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
         title = f"{len(found)} {_plain_name(elements[0])}s" if len(kinds) == 1 else title
     if all(cabinet_card.kind_of(None, e) for e in elements):
         keys.append("CABINET")
+    if all(cabinet_card.letter_of(None, e) is not None for e in elements):
+        keys.append("LETTER")
+    if all(cabinet_card.is_in_a_row(None, e) for e in elements):
+        keys.append("CABINET_ROW")
     if all(_block(e) for e in elements):
         return f"{len(found)} Blocks", [(k, ITEMS[k]) for k in (*BLOCK, "COPY", *(() if thing else ("HIDE",)))]
     if len({e.is_a() for e in elements}) == 1:

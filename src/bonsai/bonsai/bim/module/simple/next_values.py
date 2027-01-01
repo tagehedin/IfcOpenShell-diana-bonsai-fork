@@ -73,6 +73,7 @@ IN_A_ROW = Next("In a Row", "count", 0.001, "How many are placed beside each oth
 ABOVE_FLOOR = Next("Above Floor", "above_floor", 0.0, "From the floor to its underside", of="fork_furniture")
 INSET = Next("Inset", "next_inset", -10, "From the face of the wall it faces to the frame of the next one")
 SPACING = Next("Every", "spacing", 0.05, "From the middle of one to the middle of the next", of="fork_furniture")
+UNDERSIDE = Next("Underside", "underside", 0.0, "From the floor to the underside of the next ones", of="fork_cabinets")
 WORKTOP = Next(
     "",
     "worktop",
@@ -123,12 +124,13 @@ VALUES = {
     "WINDOW": (Next("Sill", "rl2", about="Height of the next window's sill above the storey"), INSET),
     "FURNITURE": tuple(
         Next(name, prop, least, f"{name} of the next piece", of="fork_furniture")
-        for name, prop, least in (("Width", "width", 0.1), ("Depth", "depth", 0.02), ("Height", "height", 0.005))
+        for name, prop, least in (("Width", "width", 0.02), ("Depth", "depth", 0.01), ("Height", "height", 0.005))
     )
     + (IN_A_ROW,),
     "CABINETS": (
-        Next("Depth", "depth", 0.2, "Depth of the next cabinets", of="fork_cabinets"),
-        Next("Height", "height", 0.3, "Height of the next cabinets, without the worktop", of="fork_cabinets"),
+        Next("Width", "module", 0.1, "Width of each of the next cabinets, as often as it fits", of="fork_cabinets"),
+        Next("Depth", "depth", 0.1, "Depth of the next cabinets", of="fork_cabinets"),
+        Next("Height", "height", 0.1, "Height of the next cabinets, without the worktop", of="fork_cabinets"),
     ),
     "PLANTS": (
         Next("Width", "width", 0.1, "Width of the next one", of="fork_furniture"),
@@ -276,8 +278,9 @@ def of_thing(thing: str) -> tuple:
         return ()
     if thing == "UNDERLAY":
         return PICTURE.get(pieces.chosen(thing), ()) if pieces.picture.pictures() else ()
-    if thing == "CABINETS" and pieces.chosen(thing) == "BASE":
-        return (*VALUES[thing], WORKTOP)
+    if thing == "CABINETS":
+        run = bpy.context.window_manager.fork_cabinets.run
+        return (*VALUES[thing], *{"BASE": (WORKTOP,), "WALL": (UNDERSIDE,)}.get(run, ()))
     if thing == "VAULTS":
         return VAULTS.get(pieces.chosen(thing), ())
     if thing in ("FURNITURE", "PLANTS"):

@@ -4,7 +4,7 @@ import bpy
 
 import bonsai.tool as tool
 
-from . import builder, logic, operator
+from . import builder, logic, operator, row, row_window
 
 
 class BIM_PT_fork_cabinets(bpy.types.Panel):
@@ -23,7 +23,10 @@ class BIM_PT_fork_cabinets(bpy.types.Panel):
         layout, props = self.layout, context.window_manager.fork_cabinets
         # only the active one is looked at here: a panel is redrawn all the time
         active = context.active_object if context.selected_objects else None
-        data = builder.data_of(tool.Ifc.get_entity(active)) if active else None
+        element = tool.Ifc.get_entity(active) if active else None
+        data = builder.data_of(element) if active else None
+        if data or (element is not None and row.part_of(element)):
+            layout.operator("bim.fork_cabinets_row", text="Edit Row...", icon="PRESET")
         if data:
             layout.label(text=f"Change to ({data['width']:.0f} wide):")
             col = layout.column(align=True)
@@ -33,12 +36,18 @@ class BIM_PT_fork_cabinets(bpy.types.Panel):
                     col.operator("bim.fork_cabinets_change", text=label, depress=key == data["kind"]).kind = key
             layout.separator()
         layout.row(align=True).prop(props, "run", expand=True)
+        layout.prop(props, "kind")
         layout.operator("bim.fork_cabinets_draw", icon="GREASEPENCIL")
+        layout.prop(props, "list_pieces")
         col = layout.column(align=True)
-        col.prop(props, "depth")
-        col.prop(props, "height")
+        for name in ("module", "depth", "height", "underside"):
+            col.prop(props, name)
+        if props.run != "WALL":
+            col.prop(props, "plinth_height")
         if props.run == "BASE":
             layout.prop(props, "worktop")
+            if props.worktop:
+                layout.prop(props, "overhang")
         layout.prop(props, "filler_at_start")
         col = layout.column(align=True)
         names = ("front", "carcass") if props.run == "WALL" else ("front", "carcass", "plinth")
@@ -50,13 +59,20 @@ classes = (
     operator.ForkCabinetProperties,
     operator.DrawCabinets,
     operator.ChangeCabinet,
+    row_window.CabinetRowPiece,
+    row_window.CabinetRowProps,
+    row_window.EditPieces,
+    row_window.PieceWidth,
+    row_window.EditRow,
     BIM_PT_fork_cabinets,
 )
 
 
 def register():
     bpy.types.WindowManager.fork_cabinets = bpy.props.PointerProperty(type=operator.ForkCabinetProperties)
+    bpy.types.WindowManager.fork_cabinet_row = bpy.props.PointerProperty(type=row_window.CabinetRowProps)
 
 
 def unregister():
+    del bpy.types.WindowManager.fork_cabinet_row
     del bpy.types.WindowManager.fork_cabinets

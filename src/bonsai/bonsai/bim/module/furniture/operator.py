@@ -25,12 +25,12 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
     kind: bpy.props.EnumProperty(
         name="Piece", items=[(key, value[0], "") for key, value in logic.KINDS.items()], update=_usual
     )
-    width: bpy.props.FloatProperty(name="Width (mm)", default=2200, min=100, max=50000, precision=0)
-    depth: bpy.props.FloatProperty(name="Depth (mm)", default=850, min=20, max=10000, precision=0)
+    width: bpy.props.FloatProperty(name="Width (mm)", default=2200, min=20, max=50000, precision=0)
+    depth: bpy.props.FloatProperty(name="Depth (mm)", default=850, min=10, max=10000, precision=0)
     height: bpy.props.FloatProperty(name="Height (mm)", default=780, min=5, max=30000, precision=0)
     above_floor: bpy.props.FloatProperty(
         name="Above Floor (mm)",
-        description="A lamp: the underside of its shade. A hob: the top of the worktop",
+        description="Its underside, such as that of the shade of a lamp, or of a shelf on the wall. A hob: the top of the worktop",
         min=0,
         max=8000,
         precision=0,
@@ -66,6 +66,7 @@ class ForkFurnitureProperties(bpy.types.PropertyGroup):
 
 
 AGAINST_WALL = 0.05  # metres: clicked this close to a wall, the back goes exactly on it
+SIDE_WALL = 0.15  # m: a shower corner this close to the wall on its left goes up to it
 SHORT_CORD = 0.1  # m
 LOOSE = (
     *logic.CENTRED,
@@ -76,6 +77,7 @@ LOOSE = (
     "LOUNGE_CHAIR",
     "OTTOMAN",
     "MARKET_STALL",
+    "WHEELCHAIR",
 )  # never pulled to a wall
 
 
@@ -92,6 +94,21 @@ def walls_near(context, point: Vector) -> list[tuple[float, float, float]]:
             if found and found[1].dot(way) < -0.5 and abs(found[1].z) < 0.1:
                 out.append((found[1].x, found[1].y, (at - found[0]).dot(found[1])))
     return out
+
+
+def to_side_wall(context, kind: str, back: Vector, front: Vector, width: float) -> Vector:
+    """Where the middle of a shower corner's back goes so that its left side stands against the wall it is near: the
+    glass closes only the two other sides."""
+    if kind != "SHOWER_CORNER":
+        return back
+    left = Vector((front.y, -front.x, 0.0))  # of somebody who stands in the room and looks at the back
+    middle = back + front * 0.1 + Vector((0.0, 0.0, 1.2))
+    objects = cabinets._surfaces(context, cabinets.WALLS, *cabinets._around([middle, middle + left * width], 0.3))
+    found = cabinets._cast(objects, middle, left, width / 2 + SIDE_WALL)
+    if not found or found[1].dot(left) > -0.999:
+        return back
+    gap = (found[0] - middle).length - width / 2
+    return back + left * gap if abs(gap) <= SIDE_WALL else back
 
 
 def ceiling_over(context, point: Vector) -> float | None:
@@ -150,6 +167,7 @@ class PlaceFurniture(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
             gaps = [w[2] for w in walls if front.x * w[0] + front.y * w[1] > 0.999 and abs(w[2]) <= AGAINST_WALL]
             if gaps:
                 back -= front * min(gaps)
+                back = to_side_wall(context, props.kind, back, front, settings["size"][0] / 1000)
         if props.kind in logic.HANGING:  # here the point is the middle of the lamp, and the cord goes to the ceiling
             shade_top = back.z + (settings["above_floor"] + settings["size"][2]) / 1000
             ceiling = ceiling_over(context, Vector((back.x, back.y, shade_top)))

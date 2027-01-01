@@ -16,11 +16,17 @@ import bonsai.core.type
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets import builder as cabinets
 from bonsai.bim.module.curtain_wall import builder as shared
-from bonsai.bim.module.furniture import foliage, goods, logic, side_shapes
+from bonsai.bim.module.furniture import fittings, foliage, goods, logic, side_shapes
 
 PSET = "AS_Mobel"
 for _part, _name in goods.NAMES.items():
     shared.MATERIALS.setdefault(_name, (goods.COLOURS[_part], 0.0))
+shared.MATERIALS.setdefault("Spegel", ((0.74, 0.79, 0.82), 0.0))
+# IFC2X3 has no such class: (class, predefined type)
+IN_IFC2X3 = {
+    fittings.AUDIOVISUAL: ("IfcElectricAppliance", "TV"),
+    fittings.BOARD: ("IfcBuildingElementProxy", "CONSUMERUNIT"),
+}
 
 
 def data_of(element) -> dict | None:
@@ -78,10 +84,13 @@ class Maker(cabinets.Maker):
             return b.get_representation(self.body, items, "SurfaceModel")
         for part, outline, z0, z1, hole in solids:
             side = hole == side_shapes.SIDE  # seen from the side: goes along the piece's back
-            inner = [self.shapes._curve(hole)] if hole and not side else []
+            front = hole == side_shapes.FRONT  # seen from the front: goes into the piece
+            inner = [self.shapes._curve(hole)] if hole and not side and not front else []
             profile = b.profile(self.shapes._curve(outline), inner_curves=inner)
             if side:
                 item = b.extrude(profile, (z1 - z0) * mm, position=(z0 * mm, 0.0, 0.0), **b.extrude_kwargs("X"))
+            elif front:
+                item = b.extrude(profile, (z1 - z0) * mm, position=(0.0, z0 * mm, 0.0), **b.extrude_kwargs("Y"))
             else:
                 item = b.extrude(profile, (z1 - z0) * mm, position=(0.0, 0.0, z0 * mm))
             style = self.materials.get(self.names[part])[1]
@@ -131,11 +140,23 @@ class Maker(cabinets.Maker):
             items.append(item)
         return items
 
-    def piece_type(self, kind: str, width: float, depth: float, height: float, cord: float = 0.0, pot: bool = True):
+    def piece_type(
+        self,
+        kind: str,
+        width: float,
+        depth: float,
+        height: float,
+        cord: float = 0.0,
+        pot: bool = True,
+        letter: str | None = None,
+    ):
+        """letter: what a plan writes on it; None for that of its kind, empty for nothing."""
         _, name, _, predefined, _, _ = logic.KINDS[kind]
         ifc_class = logic.class_of(kind, pot)
         if ifc_class == logic.LANDSCAPE and self.file.schema == "IFC4X3" and kind not in ("BOULDER", "ROCK_LEDGE"):
             predefined = "VEGETATION"
+        if self.ifc2x3 and ifc_class in IN_IFC2X3:
+            predefined = IN_IFC2X3[ifc_class][1]
         ifc_class = self.type_class(ifc_class)
         solids = logic.solids(kind, width, depth, height, cord, pot)
         loose = []
@@ -151,34 +172,45 @@ class Maker(cabinets.Maker):
         if loose:
             data["goods"] = goods.SHAPE
         data["materials"] = {p: self.names[p] for p in parts}
+        usual = fittings.LETTERS.get(kind, "")
+        if usual or letter:
+            data["letter"] = usual if letter is None else letter
         for found in self.file.by_type(ifc_class + "Type"):
             if {k: v for k, v in (data_of(found) or {}).items() if k != "title"} == data:
-                return found
+                if not cabinets.is_mirror_image(found):
+                    return found
         title = f"{name} {width:.0f}x{depth:.0f}" + (f"x{height:.0f}" if height != logic.KINDS[kind][4][2] else "")
+        title += cabinets.letter_mark(data.get("letter", ""), usual)
         title = data["title"] = shared.free_name(self.file, ifc_class + "Type", title)
         shape = self._meshes(solids) if kind in foliage.KINDS else self._solids(solids, loose)
         element = self.make_type(ifc_class + "Type", title, predefined, parts, shape, PSET, data)
         if predefined == "USERDEFINED":  # has to be said what it is
             element.ElementType = kind
+        if kind in fittings.BUILT_IN:  # so that drawings have it black, as the walls' own, and not grey as furniture
+            shared._set_pset(self.file, element, cabinets.COMMON, {"IsBuiltIn": True})
         add_uvs(element)
         return element
 
     def type_class(self, ifc_class: str) -> str:
+        if self.ifc2x3 and ifc_class in IN_IFC2X3:
+            return IN_IFC2X3[ifc_class][0]
         return "IfcBuildingElementProxy" if self.ifc2x3 and ifc_class in (logic.LANDSCAPE, logic.SOLAR) else ifc_class
 
     def occurrence_class(self, kind: str, pot: bool = True) -> str:
         ifc_class = logic.class_of(kind, pot)
         if not self.ifc2x3:
             return ifc_class
-        if ifc_class in (logic.LANDSCAPE, logic.SOLAR):
+        if ifc_class in (logic.LANDSCAPE, logic.SOLAR, fittings.BOARD):
             return self.type_class(ifc_class)
+        if ifc_class == fittings.VALVE:
+            return "IfcFlowController"
         return "IfcFurnishingElement" if ifc_class == logic.FURNITURE else "IfcFlowTerminal"
 
 
 def place(kind: str, back: Vector, front: Vector, settings: dict) -> list:
     """Pieces with the middle of their back at a point (metres, on the floor), facing a direction."""
     maker, container = Maker(settings["materials"]), tool.Root.get_default_container()
-    relating_type = maker.piece_type(kind, *settings["size"], settings["cord"], settings["pot"])
+    relating_type = maker.piece_type(kind, *settings["size"], settings["cord"], settings["pot"], settings.get("letter"))
     turn = Matrix.Rotation(math.atan2(front.y, front.x) + math.pi / 2, 4, "Z")
     matrix = Matrix.Translation(back + Vector((0.0, 0.0, settings["above_floor"] / 1000))) @ turn
     return [
@@ -192,25 +224,17 @@ def place(kind: str, back: Vector, front: Vector, settings: dict) -> list:
     ]
 
 
-def _untouched(element_type) -> bool:
-    """Made by this tool and nothing added since: no other name, description, properties, classification or document.
-    Anything else is the user's."""
-    if any(not rel.is_a("IfcRelAssociatesMaterial") for rel in getattr(element_type, "HasAssociations", None) or ()):
-        return False
-    title = (data_of(element_type) or {}).get("title")
-    psets = set(ifcopenshell.util.element.get_psets(element_type, should_inherit=False))
-    return bool(title) and element_type.Name == title and not element_type.Description and psets == {PSET}
-
-
 def change(element, settings: dict) -> bool:
     """Give a piece the panel's size and materials. It stays the same kind, where it is, and a
-    plant keeps its pot or stays without: that decides its IFC class."""
+    plant keeps its pot or stays without: that decides its IFC class. So does its letter, unless a new one is given."""
     data = data_of(element)
     if data is None:
         return False
     maker = Maker(settings["materials"])
-    new = maker.piece_type(data["kind"], *settings["size"], settings["cord"], data.get("pot", True))
+    letter = settings["letter"] if "letter" in settings else data.get("letter")
+    new = maker.piece_type(data["kind"], *settings["size"], settings["cord"], data.get("pot", True), letter)
     old = ifcopenshell.util.element.get_type(element)
+    new = cabinets.same_hand(old, new)
     if new == old:
         return False
     old_name = old.Name if old else None
@@ -224,7 +248,15 @@ def change(element, settings: dict) -> bool:
     if element.Name == old_name:  # keep a name the user has given
         element.Name = new.Name
         tool.Root.set_object_name(tool.Ifc.get_object(element), element)
-    if old and _untouched(old) and not ifcopenshell.util.element.get_types(old):  # not used any more
-        if old_object := tool.Ifc.get_object(old):
-            tool.Geometry.delete_ifc_object(old_object)
+    cabinets.remove_unused(old, data, PSET)
     return True
+
+
+def set_letter(element, letter: str) -> bool:
+    """What a plan writes on this piece; empty for nothing."""
+    data = data_of(element)
+    if data is None or logic.letter_of(data) == letter:
+        return False
+    size = data["width"], data["depth"], data["height"]
+    settings = {"size": size, "cord": data.get("cord", 0.0), "materials": data["materials"], "letter": letter}
+    return change(element, settings)

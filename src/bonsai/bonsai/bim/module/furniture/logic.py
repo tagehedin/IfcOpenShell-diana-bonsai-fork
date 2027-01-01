@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 
-from bonsai.bim.module.furniture import foliage, side_shapes
+from bonsai.bim.module.furniture import fittings, foliage, side_shapes
 
 # kind: name in the panel, name in the model, type class, class of each one, predefined type,
 #       (width, depth, height), {part: material}
@@ -234,6 +234,7 @@ KINDS = {
         (350, 350, 1500),
         {"main": "Vit textil", "legs": "Svart stål"},
     ),
+    **fittings.KINDS,
 }
 SMALLEST = 5.0
 THINNEST = 10.0  # mm2, the least a part can measure in plan; the cord of a lamp is 71
@@ -271,12 +272,23 @@ def _legs(w, d, top, inset=40.0, size=40.0):
 
 
 HANGING = ("PENDANT", "PAPER_LAMP")  # from the ceiling by a cord
-ABOVE_FLOOR = {"PENDANT": 1500, "PAPER_LAMP": 1500, "HOB": 900}  # usual height; the hob lies on a worktop
+ABOVE_FLOOR = {  # usual height; the hob lies on a worktop
+    "PENDANT": 1500,
+    "PAPER_LAMP": 1500,
+    "HOB": 900,
+    **fittings.ABOVE_FLOOR,
+}
 CENTRED = (*HANGING, *foliage.KINDS)  # placed by their middle
 
 
 def usually_potted(kind: str) -> bool:
     return kind in foliage.PLANTS
+
+
+def letter_of(data: dict) -> str:
+    """What a plan writes on a piece: what was typed on its card, else what its kind has."""
+    letter = data.get("letter")
+    return fittings.LETTERS.get(data["kind"], "") if letter is None else letter
 
 
 def class_of(kind: str, pot: bool) -> str:
@@ -308,6 +320,7 @@ def _solids(kind: str, w: float, d: float, h: float, cord: float = 0.0, pot: boo
         "CURTAIN": (300, 40, 250),
         "HOB": (250, 250, 3),
         "SOLAR_PANEL": (250, 250, 20),
+        **fittings.LEAST,
     }.get(kind, (250, 250, 250))
     if w < least[0] or d < least[1] or h < least[2]:
         raise FurnitureError(f"Too small: at least {least[0]} x {least[1]} x {least[2]:.0f} mm.")
@@ -315,6 +328,8 @@ def _solids(kind: str, w: float, d: float, h: float, cord: float = 0.0, pot: boo
         return foliage.meshes(kind, w, d, h, pot)
     if kind in side_shapes.KINDS:
         return side_shapes.solids(kind, w, d, h)
+    if kind in fittings.KINDS:
+        return fittings.solids(kind, w, d, h)
     x, m = w / 2, "main"
     if kind in ("SOFA", "ARMCHAIR"):
         arm, back, seat = min(140.0, w / 6), min(200.0, d / 4), h * 0.54

@@ -6,7 +6,11 @@ elevations and sections too.
 A piece is one calm outline from above. Sofas, armchairs and chairs keep their cushions, seat and back; wash basins,
 baths and WCs keep their bowl. The shapes are stored on the types as ordinary IFC representations (Plan/Body/PLAN_VIEW
 and Model/Body/ELEVATION_VIEW + SECTION_VIEW), so other programs find them and a shape edited by hand is respected.
-A piece of our tools that has none yet is drawn the same way, worked out from its settings."""
+A piece of our tools that has none yet is drawn the same way, worked out from its settings.
+
+Fixed fittings and kitchens have a symbol of their own (fittings.py, cabinets/plan.py), and two things more that are
+worked out for the drawing and never stored as lines (2027-01-01): what is dashed or only hinted at (more_of), and the
+letters of the piece - K, DM, TM - which are text (letters_of)."""
 
 from __future__ import annotations
 
@@ -15,7 +19,7 @@ import functools
 import numpy as np
 
 SOFT = ("SOFA", "L_SOFA", "ARMCHAIR", "CHAIR", "LOUNGE_CHAIR", "OTTOMAN")
-FITTINGS = ("WC", "BASIN", "BATH", "HOB")
+FITTINGS = ("WC", "BASIN", "BATH")
 MANY_LEAVES = (
     "TREE",
     "SLIM_TREE",
@@ -40,9 +44,14 @@ CLASSES = (
     "IfcFurnishingElement",
     "IfcGeographicElement",
     "IfcFlowTerminal",
+    "IfcFlowController",
     "IfcBuildingElementProxy",
 )
 Lines = list  # of (N, 2) arrays in millimetres, the first point repeated when closed
+# how a line of more_of is drawn. HIDDEN: dashed where something low lies over it (a worktop), else not at all: there its
+# own outline is seen. SHOWER: plain, but not in a corner where a mixer hangs, which has the same sign
+PLAIN, DASHED, HIDDEN, SHOWER = "PLAIN", "DASHED", "HIDDEN", "SHOWER"
+LETTER = 2.5  # mm on paper
 
 
 def _polygons(shape) -> list:
@@ -112,23 +121,56 @@ def plant(kind: str, meshes: list[tuple], width: float, front: bool) -> Lines:
 
 @functools.lru_cache(maxsize=512)
 def _of_furniture(kind: str, w: float, d: float, h: float, cord: float, pot: bool, front: bool):
-    from bonsai.bim.module.furniture import foliage, logic, side_shapes
+    from bonsai.bim.module.cabinets import plan as cabinet_plan
+    from bonsai.bim.module.furniture import fittings, foliage, logic, side_shapes
 
     if kind in foliage.KINDS:
         return plant(kind, foliage.meshes(kind, w, d, h, pot), w, front), (0.0, h)
     solids = [side_shapes.flat(s) for s in logic.solids(kind, w, d, h, cord, pot)]
-    return (None if front else furniture_plan(kind, solids)), (min(s[2] for s in solids), max(s[3] for s in solids))
+    heights = min(s[2] for s in solids), max(s[3] for s in solids)
+    if front:
+        return None, heights
+    if kind in fittings.KINDS:
+        return [np.array(line, float) for line in fittings.plan(kind, w, d, h)], heights
+    if kind == "HOB":
+        return [np.array(line, float) for line in cabinet_plan.flash(-w / 2, -d, w / 2, 0.0)], heights
+    lines = furniture_plan(kind, solids)
+    if kind == "BASIN":  # the tap and the drain
+        lines += [
+            np.array([*ring, ring[0]]) for ring in (logic.circle(0, -55, 16, 12), logic.circle(0, -d * 0.5, 22, 12))
+        ]
+    return lines, heights
 
 
 @functools.lru_cache(maxsize=512)
-def _of_cabinet(kind: str, w: float, d: float, h: float):
-    import shapely
+def _of_cabinet(kind: str, w: float, d: float, h: float, plinth: float):
+    """(its own outline, what is seen in the worktop over it, (bottom, top)). One box: the 2 mm between two fronts and
+    the handle of a fridge are nothing to draw in a plan."""
+    from bonsai.bim.module.cabinets import logic, plan
 
+    boxes = [box for _, box in logic.boxes(kind, w, d, h, plinth)]
+    outline = np.array([(0.0, -d), (w, -d), (w, 0.0), (0.0, 0.0), (0.0, -d)])
+    seen = [np.array(line, float) for line in plan.in_worktop(kind, w, d)]
+    top = max(b[5] for b in boxes) + (logic.WORKTOP + logic.HOB_HEIGHT if seen else 0.0)
+    return [outline], seen, (min(b[2] for b in boxes), top)
+
+
+def _cabinet(data: dict):
     from bonsai.bim.module.cabinets import logic
 
-    boxes = [box for _, box in logic.boxes(kind, w, d, h)]
-    shape = _merged([shapely.box(x0, y0, x1, y1) for x0, y0, _, x1, y1, _ in boxes])
-    return _outlines(shape), (min(b[2] for b in boxes), max(b[5] for b in boxes))
+    size = data["width"], data["depth"], data["height"], data.get("plinth", logic.PLINTH)
+    return _of_cabinet(data["kind"], *size)
+
+
+def _turned(element, lines: Lines, middle: float) -> Lines:
+    """The type of a mirrored copy keeps the settings of the one it is the mirror image of: its lines are turned."""
+    import ifcopenshell.util.element
+
+    from bonsai.bim.module.block import mirrored_types
+
+    if not ifcopenshell.util.element.get_pset(element, mirrored_types.PSET, "Of"):
+        return lines
+    return [np.column_stack((2 * middle - line[:, 0], line[:, 1])) for line in lines]
 
 
 def of_type(element, front: bool = False) -> tuple[Lines, tuple[float, float]] | None:
@@ -141,36 +183,102 @@ def of_type(element, front: bool = False) -> tuple[Lines, tuple[float, float]] |
             return None  # made by an older version: its 3D shape is another plant
         size = (data["width"], data["depth"], data["height"], data.get("cord", 0.0), bool(data.get("pot", True)))
         lines, heights = _of_furniture(data["kind"], *size, front)
-        return (lines, heights) if lines else None
+        return (lines if front else _turned(element, lines, 0.0), heights) if lines else None
     if not front and (data := cabinets.data_of(element)):
-        return _of_cabinet(data["kind"], data["width"], data["depth"], data["height"])
+        outline, seen, heights = _cabinet(data)
+        return _turned(element, outline + seen, data["width"] / 2), heights
     if not front and element.is_a("IfcFurnishingElement") and (box := _box(element)) is not None:
         (x0, y0, z0), (x1, y1, z1) = box
         return [np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])], (z0, z1)
     return None
 
 
-def _box(element) -> np.ndarray | None:
-    """(lowest, highest) corner in millimetres of a piece without a type that is one plain box: the filler and the
-    worktop of a run of cabinets. Read from its shape, as it can have been stretched since it was made."""
-    import ifcopenshell.util.placement
+def more_of(element) -> list[tuple[str, np.ndarray]]:
+    """[(PLAIN, DASHED, HIDDEN or SHOWER, line)] in millimetres in the type's own axes: what a plan shows besides the
+    lines of of_type. Doors stand open outside the piece, as they are drawn."""
+    from bonsai.bim.module.cabinets import builder as cabinets
+    from bonsai.bim.module.cabinets import plan
+    from bonsai.bim.module.furniture import builder, fittings
+
+    if data := builder.data_of(element):
+        found = fittings.more(data["kind"], data["width"], data["depth"], data["height"])
+        middle = 0.0
+    elif data := cabinets.data_of(element):
+        found, middle = plan.more(data["kind"], data["width"], data["depth"]), data["width"] / 2
+    else:
+        return []
+    if not found:
+        return []
+    lines = _turned(element, [np.array(line, float) for _, line in found], middle)
+    return [(style, line) for (style, _), line in zip(found, lines)]
+
+
+def letters_of(element) -> list[tuple[str, tuple[float, float], float]]:
+    """[(text, its middle (x, y) in millimetres in the type's own axes, height in millimetres on paper)]. They are
+    written upright whatever way the piece is turned or mirrored."""
+    from bonsai.bim.module.cabinets import builder as cabinets
+    from bonsai.bim.module.cabinets import logic as cabinet_logic
+    from bonsai.bim.module.furniture import builder, fittings, logic
+
+    if data := builder.data_of(element):
+        letter, place = logic.letter_of(data), fittings.letter_place(data["kind"], data["width"], data["depth"])
+    elif data := cabinets.data_of(element):
+        letter, place = cabinet_logic.letter_of(data), (data["width"] / 2, -data["depth"] / 2)
+        if cabinet_logic.KINDS[data["kind"]][0] == "BASE":  # clear of the front of the cabinets that hang over it
+            place = place[0], -0.74 * data["depth"]
+    else:
+        return []
+    return [(letter, place, LETTER)] if letter else []
+
+
+def _board(element):
+    """The one extruded solid an element is made of, None for any other shape."""
     import ifcopenshell.util.representation
-    import ifcopenshell.util.unit
 
     body = ifcopenshell.util.representation.get_representation(element, "Model", "Body", "MODEL_VIEW")
     if body is None or len(body.Items) != 1 or not body.Items[0].is_a("IfcExtrudedAreaSolid"):
         return None
-    solid = body.Items[0]
-    if not solid.SweptArea.is_a("IfcArbitraryClosedProfileDef") or solid.SweptArea.is_a(
-        "IfcArbitraryProfileDefWithVoids"
-    ):
-        return None
-    curve = solid.SweptArea.OuterCurve
+    return body.Items[0] if body.Items[0].SweptArea.is_a("IfcArbitraryClosedProfileDef") else None
+
+
+def _corners(curve) -> list | None:
     if curve.is_a("IfcPolyline"):
-        points = [p.Coordinates for p in curve.Points]
-    elif curve.is_a("IfcIndexedPolyCurve") and not any(s.is_a("IfcArcIndex") for s in curve.Segments or ()):
-        points = curve.Points.CoordList
-    else:
+        return [p.Coordinates for p in curve.Points]
+    if curve.is_a("IfcIndexedPolyCurve") and not any(s.is_a("IfcArcIndex") for s in curve.Segments or ()):
+        return list(curve.Points.CoordList)
+    return None
+
+
+def _is_worktop(element) -> bool:
+    import ifcopenshell.util.element
+
+    from bonsai.bim.module.cabinets import builder as cabinets
+
+    return ifcopenshell.util.element.get_pset(element, cabinets.PSET, cabinets.PART) == "WORKTOP"
+
+
+def holes_of(element) -> list[tuple[float, float, float, float]]:
+    """(x0, y0, x1, y1) in millimetres of what is cut out of a worktop, in its own axes."""
+    import ifcopenshell.util.unit
+
+    solid = _board(element)
+    if solid is None or not solid.SweptArea.is_a("IfcArbitraryProfileDefWithVoids"):
+        return []
+    mm = ifcopenshell.util.unit.calculate_unit_scale(element.file) * 1000
+    rings = [np.array(points, float)[:, :2] * mm for c in solid.SweptArea.InnerCurves if (points := _corners(c))]
+    return [(*ring.min(0).tolist(), *ring.max(0).tolist()) for ring in rings]
+
+
+def _box(element) -> np.ndarray | None:
+    """(lowest, highest) corner in millimetres of a piece without a type that is one plain box: the filler and the
+    worktop of a run of cabinets. Read from its shape, as it can have been stretched since it was made."""
+    import ifcopenshell.util.placement
+    import ifcopenshell.util.unit
+
+    solid = _board(element)
+    if solid is None or (solid.SweptArea.is_a("IfcArbitraryProfileDefWithVoids") and not _is_worktop(element)):
+        return None
+    if (points := _corners(solid.SweptArea.OuterCurve)) is None:
         return None
     low = np.array([(p[0], p[1], 0.0) for p in points], float)
     corners = np.vstack((low, low + np.array(solid.ExtrudedDirection.DirectionRatios) * solid.Depth))
@@ -323,23 +431,145 @@ def _level(entity, top: float) -> float:
     return min(450.0, top * 0.6) if data and data["kind"] == "CHAIR" else top
 
 
+def _levels(element) -> list[tuple[Lines, float]] | None:
+    """[(lines, height they lie at)] of a cabinet with a sink or a hob: the worktop lies between the two."""
+    from bonsai.bim.module.cabinets import builder as cabinets
+
+    if not (data := cabinets.data_of(element)):
+        return None
+    outline, seen, (_, top) = _cabinet(data)
+    if not seen:
+        return None
+    middle = data["width"] / 2
+    return [(_turned(element, outline, middle), data["height"]), (_turned(element, seen, middle), top)]
+
+
+def _length(flat: np.ndarray) -> float:
+    return float(np.linalg.norm(flat[:, 1] - flat[:, 0], axis=1).sum())
+
+
+def _cover(element, flat: np.ndarray) -> np.ndarray:
+    """What a piece hides: what its lines enclose, and for a fitting all between them."""
+    from bonsai.bim.module.furniture import builder, fittings
+
+    data = builder.data_of(element)
+    if not data or data["kind"] not in fittings.KINDS:
+        return _filled(flat)
+    import shapely
+
+    hull = np.array(shapely.MultiPoint(flat.reshape(-1, 2)).convex_hull.exterior.coords)
+    return _filled(np.stack((hull[:-1], hull[1:]), axis=1))
+
+
 def in_plan(entity, matrix: np.ndarray, cut_z: float, stored: np.ndarray | None):
     """(world segments (N,2,3), world triangles that hide what is below), at the piece's top but below the cut.
     stored: the segments of its own 2D representation in its own axes, metres; None works them out."""
     import ifcopenshell.util.element
 
-    found = of_type(ifcopenshell.util.element.get_type(entity) or entity)
+    element = ifcopenshell.util.element.get_type(entity) or entity
+    found = of_type(element)
     if found is None:
         return None
     flat = _segments(found[0]) / 1000 if stored is None else stored[:, :, :2]
-    top = min(matrix[2, 3] + _level(entity, found[1][1]) / 1000, cut_z - BELOW_CUT)
+    parts = [(flat, _level(entity, found[1][1]))]
+    levels = _levels(element)
+    if levels and (stored is None or abs(_length(flat) - _length(_segments(found[0]) / 1000)) < 0.01):
+        parts = [(_segments(lines) / 1000, height) for lines, height in levels]  # not drawn by hand
+    lines, faces = [], []
+    for flat, height in parts:
+        top = min(matrix[2, 3] + height / 1000, cut_z - BELOW_CUT)
+        lines.append(_world(flat, matrix, top))
+        faces.append(_world(_cover(element, flat), matrix, top - 0.01).astype(np.float32))
+    return np.concatenate(lines), np.concatenate(faces)
 
-    def world(points, z):
-        out = np.concatenate((points, np.zeros((*points.shape[:2], 1))), axis=2) @ matrix[:3, :3].T + matrix[:3, 3]
-        out[:, :, 2] = z
-        return out
 
-    return world(flat, top), world(_filled(flat), top - 0.01).astype(np.float32)
+def _world(points: np.ndarray, matrix: np.ndarray, z: float) -> np.ndarray:
+    """Points (N, K, 2) of a piece's own plan, metres, in the model at a height."""
+    out = np.concatenate((points, np.zeros((*points.shape[:2], 1))), axis=2) @ matrix[:3, :3].T + matrix[:3, 3]
+    out[:, :, 2] = z
+    return out
+
+
+def more_in_plan(entity, matrix: np.ndarray, cut_z: float):
+    """({PLAIN, DASHED or HIDDEN: world segments (N,2,3)}, [(text, world place, height on paper)]) of a piece of our
+    tools, at its own top or just below the cut."""
+    import ifcopenshell.util.element
+
+    if entity is None or not any(entity.is_a(c) for c in CLASSES if _known(entity, c)):
+        return {}, []
+    element = ifcopenshell.util.element.get_type(entity) or entity
+    more, letters = more_of(element), letters_of(element)
+    if not more and not letters:
+        return {}, []
+    from bonsai.bim.module.cabinets import builder as cabinets
+
+    data = cabinets.data_of(element)  # of a cabinet under a worktop it is its own top that is hidden
+    height = data["height"] if data else of_type(element)[1][1]
+    z = min(matrix[2, 3] + height / 1000, cut_z - BELOW_CUT)
+    lines: dict[str, list] = {}
+    for style, line in more:
+        if style == SHOWER and _has_mixer(entity, element, matrix):
+            continue
+        lines.setdefault(PLAIN if style == SHOWER else style, []).append(line)
+    places = [(text, _world(np.array([[place]]) / 1000, matrix, z)[0, 0], mm) for text, place, mm in letters]
+    return {style: _world(_segments(found) / 1000, matrix, z) for style, found in lines.items()}, places
+
+
+def _has_mixer(entity, element, matrix: np.ndarray) -> bool:
+    """Whether a shower mixer hangs in this shower corner: then that one has the sign of the shower."""
+    import ifcopenshell.util.element
+    import ifcopenshell.util.placement
+    import ifcopenshell.util.unit
+
+    from bonsai.bim.module.furniture import builder
+
+    corner, file = builder.data_of(element), entity.file
+    metre = ifcopenshell.util.unit.calculate_unit_scale(file)
+    inverse = np.linalg.inv(matrix)
+    for kind in file.by_type("IfcValveType"):
+        if (builder.data_of(kind) or {}).get("kind") != "SHOWER_MIXER":
+            continue
+        for mixer in ifcopenshell.util.element.get_types(kind):
+            place = ifcopenshell.util.placement.get_local_placement(mixer.ObjectPlacement)[:3, 3] * metre
+            x, y, z = inverse[:3, :3] @ place + inverse[:3, 3]
+            if abs(x) < corner["width"] / 2000 + 0.05 and -corner["depth"] / 1000 - 0.05 < y < 0.05 and abs(z) < 2.0:
+                return True
+    return False
+
+
+def is_fitting(entity) -> bool:
+    """A cabinet, or one of the fixed fittings: what has a symbol of its own in a plan."""
+    import ifcopenshell.util.element
+
+    from bonsai.bim.module.cabinets import builder as cabinets
+    from bonsai.bim.module.furniture import builder, fittings
+
+    element = ifcopenshell.util.element.get_type(entity) or entity
+    return bool(cabinets.data_of(element)) or (builder.data_of(element) or {}).get("kind") in fittings.KINDS
+
+
+def is_see_through(entity) -> bool:
+    """Glass and bars: the tiles on the floor are seen between them."""
+    import ifcopenshell.util.element
+
+    from bonsai.bim.module.furniture import builder, fittings
+
+    data = builder.data_of(ifcopenshell.util.element.get_type(entity) or entity)
+    return bool(data) and data["kind"] in fittings.SEE_THROUGH
+
+
+def hangs_above(entity) -> bool:
+    """A TV, an electrical cabinet: drawn dash-dotted when it hangs above the cut, as the cupboards on a wall are."""
+    import ifcopenshell.util.element
+
+    from bonsai.bim.module.furniture import builder, fittings
+
+    if entity is None or not any(
+        entity.is_a(c) for c in ("IfcFlowTerminal", "IfcFlowController", "IfcBuildingElementProxy")
+    ):
+        return False
+    data = builder.data_of(ifcopenshell.util.element.get_type(entity) or entity)
+    return bool(data) and data["kind"] in fittings.ABOVE_FLOOR
 
 
 def from_side(entity, matrix: np.ndarray, point, normal, axis_x, depth: float, stored: np.ndarray | None):

@@ -242,7 +242,8 @@ def _flip_curve(ifc: ifcopenshell.file, owner, attribute: str, how: _Flip = _OWN
         points = _own(ifc, curve, "Points")
         points.CoordList = [how.point(p) for p in points.CoordList]
     elif curve.is_a("IfcPolyline"):
-        for point in _own_list(ifc, curve, "Points"):
+        # an outline can close with the very point it began with, which must not be mirrored twice
+        for point in {p.id(): p for p in _own_list(ifc, curve, "Points")}.values():
             point.Coordinates = how.point(point.Coordinates)
     elif curve.is_a("IfcCompositeCurve"):
         for segment in _own_list(ifc, curve, "Segments"):

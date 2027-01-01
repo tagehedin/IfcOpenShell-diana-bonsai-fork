@@ -3,13 +3,14 @@
 """Pieces that are drawn from the side: steel bars that cross, cushions that lean, a wavy curtain (fork, 2026-12-25).
 
 A solid is as in logic.py, (part, outline, from, to, hole). With SIDE instead of a hole the outline is seen from the
-side, (y, z), and from and to are along the piece's back."""
+side, (y, z), and from and to are along the piece's back. With FRONT it is seen from the front, (x, z), and from and to
+are y: the round door of a washing machine."""
 
 from __future__ import annotations
 
 import math
 
-SIDE = "SIDE"
+SIDE, FRONT = "SIDE", "FRONT"
 SOFT = ("LOUNGE_CHAIR", "OTTOMAN")
 
 
@@ -17,8 +18,16 @@ def is_side(solid) -> bool:
     return solid[4] == SIDE
 
 
+def is_front(solid) -> bool:
+    return solid[4] == FRONT
+
+
 def flat(solid) -> tuple:
     """As it is seen from above, with its underside and top."""
+    if is_front(solid):
+        part, outline, y0, y1, _ = solid
+        x, z = [p[0] for p in outline], [p[1] for p in outline]
+        return part, _box(min(x), y0, max(x), y1), min(z), max(z), None
     if not is_side(solid):
         return solid
     part, outline, x0, x1, _ = solid

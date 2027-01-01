@@ -1304,6 +1304,7 @@ def compute_drawing_lines(
     blocks_out: list | None = None,
     depth_image_out: list | None = None,
     surfaces_out=None,
+    letters_out: list | None = None,
 ) -> tuple[dict[str, np.ndarray], str]:
     """Cut and projection lines of everything in the drawing camera's view box, per export layer.
 
@@ -1314,7 +1315,8 @@ def compute_drawing_lines(
     the export can write each symbol once and place it per element (DXF BLOCK + INSERT, as Revit does).
     depth_image_out: if given, the (DepthImage, depth) made for silhouettes is appended to it, so the export
     can reuse it instead of rendering the same triangles again (perf 2026-12-16).
-    surfaces_out: if given, a surface_colours.Surfaces that gets every drawn face with its colour."""
+    surfaces_out: if given, a surface_colours.Surfaces that gets every drawn face with its colour.
+    letters_out: if given, the letters of fittings are appended to it, for fitting_letters.write."""
     t0 = time.perf_counter()
     point, normal = cut_plane(camera)
     m = camera.matrix_world
@@ -1380,7 +1382,7 @@ def compute_drawing_lines(
             drawn = furniture_symbols.from_side(entity, matrix, point, normal, axis_x, depth, stored)
         else:
             return None
-        if drawn is not None and len(drawn[1]):
+        if drawn is not None and len(drawn[1]) and not furniture_symbols.is_see_through(entity):
             all_triangles.append(drawn[1])
             if triangles_out is not None:
                 triangles_out.append(drawn[1])
@@ -1398,6 +1400,22 @@ def compute_drawing_lines(
                     return np.empty((0, 2, 3)), drawn[1]
                 surfaces_out.add_flat(entity, drawn[1])
         return drawn
+
+    def furniture_details(entity, matrix, stem, above=False):
+        """fork 2027-01-01: what a plan shows of a fitting besides its outline: its open door, what a worktop hides of
+        it, and its letter."""
+        if normal[2] > -0.99:
+            return
+        lines, letters = furniture_symbols.more_in_plan(entity, matrix, point[2])
+        for style, kind in (
+            (furniture_symbols.PLAIN, "-projection"),
+            (furniture_symbols.DASHED, layer_keys.DASHED),
+            (furniture_symbols.HIDDEN, layer_keys.HIDDEN),
+        ):
+            if style in lines and not (above and style == furniture_symbols.HIDDEN):
+                add(f"{stem}{kind}", lines[style])
+        if letters_out is not None:
+            letters_out.extend((*letter, above) for letter in letters)
 
     try:
         for inst in itertools.chain(depsgraph.object_instances, _hidden_above_candidates(depsgraph)):
@@ -1442,7 +1460,11 @@ def compute_drawing_lines(
                 if stem:
                     suffix = ""
                     tag = layer_keys.tag(_entity_tag(entity))
-                    if len(obj.data.polygons):
+                    if normal[2] < -0.99:
+                        furniture_details(entity, matrix, f"{stem}{tag}", above=True)
+                    if len(obj.data.polygons) and normal[2] < -0.99 and furniture_symbols.is_fitting(entity):
+                        seg = furniture_symbols.in_plan(entity, matrix, point[2], None)[0]  # as it is below the cut
+                    elif len(obj.data.polygons):
                         co, tris, _ = _mesh_arrays(obj.data)
                         wco = co @ matrix[:3, :3].T + matrix[:3, 3]
                         seg = above_cut.outline(wco, tris, point, normal, axis_x, axis_y)
@@ -1517,6 +1539,7 @@ def compute_drawing_lines(
                 drawn = None if is_link_chunk or not len(mesh.edges) else furniture_lines(entity, mesh, matrix)
                 if drawn is not None:
                     add(f"{stems[0]}-projection", drawn[0])
+                    furniture_details(entity, matrix, stems[0])
                     n_objects += 1
                 elif not is_link_chunk and len(mesh.edges):
                     if not plan_floor.shows(floor, entity, matrix[2, 3]):
@@ -1546,6 +1569,7 @@ def compute_drawing_lines(
                 drawn = furniture_lines(entity, None, matrix)
                 if drawn is not None:
                     add(f"{stems[0]}-projection", drawn[0])
+                    furniture_details(entity, matrix, stems[0])
                     continue
             if surfaces_out is not None:
                 surfaces_out.add(mesh, matrix, wco, tris, poly, elem, normal, point, stems)
@@ -1837,6 +1861,8 @@ def _fill_canvases(show_weights: bool, styles: dict) -> None:
     dark = _background_is_dark()
     for key, pts in _state["layers"].items():
         name, link_color = split_layer_key(key)
+        if name.endswith((layer_keys.DASHED, layer_keys.HIDDEN)):  # fork: the pen of the piece's other lines
+            name = name.rpartition("-")[0] + "-projection"
         ls = layer_style(name, styles)
         if not ls.visible:
             continue

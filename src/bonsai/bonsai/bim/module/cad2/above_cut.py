@@ -21,13 +21,17 @@ def is_drawn_above(entity) -> bool:
         return False
     if entity.is_a("IfcCovering"):
         return entity.PredefinedType == "CEILING"
-    return any(entity.is_a(c) for c in ABOVE_CLASSES)
+    from bonsai.bim.module.furniture import symbols
+
+    return any(entity.is_a(c) for c in ABOVE_CLASSES) or symbols.hangs_above(entity)
 
 
 def stands_above(entity, cut_height: float) -> bool:
     """Furniture on a storey whose floor lies above the cut is not this plan's: a loft's armchair was drawn dash-dotted
     in the hall below it. A wall cabinet belongs to the storey it hangs in, so it stays."""
-    if not entity.is_a("IfcFurnishingElement"):
+    from bonsai.bim.module.furniture import symbols
+
+    if not entity.is_a("IfcFurnishingElement") and not symbols.hangs_above(entity):
         return False
     import ifcopenshell.util.element
 
