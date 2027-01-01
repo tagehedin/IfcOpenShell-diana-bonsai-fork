@@ -71,6 +71,7 @@ LINE = Next(
 )
 IN_A_ROW = Next("In a Row", "count", 0.001, "How many are placed beside each other", of="fork_furniture")
 ABOVE_FLOOR = Next("Above Floor", "above_floor", 0.0, "From the floor to its underside", of="fork_furniture")
+INSET = Next("Inset", "next_inset", -10, "From the face of the wall it faces to the frame of the next one")
 SPACING = Next("Every", "spacing", 0.05, "From the middle of one to the middle of the next", of="fork_furniture")
 WORKTOP = Next(
     "",
@@ -118,8 +119,8 @@ VALUES = {
     "WALL": (HEIGHT, Next("Base", "rl1", about="How high above the storey the next one starts"), LINE),
     "FLOOR": (Next("Level", "rl_slab", about="Height of the next floor's top above the storey"),),
     "ROOF": (Next("Level", "rl_slab", about="Height of the next one's top above the storey"),),
-    "DOOR": (Next("Level", "rl1", about="Height of the next door's threshold above the storey"),),
-    "WINDOW": (Next("Sill", "rl2", about="Height of the next window's sill above the storey"),),
+    "DOOR": (Next("Level", "rl1", about="Height of the next door's threshold above the storey"), INSET),
+    "WINDOW": (Next("Sill", "rl2", about="Height of the next window's sill above the storey"), INSET),
     "FURNITURE": tuple(
         Next(name, prop, least, f"{name} of the next piece", of="fork_furniture")
         for name, prop, least in (("Width", "width", 0.1), ("Depth", "depth", 0.02), ("Height", "height", 0.005))
@@ -310,6 +311,8 @@ def keep(thing: str) -> None:
     for value in of_thing(thing):
         if not value.of:
             _kept[thing, value.prop] = getattr(props, value.prop)
+    if not props.own_inset:  # nothing typed: the next type says it again
+        _kept.pop((thing, "next_inset"), None)
 
 
 def change_tool(before: str, now: str) -> None:
@@ -319,6 +322,7 @@ def change_tool(before: str, now: str) -> None:
         return
     keep(before)
     props = tool.Model.get_model_props()
+    props.own_inset = False  # of its own for doors and for windows
     for value in of_thing(now):
         if value.of:
             continue

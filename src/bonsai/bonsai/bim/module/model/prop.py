@@ -365,6 +365,17 @@ class BIMModelProperties(PropertyGroup):
         "Enter a value to move the selected windows/doors there",
         update=lambda self, context: _fill_inset().on_inset_update(self, context),
     )
+    # fork: how deep the next door or window is put in its wall. Until a value is typed it is what its type says
+    own_inset: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
+    own_inset_value: bpy.props.FloatProperty(default=0.0, subtype="DISTANCE", options={"SKIP_SAVE"})
+    next_inset: bpy.props.FloatProperty(
+        name="Inset",
+        subtype="DISTANCE",
+        description="From the wall face the next door or window faces, to its frame",
+        get=lambda self: _fill_inset().next_inset(self),
+        set=lambda self, value: _fill_inset().set_next_inset(self, value),
+        options={"SKIP_SAVE"},
+    )
     wall_container: bpy.props.EnumProperty(
         name="Container",
         items=lambda self, ctx: _get_storey_items(),

@@ -326,6 +326,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
     def _create_in_wall(self, context) -> None:
         from bonsai.bim.module.littera import auto
+        from bonsai.bim.module.model import fill_inset
 
         name, location = self.wall_hit
         if (obj := bpy.data.objects.get(name)) is None:
@@ -334,7 +335,11 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         context.scene.cursor.location = location
         tool.Polyline.clear_polyline()
         auto.given.clear()
-        bpy.ops.bim.add_occurrence("INVOKE_DEFAULT")
+        fill_inset.by_hand = True
+        try:
+            bpy.ops.bim.add_occurrence("INVOKE_DEFAULT")
+        finally:
+            fill_inset.by_hand = False
         auto.tell(self)
         obj.select_set(False)
 

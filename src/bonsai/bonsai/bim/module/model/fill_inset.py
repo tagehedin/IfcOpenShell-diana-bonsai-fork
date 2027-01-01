@@ -116,6 +116,33 @@ def frame_front_local_y(element) -> float | None:
     return None
 
 
+def next_inset(props) -> float:
+    """Where the next door or window comes: the typed value, or else what its type says."""
+    if props.own_inset:
+        return props.own_inset_value
+    if not tool.Ifc.get() or not (props.relating_type_id or "").isdigit():
+        return 0.0
+    try:
+        element_type = tool.Ifc.get().by_id(int(props.relating_type_id))
+    except RuntimeError:  # deleted
+        return 0.0
+    return frame_front_local_y(element_type) or 0.0
+
+
+def set_next_inset(props, value: float) -> None:
+    props.own_inset, props.own_inset_value = True, value
+
+
+by_hand = False  # True while the tool in hand puts one in: what a script or a room places isn't the next one
+
+
+def place_next(obj: bpy.types.Object, host_obj: bpy.types.Object) -> None:
+    """A door or window goes to the typed depth, before its opening is made where it stands."""
+    props = tool.Model.get_model_props()
+    if by_hand and props.own_inset and (now := measure_inset(obj, host_obj)) is not None:
+        obj.matrix_world.translation += facing_direction(obj) * (now - props.own_inset_value)
+
+
 def set_inset(obj: bpy.types.Object, value: float) -> bool:
     """Move obj perpendicular to its host so its Inset becomes value (metres). Returns True if it moved."""
     current = measure_inset(obj)

@@ -353,6 +353,10 @@ class FilledOpeningGenerator:
 
             filling_obj.matrix_world = new_matrix
             bpy.context.view_layer.update()
+            from bonsai.bim.module.model import fill_inset  # fork: the typed depth in the wall
+
+            fill_inset.place_next(filling_obj, voided_obj)
+            bpy.context.view_layer.update()
 
         if tool.Ifc.is_moved(voided_obj):
             bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=voided_obj)
