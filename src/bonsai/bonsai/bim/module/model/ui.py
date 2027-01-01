@@ -28,6 +28,7 @@ from bpy.types import Panel
 import bonsai.bim
 import bonsai.tool as tool
 from bonsai.bim.helper import prop_with_search
+from bonsai.bim.module.model import door_glass  # fork
 from bonsai.bim.module.model.data import (
     ArrayData,
     AuthoringData,
@@ -752,7 +753,8 @@ def draw_door_properties(layout: bpy.types.UILayout, props: module_prop.BIMDoorP
     # General properties
     general_props = props.get_general_kwargs()
     for prop in general_props:
-        layout.prop(props, prop)
+        if prop not in door_glass.SETTINGS:  # fork: below, also when they are 0
+            layout.prop(props, prop)
 
     # Lining properties
     layout.label(text="Lining Properties")
@@ -764,6 +766,8 @@ def draw_door_properties(layout: bpy.types.UILayout, props: module_prop.BIMDoorP
     layout.label(text="Panel Properties")
     panel_props = props.get_panel_kwargs()
     for prop in panel_props:
+        layout.prop(props, prop)
+    for prop in door_glass.SETTINGS:  # fork
         layout.prop(props, prop)
 
 

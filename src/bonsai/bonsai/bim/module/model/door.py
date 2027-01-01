@@ -37,6 +37,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.drawing import gizmos as gizmo
 from bonsai.bim.module.drawing.gizmos import DimensionGizmoConfig
 from bonsai.bim.module.model import (
+    door_glass,  # fork
     door_sidelight,  # diana-bonsai-fork: sidelights (sidoljus)
     fill_materials,  # fork
 )
@@ -90,6 +91,7 @@ def update_door_modifier_representation(obj: bpy.types.Object) -> None:
             "width": props.sidelight_width / si_conversion,
             "transom": props.sidelight_transom,
         },
+        "glass": door_glass.of(props, si_conversion),  # fork: glass in the leaf, plate above the frame
     }
 
     active_context = tool.Geometry.get_active_representation_context(obj)
@@ -115,12 +117,14 @@ def update_door_modifier_representation(obj: bpy.types.Object) -> None:
         if part_of_product is not None or ifc_file.schema == "IFC2X3":
             break
     representation_data["part_of_product"] = None
+    if props.glass_frame > 0:  # fork
+        fill_materials.add_glass(props)
     if fallback_material := (int(props.lining_material) or int(props.framing_material) or int(props.glazing_material)):
         materials = {
             "Lining": tool.Ifc.get().by_id(int(props.lining_material) or fallback_material),
             "Framing": tool.Ifc.get().by_id(int(props.framing_material) or fallback_material),
         }
-        if props.transom_thickness:
+        if props.transom_thickness or props.glass_frame:
             materials["Glazing"] = tool.Ifc.get().by_id(int(props.glazing_material) or fallback_material)
         ifcopenshell.api.material.set_shape_aspect_constituents(
             ifc_file,
@@ -321,13 +325,14 @@ def create_bm_door_lining(
 
 def update_door_modifier_bmesh(context: bpy.types.Context) -> None:
     obj = context.active_object
-    assert obj
+    if obj is None:  # fork: settings are also written from a script, with nothing active
+        return
     props = tool.Model.get_door_props(obj)
     if not props.is_editing:
         return
 
     overall_width = props.overall_width
-    overall_height = props.overall_height
+    overall_height = props.overall_height - props.cover_above  # fork: the plate above is no part of the door
     door_type = props.door_type
     double_swing_door = "DOUBLE_SWING" in door_type
     double_door = "DOUBLE_DOOR" in door_type
@@ -424,7 +429,9 @@ def update_door_modifier_bmesh(context: bpy.types.Context) -> None:
     ) -> list[bmesh.types.BMVert]:
         door_verts = []
         # add door panel
-        door_verts.extend(create_bm_box(bm, panel_size, panel_position))
+        door_verts.extend(
+            door_glass.bm_leaf(bm, panel_size, panel_position, props) or create_bm_box(bm, panel_size, panel_position)
+        )
         # add door handle
         handle_points = [
             V_(0, 0, 0),
@@ -503,6 +510,9 @@ def update_door_modifier_bmesh(context: bpy.types.Context) -> None:
 
     lining_offset_verts = lining_verts + door_verts + window_lining_verts + frame_verts + glass_verts
     lining_offset_verts += door_sidelight.add_bm_sidelights(bm, props)  # diana-bonsai-fork: sidelights
+    if props.cover_above > 0:  # fork
+        plate = V_(overall_width, lining_depth, props.cover_above)
+        lining_offset_verts += create_bm_box(bm, plate, V_(0, 0, overall_height))
     bmesh.ops.translate(bm, vec=V_(0, lining_offset, 0), verts=lining_offset_verts)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0001)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)

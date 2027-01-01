@@ -103,10 +103,18 @@ def _windows(
 
 
 def add_door_representation(
-    file: ifcopenshell.file, sidelight: dict[str, Any] | None = None, **data: Any
+    file: ifcopenshell.file,
+    sidelight: dict[str, Any] | None = None,
+    glass: dict[str, float] | None = None,
+    **data: Any,
 ) -> ifcopenshell.entity_instance | None:
     """Drop-in for ifcopenshell.api.geometry.add_door_representation with an optional ``sidelight``:
-    {"side": NONE|LEFT|RIGHT|BOTH, "width": float, "transom": bool}, lengths in project units."""
+    {"side": NONE|LEFT|RIGHT|BOTH, "width": float, "transom": bool}, lengths in project units.
+    ``glass``: glass in the leaf and a plate above the frame, as door_glass.of() gives it."""
+    if glass:
+        from . import door_glass
+
+        return door_glass.add_door_representation(file, glass, sidelight=sidelight, **data)
     sides = _sides((sidelight or {}).get("side", "NONE"))
     if not sides or (sidelight or {}).get("width", 0) <= 0:
         return ifcopenshell.api.geometry.add_door_representation(file, **data)

@@ -491,6 +491,8 @@ def representation_data(data: dict) -> dict:
     builds them from the door panel. Missing keys get ifcopenshell's defaults. Bonsai's casing is off."""
     lining = {camel: float(data["lining_properties"][snake]) for snake, camel in _LINING_KEYS.items()
               if (data.get("lining_properties") or {}).get(snake) is not None}  # fmt: skip
+    from bonsai.bim.module.model import door_glass  # pure ifcopenshell
+
     lining["CasingThickness"] = 0.0
     panel = {camel: float(data["panel_properties"][snake]) for snake, camel in _PANEL_KEYS.items()
              if (data.get("panel_properties") or {}).get(snake) is not None}  # fmt: skip
@@ -505,6 +507,7 @@ def representation_data(data: dict) -> dict:
             "width": float(data.get("sidelight_width", 0.0) or 0.0),
             "transom": bool(data.get("sidelight_transom", False)),
         },
+        "glass": door_glass.of(data),
     }
 
 

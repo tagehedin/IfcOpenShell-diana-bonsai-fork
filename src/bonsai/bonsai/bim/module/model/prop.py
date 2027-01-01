@@ -30,6 +30,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.drawing.decoration import CutDecorator
+from bonsai.bim.module.model import door_glass  # fork
 from bonsai.bim.module.model.data import AuthoringData
 from bonsai.bim.module.model.decorator import (
     BoundingBoxDecorator,
@@ -1492,12 +1493,59 @@ class BIMDoorProperties(PropertyGroup):
         update=update_door,
     )
 
+    # fork: glass in the leaf and a plate above the frame, drawn by module/model/door_glass.py
+    glass_frame: bpy.props.FloatProperty(
+        name="Around the Glass",
+        description="Width of the leaf's frame round the glass. 0: a leaf without glass",
+        default=0.0,
+        min=0,
+        subtype="DISTANCE",
+        update=update_door,
+    )
+    glass_below: bpy.props.FloatProperty(
+        name="Below the Glass",
+        description="Height of the leaf's board below the glass. 0: as round the rest of it",
+        default=0.0,
+        min=0,
+        subtype="DISTANCE",
+        update=update_door,
+    )
+    glass_rail: bpy.props.FloatProperty(
+        name="Rail at",
+        description="Height from the leaf's lower edge to a rail that divides the glass. 0: one pane",
+        default=0.0,
+        min=0,
+        subtype="DISTANCE",
+        update=update_door,
+    )
+    glass_rail_width: bpy.props.FloatProperty(
+        name="Rail Width",
+        description="Height of that rail. 0: as round the glass",
+        default=0.0,
+        min=0,
+        subtype="DISTANCE",
+        update=update_door,
+    )
+    cover_above: bpy.props.FloatProperty(
+        name="Plate Above",
+        description="Height of a plate above the door's frame that covers the rest of the hole. A part of the height",
+        default=0.0,
+        min=0,
+        subtype="DISTANCE",
+        update=update_door,
+    )
+
     # Material properties
     lining_material: bpy.props.EnumProperty(name="Lining Material", items=get_materials, options=set())
     framing_material: bpy.props.EnumProperty(name="Framing Material", items=get_materials, options=set())
     glazing_material: bpy.props.EnumProperty(name="Glazing Material", items=get_materials, options=set())
 
     if TYPE_CHECKING:
+        glass_frame: float
+        glass_below: float
+        glass_rail: float
+        glass_rail_width: float
+        cover_above: float
         is_editing: bool
         door_type: tool.Model.DoorType
         overall_height: float
@@ -1545,6 +1593,8 @@ class BIMDoorProperties(PropertyGroup):
             kwargs["sidelight_width"] = self.sidelight_width
             if self.transom_thickness:
                 kwargs["sidelight_transom"] = self.sidelight_transom
+        # fork: only what is used is stored, so that doors without glass stay as they were
+        kwargs |= {name: getattr(self, name) for name in door_glass.SETTINGS if getattr(self, name) > 0}
         if not convert_to_project_units:
             return kwargs
         return tool.Model.convert_data_to_project_units(kwargs, ["door_type", "sidelight_side", "sidelight_transom"])
@@ -1598,6 +1648,8 @@ class BIMDoorProperties(PropertyGroup):
         return tool.Model.convert_data_to_project_units(kwargs, ("panel_width_ratio",))
 
     def set_props_kwargs_from_ifc_data(self, kwargs):
+        left_over = [name for name in door_glass.SETTINGS if getattr(self, name) and name not in kwargs]
+        kwargs = {**dict.fromkeys(left_over, 0.0), **kwargs}  # fork: what isn't stored is not there
         kwargs = tool.Model.convert_data_to_si_units(kwargs, self.non_si_units_props)
         for prop_name in kwargs:
             setattr(self, prop_name, kwargs[prop_name])
@@ -1605,6 +1657,8 @@ class BIMDoorProperties(PropertyGroup):
     def copy_to(self, target_props: "BIMDoorProperties") -> None:
         """Copy properties to target door properties, excluding materials."""
         exclude_props = {"lining_material", "framing_material", "glazing_material"}
+        for name in door_glass.SETTINGS:  # fork: get_general_kwargs leaves 0 out
+            setattr(target_props, name, getattr(self, name))
         for kwargs_dict in (self.get_general_kwargs(), self.get_lining_kwargs(), self.get_panel_kwargs()):
             for prop_name, prop_value in kwargs_dict.items():
                 if prop_name not in exclude_props:

@@ -49,6 +49,12 @@ WINDOWS = (
     ("TRIPLE_PANEL_LEFT", "High Left", "Two panes beside a high one on the left"),
     ("TRIPLE_PANEL_RIGHT", "High Right", "Two panes beside a high one on the right"),
 )
+LEAVES = (
+    ("BOARD", "Board", "A leaf without glass"),
+    ("ONE", "Glass", "One pane of glass in the leaf"),
+    ("TWO", "Two Panes", "Glass above and below a rail"),
+)
+GLASS = ("glass_frame", "glass_below", "glass_rail", "cover_above")  # as in Bonsai's settings, there in metres
 SIZES = {"DOOR": (900.0, 2100.0), "WINDOW": (1200.0, 1200.0)}
 # where the posts and rails stand, as parts of the whole
 HALVES, THIRDS = (0.5, 0.0), (1 / 3, 2 / 3)
@@ -66,6 +72,55 @@ class ForkNewOpeningProps(bpy.types.PropertyGroup):
     height: bpy.props.FloatProperty(name="Height (mm)", default=2100, min=100, max=20000, precision=0, step=1000)
     depth: bpy.props.FloatProperty(
         name="Frame Depth (mm)", default=100, min=10, max=1000, precision=0, step=1000, description="Into the wall"
+    )
+    jamb: bpy.props.FloatProperty(
+        name="Frame Width (mm)",
+        default=50,
+        min=5,
+        max=1000,
+        precision=1,
+        step=500,
+        description="Of the frame on each side, from the edge of the hole. The leaf fills what is between",
+    )
+    casing: bpy.props.FloatProperty(
+        name="Casing (mm)",
+        default=75,
+        min=0,
+        max=500,
+        precision=0,
+        step=1000,
+        description="Width of the boards on the wall round the frame, when the frame is flush with the wall. 0: none",
+    )
+    leaf: bpy.props.EnumProperty(name="Leaf", items=LEAVES)
+    glass_frame: bpy.props.FloatProperty(
+        name="Around (mm)", default=100, min=1, max=2000, precision=0, step=1000, description="The leaf round its glass"
+    )
+    glass_below: bpy.props.FloatProperty(
+        name="Below (mm)",
+        default=0,
+        min=0,
+        max=3000,
+        precision=0,
+        step=1000,
+        description="Height of the leaf below its glass. 0: as round the rest",
+    )
+    glass_rail: bpy.props.FloatProperty(
+        name="Rail at (mm)",
+        default=800,
+        min=0,
+        max=3000,
+        precision=0,
+        step=1000,
+        description="Height of the rail between the panes, from the leaf's lower edge",
+    )
+    cover_above: bpy.props.FloatProperty(
+        name="Plate Above (mm)",
+        default=0,
+        min=0,
+        max=5000,
+        precision=0,
+        step=1000,
+        description="A plate above the door's frame, where the hole is higher than the door. A part of the height",
     )
     arch: bpy.props.FloatProperty(
         name="Arched Top (mm)",
@@ -91,9 +146,8 @@ def props() -> ForkNewOpeningProps:
 
 def _state() -> str:
     p = props()
-    return repr(
-        (p.door, p.window, round(p.width, 2), round(p.height, 2), round(p.depth, 2), round(p.arch, 2), p.frame.strip())
-    )
+    sizes = [round(getattr(p, key), 2) for key in ("width", "height", "depth", "arch", "jamb", "casing", *GLASS)]
+    return repr((p.door, p.window, p.leaf, sizes, p.frame.strip()))
 
 
 def _settings(thing: str, obj):
@@ -118,6 +172,8 @@ def start(thing: str, element_type, is_new: bool) -> None:
     """Show what the type has, or for a new one what the chosen type has."""
     p = props()
     p.width, p.height, p.depth, p.arch, p.frame = *SIZES[thing], 100.0, 0.0, ""
+    p.leaf, p.jamb, p.casing = "BOARD", 50.0, 75.0
+    p.glass_frame, p.glass_below, p.glass_rail, p.cover_above = 100.0, 0.0, 800.0, 0.0
     p.has_size = is_new
     obj = tool.Ifc.get_object(element_type) if element_type is not None else None
     if obj is not None and ifcopenshell.util.element.get_pset(element_type, PSETS[thing], "Data"):
@@ -127,6 +183,12 @@ def start(thing: str, element_type, is_new: bool) -> None:
         p.width, p.height, p.depth = now.overall_width * 1000, now.overall_height * 1000, now.lining_depth * 1000
         if thing == "DOOR":
             p.door = next(d[0] for d in DOORS if now.door_type in d[3:])
+            p.jamb, p.cover_above = now.lining_thickness * 1000, now.cover_above * 1000
+            p.casing = now.casing_thickness * 1000
+            if now.glass_frame > 0:
+                p.leaf = "TWO" if now.glass_rail > 0 else "ONE"
+                p.glass_frame, p.glass_below = now.glass_frame * 1000, now.glass_below * 1000
+                p.glass_rail = now.glass_rail * 1000 or p.glass_rail
         else:
             p.window, p.arch = now.window_type, now.arch_rise * 1000
         if now.framing_material not in ("", "0"):
@@ -153,6 +215,19 @@ def draw(layout, thing: str) -> None:
     row = box.row(align=True)
     for key in ("width", "height", "depth"):
         row.prop(p, key)
+    if thing == "DOOR":
+        row = box.row(align=True)
+        row.prop(p, "jamb")
+        row.prop(p, "casing")
+        row.prop(p, "cover_above")
+        row = box.row(align=True)
+        row.prop(p, "leaf", expand=True)
+        if p.leaf != "BOARD":
+            row = box.row(align=True)
+            row.prop(p, "glass_frame")
+            row.prop(p, "glass_below")
+            if p.leaf == "TWO":
+                row.prop(p, "glass_rail")
     if thing == "WINDOW":
         box.prop(p, "arch")
     if tool.Ifc.get_schema() != "IFC2X3":  # has no material for each part
@@ -186,6 +261,13 @@ def write(thing: str, element_type, context) -> bool:
             kinds = next(d[3:] for d in DOORS if d[0] == p.door)
             if now.door_type not in kinds:
                 now.door_type = kinds[0]
+            if abs(now.lining_thickness - p.jamb / 1000) > 1e-5:  # the leaf stands inside the frame asked for
+                now.lining_thickness = now.lining_to_panel_offset_x = p.jamb / 1000
+            now.casing_thickness = p.casing / 1000
+            now.cover_above = min(p.cover_above, p.height / 2) / 1000
+            glass = p.leaf != "BOARD"
+            now.glass_frame, now.glass_below = (p.glass_frame / 1000, p.glass_below / 1000) if glass else (0.0, 0.0)
+            now.glass_rail = p.glass_rail / 1000 if p.leaf == "TWO" else 0.0
         elif now.window_type != p.window or resized:
             if now.window_type != p.window:
                 now.window_type = p.window

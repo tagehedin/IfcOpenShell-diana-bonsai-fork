@@ -54,3 +54,19 @@ def start_with(element, props) -> None:
     AuthoringData.load_again()  # the lists of materials to choose from
     props.lining_material = props.framing_material = str(frame.id())
     props.glazing_material = str(glass.id())
+
+
+def add_glass(props) -> None:
+    """A door that gets glass in its leaf after it was made has no material for it yet."""
+    from bonsai.bim.module.curtain_wall import builder
+    from bonsai.bim.module.model.data import AuthoringData
+
+    ifc_file = tool.Ifc.get()
+    if int(props.glazing_material or 0) or ifc_file.schema == "IFC2X3":
+        return
+    if body := ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW"):
+        glass, _ = builder.Materials(ifc_file, body).get(GLASS)
+        chosen = props.lining_material, props.framing_material
+        AuthoringData.load_again()
+        props.lining_material, props.framing_material = chosen  # the list may have another order now
+        props.glazing_material = str(glass.id())
