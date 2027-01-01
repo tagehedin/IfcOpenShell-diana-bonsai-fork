@@ -3596,7 +3596,9 @@ class DirectProfileEdit(bpy.types.Operator, tool.Ifc.Operator):
             return False
 
         # fork: with a tool in hand in the Simple workspace, Space draws instead (simple/keys.py)
-        if context.mode == "OBJECT" and bpy.ops.bim.fork_simple_draw.poll():
+        from bonsai.bim.module.simple import build
+
+        if build.has_tool(context):
             cls.poll_message_set("Put down the tool in hand first (Esc).")
             return False
 

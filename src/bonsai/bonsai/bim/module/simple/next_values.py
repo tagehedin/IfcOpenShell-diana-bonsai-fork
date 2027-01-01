@@ -31,6 +31,8 @@ from bonsai.bim.module.vaulted_roof import operator as vaults
 
 from . import card, pieces
 
+LONGEST = 120  # of a name, or a list of names
+
 
 class Next(NamedTuple):
     label: str
@@ -378,8 +380,8 @@ class TypeNext(bpy.types.Operator):
         value = next(v for v in of_thing(self.thing) if v.prop == typing)
         pasted = event.type == "V" and (event.ctrl or event.oskey)
         if value.words:
-            new = context.window_manager.clipboard[:20] if pasted else event.unicode
-            return new if new.isprintable() and "/" not in new and len(text) + len(new) <= 20 else ""
+            new = context.window_manager.clipboard[:LONGEST] if pasted else event.unicode
+            return new if new.isprintable() and "/" not in new and len(text) + len(new) <= LONGEST else ""
         if not value.distances:
             return card.typed(context, event)
         new = " ".join(context.window_manager.clipboard.split())[:200] if pasted else event.ascii.lower()

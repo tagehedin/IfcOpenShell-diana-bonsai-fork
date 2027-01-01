@@ -45,10 +45,14 @@ class ForkGridProperties(bpy.types.PropertyGroup):
     )
 
     along_first: bpy.props.StringProperty(
-        name="First Along", default="01", description="Name of the first numbered axis, such as 01 or B1"
+        name="First Along",
+        default="01",
+        description="Name of the first numbered axis, such as 01 or B1. Or of several: B1, E1, B2",
     )
     across_first: bpy.props.StringProperty(
-        name="First Across", default="A", description="Name of the first lettered axis, such as A or A1"
+        name="First Across",
+        default="A",
+        description="Name of the first lettered axis, such as A or A1. Or of several: A1, C1, A2",
     )
 
     def first(self) -> tuple[str, str]:

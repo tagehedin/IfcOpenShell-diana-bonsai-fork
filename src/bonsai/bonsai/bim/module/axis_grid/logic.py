@@ -46,8 +46,12 @@ def number_of(tag: str) -> int:
 
 
 def names(first: str, count: int) -> list[str]:
-    """The first and those after it: 01, 02 …; A, B …; B1, B2 …"""
-    out = [first]
+    """The first and those after it: 01, 02 …; A, B …; B1, B2 …. Or the first ones, with commas: B1, E1, B2."""
+    out = [name.strip() for name in first.split(",") if name.strip()][:count]
+    if not out:
+        raise GridError("The first axis needs a name")
+    if len(set(out)) < len(out):
+        raise GridError("Two axes would have the same name")
     while len(out) < count:
         out.append(next_name(out[-1], set(out), False))
     return out

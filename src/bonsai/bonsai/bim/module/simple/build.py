@@ -74,6 +74,7 @@ ALL_CHIPS = 7  # so many are all shown: a button for the rest would only hide on
 ON_A_PAGE = 8
 page = 0  # of the bar
 current = ""  # the thing on the bar that was started last
+_before = ""  # the one that was put down last: Space takes it again
 _first: dict[str, int] = {}  # thing: how many types are left out before the ones that are offered
 
 
@@ -192,9 +193,10 @@ def is_finish(element_type) -> bool:
 
 def put_down() -> None:
     """Nothing in hand, and the usual things on the bar again."""
-    global current, page
+    global current, page, _before
     from . import explore_menu, next_values
 
+    _before = current or _before
     explore_menu.show(explore_menu.CLOSED)
     next_values.keep(current)  # taken again it stands where it stood
     current, page = "", 0
@@ -289,6 +291,13 @@ class Build(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def has_tool(context) -> bool:
+    """Is there a tool in hand that builds? Then Space draws with it."""
+    from . import card
+
+    return Build.poll(context) and card.in_hand(context) not in ("", "EXPLORE")
+
+
 class Draw(bpy.types.Operator):
     bl_idname = "bim.fork_simple_draw"
     bl_label = "Draw"
@@ -297,10 +306,14 @@ class Draw(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
+        # Blender's Space plays the animation: in a building that looks as if the program hangs. It only stops it here
         from . import card
 
-        # without a tool that builds, Space keeps its other meaning
-        return Build.poll(context) and card.in_hand(context) not in ("", "EXPLORE")
+        if not Build.poll(context) or context.screen.is_animation_playing:
+            return False
+        return (
+            card.in_hand(context) == "EXPLORE" or has_tool(context) or not bpy.ops.bim.direct_profile_edit.poll()
+        )  # edits what is selected
 
     def invoke(self, context, event):
         global current
@@ -308,8 +321,14 @@ class Draw(bpy.types.Operator):
 
         if overlay.is_drawing(context):
             return {"FINISHED"}
-        current = card.in_hand(context)  # it may have been taken from Blender's toolbar
-        bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=current)
+        thing = card.in_hand(context)  # it may have been taken from Blender's toolbar
+        if not thing:  # the one that was put down last, once more
+            thing = _before
+        if thing in ("", "EXPLORE", "OTHER"):
+            self.report({"INFO"}, "Choose what to draw first: 1 to 9")
+            return {"FINISHED"}
+        current = thing
+        bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=current, draw=True)
         return {"FINISHED"}
 
 
