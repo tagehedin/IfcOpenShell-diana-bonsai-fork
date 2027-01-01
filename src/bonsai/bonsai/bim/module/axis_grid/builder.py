@@ -190,32 +190,35 @@ def past(axis) -> list[tuple[str, float] | None]:
     return [(others[f[0]].AxisTag or "-", f[1]) if f else None for f in found]
 
 
-def set_past(axis, at_end: bool, metres: float, alone: bool = False) -> int:
-    """Those beside it that end at the same place go along, as they stand in line on a drawing."""
+def set_past(axis, at_end: bool, metres: float, others: tuple = ()) -> int:
+    """How far it goes on past the last one it crosses; below zero: it stops before that one.
+    others: those of them that are parallel end in line with it."""
     now = past(axis)[at_end]
     if now is None:
         raise logic.GridError("No axis crosses it")
-    grid = grid_of(axis)
-    frame, count = frame_of(grid), 0
+    frame = frame_of(grid_of(axis))
     line = line_of(axis, frame)
     dx, dy = logic.direction(line)
     place = lambda p: p[0] * dx + p[1] * dy
-    for other in [axis] if alone else list_of(axis)[1]:
-        if not is_straight(other):
+    outwards = 1 if at_end else -1
+    target = place(line[at_end]) + outwards * (metres - now[1])
+    new = []
+    for other in [axis, *others]:
+        if (other == axis and new) or not is_straight(other):
             continue
+        frame = frame_of(grid_of(axis))  # where it lies in its own grid does not matter: both are seen from this one
         its = line_of(other, frame)
         ex, ey = logic.direction(its)
         if abs(dx * ey - dy * ex) > 1e-3:
             continue
         end = at_end if dx * ex + dy * ey > 0 else not at_end
-        if abs(place(its[end]) - place(line[at_end])) > 0.005:
-            continue
-        by = metres - now[1]
+        by = outwards * (target - place(its[end]))
         if math.dist(*its) + by < 0.5:
             raise logic.GridError(f"Axis {other.AxisTag} would be gone")
-        _write(other, logic.longer(its, end, by), frame)
-        count += 1
-    return count
+        new.append((other, logic.longer(its, end, by), frame))
+    for other, its, frame in new:
+        _write(other, its, frame)
+    return len(new)
 
 
 def add_after(axis):

@@ -263,9 +263,11 @@ class ChangeAxis(OfAxis, bpy.types.Operator):
             builder.set_distance(axis, round(self.value / 1000, 6))
             return
         if self.what in ("START", "END"):
-            count = builder.set_past(axis, self.what == "END", round(self.value / 1000, 6))
+            chosen = [tool.Ifc.get_entity(obj) for obj in context.selected_objects]
+            chosen = tuple(e for e in chosen if e is not None and e != axis and e.is_a("IfcGridAxis"))
+            count = builder.set_past(axis, self.what == "END", round(self.value / 1000, 6), chosen)
             if count > 1:
-                self.report({"INFO"}, f"{count} axes that ended in line end in line still")
+                self.report({"INFO"}, f"{count} axes end in line")
             return
         if self.what == "ADD":
             axis = builder.add_after(axis)

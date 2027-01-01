@@ -866,8 +866,8 @@ ITEMS = {
     "AXIS_NAME": Item("Name", CHOICE, _axis_name, _run("fork_grid_rename"), "Change its name, here and in the drawings"),
     "AXIS_NEXT": Item("To Next", NUMBER, _axis_distance(1), _set_axis_distance, "Between this axis and the next. Those after it move along. Walls and columns stay"),
     "AXIS_BEFORE": Item("To Previous", NUMBER, _axis_distance(-1), _set_axis_distance, "Between this axis and the one before it. Walls and columns stay"),
-    "AXIS_START": Item("Past the First", NUMBER, _axis_past(0), _set_axis_past("START"), "How far it goes on past the first axis that crosses it. Those beside it that end in line go along", 0.0),
-    "AXIS_END": Item("Past the Last", NUMBER, _axis_past(1), _set_axis_past("END"), "How far it goes on past the last axis that crosses it. Those beside it that end in line go along", 0.0),
+    "AXIS_START": Item("Past the First", NUMBER, _axis_past(0), _set_axis_past("START"), "How far it goes on past the first axis it crosses. Below zero: it stops before that one. Several selected: they end in line", -1000.0),
+    "AXIS_END": Item("Past the Last", NUMBER, _axis_past(1), _set_axis_past("END"), "How far it goes on past the last axis it crosses. Below zero: it stops before that one. Several selected: they end in line", -1000.0),
     "AXIS_ADD": Item("Add Axis", BUTTON, None, _change_axis("ADD"), "One more after this one: half way to the next, or as far on as the one before"),
     "AXIS_COLUMNS": Item("Add Columns", BUTTON, None, lambda: bpy.ops.bim.fork_grid_columns("EXEC_DEFAULT", True), "Place the column type that was chosen last wherever this grid's axes cross"),
     "AXIS_REMOVE": Item("Take Axis Away", BUTTON, None, _change_axis("REMOVE"), "Only this one"),
@@ -1045,8 +1045,10 @@ def subjects(context) -> list[tuple[bpy.types.Object, Any]]:
         ):
             if not element.is_a("IfcAnnotation") or _is_drawing(element) or len(selected) > 1:
                 return []
-        elif not element.is_a("IfcElement") and not (element.is_a("IfcGridAxis") and len(selected) == 1):
+        elif not element.is_a("IfcElement") and not element.is_a("IfcGridAxis"):
             return []
+        if found and element.is_a("IfcGridAxis") != found[0][1].is_a("IfcGridAxis"):
+            return []  # axes have nothing in common with what is built
         found.append((obj, element))
     return found
 
@@ -1104,6 +1106,8 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
     if thing == "EXPLORE":
         keys = ("MEASURE_0", "HIDE", "ONLY", *list(MEASURING)[1:])
         return title, [(k, ITEMS[k]) for k in keys]
+    if all(e.is_a("IfcGridAxis") for e in elements):
+        return f"{len(found)} Axes", [(k, ITEMS[k]) for k in _AXIS_ENDS] if thing != "EXPLORE" else []
     keys = []
     if len(walls) == len(found):
         keys = ["FLOOR_WITHIN"] if thing in ("FLOOR", "CEILING") and len(found) > 2 else []

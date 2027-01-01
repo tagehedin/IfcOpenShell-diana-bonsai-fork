@@ -1465,7 +1465,7 @@ class Press(bpy.types.Operator):
             "edit_type": "Change the type, and everything that has it",
             "piece": "Place this one. Ctrl and the wheel go through all of them",
             "pieces": "Choose among all of them",
-            "axis": "Change this axis of the grid",
+            "axis": "Change this axis of the grid. With Shift: one more, to let them end in line",
             "railing_edges": "Click the edges of floors and stairs that get a railing. Edges that meet become one",
             "crossings": "Place the chosen column wherever the axes of the grids cross",
             "unfold": "Show all that can be changed",
@@ -1636,7 +1636,11 @@ class Press(bpy.types.Operator):
             pieces.show_all(rest[0])
         elif what == "axis":
             if obj := tool.Ifc.get_object(tool.Ifc.get().by_id(rest[0])):
-                tool.Blender.select_and_activate_single_object(context, obj)
+                if self.more and context.mode == "OBJECT":  # with Shift: one more
+                    obj.select_set(True)
+                    context.view_layer.objects.active = obj
+                else:
+                    tool.Blender.select_and_activate_single_object(context, obj)
         elif what == "railing_edges":
             for obj in context.selected_objects:
                 obj.select_set(False)

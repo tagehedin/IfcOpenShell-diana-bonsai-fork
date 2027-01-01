@@ -133,7 +133,8 @@ def next_name(tag: str, taken: set[str], between: bool) -> str:
 
 
 def past(line, others: list) -> tuple[tuple[int, float] | None, tuple[int, float] | None]:
-    """How far the line goes on past the outermost of the lines that cross it: (which, metres) at its start and end."""
+    """How far the line goes on past the outermost of the lines it crosses: (which, metres) at its start and end.
+    One that reaches none of them: from where it would cross the nearest."""
     dx, dy = direction(line)
     found = []
     for i, other in enumerate(others):
@@ -143,8 +144,11 @@ def past(line, others: list) -> tuple[tuple[int, float] | None, tuple[int, float
             found.append((((x1 - x0) * ey - (y1 - y0) * ex) / d, i))
     if not found:
         return None, None
+    length = math.dist(*line)
+    if reached := [f for f in found if -0.001 <= f[0] <= length + 0.001]:
+        found = reached
     (low, first), (high, last) = min(found), max(found)
-    return (first, low), (last, math.dist(*line) - high)
+    return (first, low), (last, length - high)
 
 
 def longer(line, at_end: bool, by: float) -> tuple:
