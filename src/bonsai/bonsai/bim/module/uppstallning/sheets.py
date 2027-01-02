@@ -105,6 +105,7 @@ OUT_OF_DATE = " is out of date: its types are gone or have moved"
 
 last_notes: list[str] = []
 unmarked: list[int] = []  # types in the open file without a type mark
+lists: dict[str, tuple] = {}  # {group of layered types: (picture of how much there is of each, its place)}
 
 
 # ---------------------------------------------------------------- where the doors are
@@ -163,7 +164,8 @@ def name_of(kind: str, group: str, page: int) -> str:
 
 def number_of(kind: str, group: str, page: int) -> str:
     """A-<building part>-4-: 41 roof, 42 outer walls, 43 inside, as BIP places the code. Each code has its own
-    hundreds: 101, 102 ... 201 ..., windows and balcony doors the same. The first page's number decides for the others."""
+    hundreds: 101, 102 ... 201 ..., windows and balcony doors the same; what is built up of layers has 001, 002 ... The
+    first page's number decides for the others."""
     used = {tool.Drawing.get_sheet_identification(s) or "" for s in _sheets()}
     first = sheet_with(uri_of(kind, group, 1)) if page > 1 else None
     number = re.fullmatch(r"(.*?)(\d+)", tool.Drawing.get_sheet_identification(first) or "") if first else None
@@ -174,7 +176,7 @@ def number_of(kind: str, group: str, page: int) -> str:
             n += 1
         return f"{base}{n:0{len(digits)}d}"
     if kind in layered.KINDS:
-        part = layered.PART.get(group, 43)
+        part, first = layered.PART.get(group, 43), layered.FIRST_NUMBER.get(group, 1)
     elif group in ROOF:
         part = 41
     elif kind == "WINDOWS" or group.startswith("Y") or group in OUTSIDE:
@@ -182,11 +184,13 @@ def number_of(kind: str, group: str, page: int) -> str:
     else:
         part = 43
     base = f"A-{part}-4-"
+    if kind in layered.KINDS:
+        return next(n for i in range(first, 1000) if (n := f"{base}{i:03d}") not in used)
 
     def taken(hundred: int) -> list[str]:
         return [u for u in used if u.startswith(f"{base}{hundred}") and len(u) == len(base) + len(str(hundred)) + 2]
 
-    own = next((h for h, codes in HUNDREDS.items() if group in codes), 0) if kind not in layered.KINDS else 0
+    own = next((h for h, codes in HUNDREDS.items() if group in codes), 0)
     if own == 4 or (group == layout.NO_LITTERA and kind == "WINDOWS"):
         return next(n for i in range(1, 100) if (n := f"{base}4{i:02d}") not in used)
     if own and not taken(own):
@@ -299,15 +303,23 @@ def _openings(files, kind: str) -> tuple[list[tuple[str, list[tuple[int, str]]]]
     return out, notes
 
 
+def list_uri(kind: str, group: str) -> str:
+    """The list of how much there is of each type, which stands on every sheet of its group."""
+    return f"references/uppstallning_{NAMES[kind]}_{group}_lista.svg"
+
+
 def _layered(files, kind: str, scale: float) -> tuple[list[tuple[str, list[tuple[int, str]]]], list[str]]:
-    items, notes = layered.gather(files, kind)
+    items, notes = layered.gather(files, kind, measure=True)
     groups = choices.regrouped(kind, items, lambda item: item.group)
     out = []
+    lists.clear()
     for group in layered.GROUPS:
         if mine := groups.get(group):
             pages, full = choices.spread(kind, mine, lambda some: layered.pages(some, scale))
             notes += full
             out.append((group, [(page, layered.sheet(content, scale)) for page, content in pages]))
+            picture, high = layered.quantities(mine, group)
+            lists[group] = picture, layered.list_middle(high)
     return out, notes
 
 
@@ -335,8 +347,17 @@ def _show_scale(sheet, scale: float) -> None:
         title_block.store(sheet, {}, {**values, "Skala": f"1:{scale:g}"})
 
 
+def _document(ifc_file, uri: str, name: str):
+    info = _reference_document(ifc_file, uri)
+    if info is None:
+        core.add_document(tool.Ifc, tool.Drawing, "REFERENCE", uri=uri)
+        info = _reference_document(ifc_file, uri)
+        info.Name = name
+    return info
+
+
 def make(
-    kinds: list[str], with_links: bool, title_block: str | None = None, layer_scale: float = 20.0
+    kinds: list[str], with_links: bool, title_block: str | None = None, layer_scale: float = 10.0
 ) -> tuple[int, int, list[str]]:
     """(new sheets, redrawn sheets, what the user should know). title_block None: the project's own for each kind."""
     ifc_file = tool.Ifc.get()
@@ -364,20 +385,27 @@ def make(
                 path = tool.Ifc.resolve_uri(uri)
                 write_svg(path, picture)
                 name = name_of(kind, group, page)
-                info = _reference_document(ifc_file, uri)
-                if info is None:
-                    core.add_document(tool.Ifc, tool.Drawing, "REFERENCE", uri=uri)
-                    info = _reference_document(ifc_file, uri)
-                    info.Name = name.capitalize()
+                info = _document(ifc_file, uri, name.capitalize())
                 if (sheet := sheet_with(uri)) is None:
                     paper = title_block or title_block_for(kind, group)
                     fresh.append(sheet := new_sheet(number_of(kind, group, page), name, paper, scale))
                     put_on(sheet, info, uri)
+                    if is_layered:  # a sheet that lost its list keeps it lost: somebody took it away
+                        its_list = list_uri(kind, group)
+                        made.add(its_list)
+                        write_svg(tool.Ifc.resolve_uri(its_list), lists[group][0])
+                        title = f"{layered.LISTS[group].capitalize()}, förteckning"
+                        put_on(sheet, _document(ifc_file, its_list, title), its_list, lists[group][1])
                     new += 1
                 else:
                     refresh_sheet_sizes(ifc_file, uri, path)
                     if is_layered:
                         _show_scale(sheet, scale)
+                        its_list = list_uri(kind, group)
+                        made.add(its_list)
+                        if os.path.exists(there := tool.Ifc.resolve_uri(its_list)):
+                            write_svg(there, lists[group][0])
+                            refresh_sheet_sizes(ifc_file, its_list, there)
                     seen.append(sheet)
                     redrawn += 1
         for sheet in _sheets():
@@ -476,7 +504,7 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
     layer_scale: bpy.props.EnumProperty(
         name="Scale",
         items=[("10", "1:10", ""), ("20", "1:20", "")],
-        default="20",
+        default="10",
         description="For walls, floors and ceilings. Doors, windows and glazed partitions are drawn at 1:50",
     )
     with_links: bpy.props.BoolProperty(
