@@ -484,10 +484,8 @@ class LookMenu(bpy.types.Menu):
         self.layout.operator_context = "EXEC_DEFAULT"
         if _like(_open()):
             self.layout.separator()
-            plan = tool.Drawing.get_drawing_target_view(_open()) in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW")
-            what = "Plans" if plan else "Elevations and Sections"
-            op = self.layout.operator(SetLook.bl_idname, text=f"Same Look for All {what}", icon="BLANK1")
-            op.look, op.every = now, True
+            self.layout.operator_context = "INVOKE_DEFAULT"
+            self.layout.operator("bim.fork_views_like_this", icon="BLANK1")
 
 
 class ScaleMenu(bpy.types.Menu):

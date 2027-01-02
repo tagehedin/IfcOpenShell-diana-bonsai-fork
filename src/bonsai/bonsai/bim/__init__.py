@@ -115,6 +115,7 @@ modules = {
     "sheet_series": None,  # fork: Planark i serie (bim/module/sheet_series)
     "readable": None,  # fork: texts that never stand on each other
     "copy_storey": None,  # fork: copy things or a whole storey to other storeys (bim/module/copy_storey)
+    "view_like": None,  # fork: make other views like the open one (bim/module/view_like)
     "auto_dimension": None,  # fork: dimensions all rooms of a plan by themselves (bim/module/auto_dimension)
     "dim_chain": None,  # fork: Måttkedja, automatic dimension chains (bim/module/dim_chain)
     "draw_dimension": None,  # fork: dimensions that know what they measure (bim/module/draw_dimension)

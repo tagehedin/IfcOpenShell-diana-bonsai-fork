@@ -159,31 +159,9 @@ class Dimension(bpy.types.Operator, tool.Ifc.Operator):
         )
 
     def _execute(self, context):
-        drawing = _plan(context)
-        camera = tool.Ifc.get_object(drawing)
-        found = gather.homes(drawing)
-        if self.where == OUTSIDE:
-            found = {k: v for k, v in found.items() if not k}
-        elif self.where.startswith("HOME "):
-            found = {k: v for k, v in found.items() if k == self.where[5:]}
-        whole = self.where == ALL
-        gone = 0
-        drawn = []
-        for annotation in dimensions(drawing):
-            if is_ours(annotation):
-                if whole or home_of(annotation) in found:
-                    _delete(annotation)
-                    gone += 1
-                    continue
-            if there := references.line(annotation.id()):
-                drawn.append(there[1])
-        made, astray = 0, []
-        if self.lengths or self.doors:
-            made, astray = make(context, drawing, camera, found, drawn, self.lengths, self.doors, self.studs)
-        references.forget()
-        from bonsai.bim.module.readable import operator as readable
-
-        tidied = readable.arrange(drawing) if made or gone else ""
+        made, gone, astray, tidied = dimension(
+            context, _plan(context), self.where, self.lengths, self.doors, self.studs
+        )
         if made:
             told = f"{made} dimensions" + (f", {gone} earlier ones taken away" if gone else "")
         else:
@@ -195,6 +173,35 @@ class Dimension(bpy.types.Operator, tool.Ifc.Operator):
             told += f". These rooms don't reach their walls, press Update in Spaces and then again here: {names}{more}"
         self.report({"WARNING"} if astray else {"INFO"}, told)
         return {"FINISHED"}
+
+
+def dimension(
+    context, drawing, where: str = ALL, lengths: bool = True, doors: bool = True, studs: bool = True
+) -> tuple[int, int, list, str]:
+    """The open plan. (how many made, how many earlier ones taken away, rooms that don't fit their walls, what was tidied)"""
+    camera = tool.Ifc.get_object(drawing)
+    found = gather.homes(drawing)
+    if where == OUTSIDE:
+        found = {k: v for k, v in found.items() if not k}
+    elif where.startswith("HOME "):
+        found = {k: v for k, v in found.items() if k == where[5:]}
+    gone = 0
+    drawn = []
+    for annotation in dimensions(drawing):
+        if is_ours(annotation):
+            if where == ALL or home_of(annotation) in found:
+                _delete(annotation)
+                gone += 1
+                continue
+        if there := references.line(annotation.id()):
+            drawn.append(there[1])
+    made, astray = 0, []
+    if lengths or doors:
+        made, astray = make(context, drawing, camera, found, drawn, lengths, doors, studs)
+    references.forget()
+    from bonsai.bim.module.readable import operator as readable
+
+    return made, gone, astray, readable.arrange(drawing) if made or gone else ""
 
 
 def make(

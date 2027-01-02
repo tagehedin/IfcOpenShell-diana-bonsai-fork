@@ -592,7 +592,7 @@ def _draw_ladder(s: _Sheet, scene, rows) -> None:
     locked = storey_edit.is_locked(scene)
     small_buttons = [(("lock",), SHUT if locked else OPEN)] + ([] if locked else [(("add_storey",), PLUS)])
     if not locked and len(rows) > 1 and any(r[3] for r in rows):
-        small_buttons += [(("remove_storey",), MINUS), (("copy_storey",), TWO_STOREYS)]
+        small_buttons.append((("remove_storey",), MINUS))
     for i, (action, mark) in enumerate(small_buttons):
         right = x0 + wide - 2 * u - i * 22 * u
         s.button(right - 21 * u, y - 24 * u, right, y - 2 * u, action)
@@ -607,7 +607,7 @@ def _draw_ladder(s: _Sheet, scene, rows) -> None:
         only = ("storey", storey, "ONLY")
         s.button(x0, y - high + 2 * u, x0 + wide, y, ("storey", storey, "HERE"), LIGHT if active else None)
         colour = DARK if active else TEXT if visible else DIM
-        _write(_short(name, size, wide - 38 * u), x0 + 10 * u, y - 15 * u, size, colour)
+        _write(_short(name, size, wide - (62 if active else 38) * u), x0 + 10 * u, y - 15 * u, size, colour)
         _write(height, x0 + 10 * u, y - 29 * u, small, colour if active else DIM)
         if storey_edit.editing == (storey, "NAME"):
             _typed(s, x0 + 10 * u, y - 15 * u, x0 + wide - 4 * u, size)
@@ -618,6 +618,10 @@ def _draw_ladder(s: _Sheet, scene, rows) -> None:
         if active and _hover != only or _hover in (only, ("storey", storey, "HERE")):
             mark = [[(4, 8), (20, 8), (20, 16), (4, 16), (4, 8)], [(7, 3), (17, 3)], [(7, 21), (17, 21)]]
             _icon(mark, ex + 3 * u, y - 9 * u, 16 * u, TEXT if _hover == only or not active else DARK)
+        if active:  # and a button to copy it
+            copy = ("copy_storey",)
+            s.button(ex - 24 * u, y - 28 * u, ex - 2 * u, y - 6 * u, copy)
+            _icon(TWO_STOREYS, ex - 21 * u, y - 9 * u, 16 * u, TEXT if _hover == copy else DARK)
         y -= high
     if more and first + fit < len(rows):
         s.button(x0, y - more, x0 + wide, y, ("scroll", 1))

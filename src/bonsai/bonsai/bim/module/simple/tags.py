@@ -77,6 +77,50 @@ def choices_of_another(drawing) -> dict:
     return {}
 
 
+def choices_now(drawing) -> dict | None:
+    """What its tags are written with, to do the same in another drawing. None: it has no tags."""
+    kinds, own = now_in(drawing)
+    if not kinds:
+        return None
+    return {"own": own} | {name: kind in kinds for name, kind in KINDS} | choices_of(drawing)
+
+
+def write(drawing, choices: dict) -> str:
+    """Tag the open drawing so, and remember it there. Returns what to tell the user."""
+    from bonsai.bim.module.readable import operator as readable
+
+    ifc_file, usual = tool.Ifc.get(), bpy.context.scene.BIMDrawingTagsProperties
+    options = autotag.Options(
+        littera=bool(choices.get("doors")),
+        rooms=bool(choices.get("rooms")),
+        walls=bool(choices.get("walls")),
+        fire=bool(choices.get("fire")),
+        own_marks=bool(choices.get("own")),
+        fill_type_marks=usual.fill_type_marks,
+        calculate_room_areas=usual.calculate_room_areas,
+        take_away=True,
+        large=bool(choices.get("large")),
+        hinge=bool(choices.get("hinge")),
+        fire_walls=bool(choices.get("fire_walls", True)),
+        numbers=choices.get("numbers", "ALL"),
+        decimals=bool(choices.get("decimals")),
+        shared=bool(choices.get("shared", True)),
+        apartments=bool(choices.get("apartments")),
+        lines=bool(choices.get("lines")),
+        without=tuple(choices.get("without", ())),
+    )
+    said = {name: getattr(options, {"own": "own_marks"}.get(name, name)) for name in KEPT}
+    said |= {name: bool(choices.get(name)) for name, _kind in KINDS} | {"without": sorted(choices.get("without", ()))}
+    if said != choices_of(drawing):
+        tool.Ifc.run(
+            "pset.edit_pset",
+            pset=autotag.pset_of(drawing),
+            properties={CHOICES: ifc_file.create_entity("IfcText", json.dumps(said, ensure_ascii=False))},
+        )
+    report = autotag.tag_drawing(drawing, options)
+    return f"{report.message()} {readable.arrange(drawing)}".strip()
+
+
 def standard_choices() -> dict:
     """What our standard look says, in a project that follows it."""
     return dict(drawing_standard.TAGS) if drawing_standard.is_on(tool.Ifc.get()) else {}
@@ -243,39 +287,10 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
         from bonsai.bim.module.apartment import core
 
         ifc_file, drawing = tool.Ifc.get(), tool.Ifc.get_entity(context.scene.camera)
-        usual = context.scene.BIMDrawingTagsProperties
         if self.properties.is_property_set("storage") and self.storage != core.storage_counts(ifc_file):
             core.set_storage_counts(ifc_file, self.storage)
-        without = sorted(m.name for m in self.marks if not m.wanted)
-        options = autotag.Options(
-            littera=self.doors,
-            rooms=self.rooms,
-            walls=self.walls,
-            fire=self.fire,
-            own_marks=self.own,
-            fill_type_marks=usual.fill_type_marks,
-            calculate_room_areas=usual.calculate_room_areas,
-            take_away=True,
-            large=self.large == "LARGE",
-            hinge=self.hinge,
-            fire_walls=self.fire_walls,
-            numbers=self.numbers,
-            decimals=self.decimals,
-            shared=self.shared,
-            apartments=self.apartments,
-            lines=self.lines == "LINE",
-            without=tuple(without),
-        )
-        choices = {name: getattr(options, {"own": "own_marks"}.get(name, name)) for name in KEPT}
-        choices |= {name: getattr(self, name) for name, _kind in KINDS} | {"without": without}
-        if choices != choices_of(drawing):
-            tool.Ifc.run(
-                "pset.edit_pset",
-                pset=autotag.pset_of(drawing),
-                properties={CHOICES: ifc_file.create_entity("IfcText", json.dumps(choices, ensure_ascii=False))},
-            )
-        report = autotag.tag_drawing(drawing, options)
-        from bonsai.bim.module.readable import operator as readable
-
-        self.report({"INFO"}, f"{report.message()} {readable.arrange(drawing)}".strip())
+        choices = {name: getattr(self, name) for name in KEPT} | {name: getattr(self, name) for name, _kind in KINDS}
+        choices |= {"large": self.large == "LARGE", "lines": self.lines == "LINE"}
+        choices["without"] = sorted(m.name for m in self.marks if not m.wanted)
+        self.report({"INFO"}, write(drawing, choices))
         return {"FINISHED"}

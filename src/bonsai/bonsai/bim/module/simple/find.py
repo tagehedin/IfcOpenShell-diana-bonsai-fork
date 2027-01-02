@@ -97,6 +97,14 @@ PROJECT = (
         "",
         "duplicate paste aligned level floor kopiera våning plan klistra in",
     ),
+    Entry(
+        "Make Others Like This",
+        "The open view's scale, look, notes and tags",
+        _call("fork_views_like_this"),
+        "DRAWINGS",
+        "",
+        "view template vymall copy settings same look all plans kopiera inställningar mått taggar lika",
+    ),
     Entry("New Storey", "Project", _call("fork_simple_add_storey"), "MODEL", "", "level floor våning plan"),
 )
 # the keys of the bars that open a row; what is in the row is offered instead
