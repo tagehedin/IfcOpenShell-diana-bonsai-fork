@@ -36,6 +36,7 @@ import ifcopenshell.util.element
 
 import bonsai.core.drawing
 import bonsai.tool as tool
+from bonsai.bim.module.drawing import drawing_font
 
 from . import clouds, core
 
@@ -46,8 +47,7 @@ BLOCKS = {LIST: "Drawing List A4", MEMO: "Change Memo A4"}
 LIST_NAME = "HANDLINGSFÖRTECKNING"
 PER_PAGE = 30
 SVG = "{http://www.w3.org/2000/svg}"
-FONT = "Arial, Liberation Sans, Helvetica, sans-serif"
-BOLD = f"Arial Bold, {FONT}"
+FONT, BOLD = drawing_font.CSS, drawing_font.CSS_BOLD
 SIZE, ROW = 2.85, 3.85  # mm
 EDGE = 0.5  # mm round the table, so that the frame is not cut
 # Where the table is on the paper, and its columns: (heading, left edge, centred?), all in mm.

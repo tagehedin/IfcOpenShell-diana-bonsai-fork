@@ -24,7 +24,8 @@ of a stretch under 5 mm was written after it, on top of the next one.
 
 from __future__ import annotations
 
-DIGIT = 1.3  # mm: a figure of the 1.8 mm text, with its space
+DIGIT = 1.3  # mm: a figure of the 1.8 mm text, with its space, in the old narrow font
+SPACE = 0.2  # mm round a text, in the font of today
 AIR = 0.4  # mm between a text and the next, or the ends of its stretch
 ROW = 2.6  # mm from one row of texts to the next
 BESIDE = 1.2  # mm from a stretch's end to a text beside it: the line runs on 1 mm there
@@ -39,6 +40,10 @@ SLANT = 0.62  # how far the bent line goes to the side for each mm it goes out
 
 def width(text: str, large: bool = False) -> float:
     """Of a text in mm on paper, its longest line."""
+    from bonsai.bim.module.drawing import drawing_font
+
+    if not drawing_font.is_old():
+        return drawing_font.text_width(text, 2.5 if large else 1.8) + SPACE
     return (DIGIT_LARGE if large else DIGIT) * max(
         (len(line) for line in text.replace("\\n", "\n").split("\n")), default=0
     )

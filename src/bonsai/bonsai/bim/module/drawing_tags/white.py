@@ -174,7 +174,9 @@ class Paper:
 
 def text_width(text: str, size: float = 2.5) -> float:
     """mm on paper, of its longest line."""
-    return max((len(line) for line in text.replace("\\n", "\n").split("\n")), default=0) * size * 0.7
+    from bonsai.bim.module.drawing import drawing_font
+
+    return drawing_font.text_width(text, size)
 
 
 def _moved(m, points) -> list[tuple[float, float]]:

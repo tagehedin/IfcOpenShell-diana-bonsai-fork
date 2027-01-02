@@ -46,6 +46,7 @@ import ifcopenshell.util.unit
 import numpy as np
 
 import bonsai.tool as tool
+from bonsai.bim.module.drawing import drawing_font
 
 from . import cloud, core
 
@@ -393,7 +394,7 @@ def _group(drawing, clouds: list, width: float, height: float, scale: float) -> 
         figure = place(element, drawing).figure(
             lambda p: (width / 2 + p[0] * scale, height / 2 - p[1] * scale), words_of(element), IN_DRAWING
         )
-        for part in cloud.svg(figure, classes=classes):
+        for part in cloud.svg(figure, drawing_font.CSS, classes):
             parts.append(ET.tostring(part, encoding="unicode").replace(' xmlns="http://www.w3.org/2000/svg"', ""))
     if not parts:
         return ""

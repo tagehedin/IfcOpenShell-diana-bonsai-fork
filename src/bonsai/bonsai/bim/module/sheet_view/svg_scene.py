@@ -50,7 +50,7 @@ _SIZES = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7
 _UNITS = {"mm": 1.0, "cm": 10.0, "in": 25.4, "pt": 25.4 / 72, "pc": 25.4 / 6, "px": 25.4 / 96, "Q": 0.25}
 INHERITED = {
     "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-dasharray", "stroke-opacity",
-    "font-family", "font-size", "text-anchor", "dominant-baseline", "visibility", "color",
+    "font-family", "font-size", "font-weight", "text-anchor", "dominant-baseline", "visibility", "color",
     "marker-start", "marker-mid", "marker-end",
 }  # fmt: skip
 OWN = {"display", "opacity", "filter"}
@@ -683,7 +683,7 @@ class Reader:
         for chunk in chunks:
             laid, x = [], 0.0
             for _x, y, _fresh, text, run_style in chunk:
-                font = self.font_for(run_style.get("font-family") or "")
+                font = self.font_for(self._family(run_style))
                 size = number(run_style.get("font-size"), 16.0)
                 if font is None or size <= 0:
                     self.scene.notes["text without a font"] += 1
@@ -711,6 +711,16 @@ class Reader:
                     bar = np.array([lo, (hi[0], lo[1]), hi, lo, hi, (lo[0], hi[1])])
                     scale = math.sqrt(abs(np.linalg.det(m[:2, :2])))
                     self._triangles(flat @ m[:2, :2].T + m[:2, 2], paint, (size * scale, bar @ m[:2, :2].T + m[:2, 2]))
+
+    @staticmethod
+    def _family(style: dict) -> str:
+        """Bold letters are a font of their own."""
+        css = style.get("font-family") or ""
+        first = css.split(",")[0].strip().strip("'\"")
+        weight = style.get("font-weight") or ""
+        if not (weight in ("bold", "bolder") or number(weight) >= 600) or not first or first.endswith("Bold"):
+            return css
+        return f"'{first} Bold', {css}"
 
     def _write(self, text, font, x, baseline, size, paint, m) -> bool:
         """For a reader that can write text as text (the PDF). False: draw the letters' outlines."""

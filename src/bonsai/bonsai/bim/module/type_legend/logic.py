@@ -140,7 +140,11 @@ def opening_rows(ifc_file) -> list[dict]:
 
 
 def _text(parent, x, y, text, size=TEXT, weight=None):
-    el = ET.SubElement(parent, "text", x=f"{x:.2f}", y=f"{y:.2f}", style=f"font-size:{size}px;font-family:sans-serif")
+    from bonsai.bim.module.drawing import drawing_font
+
+    el = ET.SubElement(
+        parent, "text", x=f"{x:.2f}", y=f"{y:.2f}", style=f"font-size:{size}px;font-family:{drawing_font.CSS}"
+    )
     if weight:
         el.set("font-weight", weight)
     el.text = text

@@ -23,12 +23,9 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
+from bonsai.bim.module.drawing import drawing_font
 from bonsai.bim.module.uppstallning import gather, layout, looks
 
-FONT = "Arial, sans-serif"  # in tables
-LETTERS = "'OpenGost Type B TT', 'DejaVu Sans Condensed', sans-serif"  # on the drawing itself
-# font size for a capital that is 1 mm high
-EM = {FONT: 1.396, LETTERS: 1.652}
 BOLD = 1.08  # wider than the same text in regular
 THIN, MEDIUM, THICK = 0.13, 0.18, 0.5
 DIMENSION, TICK, PAST = 0.25, 0.88, 2.0  # pen, half a tick, how far the lines go past each other
@@ -39,13 +36,13 @@ DASH, GAP = 3.0, 0.75  # of the opening round a frame
 WAY, WAY_GAP = 1.5, 0.75  # of the lines that show how it opens
 
 
-def measure(text: str, size: float = layout.TEXT, font: str = FONT) -> float:
+def measure(text: str, size: float = layout.TEXT) -> float:
     """The text's width in the font it is drawn in; a careful guess without fonts. size: of a capital."""
     from bonsai.bim.module.sheet_view import display
 
-    size *= EM[font]
+    size = drawing_font.size(size)
     try:
-        found = display.font_for(font)
+        found = display.font_for(drawing_font.CSS)
         return sum(found.glyph(c)[1] for c in text) * size
     except Exception:
         return 0.6 * size * len(text)
@@ -99,11 +96,10 @@ class Page:
         turn=False,
         bold=False,
         size=layout.TEXT,
-        font=LETTERS,
         slanted=False,
     ) -> None:
         """y: the baseline"""
-        style = f"font-family:{font};font-size:{size * EM[font]:.3f}px;fill:{colour};text-anchor:{anchor}"
+        style = f"font-family:{drawing_font.CSS};font-size:{drawing_font.size(size):.3f}px;fill:{colour};text-anchor:{anchor}"
         el = ET.SubElement(self.at, "text", x=f"{x:.2f}", y=f"{y:.2f}", style=style + (";font-weight:bold" * bold))
         if turn:
             el.set("transform", f"rotate(-90 {x:.2f} {y:.2f})")
@@ -128,7 +124,7 @@ class Page:
                 self.lines([((a, stop), (b, stop)) if vertical else ((stop, a), (stop, b))], 0, 0, DIMENSION)
         for a, b, text in zip(ends, ends[1:], texts):
             x, y = (a + b) / 2
-            if vertical and abs(b[1] - a[1]) < measure(text, font=LETTERS) - 1.0:  # no room along the line: beside it
+            if vertical and abs(b[1] - a[1]) < measure(text) - 1.0:  # no room along the line: beside it
                 self.text(text, x - 1.4, -y + 0.7, "end")
                 continue
             self.text(text, x - 0.9 if vertical else x, -y if vertical else -y - 0.9, turn=vertical)
@@ -182,7 +178,7 @@ def table(
             for i, line in enumerate(lines):
                 at = (x + width / 2, "middle") if n == 0 else (x + 0.9, "start")
                 base = y + k * (CELL + LINE * (i + 0.72))
-                page.text(line, at[0], base, at[1], bold=n == 0, size=size, font=FONT)
+                page.text(line, at[0], base, at[1], bold=n == 0, size=size)
         y += table_height([row], size)
         across.append(y)
     page.lines([((edges[0], -v), (edges[-1], -v)) for v in across[1:-1]], 0, 0, MEDIUM)
@@ -265,7 +261,7 @@ def _figure(page: Page, f, x: float, row: layout.Row, room: float) -> None:
             page.text(line, x, floor + 24.0 + i * 4.9)
     if look.tell:
         heading = gather.description_of(f.item)
-        lines = layout.wrap(heading.upper(), room - 4.0, lambda t: measure(t, font=LETTERS))
+        lines = layout.wrap(heading.upper(), room - 4.0, measure)
         for i, line in enumerate(lines[:2]):  # the plan stands under it
             page.text(line, x, floor + 8.8 + i * LINE, slanted=True)
 

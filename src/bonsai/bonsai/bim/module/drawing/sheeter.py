@@ -40,7 +40,10 @@ SVG = "{http://www.w3.org/2000/svg}"
 XLINK = "{http://www.w3.org/1999/xlink}"
 
 
-OLD_TITLE = "9548e3f67b59c97a165589864f79de53"  # the ring with a number, the name and the scale
+OLD_TITLES = (
+    "9548e3f67b59c97a165589864f79de53",  # the ring with a number, the name and the scale
+    "b3a3fcd99758e84a9db42bc39624ba23",  # only the name, in the narrow font
+)
 
 
 def bring_title_up_to_date(path: str) -> None:
@@ -49,7 +52,7 @@ def bring_title_up_to_date(path: str) -> None:
     from bonsai.bim.module.cad2 import drawing_standard
 
     with open(path, "rb") as f:
-        if hashlib.md5(f.read().replace(b"\r\n", b"\n")).hexdigest() != OLD_TITLE:
+        if hashlib.md5(f.read().replace(b"\r\n", b"\n")).hexdigest() not in OLD_TITLES:
             return
     if drawing_standard.is_on(tool.Ifc.get()):
         shutil.copy(tool.Blender.get_data_dir_path(Path("assets") / "view-title.svg"), path)

@@ -38,11 +38,11 @@
 
 :root {
     --font-size-pt: 12;
-    --font-size-px: 4.13;
-    --font-width: 0.45;
+    --font-size-px: 3.634;
+    --font-width: 0.53;
 }
 
-text, tspan { /* 2.5mm */ fill: black; stroke: none; font-family: 'OpenGost Type B TT', 'DejaVu Sans Condensed', 'Liberation Sans', 'Arial Narrow', 'Arial'; }
+text, tspan { /* 2.5mm */ fill: black; stroke: none; font-family: 'Liberation Sans', Arial, Helvetica, sans-serif; }
 
 .border {
     stroke: #000000;

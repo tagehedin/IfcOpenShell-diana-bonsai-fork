@@ -37,12 +37,13 @@ from collections.abc import Callable
 
 import numpy as np
 
+from bonsai.bim.module.drawing import drawing_font
+
 SVG = "{http://www.w3.org/2000/svg}"
 XLINK = "{http://www.w3.org/1999/xlink}"
 IFC = "{http://www.ifcopenshell.org/ns}"
 
 DEFAULT_TEXT_HEIGHT = 2.5  # mm on paper (Bonsai's default text, CSS "text, tspan { /* 2.5mm */ }")
-CAP_PER_EM = 0.605  # cap height per font size, used when the CSS has no "/* 2.5mm */" comment
 STROKE_WIDTH = 0.25  # mm: .IfcAnnotation stroke-width, the scale of Bonsai's markers (markerUnits=strokeWidth)
 
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
@@ -149,16 +150,23 @@ def parse_path(d: str) -> list[tuple[list[tuple[float, float]], bool]]:
 # --- CSS: text sizes and markers --------------------------------------------------------------------------
 
 
+def capital_of(root) -> float:
+    """Height of a capital to the size of the letters, in the font the drawing is written with."""
+    carried = any("@font-face" in (s.text or "") for s in root.iter(f"{SVG}style"))
+    return drawing_font.OLD_CAPITAL if carried else drawing_font.CAPITAL
+
+
 def parse_css(root) -> tuple[dict[str, float], dict[str, dict[str, str]]]:
     """Text height (mm) per class, and the markers (start/end -> marker id) per PredefinedType."""
     css = "\n".join(s.text or "" for s in root.iter(f"{SVG}style"))
+    capital = capital_of(root)
     heights: dict[str, float] = {}
     for selectors, body in re.findall(r"([^{}]+)\{([^}]*)\}", css):
         size = re.search(r"font-size\s*:\s*(" + _NUMBER + ")", body)
         if not size:
             continue
         note = re.search(r"/\*\s*(" + _NUMBER + r")\s*mm\s*\*/", body)
-        height = float(note.group(1)) if note else float(size.group(1)) * CAP_PER_EM
+        height = float(note.group(1)) if note else float(size.group(1)) * capital
         for sel in selectors.split(","):
             sel = sel.strip()
             m = re.fullmatch(r"(?:text|tspan)\.([\w-]+)", sel)
@@ -199,6 +207,7 @@ class AnnotationWriter:
         self.dashes, self.linetypes = parse_dashes(root), {}
         self.ids = {el.get("id"): el for el in root.iter() if el.get("id")}
         self.heights, self.markers = parse_css(root)
+        self.capital, self.style = capital_of(root), text_style(doc, root)
         self.count = 0
         # diana-bonsai-fork 2026-12-11: dimension segments (paper mm, DXF y up), their layer and the figure the SVG
         # shows; written as real DIMENSION entities by add_dimensions() once the DXF is scaled to model millimetres.
@@ -457,7 +466,7 @@ class AnnotationWriter:
         rotation = -math.degrees(math.atan2(ux[1], ux[0]))
         scale = math.hypot(ux[0], ux[1]) or 1.0
         height = lines[0][2]
-        font = height / CAP_PER_EM
+        font = height / self.capital
         first_y = base_y + lines[0][0] * font
         last_y = base_y + lines[-1][0] * font
         if v_part == "BASELINE":  # top of the first line's capitals; MTEXT has no baseline attachment
@@ -477,7 +486,7 @@ class AnnotationWriter:
             content.append(line)
         steps = [b[0] - a[0] for a, b in zip(lines, lines[1:]) if b[0] > a[0]]
         step_em = sum(steps) / len(steps) if steps else 1.0
-        text = self.msp.add_mtext("\\P".join(content), dxfattribs={"layer": layer, "style": text_style(self.doc)})
+        text = self.msp.add_mtext("\\P".join(content), dxfattribs={"layer": layer, "style": self.style})
         text.dxf.char_height = height * scale
         text.dxf.insert = p
         text.dxf.rotation = rotation
@@ -510,13 +519,13 @@ def mtext_escape(text: str) -> str:
 
 
 TEXT_STYLE = "A-SIDAN"
-TEXT_FONT = "Drafting B.ttf"
 
 
-def text_style(doc) -> str:
-    """The office text style (the drawing font), made once per DXF; MTEXT and the dimension style use it."""
+def text_style(doc, root=None) -> str:
+    """The office text style, made once per DXF with the drawing's font; MTEXT and the dimension style use it."""
     if TEXT_STYLE not in doc.styles:
-        doc.styles.new(TEXT_STYLE, dxfattribs={"font": TEXT_FONT})
+        old = root is not None and capital_of(root) == drawing_font.OLD_CAPITAL
+        doc.styles.new(TEXT_STYLE, dxfattribs={"font": drawing_font.DRAWING_FONT if old else drawing_font.CAD})
     return TEXT_STYLE
 
 

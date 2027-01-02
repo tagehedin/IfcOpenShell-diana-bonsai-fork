@@ -27,23 +27,18 @@ from lxml import etree
 
 import bonsai.tool as tool
 from bonsai.bim.module.areor import logic, operator
+from bonsai.bim.module.drawing import drawing_font
 
 SVG_NS = "http://www.w3.org/2000/svg"
 LAYER = "A-AREA"
-TEXT_MM = 2.5
-
-
-def _font():
-    from bonsai.bim.module.cad2 import dxf_annotations
-
-    return dxf_annotations.TEXT_FONT[:-4]
+TEXT_MM = 1.8  # height of a capital
 
 
 def _text(parent, x, y, s, size=TEXT_MM):
     t = etree.SubElement(parent, f"{{{SVG_NS}}}text")
     t.set("x", f"{x:.2f}")
     t.set("y", f"{y:.2f}")
-    t.set("style", f"font-size: {size:.2f}px; font-family: '{_font()}'; text-anchor: middle")
+    t.set("style", f"{drawing_font.look(size)}; text-anchor: middle")
     t.text = s
     return t
 
@@ -90,7 +85,7 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float, width_mm: f
                 p = poly.representative_point()
                 px, py = to_paper(np.array([(p.x, p.y, z)]))[0]
                 _text(label_group, px, py - 0.5, k, TEXT_MM * 1.4)
-                _text(label_group, px, py + TEXT_MM * 1.2, logic.fmt(poly.area))
+                _text(label_group, px, py + TEXT_MM * 1.65, logic.fmt(poly.area))
             n += 1
     if n:
         group.insert(0, fill_group)

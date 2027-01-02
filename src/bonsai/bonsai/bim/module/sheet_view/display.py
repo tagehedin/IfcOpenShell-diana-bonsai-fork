@@ -113,7 +113,7 @@ def _font_file(family: str) -> Path | None:
     from bonsai.bim.module.drawing import drawing_font
 
     if family in drawing_font.FONTS:
-        return Path(tool.Blender.get_data_dir_path(Path("fonts") / drawing_font.FONTS[family]))
+        return drawing_font.path_of(family)
     squeezed = family.replace(" ", "")
     names = {
         "Arial": ("arial.ttf", "Arial.ttf", "LiberationSans-Regular.ttf"),
@@ -128,14 +128,16 @@ def _font_file(family: str) -> Path | None:
                 return folder / name
             if platform.system() == "Linux" and folder.is_dir() and (hit := next(folder.glob(f"*/**/{name}"), None)):
                 return hit
-    return None
+    if family in ("Arial", "Helvetica", "sans-serif"):
+        return drawing_font.path_of(drawing_font.FAMILY)
+    return drawing_font.path_of(drawing_font.BOLD) if family == "Arial Bold" else None
 
 
 def font_for(css: str) -> svg_scene.Font | None:
-    """The first font of a CSS list this computer has, else the drawing font Bonsai ships."""
+    """The first font of a CSS list this computer has, else the one Bonsai ships."""
     if css not in _fonts:
         _fonts[css] = None
-        for family in [*(f.strip().strip("'\"") for f in css.split(",")), "sans-serif", "OpenGost Type B TT"]:
+        for family in [*(f.strip().strip("'\"") for f in css.split(",")), "sans-serif"]:
             path = _font_file(family) if family else None
             if path is not None and path.is_file():
                 try:

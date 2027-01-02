@@ -30,10 +30,11 @@ from lxml import etree
 
 import bonsai.tool as tool
 from bonsai.bim.module.colour_scheme import core
+from bonsai.bim.module.drawing import drawing_font
 
 SVG_NS = "http://www.w3.org/2000/svg"
 FILL_LAYER = "A-FÄRG"
-LEGEND_TEXT_MM = 2.5
+LEGEND_TEXT_MM, TITLE_MM = 1.8, 2.5  # height of a capital
 ROW_MM = 6.0
 
 
@@ -108,8 +109,6 @@ def _fmt_area(m2: float) -> str:
 
 
 def _legend(root, key: str, colours: dict, areas: dict, height_mm: float) -> None:
-    from bonsai.bim.module.cad2 import dxf_annotations
-
     values = [v for v in colours if v in areas]
     g = etree.SubElement(root, f"{{{SVG_NS}}}g")
     g.set("class", "annotation colour-legend")
@@ -118,7 +117,7 @@ def _legend(root, key: str, colours: dict, areas: dict, height_mm: float) -> Non
     title = etree.SubElement(g, f"{{{SVG_NS}}}text")
     title.set("x", f"{x0:.2f}")
     title.set("y", f"{y0 + LEGEND_TEXT_MM:.2f}")
-    title.set("style", f"font-size: {LEGEND_TEXT_MM * 1.2:.2f}px; font-family: '{dxf_annotations.TEXT_FONT[:-4]}'")
+    title.set("style", drawing_font.look(TITLE_MM))
     title.text = key.split(".")[-1]
     for i, value in enumerate(values):
         y = y0 + ROW_MM * (i + 1)
@@ -129,5 +128,5 @@ def _legend(root, key: str, colours: dict, areas: dict, height_mm: float) -> Non
         text = etree.SubElement(g, f"{{{SVG_NS}}}text")
         text.set("x", f"{x0 + 10:.2f}")
         text.set("y", f"{y + 3.2:.2f}")
-        text.set("style", f"font-size: {LEGEND_TEXT_MM:.2f}px; font-family: '{dxf_annotations.TEXT_FONT[:-4]}'")
+        text.set("style", drawing_font.look(LEGEND_TEXT_MM))
         text.text = f"{value}   {_fmt_area(areas[value])}"

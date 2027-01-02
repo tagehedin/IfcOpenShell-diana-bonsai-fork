@@ -40,7 +40,7 @@ from mathutils import Vector, geometry
 
 import bonsai.bim.module.drawing.helper as helper
 import bonsai.tool as tool
-from bonsai.bim.module.drawing import dimension_row  # fork
+from bonsai.bim.module.drawing import dimension_row, drawing_font  # fork
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
 
 
@@ -320,10 +320,13 @@ class SvgWriter:
             with open(path, "r") as stylesheet:
                 css.append(stylesheet.read())
         if css:
-            from bonsai.bim.module.drawing import dashes, dimension_style, drawing_font
+            from bonsai.bim.module.drawing import dashes, dimension_style
 
-            # diana-bonsai-fork: the drawing font goes along inside the SVG
-            css.append(dimension_style.CSS.get(dimension_style.now(), "") + dimension_style.CLEAR_CSS + dashes.CSS)
+            # diana-bonsai-fork: the letters, see drawing_font.py
+            drawing_font.forget()
+            css = [drawing_font.up_to_date(c) for c in css]
+            figures = drawing_font.sizes(dimension_style.CSS.get(dimension_style.now(), ""))
+            css.append(figures + dimension_style.CLEAR_CSS + dashes.CSS)
             css.insert(0, drawing_font.font_face_css("\n".join(css)))
             self.svg.defs.add(self.svg.style("\n".join(css)))
 
@@ -1145,7 +1148,7 @@ class SvgWriter:
                         bullet_next = False
 
                     if new_line:
-                        dy, x, y = f"{line_idx}em", 0, 0
+                        dy, x, y = f"{line_idx * drawing_font.line_em():.4g}em", 0, 0
                         new_line = False
                     else:
                         dy, x, y = None, None, None
@@ -1800,7 +1803,8 @@ class SvgWriter:
             # so we use (0,0) position because tspan is already offseted by text transform
             tspan = self.svg.tspan(text_format(text_line), class_=class_str, insert=(0, 0))
             # doing it here and not in tspan constructor because constructor adds unnecessary spaces
-            tspan.update({"dy": f"{line_number if multiline_to_bottom else -line_number}em"})
+            step = line_number if multiline_to_bottom else -line_number
+            tspan.update({"dy": f"{step * drawing_font.line_em():.4g}em"})
             text_tag.add(tspan)
 
         if fill_bg:

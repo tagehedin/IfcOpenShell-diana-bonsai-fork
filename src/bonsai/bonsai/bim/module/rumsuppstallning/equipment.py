@@ -459,8 +459,8 @@ def letters(found: list[Piece]) -> dict[str, str]:
 
 def letters_list(found: dict[str, str]) -> tuple[str, tuple[float, float]]:
     """What the letters in the views stand for, as in the column of texts on the office's sheets: (SVG, its size)."""
-    size, font, line = layout.TEXT, drawing.LETTERS, 4.9
-    wide = lambda text: drawing.measure(text, size, font)
+    size, line = layout.TEXT, 4.9
+    wide = drawing.measure
     at = max(10.0, max(map(wide, found), default=0.0) + 2.5)
     lines = [
         (code if n == 0 else "", words)
@@ -470,11 +470,11 @@ def letters_list(found: dict[str, str]) -> tuple[str, tuple[float, float]]:
     high = 15.0 + line * len(lines)
     page = drawing.Page((COLUMN, high))
     page.group("text")
-    page.text("INREDNING, LITTERA", 0.0, 5.6, "start", size=5.0, font=font)
+    page.text("INREDNING, LITTERA", 0.0, 5.6, "start", size=5.0)
     for n, (code, words) in enumerate(lines):
         if code:
-            page.text(code, 0.0, 16.0 + line * n, "start", size=size, font=font)
-        page.text(words, at, 16.0 + line * n, "start", size=size, font=font)
+            page.text(code, 0.0, 16.0 + line * n, "start", size=size)
+        page.text(words, at, 16.0 + line * n, "start", size=size)
     ET.indent(page.root)
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(page.root, encoding="unicode"), (COLUMN, high)
 

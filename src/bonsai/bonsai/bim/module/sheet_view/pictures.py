@@ -37,6 +37,7 @@ from bpy_extras.io_utils import ImportHelper
 from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
+from bonsai.bim.module.drawing import drawing_font
 
 from . import add_views, placement, session
 from .svg_scene import SVG, XLINK
@@ -149,7 +150,7 @@ def _space(height: float) -> float:
 
 def caption_svg(text: str, left: float, bottom: float, height: float = CAPTION_SIZE) -> ET.Element:
     """left, bottom: the picture's lower left corner on the paper, mm."""
-    style = {"font-family": "Arial, Liberation Sans, sans-serif"}  # the drawing font has no Swedish letters
+    style = {"font-family": drawing_font.CSS}
     at = {"x": f"{left:.3f}", "y": f"{bottom + height * 1.4:.3f}"}
     out = ET.Element(f"{SVG}text", {**at, "font-size": f"{height}", "fill": "#000000", **style})
     out.text = text

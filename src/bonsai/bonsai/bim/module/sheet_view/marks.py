@@ -34,6 +34,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
+from bonsai.bim.module.drawing import drawing_font
 from bonsai.bim.module.revision import cloud
 
 from . import placement, session
@@ -48,9 +49,7 @@ MEMO = "sheet_view_memo"  # the number of the change memo a cloud belongs to, se
 OWN = "sheet_view_own"  # the name of a cloud when it was made: a copy still has that of the first one
 PENS = (0.13, 0.18, 0.25, 0.35, 0.5, 0.7)
 DASHES = {"SOLID": "", "DASHED": "3 1.5", "DASHDOT": "8 1.5 0.5 1.5"}
-FONT = "Arial, Liberation Sans, sans-serif"
-CLOUD_FONT = "'OpenGost Type B TT', Arial, sans-serif"  # as in the drawings
-CAPITAL = 0.716  # of the font size, in Arial: a 2.5 mm text has capitals of 2.5 mm, as in CAD
+FONT, CAPITAL = drawing_font.CSS, drawing_font.CAPITAL  # a 2.5 mm text has capitals of 2.5 mm, as in CAD
 SPACING = 1.6  # from line to line, in text heights
 ABOVE = 0.0005  # over the views, so a click reaches the line and not the view behind it
 
@@ -322,7 +321,7 @@ def to_svg(d: dict, dx: float = 0.0, dy: float = 0.0) -> ET.Element:
     group = ET.Element(f"{SVG}g", {"data-type": "sheet-mark"})
     if "cloud" in d:
         group.set("transform", f"translate({-dx:.3f} {-dy:.3f})")
-        group.extend(cloud.svg(_figure(d), CLOUD_FONT))
+        group.extend(cloud.svg(_figure(d), FONT))
         return group
     if "text" in d:
         turn = f" rotate({-d['turn']:g})" if d.get("turn") else ""
@@ -362,7 +361,7 @@ def box(d: dict) -> tuple[float, float, float, float]:
     if "cloud" in d:
         from . import display
 
-        font, size = display.font_for(CLOUD_FONT), d["h"] / cloud.CAPITAL
+        font, size = display.font_for(FONT), d["h"] / cloud.CAPITAL
         note = d.get("note", "")
         x0, y0, x1, y1 = cloud.box(_figure(d), font.layout(note)[1] * size if font else len(note) * size * 0.6)
         return x0 - 5, y0 - 5, x1 + 5, y1 + 5

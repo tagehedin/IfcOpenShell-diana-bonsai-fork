@@ -45,6 +45,7 @@ from bonsai.bim.fork_halo import halo
 from bonsai.bim.module.drawing import (
     cut_decorator_batches,  # fork: cached CutDecorator batches
     dimension_row,  # fork
+    drawing_font,  # fork
 )
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
 from bonsai.bim.module.drawing.helper import format_distance
@@ -172,6 +173,7 @@ class BaseDecorator:
     # (camera width on paper, mm -> px, preferences, camera rotation). DecorationsHandler.__call__ sets a
     # fresh dict per draw and None afterwards; outside a draw everything is computed as before.
     _frame: Optional[dict] = None
+    new_font_id: Optional[int] = None  # fork: for projects with the font of today, see drawing_font.py
 
     def __init__(self):
         self.font_id = 0  # 0 is the default font
@@ -455,7 +457,11 @@ class BaseDecorator:
         font_size_px = int(magic_font_scale * mm_to_px) * font_size_mm / 2.5
         pos = pos - line_no * font_size_px * rotation_matrix[1]
 
-        blf.size(font_id, font_size_px)
+        if self.new_font_id is not None and not drawing_font.is_old():  # fork
+            font_id = self.new_font_id
+            blf.size(font_id, font_size_px * drawing_font.OLD_CAPITAL / drawing_font.CAPITAL)
+        else:
+            blf.size(font_id, font_size_px)
 
         w, h = None, None
         if box_alignment or center or vcenter:
@@ -2281,10 +2287,14 @@ class DecorationsHandler:
         prefs = tool.Blender.get_addon_preferences()
 
         if drawing_font := prefs.doc.drawing_font:
-            if drawing_font == "OpenGost Type B TT.ttf":  # fork: the same font with Swedish letters
-                from bonsai.bim.module.drawing.drawing_font import DRAWING_FONT
+            from bonsai.bim.module.drawing import drawing_font as letters  # fork: the font the project has
 
-                drawing_font = DRAWING_FONT
+            shipped = drawing_font == "OpenGost Type B TT.ttf" or drawing_font in letters.FONTS.values()
+            if shipped:
+                BaseDecorator.new_font_id = blf.load(str(letters.path_of(letters.FAMILY)))
+                drawing_font = letters.DRAWING_FONT
+            else:
+                BaseDecorator.new_font_id = None
             # Try Blender addon font folder
             drawing_font_path = tool.Blender.get_data_dir_path(Path("fonts") / drawing_font)
 

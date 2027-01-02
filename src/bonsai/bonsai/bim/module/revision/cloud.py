@@ -38,7 +38,7 @@ PEN = 0.13
 TRIANGLE, HALF_BASE = 6.1, 2.7  # mm: from its tip to its base, and half its base
 TIP = 1.9  # mm of the tip that is filled
 GAP = 2.2  # mm between the base and the words
-CAPITAL = 0.605  # height of a capital to the size of the letters, in the drawing font
+CAPITAL = 1409 / 2048  # height of a capital to the size of the letters, in Liberation Sans
 STEEP = 45.0  # degrees: a line that leans more makes its words hard to read
 SVG = "{http://www.w3.org/2000/svg}"
 
@@ -197,9 +197,9 @@ def _path(points: list[Point], closed: bool) -> str:
     return "M" + " L".join(f"{x:.3f},{y:.3f}" for x, y in points) + (" Z" if closed else "")
 
 
-def svg(what: Figure, font: str = "", classes: str = "") -> list[ET.Element]:
+def svg(what: Figure, font: str, classes: str = "") -> list[ET.Element]:
     """As SVG elements, one after the other. Their look is written on each: a project keeps its own style sheet, and a
-    sheet has none. font: needed on a sheet; in a drawing the style sheet says it."""
+    sheet has none."""
     common = {"class": classes} if classes else {}
     line = f"fill: none; stroke: #000000; stroke-width: {PEN}; stroke-linejoin: round; stroke-dasharray: none; "
     line += "marker-start: none; marker-end: none"
@@ -210,9 +210,8 @@ def svg(what: Figure, font: str = "", classes: str = "") -> list[ET.Element]:
             ET.Element(f"{SVG}path", {**common, "d": _path(points, True), "data-fill": "#000000", "style": look})
         )
     if words := what.words:
-        look = f"fill: #000000; stroke: none; font-size: {words.height / CAPITAL:.3f}px; text-anchor: {words.anchor}"
-        if font:
-            look += f"; font-family: {font}"
+        look = f"fill: #000000; stroke: none; font-size: {words.height / CAPITAL:.3f}px; text-anchor: {words.anchor}; "
+        look += f"font-family: {font}"
         element = ET.Element(
             f"{SVG}text",
             {

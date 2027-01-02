@@ -282,7 +282,7 @@ def info(item: Item) -> list[str]:
     lines = [f"{item.littera or item.name} ({whole(item.thickness)})"]
     lines += [f"{number(l.thickness)} mm - {l.name}" if l.thickness else l.name for l in item.layers]
     room = PITCH - TEXTS - 24.0
-    return [part for line in lines for part in layout.wrap(line, room, lambda t: drawing.measure(t, font=LETTERS))]
+    return [part for line in lines for part in layout.wrap(line, room, drawing.measure)]
 
 
 def pages(items: list[Item], scale: float) -> list[list[tuple[Item, float, float]]]:
@@ -393,7 +393,6 @@ def _fill(layer: Layer, top: float, bottom: float, scale: float, spacing: float)
 
 
 FULL = "#ffff80"  # a stud layer that is full of insulation in the standard's colours
-LETTERS = drawing.LETTERS
 
 
 def sheet(page_items: list[tuple[Item, float, float]], scale: float) -> str:
@@ -427,7 +426,7 @@ def sheet(page_items: list[tuple[Item, float, float]], scale: float) -> str:
         colour = "#000000" if item.littera else drawing.RED
         mark = f"LITTERA: {item.littera}" if item.littera else "SAKNAR LITTERA"
         page.text(mark, x - 18.6, y - 3.4, "start", colour, size=LARGE)
-        end = x - 17.7 + drawing.measure(mark, LARGE, LETTERS)
+        end = x - 17.7 + drawing.measure(mark, LARGE)
         page.lines([((x - 19.5, 0.0), (end, 0.0))], 0.0, y - 2.66, 0.35)
         rating = f"Brandklass: {item.fire or '-'} / Ljudklass: {item.sound or '-'}"
         page.text(rating, end + 4.9, y - 3.4, "start")
@@ -436,7 +435,7 @@ def sheet(page_items: list[tuple[Item, float, float]], scale: float) -> str:
             base = y + high + UNDER + n * LINE
             page.text(line, x + TEXTS, base, "start")
             if n == 0:
-                wide = drawing.measure(line, font=LETTERS)
+                wide = drawing.measure(line)
                 page.lines([((x + TEXTS, 0.0), (x + TEXTS + wide, 0.0))], 0.0, base + 0.7, drawing.MEDIUM)
     ET.indent(page.root)
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(page.root, encoding="unicode")
@@ -462,7 +461,7 @@ def quantities(items: list[Item], group: str) -> tuple[str, float]:
     high = LIST_HEAD + LIST_ROW * (2 + len(rows))
     page, wide = drawing.Page((LIST_WIDTH, high)), LIST_WIDTH / len(headings)
     page.group("table")
-    say = lambda text, x, base, anchor: page.text(text, x, base, anchor, font=drawing.FONT)
+    say = lambda text, x, base, anchor: page.text(text, x, base, anchor)
     say(LISTS[group], LIST_WIDTH / 2, LIST_HEAD / 2 + 1.25, "middle")
     for n, heading in enumerate(headings):
         say(heading, (n + 0.5) * wide, LIST_HEAD + 3.6, "middle")

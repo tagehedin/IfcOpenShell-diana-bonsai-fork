@@ -77,7 +77,7 @@ class View:
 def _measure(text: str) -> float:
     from bonsai.bim.module.uppstallning import drawing
 
-    return drawing.measure(text, marks.TEXT, drawing.LETTERS)
+    return drawing.measure(text, marks.TEXT)
 
 
 def ceiling(room: dict) -> float:

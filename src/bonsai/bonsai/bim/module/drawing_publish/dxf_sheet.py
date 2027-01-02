@@ -38,6 +38,8 @@ from bonsai.bim.module.sheet_view.svg_scene import SVG, XLINK, number
 
 FRAME, TEXT, PICTURES, VIEWPORTS = "ARK-RAM", "ARK-TEXT", "ARK-BILDER", "ARK-VYPORTAR"
 WINDOWS_FONTS = {
+    "liberation sans": "arial.ttf",  # as wide, and every computer has it
+    "liberation sans bold": "arialbd.ttf",
     "arial": "arial.ttf",
     "arial bold": "arialbd.ttf",
     "helvetica": "arial.ttf",
@@ -148,7 +150,8 @@ class SheetReader(svg_scene.Reader):
         return name
 
     def _cap_height(self, font) -> float:
-        if WINDOWS_FONTS.get(self._families.get(id(font), "").lower()) in ("arial.ttf", "arialbd.ttf"):
+        family = self._families.get(id(font), "").lower()
+        if not family.startswith("liberation") and WINDOWS_FONTS.get(family) in ("arial.ttf", "arialbd.ttf"):
             return ARIAL_CAP
         if font.path not in self._caps:
             from fontTools.pens.boundsPen import BoundsPen

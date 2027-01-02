@@ -18,8 +18,8 @@
 
 """The standard look of our drawings (fork, 2027-01-02).
 
-Everything that decides how a working drawing looks on paper, in one place: the pens, the dimensions with figures of
-2.5 mm, the fire boundaries, the dashed line between open rooms, the colours of studs, insulation and plywood, and how
+Everything that decides how a working drawing looks on paper, in one place: the pens, the letters (Liberation Sans, see
+drawing/drawing_font.py), the dimensions with figures of 2.5 mm, the fire boundaries, the dashed line between open rooms, the colours of studs, insulation and plywood, and how
 doors, windows, rooms and walls are marked. A project gets it with its first drawing, written into its file, so that it
 looks the same on every computer. A project that already has drawings keeps its look until somebody chooses "Standard
 Look" in the drawing's look menu; whatever is changed afterwards, in the windows for lines, colours and tags, holds."""
@@ -34,7 +34,7 @@ import ifcopenshell.util.element
 
 import bonsai.tool as tool
 from bonsai.bim.module.cad2 import fire_lines, plot_styles, room_lines
-from bonsai.bim.module.drawing import dimension_style
+from bonsai.bim.module.drawing import dimension_style, drawing_font
 
 PROP = "Standard"  # in EPset_DrawingLayerStyles on the project
 PENS = {  # office pen per kind of line, where it is not the usual one
@@ -133,6 +133,7 @@ def apply(file) -> None:
         }
     )
     dimension_style.set_style(dimension_style.LARGE)
+    drawing_font.forget()
     bpy.ops.bim.load_layer_styles_from_ifc()
 
 
@@ -149,7 +150,7 @@ class StandardLook(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_drawing_standard"
     bl_label = "Standard Look"
     bl_description = (
-        "Our usual pens, dimensions, fire boundaries and layer colours, in every drawing of the project. The open "
+        "Our usual pens, letters, dimensions, fire boundaries and layer colours, in every drawing of the project. The open "
         "drawing is drawn again, the others when they are updated next. Tags already placed stay as they are"
     )
     bl_options = {"REGISTER", "UNDO"}
