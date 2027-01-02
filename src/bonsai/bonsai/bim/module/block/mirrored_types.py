@@ -40,6 +40,7 @@ import bonsai.tool as tool
 
 PSET = "BBIM_MirroredType"
 NEAR = 0.002  # metres: closer than this is the same point
+SAME_LINE = 0.03  # metres: lines this close in a symbol look the same on paper
 
 _alike: dict[tuple, bool] = {}  # mesh (name, points, sum) -> alike on both sides
 
@@ -81,8 +82,8 @@ def reflected(points: np.ndarray, middle: float) -> np.ndarray:
     return points
 
 
-def _plan_points(element_type) -> Optional[np.ndarray]:
-    """The points of the type's 2D symbols, in metres, or None where it has none that can be read."""
+def _plan_lines(element_type) -> list[np.ndarray]:
+    """The lines of the type's 2D symbols, in metres; none where it has none that can be read."""
     unit = ifcopenshell.util.unit.calculate_unit_scale(element_type.file)
     found = []
     for a_map in getattr(element_type, "RepresentationMaps", None) or []:
@@ -97,10 +98,25 @@ def _plan_points(element_type) -> Optional[np.ndarray]:
             elif item.is_a("IfcCompositeCurve"):
                 queue += [s.ParentCurve for s in item.Segments]
             elif item.is_a("IfcPolyline"):
-                found += [p.Coordinates[:2] for p in item.Points]
+                found.append([p.Coordinates[:2] for p in item.Points])
             elif item.is_a("IfcIndexedPolyCurve"):
-                found += [p[:2] for p in item.Points.CoordList]
-    return np.array([(*p, 0.0) for p in found], dtype=np.float64) * unit if found else None
+                places = [p[:2] for p in item.Points.CoordList]
+                if item.Segments:  # the order to go through them; a closed line ends where it began
+                    order = [i for segment in item.Segments for i in segment[0]]
+                    places = [places[i - 1] for n, i in enumerate(order) if n == 0 or i != order[n - 1]]
+                found.append(places)
+    return [np.array(line, dtype=np.float64) * unit for line in found if len(line) > 1]
+
+
+def _plan_is_alike(lines: list[np.ndarray], middle: float) -> bool:
+    """On paper: the one line between the two cushions of a sofa may lie some millimetres beside the middle."""
+    import shapely
+
+    if not lines:
+        return True
+    here = shapely.MultiLineString(lines)
+    there = shapely.MultiLineString([np.column_stack((2 * middle - line[:, 0], line[:, 1])) for line in lines])
+    return bool(here.within(there.buffer(SAME_LINE)) and there.within(here.buffer(SAME_LINE)))
 
 
 def _drawn_points(element_type) -> Optional[np.ndarray]:
@@ -124,15 +140,13 @@ def _shape_is_alike(obj: Optional[bpy.types.Object], element_type) -> bool:
     points = _points(obj)
     if points is None:
         return True
-    plan = _plan_points(element_type) if element_type is not None else None
-    key = (obj.data.name, len(points), round(float(np.abs(points).sum()), 3), 0 if plan is None else len(plan))
+    plan = _plan_lines(element_type) if element_type is not None else []
+    key = (obj.data.name, len(points), round(float(np.abs(points).sum()), 3), len(plan), sum(map(len, plan)))
     if key not in _alike:
         if len(_alike) > 2000:
             _alike.clear()
         middle = middle_of(points)
-        _alike[key] = same_points(points, reflected(points, middle)) and (
-            plan is None or same_points(plan, reflected(plan, middle))
-        )
+        _alike[key] = same_points(points, reflected(points, middle)) and _plan_is_alike(plan, middle)
     return _alike[key]
 
 

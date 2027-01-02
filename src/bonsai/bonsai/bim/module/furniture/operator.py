@@ -10,7 +10,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets import operator as cabinets
-from bonsai.bim.module.furniture import builder, logic, symbols
+from bonsai.bim.module.furniture import builder, foliage, logic, symbols
 
 
 def _usual(self, context):
@@ -159,7 +159,7 @@ class PlaceFurniture(bpy.types.Operator, cabinets.TwoClicks, tool.Ifc.Operator):
             floor = terrain.height_at(back)  # on a slope there is no floor
             if floor is not None and abs(floor - back.z) > 1.5:
                 floor = None  # far below: something on a slab that was not found
-        if floor is not None:
+        if floor is not None and props.kind != "LIFT":  # it stops at the storey; its shaft goes further down
             back.z = floor
         walls = walls_near(context, back)
         front = Vector((*logic.facing((direction.x, direction.y), [w[:2] for w in walls]), 0.0))
@@ -235,6 +235,9 @@ class ChangeFurniture(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
+EITHER_WAY = (*foliage.KINDS, "CURTAIN", "PAPER_LAMP", "COAT_SHELF")  # not alike, but nobody asks for the other one
+
+
 class MirrorPiece(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_piece_mirror"
     bl_label = "Mirror"
@@ -247,7 +250,8 @@ class MirrorPiece(bpy.types.Operator, tool.Ifc.Operator):
         from bonsai.bim.module.block import mirrored_types
 
         element_type = ifcopenshell.util.element.get_type(element) if element is not None else None
-        if element_type is None or element_type == element or builder.data_of(element_type) is None:
+        data = builder.data_of(element_type) if element_type not in (None, element) else None
+        if data is None or data["kind"] in EITHER_WAY:
             return False
         return mirrored_types.is_handed(obj, element_type)
 

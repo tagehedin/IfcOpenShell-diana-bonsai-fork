@@ -26,6 +26,10 @@ part of the wall:
 - rails: horizontal pieces between the posts, at the bottom, at the top and centred on every horizontal line;
 - cells: glass, solid panel, door, window or open, exactly filling the clear opening between posts and rails.
 
+Without posts (balcony glazing, shop fronts) there is a rail only at the bottom and at the top, the free ends have
+nothing, and glass and rails are mitred round a corner. Between two panes stands a thin joint as deep as the glass; or the
+glass is unbroken and slim square bars stand outside it (to the right of the line), one in every corner too.
+
 Cells can be merged to rectangles; posts and rails inside a merged cell disappear. A cell that differs from plain glass
 is stored by its POSITION (mm along the segment and up), not by its number, so it stays where it is when the grid
 changes. What no longer fits is returned in `dropped`, never lost silently.
@@ -51,6 +55,10 @@ DEFAULTS = {
     "frame_width": 50.0,
     "frame_depth": 100.0,
     "glass_thickness": 30.0,
+    "between": "POSTS",  # POSTS, JOINTS as deep as the glass, or BARS outside unbroken glass
+    "joint_width": 10.0,
+    "bottom_rail": 0.0,  # height; 0: as wide as the frame
+    "top_rail": 0.0,
     "line": "CENTER",  # which part of the frame the drawn line is: CENTER, LEFT face, RIGHT face
     "columns": "MAX",  # MAX: equal bays, none wider than column_max. LIST: column_list
     "column_max": 1200.0,
@@ -281,7 +289,17 @@ class Layout:
         self.h = float(s["height"])
         if self.w < 10 or self.d < 10:
             raise LayoutError("The frame has to be at least 10 mm wide and deep.")
-        if self.h < 2 * self.w + MIN_CLEAR:
+        self.joints, self.bars = s["between"] != "POSTS", s["between"] == "BARS"
+        self.joint = float(s["joint_width"])
+        if self.joints and not 1 <= self.joint <= 200:
+            raise LayoutError("The joint between two panes has to be 1 to 200 mm wide.")
+        if self.bars and self.joint > (self.d - s["glass_thickness"]) / 2:
+            raise LayoutError(
+                "There is no room for the bars outside the glass: make the frame deeper or the bars thinner."
+            )
+        self.gap = 0.0 if self.bars else self.joint if self.joints else self.w
+        self.bottom, self.top = float(s["bottom_rail"]) or self.w, float(s["top_rail"]) or self.w
+        if self.h < self.bottom + self.top + MIN_CLEAR:
             raise LayoutError("The wall is too low for its frame.")
         if s["glass_thickness"] > self.d:
             raise LayoutError("The glass is thicker than the frame is deep.")
@@ -301,7 +319,10 @@ class Layout:
         for i in range(self.n_seg):
             a, b = self.pts[i], self.pts[(i + 1) % n]
             text = texts[i] if i < len(texts) else texts[-1]
-            self.cols.append(grid_lines(s["columns"], s["column_max"], text, math.dist(a, b), "Columns"))
+            length = math.dist(a, b)
+            first, last = self._bar_shift(i), self._bar_shift(i + 1)  # with bars the bays are from bar to bar
+            lines = grid_lines(s["columns"], s["column_max"], text, length - first - last, "Columns")
+            self.cols.append([0.0, *(line + first for line in lines[1:-1]), length])
             self.dirs.append(_unit(_sub(b, a)))
         self._check()
         self.dropped: list[str] = []
@@ -319,6 +340,15 @@ class Layout:
         (px, py), (dx, dy) = self.pts[seg], self.dirs[seg]
         return (px + dx * s - dy * y, py + dy * s + dx * y)
 
+    def _bar_line(self) -> float:
+        """How far from the middle of the frame the bars stand: between the glass and the face of the frame."""
+        return -(self.d + self.settings["glass_thickness"]) / 4
+
+    def _bar_shift(self, point) -> float:
+        """How much further along the wall the bar of a corner stands than the corner of the path."""
+        point %= len(self.pts)
+        return math.tan(self.turns[point] / 2) * self._bar_line() if self.bars and self._is_corner(point) else 0.0
+
     def _rect(self, seg, s0, s1, depth):
         return [self.point(seg, *c) for c in ((s0, -depth / 2), (s1, -depth / 2), (s1, depth / 2), (s0, depth / 2))]
 
@@ -333,6 +363,21 @@ class Layout:
     def _is_corner(self, point) -> bool:
         return self.closed or 0 < point < len(self.pts) - 1
 
+    def mitre(self, seg, j, y) -> float:
+        """How far the end of a segment (its first or last grid line) moves along it at the depth y, at a corner."""
+        point = self._corner_of(seg, j)
+        if point is None or not self._is_corner(point):
+            return 0.0
+        return math.tan(self.turns[point] / 2) * (y if j == 0 else -y)
+
+    def _mitred(self, seg, c0, c1, depth):
+        """From grid line to grid line, as _rect, but mitred where the wall turns. For walls with joints."""
+        y, last = depth / 2, len(self.cols[seg]) - 1
+        (_, a), (b, _) = self.post_range(seg, c0), self.post_range(seg, c1)
+        a, b = self.cols[seg][0] if c0 == 0 else a, self.cols[seg][last] if c1 == last else b
+        at = ((a, c0, -y), (b, c1, -y), (b, c1, y), (a, c0, y))
+        return [self.point(seg, s + self.mitre(seg, j, side), side) for s, j, side in at]
+
     def corner_leg(self, point):
         return self.d / 2 * math.tan(abs(self.turns[point]) / 2) + self.w / 2
 
@@ -340,6 +385,11 @@ class Layout:
         """From-to along the segment that the post on grid line j takes up."""
         line = self.cols[seg][j]
         point = self._corner_of(seg, j)
+        if self.joints:
+            if point is None:
+                return line - self.gap / 2, line + self.gap / 2
+            reach = self.d / 2 * math.tan(abs(self.turns[point]) / 2) if self._is_corner(point) else 0.0
+            return (line, line + reach) if j == 0 else (line - reach, line)
         if point is None:
             return line - self.w / 2, line + self.w / 2
         reach = self.corner_leg(point) if self._is_corner(point) else self.w
@@ -348,10 +398,11 @@ class Layout:
     def rail_range(self, k):
         z = self.rows[k]
         if k == 0:
-            return 0.0, self.w
+            return 0.0, self.bottom
         if k == len(self.rows) - 1:
-            return self.h - self.w, self.h
-        return z - self.w / 2, z + self.w / 2
+            return self.h - self.top, self.h
+        half = self.gap / 2
+        return z - half, z + half
 
     def _check(self):
         for seg, cols in enumerate(self.cols):
@@ -425,15 +476,18 @@ class Layout:
     def _posts(self):
         parts = []
         last_row = len(self.rows) - 1
+        if self.bars:
+            return self._bars()
         for p in range(len(self.pts)):
-            if self._is_corner(p):
+            if self._is_corner(p) and not self.joints:
                 parts.append(Part(f"corner:{p}", "POST", p % self.n_seg, [self._corner_outline(p)], 0.0, self.h))
         for seg, cols in enumerate(self.cols):
             for j in range(len(cols)):
                 point = self._corner_of(seg, j)
-                if point is not None and self._is_corner(point):
+                if point is not None and (self.joints or self._is_corner(point)):
                     continue
-                outline = self._rect(seg, *self.post_range(seg, j), self.d)
+                depth = self.settings["glass_thickness"] if self.joints else self.d
+                outline = self._rect(seg, *self.post_range(seg, j), depth)
                 r = 0
                 while r < last_row:
                     if not self._post_at(seg, j, r):
@@ -446,6 +500,43 @@ class Layout:
                     z1 = self.h if r == last_row else self.rail_range(r)[0]
                     parts.append(Part(f"post:{seg}:{j}:{r0}", "POST", seg, [outline], z0, z1))
         return parts
+
+    def _bars(self):
+        """Square bars in the middle of what the frame is deeper than the glass on its outside."""
+        half, y = self.joint / 2, self._bar_line()
+        z0, z1, parts = self.bottom, self.h - self.top, []
+
+        def bar(key, seg, s):
+            corners = ((s - half, y - half), (s + half, y - half), (s + half, y + half), (s - half, y + half))
+            parts.append(Part(key, "POST", seg, [[self.point(seg, *c) for c in corners]], z0, z1))
+
+        for seg, cols in enumerate(self.cols):
+            last = len(cols) - 1
+            for j in range(1, last):
+                doors = [c for c in (self.owner.get((seg, j - 1, 0)), self.owner.get((seg, j, 0))) if c]
+                if not any(c["kind"] in DOORS for c in doors) and self._post_at(seg, j, 0):
+                    bar(f"post:{seg}:{j}:0", seg, cols[j])
+            if self._is_corner(self._corner_of(seg, last)):
+                bar(f"corner:{self._corner_of(seg, last)}", seg, cols[last] + self.mitre(seg, last, y))
+        return parts
+
+    def unbroken(self):
+        """[(pane, outline)] of the glass: one for every pane, but where it runs on past the bars one for all of it."""
+        out, at = [], {}
+        for p in self.parts:
+            if p.kind not in ("GLASS", "FROSTED") or not p.span:
+                continue
+            c0, c1, r0, r1 = p.span
+            before = at.get((p.seg, p.kind, c0, r0, r1)) if self.bars else None
+            if before is not None:  # the pane before it in the same rows: they are one
+                before[1] = c1
+                at[(p.seg, p.kind, c1, r0, r1)] = before
+                continue
+            pane = [c0, c1, p]
+            out.append(pane)
+            at[(p.seg, p.kind, c1, r0, r1)] = pane
+        t = self.settings["glass_thickness"]
+        return [(p, self._mitred(p.seg, c0, c1, t) if self.bars else p.outlines[0]) for c0, c1, p in out]
 
     def _corner_outline(self, p):
         """A mitred post: the frame's band around the corner, `corner_leg` long on both sides."""
@@ -468,6 +559,8 @@ class Layout:
             return cell is None or cell["kind"] not in DOORS
         if k == len(self.rows) - 1:
             return True
+        if self.joints:
+            return False
         return not self._same_cell((seg, c, k - 1), (seg, c, k))
 
     def _rails(self):
@@ -485,12 +578,17 @@ class Layout:
                     # A rail runs on past a line where no post passes through
                     while c < n and self._rail_at(seg, c, k) and not self._post_through(seg, c, k, last):
                         c += 1
+                    if self.joints:
+                        pieces.append(self._mitred(seg, c0, c, self.d))
+                        continue
                     pieces.append(self._rect(seg, self.post_range(seg, c0)[1], self.post_range(seg, c)[0], self.d))
                 if pieces:
                     parts.append(Part(f"rail:{seg}:{k}", "RAIL", seg, pieces, *self.rail_range(k)))
         return parts
 
     def _post_through(self, seg, j, k, last) -> bool:
+        if self.joints:  # they stand between the rails
+            return False
         below = k > 0 and self._post_at(seg, j, k - 1)
         above = k < last and self._post_at(seg, j, k)
         if k == 0:
@@ -515,7 +613,10 @@ class Layout:
                     z0 = 0.0 if kind in DOORS else self.rail_range(r0)[1]
                     z1 = self.rail_range(r1)[0]
                     depth = thickness if kind in ("GLASS", "FROSTED", "SOLID") else self.d
-                    outline = self._rect(seg, s0, s1, depth)
+                    if self.joints and kind in ("GLASS", "FROSTED", "SOLID"):
+                        outline = self._mitred(seg, c0, c1, depth)
+                    else:
+                        outline = self._rect(seg, s0, s1, depth)
                     grid = (cols[c0], cols[c1], self.rows[r0], self.rows[r1])
                     parts.append(Part(f"cell:{seg}:{c0}:{r0}", kind, seg, [outline], z0, z1, s0, s1, cell, span, grid))
         return parts

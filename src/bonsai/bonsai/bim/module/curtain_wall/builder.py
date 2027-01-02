@@ -379,8 +379,11 @@ class Shapes:
     def wall_body(self, layout):
         """Everything but doors and windows, in the wall's own frame."""
         items = []
+        for pane, outline in layout.unbroken():
+            up = Matrix.Translation((0, 0, pane.z0 / 1000))
+            items.append((self.placed(self.prism(outline, pane.z1 - pane.z0), up), MATERIALS_OF[pane.kind][0]))
         for part in layout.parts:
-            if part.kind in (*OPENINGS, "OPEN"):
+            if part.kind in (*OPENINGS, "OPEN", "GLASS", "FROSTED"):
                 continue
             height = part.z1 - part.z0
             if part.kind in ("BLOCKS", "GRATING"):

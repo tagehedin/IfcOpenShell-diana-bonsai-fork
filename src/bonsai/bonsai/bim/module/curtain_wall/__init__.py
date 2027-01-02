@@ -38,11 +38,19 @@ class BIM_PT_fork_curtain_wall(bpy.types.Panel):
         return tool.Ifc.get() is not None
 
     def draw(self, context):
+        from bonsai.bim.module.simple import build
+
         wall = operator.any_wall(context) if context.selected_objects else None
         if wall is not None and builder.is_old(wall):
             self.draw_old(wall)
         elif wall is not None:
             self.draw_wall(context, wall)
+            if (
+                build.current == "GLASS"
+            ):  # Settings in the tool's row: what is drawn next too, not only what is selected
+                self.layout.separator()
+                self.layout.label(text="Next Wall")
+                self.draw_new(context)
         else:
             self.draw_new(context)
 

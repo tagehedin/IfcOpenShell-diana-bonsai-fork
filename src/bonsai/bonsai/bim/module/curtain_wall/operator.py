@@ -84,6 +84,30 @@ class CurtainWallSettings:
     frame_width: bpy.props.FloatProperty(name="Frame Width (mm)", default=50, min=10, max=1000, precision=0)
     frame_depth: bpy.props.FloatProperty(name="Frame Depth (mm)", default=100, min=10, max=2000, precision=0)
     glass_thickness: bpy.props.FloatProperty(name="Panel Thickness (mm)", default=30, min=1, max=500, precision=0)
+    between: bpy.props.EnumProperty(
+        name="Between the Panes",
+        items=[
+            ("POSTS", "Posts", "Posts as wide and deep as the frame, and a rail on every row"),
+            (
+                "BARS",
+                "Bars",
+                "Unbroken glass with slim square bars outside it, as round a balcony: rails only below and above. "
+                "Outside is to the right of the line you draw",
+            ),
+            (
+                "JOINTS",
+                "Joints",
+                "Glass against glass with a thin joint, as a shop front: rails only below and above",
+            ),
+        ],
+    )
+    joint_width: bpy.props.FloatProperty(name="Joint or Bar (mm)", default=10, min=1, max=200, precision=0)
+    bottom_rail: bpy.props.FloatProperty(
+        name="Bottom Rail (mm)", default=0, min=0, max=2000, precision=0, description="Its height. 0: as the frame"
+    )
+    top_rail: bpy.props.FloatProperty(
+        name="Top Rail (mm)", default=0, min=0, max=2000, precision=0, description="Its height. 0: as the frame"
+    )
     line: bpy.props.EnumProperty(
         name="Line Is",
         items=[
@@ -139,9 +163,12 @@ class CurtainWallSettings:
         else:
             col.prop(self, "row_list", text="Rows")
         col = layout.column(align=True)
-        col.prop(self, "frame_width")
+        col.row(align=True).prop(self, "between", expand=True)
+        col.prop(self, "frame_width" if self.between == "POSTS" else "joint_width")
         col.prop(self, "frame_depth")
         col.prop(self, "glass_thickness")
+        col.prop(self, "bottom_rail")
+        col.prop(self, "top_rail")
         layout.prop(self, "frame_material")
         layout.prop(self, "solid_material")
         col = layout.column(align=True)
