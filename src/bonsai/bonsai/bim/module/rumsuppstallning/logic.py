@@ -42,7 +42,8 @@ EDGE = (
 )
 
 TITLE = 15.0
-TITLE_UNDER = 8.5  # from the floor to the picture of the title, whose letters begin 0.5 further down
+# from the floor to the picture of the title, whose capitals begin 2.5 further down, under the dots of an Ö
+TITLE_UNDER = 6.5
 TITLE_WIDTH = 40.0  # a narrow view must not get its title under the next one
 VIEW_GAP, PLAN_GAP, ROW_GAP = 6.3, 22.0, 9.0
 BLOCK_GAP = (20.0, 10.0)
@@ -350,7 +351,7 @@ class Picture:
 
 def title_under(pictures: list[Picture]) -> float:
     """From the floor to the titles of a room's pictures, which stand in line: under everything that is drawn."""
-    return max(TITLE_UNDER, max((p.bottom for p in pictures), default=0.0) + 0.5)
+    return max(TITLE_UNDER, max((p.bottom for p in pictures), default=0.0) - 0.5)
 
 
 def block(plan: Picture, views: list[Picture], table: tuple | None, width: float) -> tuple:
