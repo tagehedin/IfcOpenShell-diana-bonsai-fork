@@ -84,6 +84,29 @@ def _materials(element_type) -> list[str]:
     return sorted(m.Name or "" for m in ifcopenshell.util.element.get_materials(element_type))
 
 
+HANDS = ({"vänster", "left"}, {"höger", "right"})
+RATINGS = ("FireRating", "AcousticRating", "ThermalTransmittance", "SecurityRating")
+
+
+def _hand(name: str) -> int | None:
+    words = [w for w in re.split(r"[^a-zåäö]+", name.lower()) if w]
+    return next((i for i, hand in enumerate(HANDS) if any(w.startswith(h) for w in words for h in hand)), None)
+
+
+def related(a, b) -> bool:
+    """Can these two types be the same door hung on either side? DS10-1-1 and DS10-1-2 of one size and name are two
+    doors: a mark may only differ when the names say vänster and höger. What they withstand must be the same."""
+    name_a, name_b = a.Name or "", b.Name or ""
+    if _family(name_a) != _family(name_b):
+        return False
+    hands = {_hand(name_a), _hand(name_b)}
+    if (getattr(a, "Tag", None) or "") != (getattr(b, "Tag", None) or "") and hands != {0, 1}:
+        return False
+    common = f"Pset_{'Window' if 'Window' in a.is_a() else 'Door'}Common"
+    pa, pb = (ifcopenshell.util.element.get_pset(t, common) or {} for t in (a, b))
+    return all(_same(pa.get(k), pb.get(k)) for k in RATINGS)
+
+
 def find_twin(element_type):
     """The type that only differs in its hinge side, or None."""
     data = data_of(element_type)
@@ -93,7 +116,7 @@ def find_twin(element_type):
         if (
             candidate != element_type
             and _same(data_of(candidate), wanted)
-            and _family(candidate.Name or "") == _family(element_type.Name or "")
+            and related(candidate, element_type)
             and _materials(candidate) == _materials(element_type)
         ):
             return candidate

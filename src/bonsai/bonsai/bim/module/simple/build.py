@@ -297,7 +297,10 @@ class Build(bpy.types.Operator):
             if not bpy.ops.bim.fork_floor_area.poll():
                 self.report({"WARNING"}, "A floor finish lies in a room, and this storey has none yet. See Spaces")
                 return {"CANCELLED"}
-            bpy.ops.bim.fork_floor_area_draw("INVOKE_DEFAULT", finish=str(wanted))
+            from bonsai.bim.module.room_finish import operator as finishes
+
+            thick = finishes.thickness_of(tool.Ifc.get().by_id(wanted)) or 10.0
+            bpy.ops.bim.fork_floor_area_draw("INVOKE_DEFAULT", finish=str(wanted), thickness_mm=thick)
         elif draw and self.thing == "RAILING" and own_railing(wanted):
             bpy.ops.bim.fork_railing_draw("INVOKE_DEFAULT", type_id=wanted)
         elif draw:

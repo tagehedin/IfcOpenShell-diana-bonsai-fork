@@ -127,6 +127,7 @@ MAKES = {
     *new_opening.PSETS,
     *new_profile.THINGS,
     "RAILING",
+    "COVERING",
 }  # these have a window of their own for new types
 
 
@@ -134,6 +135,11 @@ def make_type(thing: str, type_id: int = 0) -> None:
     """New type, or change this one."""
     if thing == "RAILING" and (not type_id or railings.design_of(tool.Ifc.get().by_id(type_id))):
         bpy.ops.bim.fork_railing_type("INVOKE_DEFAULT", type_id=type_id)
+    elif thing == "COVERING" and not type_id:  # tiles are made where they are laid
+        if bpy.ops.bim.fork_floor_area.poll():
+            bpy.ops.bim.fork_floor_area("INVOKE_DEFAULT", finish="NEW")
+        else:
+            bpy.ops.bim.launch_type_manager("INVOKE_DEFAULT")
     elif thing in new_profile.THINGS and (not type_id or new_profile.has_profile(tool.Ifc.get().by_id(type_id))):
         bpy.ops.bim.fork_simple_new_profile("INVOKE_DEFAULT", thing=thing, type_id=type_id)
     else:

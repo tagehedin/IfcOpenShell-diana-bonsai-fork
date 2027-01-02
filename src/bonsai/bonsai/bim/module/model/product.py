@@ -51,7 +51,7 @@ from bonsai.bim.module.model.decorator import PolylineDecorator, ProductDecorato
 from bonsai.bim.module.model.fill_rehost import wall_frame
 from bonsai.bim.module.model.polyline import PolylineOperator
 
-from . import fork_against_wall, fork_fill_place, mep, profile, slab, wall
+from . import fork_against_wall, fork_fill_place, fork_linked_hole, mep, profile, slab, wall
 
 
 class AddEmptyType(bpy.types.Operator, AddObjectHelper):
@@ -216,7 +216,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
     def _aim_at_wall(self, context, event) -> None:
         """Remember the wall under the mouse and let the preview stand in it."""
-        self.wall_hit = None
+        self.wall_hit = fork_linked_hole.aimed = None
         PolylineDecorator.wall_text = ()
         points = tool.Model.get_polyline_props().snap_mouse_point
         if not self._needs_wall() or not points:
@@ -229,6 +229,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
         if plan_host.is_open_plan(context):
             if (found := plan_host.wall_at(context, event)) is None:
+                self._aim_at_linked_hole(context, event)
                 return
             obj, local = found
         else:
@@ -240,6 +241,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             obj = obj.original if hit and obj is not None else None
             element = tool.Ifc.get_entity(obj) if obj is not None else None
             if element is None or not element.is_a("IfcWall"):
+                self._aim_at_linked_hole(context, event)
                 return
             local = obj.matrix_world.inverted() @ location
         frame, type_obj, text = wall_frame(obj), tool.Ifc.get_object(self.relating_type), None
@@ -253,6 +255,18 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         points[0].x, points[0].y, points[0].z = location
         points[0].snap_object = obj.name
         PolylineDecorator.wall_text = self._wall_distances(obj, local) if text is None else text
+
+    def _aim_at_linked_hole(self, context, event) -> None:
+        """A wall of a linked file has its holes already: the door is put in the one that is pointed at."""
+        if event.ctrl or (point := fork_linked_hole.pointed_at(context, event)) is None:
+            return
+        found = fork_linked_hole.aim(context, point, self.relating_type, tool.Ifc.get_object(self.relating_type))
+        if found is None:
+            return
+        fork_linked_hole.aimed, PolylineDecorator.wall_text = found
+        points = tool.Model.get_polyline_props().snap_mouse_point
+        points[0].x, points[0].y, points[0].z = fork_linked_hole.aimed.translation
+        points[0].snap_object = ""
 
     FLUSH = 0.03  # m: this close to an end it stands exactly at the end
 
@@ -321,6 +335,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
     def cleanup(self, context) -> None:
         PolylineDecorator.wall_text = ()
         fork_against_wall.aimed = None
+        fork_linked_hole.forget()
         fork_fill_place.typed = ""
         super().cleanup(context)
 
@@ -343,6 +358,17 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         auto.tell(self)
         obj.select_set(False)
 
+    def _create_in_linked_hole(self, context) -> None:
+        from bonsai.bim.module.littera import auto
+
+        bpy.ops.object.select_all(action="DESELECT")  # or it would be placed in the selected wall
+        context.view_layer.objects.active = None
+        context.scene.cursor.location = fork_linked_hole.aimed.translation
+        tool.Polyline.clear_polyline()
+        auto.given.clear()
+        bpy.ops.bim.add_occurrence("INVOKE_DEFAULT")
+        auto.tell(self)
+
     def _place_typed(self, context, event) -> None:
         """fork: Tab and a typed X and Y, then Enter, as when drawing walls. The label at the mouse showed the
         coordinates, but nothing that was typed counted."""
@@ -364,8 +390,14 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
             if self.wall_hit:
                 self._create_in_wall(context)
                 return
+            if fork_linked_hole.aimed is not None:
+                self._create_in_linked_hole(context)
+                return
             if not event.ctrl:
-                self.report({"WARNING"}, "Point at a wall. Hold Ctrl to place it loose, outside a wall")
+                self.report(
+                    {"WARNING"},
+                    "Point at a wall, or at a hole in a linked one. Hold Ctrl to place it loose, outside a wall",
+                )
                 return
 
         result = tool.Polyline.insert_polyline_point(self.input_ui, self.tool_state)
@@ -658,6 +690,7 @@ class AddOccurrence(bpy.types.Operator, tool.Ifc.Operator):
 
         obj.location = context.scene.cursor.location
         fork_against_wall.turn_new(obj)
+        fork_linked_hole.stand_new(obj)
 
         element = bonsai.core.root.assign_class(
             tool.Ifc, tool.Collector, tool.Root, obj=obj, ifc_class=instance_class, should_add_representation=False
@@ -747,6 +780,7 @@ class AddOccurrence(bpy.types.Operator, tool.Ifc.Operator):
                 elif props.rl_mode == "CURSOR":
                     pass
 
+        fork_linked_hole.stand_new(obj)
         context.view_layer.update()  # fork: or the height it just got is not written before the file is saved
         tool.Model.sync_object_ifc_position(obj)
 

@@ -99,7 +99,7 @@ class FloorArea(bpy.types.Operator):
         "corners. The area is cut to the walls, and the room's other floor gives way"
     )
 
-    finish: bpy.props.EnumProperty(name="Finish", items=_floor_items)
+    finish: bpy.props.EnumProperty(name="Finish", items=_floor_items, update=finish.take_thickness)
     new_name: bpy.props.StringProperty(name="Name", default="Klinker 100x100")
     thickness_mm: bpy.props.FloatProperty(name="Thickness (mm)", default=10.0, min=0.5, max=100.0)
 

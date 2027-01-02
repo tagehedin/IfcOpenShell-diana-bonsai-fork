@@ -20,6 +20,7 @@ import os
 import bmesh
 import bpy
 import ifcopenshell.api.geometry
+import ifcopenshell.api.owner
 import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.api.spatial
@@ -168,6 +169,7 @@ def _rel(ifc_file, cls: str, attr: str, relating, covering) -> None:
     ifc_file.create_entity(
         cls,
         GlobalId=ifcopenshell.guid.new(),
+        OwnerHistory=ifcopenshell.api.owner.create_owner_history(ifc_file),  # mandatory in IFC2X3
         **{attr: relating, "RelatedCoverings": [covering]},
     )
 
@@ -184,6 +186,23 @@ def finish_types(ifc_file, predefined: str | None = None) -> list:
         (t for t in ifc_file.by_type("IfcCoveringType") if predefined is None or t.PredefinedType == predefined),
         key=lambda t: t.Name or "",
     )
+
+
+def thickness_of(covering_type) -> float:
+    """mm: as thick as the finishes of this type are made; 0 when there are none yet."""
+    unit = ifcopenshell.util.unit.calculate_unit_scale(covering_type.file)
+    for covering in reversed(ifcopenshell.util.element.get_types(covering_type)):
+        body = ifcopenshell.util.representation.get_representation(covering, "Model", "Body", "MODEL_VIEW")
+        solids = [i for i in body.Items if i.is_a("IfcExtrudedAreaSolid")] if body else []
+        if solids and covering_type.PredefinedType != "CLADDING":  # a wall's are drawn upwards
+            return round(solids[0].Depth * unit * 1000, 3)
+    return 0.0
+
+
+def take_thickness(self, context) -> None:
+    """The chosen finish is laid as thick as it is elsewhere."""
+    if self.finish.isdigit() and (thick := thickness_of(tool.Ifc.get().by_id(int(self.finish)))):
+        self.thickness_mm = thick
 
 
 def _type_items(self, context):
@@ -295,7 +314,7 @@ class ApplyRoomFinish(bpy.types.Operator, FinishBuilder, tool.Ifc.Operator):
     surface: bpy.props.EnumProperty(
         name="Surface", items=[("WALLS", "Walls", ""), ("FLOOR", "Floor", ""), ("CEILING", "Ceiling", "")]
     )
-    finish: bpy.props.EnumProperty(name="Finish", items=_type_items)
+    finish: bpy.props.EnumProperty(name="Finish", items=_type_items, update=take_thickness)
     new_name: bpy.props.StringProperty(name="Name", default="Målning NCS S 0502-Y")
     thickness_mm: bpy.props.FloatProperty(name="Thickness (mm)", default=2.0, min=0.5, max=100.0)
 

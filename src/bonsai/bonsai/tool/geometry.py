@@ -3025,6 +3025,7 @@ class Geometry(bonsai.core.tool.Geometry):
 
         # Recreate decompositions
         tool.Duplicate.recreate_decompositions(decomposition_relationships, old_to_new)
+        tool.Duplicate.recreate_coverings(old_to_new)
         cls.remove_linked_aggregate_data(old_to_new)
 
         # In-loop regenerate_wall runs before recreate_connections, so any new
@@ -3088,6 +3089,7 @@ class Geometry(bonsai.core.tool.Geometry):
         tool.Duplicate.recreate_connections(connection_relationships, old_to_new)
         tool.Duplicate.recreate_port_connections(port_connection_snapshot, old_to_new)
         tool.Duplicate.recreate_decompositions(decomposition_relationships, old_to_new)
+        tool.Duplicate.recreate_coverings(old_to_new)
         cls.remove_linked_aggregate_data(old_to_new)
         cls._recalculate_walls_with_new_connections(old_to_new)
         bonsai.bim.handler.refresh_ui_data()

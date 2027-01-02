@@ -180,6 +180,18 @@ class Duplicate(bonsai.core.tool.Duplicate):
         return snapshot
 
     @classmethod
+    def recreate_coverings(
+        cls, old_to_new: dict[ifcopenshell.entity_instance, list[ifcopenshell.entity_instance]]
+    ) -> None:
+        """A floor copied with its room covers the copied room, and not the first one as well (fork)."""
+        from bonsai.bim.module.block import coverings
+
+        for i in range(max(map(len, old_to_new.values()), default=0)):
+            there = {old.id(): (old, new[i]) for old, new in old_to_new.items() if len(new) > i}
+            source, target = ({key: both[n] for key, both in there.items()} for n in (0, 1))
+            coverings.follow(source, target, alone=False)
+
+    @classmethod
     def recreate_decompositions(
         cls,
         relationships: dict[ifcopenshell.entity_instance, DecompositionRecord],

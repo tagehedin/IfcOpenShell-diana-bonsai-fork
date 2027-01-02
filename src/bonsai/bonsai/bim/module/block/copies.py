@@ -188,6 +188,9 @@ def copy_into(
                     ends = tool.Ifc.get_entity(obj), tool.Ifc.get_entity(new), tool.Ifc.get_entity(host_obj)
                     cut.append(block_members.fill_existing_host(*ends))
             block_members.recut(cut)
+    if any(e.is_a("IfcCovering") for o in copies if (e := tool.Ifc.get_entity(o)) is not None):
+        after = nested.Tree()  # a floor may go to a room that was there already
+        block_members.sync_coverings(after.by_path(source, source_key), after.by_path(target, source_key))
     return copies, skipped
 
 

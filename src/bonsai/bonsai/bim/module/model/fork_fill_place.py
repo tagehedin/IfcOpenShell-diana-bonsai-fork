@@ -108,7 +108,7 @@ def place(context, frame: WallFrame, local: Vector, element_type, type_obj, with
         x += (round(gap / STEP) * STEP - gap) * (1 if at_left else -1)
         x = within(x, left, right)
     gaps = [x + low - left, right - x - high]
-    words = [tool.Polyline.format_input_ui_units(gap) for gap in gaps]
+    words = [tool.Polyline.format_input_ui_units(round(gap, 5) + 0.0) for gap in gaps]  # no "-0 mm"
     if typed:
         words[0 if at_left else 1] = f"{typed}|"
     ends = (

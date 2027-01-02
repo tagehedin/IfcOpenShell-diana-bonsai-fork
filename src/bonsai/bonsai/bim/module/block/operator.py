@@ -1316,6 +1316,7 @@ def sync_block(
     for tgt_anchor in structure_targets:
         tgt_by_key = tree.by_path(tgt_anchor, _source_key)
         joined = block_members.sync_path_joins(source_paths, tgt_by_key)
+        block_members.sync_coverings(source_paths, tgt_by_key)
         for key in joined:
             summary.changed.add(key)
             if key in source_paths:

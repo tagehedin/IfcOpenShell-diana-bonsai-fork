@@ -160,7 +160,7 @@ def _find_door(element_type, wanted: dict):
         if (
             candidate != element_type
             and door_hinge._same(door_hinge.data_of(candidate), wanted)
-            and door_hinge._family(candidate.Name or "") == door_hinge._family(element_type.Name or "")
+            and door_hinge.related(candidate, element_type)
             and door_hinge._materials(candidate) == door_hinge._materials(element_type)
         ):
             return candidate
@@ -238,9 +238,9 @@ def _find_shape(element_type, obj: bpy.types.Object):
 
     points = _points(obj)
     wanted = reflected(points, middle_of(points))
-    family, materials = door_hinge._family(element_type.Name or ""), door_hinge._materials(element_type)
+    materials = door_hinge._materials(element_type)
     for candidate in element_type.file.by_type(element_type.is_a()):
-        if candidate == element_type or door_hinge._family(candidate.Name or "") != family:
+        if candidate == element_type or not door_hinge.related(candidate, element_type):
             continue
         other = _points(tool.Ifc.get_object(candidate))
         if (

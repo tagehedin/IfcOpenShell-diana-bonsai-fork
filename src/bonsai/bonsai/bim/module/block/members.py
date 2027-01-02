@@ -48,6 +48,7 @@ import numpy as np
 import bonsai.core.geometry
 import bonsai.core.spatial
 import bonsai.tool as tool
+from bonsai.bim.module.block import coverings
 
 # Y flip in an element's own axes. Mirror Block Instance flips member geometry in local Y.
 FLIP_Y = np.diag([1.0, -1.0, 1.0, 1.0])
@@ -403,6 +404,15 @@ def sync_path_joins(source_by_key: dict[str, bpy.types.Object], target_by_key: d
         )
         changed.update((a, b))
     return changed
+
+
+def sync_coverings(source_by_key: dict[str, bpy.types.Object], target_by_key: dict[str, bpy.types.Object]) -> int:
+    """The floors and wall finishes of a copy cover its own rooms and walls, as those of the source do."""
+
+    def elements(objs_by_key):
+        return {key: e for key, o in objs_by_key.items() if (e := tool.Ifc.get_entity(o)) is not None}
+
+    return coverings.follow(elements(source_by_key), elements(target_by_key))
 
 
 def write_moved(objs: Iterable[bpy.types.Object]) -> None:

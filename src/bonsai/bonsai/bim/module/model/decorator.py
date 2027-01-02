@@ -1661,6 +1661,10 @@ class ProductDecorator(tool.Blender.ViewportDecorator):
         if (aimed := fork_against_wall.aimed) is not None and fork_against_wall.is_for(relating_type):  # fork
             rot_mat = aimed.to_quaternion().to_matrix().to_4x4()
             mouse_point.xy = aimed.translation.xy
+        from bonsai.bim.module.model import fork_linked_hole  # fork
+
+        if (aimed := fork_linked_hole.aimed) is not None and fork_linked_hole.is_for(relating_type):
+            rot_mat, mouse_point, rl = aimed.to_quaternion().to_matrix().to_4x4(), aimed.translation.copy(), 0.0
 
         subcontexts = tool.Drawing.get_active_drawing_subcontexts()
         if not subcontexts:

@@ -370,6 +370,8 @@ def choose(context, space_id: int, more: bool = False) -> None:
 
 
 def _all(context, operator) -> None:
+    for obj in context.selected_objects:
+        obj.select_set(False)
     for label in labels():
         label.obj.hide_select = False
         label.obj.select_set(True)
