@@ -27,6 +27,7 @@ from . import (
     fork_cut_fresh,
     gizmos,
     handler,
+    note_cache,
     operator,
     prop,
     section_line,
@@ -224,12 +225,14 @@ def register():
     bpy.types.Object.BIMTextProperties = bpy.props.PointerProperty(type=prop.BIMTextProperties)
     bpy.types.TextCurve.BIMTextProperties = bpy.props.PointerProperty(type=prop.BIMTextProperties)
     bpy.app.handlers.load_post.append(handler.load_post)
+    note_cache.register()
     bpy.app.handlers.depsgraph_update_pre.append(handler.depsgraph_update_pre_handler)
     bpy.types.VIEW3D_MT_image_add.append(ui.add_object_button)
     bpy.types.VIEW3D_MT_object_context_menu.append(menu_func)
 
 
 def unregister():
+    note_cache.unregister()
     fork_cut_fresh.unregister()
     wall_dimension.unregister()
     # Uninstall before deleting the properties they read - see project/__init__.py's

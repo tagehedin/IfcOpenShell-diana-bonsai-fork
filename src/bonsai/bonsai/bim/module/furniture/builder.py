@@ -285,6 +285,12 @@ def renew(element_type) -> None:
     symbols.store(maker.file, element_type)
 
 
+def set_type_letter(element, letter: str) -> None:
+    """What plans write on every piece like this one."""
+    usual = fittings.LETTERS.get(data_of(element)["kind"], "")
+    cabinets.set_letter_of_all(element, letter, data_of, PSET, usual)
+
+
 def set_letter(element, letter: str) -> bool:
     """What a plan writes on this piece; empty for nothing."""
     data = data_of(element)

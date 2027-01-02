@@ -244,6 +244,41 @@ def letter_mark(letter: str, usual: str) -> str:
     return "" if letter == usual else f" ({letter})" if letter else " (utan bokstav)"
 
 
+def same_types(element, read) -> list:
+    """The type of a piece and every other made alike: its mirror image, and those of the same size and materials.
+    read: data_of, of the module that made it."""
+
+    def settings(element_type):
+        data = read(element_type)
+        return data and {k: v for k, v in data.items() if k not in ("all_materials", "title")}
+
+    own = ifcopenshell.util.element.get_type(element) or element
+    wanted = settings(own)
+    if not wanted:
+        return []
+    return [own, *(t for t in tool.Ifc.get().by_type(own.is_a()) if t != own and settings(t) == wanted)]
+
+
+def set_letter_of_all(element, letter: str, read, pset: str, usual: str) -> None:
+    """What plans write on every piece that is made as this one. The types stay the same ones, so the pieces stay as
+    they are, in blocks too; a name that says another letter is put right."""
+    file = tool.Ifc.get()
+    for element_type in same_types(element, read):
+        data, old = read(element_type), element_type.Name or ""
+        said = letter_mark(usual if data.get("letter") is None else data["letter"], usual)
+        data["letter"] = letter
+        if said and said in old:
+            new = shared.free_name(file, element_type.is_a(), old.replace(said, letter_mark(letter, usual)))
+            if data.get("title") == old:
+                data["title"] = new
+            for thing in (element_type, *ifcopenshell.util.element.get_types(element_type)):
+                if thing.Name == old:  # not a name the user has given
+                    thing.Name = new
+                    if obj := tool.Ifc.get_object(thing):
+                        tool.Root.set_object_name(obj, thing)
+        shared._set_pset(file, element_type, pset, {"Data": file.createIfcText(json.dumps(data, ensure_ascii=False))})
+
+
 def matrix_of(start: Vector, finish: Vector, room_on_right: bool) -> tuple[Matrix, float]:
     """The run's own frame (see logic.py) and its length in mm. The room is where the fronts are."""
     a, b = (start, finish) if room_on_right else (finish, start)
@@ -351,6 +386,11 @@ def remove_unused(element_type, data: dict, pset: str) -> None:
         return
     if not ifcopenshell.util.element.get_types(element_type) and (obj := tool.Ifc.get_object(element_type)):
         tool.Geometry.delete_ifc_object(obj)
+
+
+def set_type_letter(element, letter: str) -> None:
+    """What plans write on every cabinet like this one."""
+    set_letter_of_all(element, letter, data_of, PSET, logic.LETTERS.get(data_of(element)["kind"], ""))
 
 
 def set_letter(element, letter: str) -> bool:

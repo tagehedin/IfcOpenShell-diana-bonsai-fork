@@ -46,6 +46,7 @@ from bonsai.bim.module.drawing import (
     cut_decorator_batches,  # fork: cached CutDecorator batches
     dimension_row,  # fork
     drawing_font,  # fork
+    note_cache,  # fork: notes worked out once, drawn many times
 )
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
 from bonsai.bim.module.drawing.helper import format_distance
@@ -174,6 +175,7 @@ class BaseDecorator:
     # fresh dict per draw and None afterwards; outside a draw everything is computed as before.
     _frame: Optional[dict] = None
     new_font_id: Optional[int] = None  # fork: for projects with the font of today, see drawing_font.py
+    _recorder = None  # fork: writes down what is drawn instead, see note_cache.py
 
     def __init__(self):
         self.font_id = 0  # 0 is the default font
@@ -355,6 +357,9 @@ class BaseDecorator:
         color: tuple[float, float, float, float],
         indices: Optional[list[tuple[int, int]]] = None,
     ) -> None:
+        if BaseDecorator._recorder is not None:
+            BaseDecorator._recorder.shapes(shader_type, content_pos, color, indices)
+            return
         if not tool.Blender.validate_shader_batch_data(content_pos, indices):
             return
         shader = self.line_shader if shader_type == "LINES" else self.base_shader
@@ -376,6 +381,9 @@ class BaseDecorator:
         region = context.region
         if not color:
             color = self._prefs_value("decorations_colour")  # fork: once per draw
+        if BaseDecorator._recorder is not None:
+            BaseDecorator._recorder.shapes("LINES", vertices, color, indices, line_width)
+            return
 
         self.line_shader.bind()
         # POLYLINE_UNIFORM_COLOR specific uniforms
@@ -454,18 +462,21 @@ class BaseDecorator:
         # TODO: need to synchronize it better with svg
 
         magic_font_scale = self._prefs_value("magic_font_scale")  # fork: once per draw
-        font_size_px = int(magic_font_scale * mm_to_px) * font_size_mm / 2.5
+        recorder = BaseDecorator._recorder  # fork
+        font_size_px = magic_font_scale * mm_to_px
+        font_size_px = (int(font_size_px) if recorder is None else font_size_px) * font_size_mm / 2.5
         pos = pos - line_no * font_size_px * rotation_matrix[1]
 
         if self.new_font_id is not None and not drawing_font.is_old():  # fork
-            font_id = self.new_font_id
-            blf.size(font_id, font_size_px * drawing_font.OLD_CAPITAL / drawing_font.CAPITAL)
+            font_id, size = self.new_font_id, font_size_px * drawing_font.OLD_CAPITAL / drawing_font.CAPITAL
         else:
-            blf.size(font_id, font_size_px)
+            size = font_size_px
+        if recorder is None:
+            blf.size(font_id, size)
 
         w, h = None, None
         if box_alignment or center or vcenter:
-            w, h = blf.dimensions(font_id, text)
+            w, h = blf.dimensions(font_id, text) if recorder is None else note_cache.dimensions(font_id, size, text)
 
         if box_alignment:
             assert w is not None and h is not None
@@ -501,6 +512,10 @@ class BaseDecorator:
             # side-shifting
             if gap:
                 pos += Vector((-sin, cos)) * gap
+
+        if recorder is not None:
+            recorder.label(font_id, size, pos, ang, color, text)
+            return
 
         blf.enable(font_id, blf.ROTATION)
         blf.position(font_id, pos.x, pos.y, 0) if hasattr(pos, "x") else blf.position(font_id, 0, 0, 0)
@@ -2374,10 +2389,12 @@ class DecorationsHandler:
         if not DrawingsData.is_loaded:
             DrawingsData.load()
 
-        if not DecoratorData.is_loaded:
+        if not DecoratorData.is_loaded or note_cache.others_are_seen(context):  # fork: hidden with H, or shown again
             DecoratorData.load(self)
 
         object_decorators = DecoratorData.data.get("object_decorators", [])
+        if note_cache.draw(context, object_decorators, DecoratorData.data):  # fork: worked out once, drawn many times
+            return
         BaseDecorator._frame = {}  # fork (perf 2026-12-16): per-draw constants, see BaseDecorator._frame
         try:
             for obj, decorator in object_decorators:

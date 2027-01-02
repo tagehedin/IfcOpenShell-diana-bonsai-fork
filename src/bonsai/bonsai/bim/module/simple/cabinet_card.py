@@ -19,6 +19,7 @@
 and on other pieces of furniture, on its card (fork)."""
 
 import bpy
+import ifcopenshell.util.element
 
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets import builder, logic, row
@@ -59,6 +60,10 @@ def edit_row() -> None:
     bpy.ops.bim.fork_cabinets_row("INVOKE_DEFAULT")
 
 
+def _maker(element):
+    return builder if builder.data_of(element) else furniture
+
+
 def _letter(element) -> str | None:
     """None for what has no letter to change."""
     if data := builder.data_of(element):
@@ -81,10 +86,18 @@ def write_letter() -> None:
 class Letter(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_simple_letter"
     bl_label = "Letter on Plans"
-    bl_description = "What plans write on the selected pieces. Empty: nothing"
+    bl_description = (
+        "What plans write on a piece: a letter or two, or words, which follow its long side. Empty: nothing"
+    )
     bl_options = {"REGISTER", "UNDO"}
 
-    letter: bpy.props.StringProperty(name="Letter", description="Such as K, F, DM or TM. Empty: nothing", maxlen=12)
+    letter: bpy.props.StringProperty(
+        name="Letter", description='Such as K, F, DM or TM, or words as "TV 1200 mm". Empty: nothing', maxlen=60
+    )
+    every: bpy.props.BoolProperty(
+        name="All of This Type", description="Also those on other storeys and in blocks. Off: only the selected ones"
+    )
+    others = count = 0  # pieces made as the selected ones: besides them, and in all
 
     @staticmethod
     def elements(context) -> list:
@@ -96,18 +109,30 @@ class Letter(bpy.types.Operator, tool.Ifc.Operator):
         return tool.Ifc.get() is not None and bool(cls.elements(context))
 
     def invoke(self, context, event):
-        self.letter = _letter(self.elements(context)[0])
+        chosen = self.elements(context)
+        self.letter, self.every = _letter(chosen[0]), True
+        alike = set()
+        for element in chosen:
+            for element_type in builder.same_types(element, _maker(element).data_of):
+                alike.update(e.id() for e in ifcopenshell.util.element.get_types(element_type))
+        self.others = len(alike - {e.id() for e in chosen})
+        self.count = len(alike)
         return context.window_manager.invoke_props_dialog(self, width=260, confirm_text="Write")
 
     def draw(self, context):
         line = self.layout.row()
         line.activate_init = True  # it can be typed at once
         line.prop(self, "letter", placeholder="No letter")
+        if self.others:
+            self.layout.prop(self, "every", text=f"All {self.count} of This Type")
 
     def _execute(self, context):
         letter = self.letter.strip()
         for element in self.elements(context):
-            (builder if builder.data_of(element) else furniture).set_letter(element, letter)
+            if not self.every:
+                _maker(element).set_letter(element, letter)
+            elif _letter(element) != letter:  # not written already, with another that is made alike
+                _maker(element).set_type_letter(element, letter)
         from . import card
 
         card.forget()

@@ -13,13 +13,14 @@ from lxml import etree
 
 SVG_NS = "http://www.w3.org/2000/svg"
 SMALLEST_SCALE = 1 / 100  # smaller than that a letter is wider than the piece it stands on
+UPRIGHT = 0.5  # degrees: a wall is never drawn so exactly that the texts at two sides of it lean the same way
 CLASSES = {1.8: "small", 2.5: "regular", 3.5: "large"}  # of the stylesheet, which the DXF takes the heights from too
 
 
 def readable_angle(along) -> float:
     """Degrees for SVG, where y goes down: read from below, or from the right when it is upright on the paper."""
     angle = float(np.degrees(np.arctan2(along[1], along[0])))
-    return round((angle + 90.0 + 1e-6) % 180.0 - 90.0 - 1e-6, 3) + 0.0
+    return round((angle + 90.0 + UPRIGHT) % 180.0 - 90.0 - UPRIGHT, 3) + 0.0
 
 
 def write(root, letters: list, is_seen, to_paper, scale: float | None) -> int:
