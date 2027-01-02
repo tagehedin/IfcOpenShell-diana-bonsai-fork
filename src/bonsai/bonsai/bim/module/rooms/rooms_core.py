@@ -354,6 +354,7 @@ class WallRegions:
         self.polygons = polygons
         self.sections = sections
         self.voids: list = []  # see open_air.py
+        self.low: list = []  # see low_walls.py
         self.tree = shapely.STRtree(polygons) if polygons else None
 
     def replace(self, whole, parts: list) -> None:
@@ -378,7 +379,9 @@ def _cut(data: dict, cut_z: float, extend: float = 0.0, precision: int = 6) -> l
     )
 
 
-def wall_regions(ifc_file: ifcopenshell.file, wall_shapes: dict, cut_z: float, opening_shapes=None) -> WallRegions:
+def wall_regions(
+    ifc_file: ifcopenshell.file, wall_shapes: dict, cut_z: float, opening_shapes=None, low: Optional[dict] = None
+) -> WallRegions:
     """Closed areas between space-bounding elements, cut horizontally at cut_z.
 
     :param opening_shapes: openings in those elements. Many exported models (Archicad, Revit)
@@ -386,6 +389,7 @@ def wall_regions(ifc_file: ifcopenshell.file, wall_shapes: dict, cut_z: float, o
         each doorway is a gap and rooms would leak into each other. The part of each opening
         that lies within its wall's outline is therefore added as if it were wall, like Revit
         does. In Bonsai's own models the walls are whole, and this changes nothing.
+    :param low: {id: height} of elements that are cut at a height of their own, see low_walls.py.
     """
     lines = []
     sections = []
@@ -413,11 +417,12 @@ def wall_regions(ifc_file: ifcopenshell.file, wall_shapes: dict, cut_z: float, o
                 dx, dy = (x1 - x0) * over, (y1 - y0) * over
                 lines.append(shapely.LineString([(x0 - dx, y0 - dy), (x1 + dx, y1 + dy)]))
                 continue
-        rough = _cut(data, cut_z, extend=0.05, precision=3)
+        at = low.get(element_id, cut_z) if low else cut_z
+        rough = _cut(data, at, extend=0.05, precision=3)
         if not rough:
             continue
         lines.extend(shapely.LineString([s[:2], e[:2]]) for s, e in rough)
-        exact = _cut(data, cut_z)
+        exact = _cut(data, at)
         if exact:
             segs = np.array([[s[:2], e[:2]] for s, e in exact], dtype=float)
             flat = segs.reshape(-1, 2)

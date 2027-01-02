@@ -338,6 +338,11 @@ ROOF_PARTS = {
         _roof("vent_height", "Height", 0.05, "Above the roof"),
     ),
     "ANCHOR": (_roof("anchor_height", "Height", 0.1, "Of the next one"),),
+    "BEAM": (
+        _roof("beam_width", "Width", 0.01, "Of the next beam"),
+        _roof("beam_height", "Height", 0.01, "Square to the beam"),
+        _roof("beam_below", "Below Roof", 0.0, "From the top of the roof straight down to the top of the beam"),
+    ),
 }  # fmt: skip
 
 

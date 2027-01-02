@@ -39,7 +39,7 @@ from mathutils import Matrix
 
 import bonsai.core.geometry
 import bonsai.tool as tool
-from bonsai.bim.module.rooms import linked, open_air
+from bonsai.bim.module.rooms import linked, low_walls, open_air
 from bonsai.bim.module.rooms import rooms_core as rc
 
 if TYPE_CHECKING:
@@ -139,8 +139,10 @@ class StoreyGeometry:
         # Openings in the storey's elements: they close doorways in walls whose holes are
         # already cut (exported models), and give the door and window sizes for room data.
         self.opening_shapes = _opening_shapes(self.ifc_file, storey)
+        floor_z = rc.storey_z(self.ifc_file, storey)
         self.regions = rc.wall_regions(self.ifc_file, self.wall_shapes, self.cut_z, self.opening_shapes)
-        open_air.divide(self.ifc_file, self.regions, self.wall_shapes, rc.storey_z(self.ifc_file, storey))
+        low_walls.add(self.ifc_file, self.regions, self.wall_shapes, floor_z, self.cut_z, self.opening_shapes)
+        open_air.divide(self.ifc_file, self.regions, self.wall_shapes, floor_z)
         self.spaces = rc.storey_spaces(storey)
         self.space_shapes = rc.build_shapes(self.ifc_file, self.spaces)
         self.footprints = {}
@@ -534,6 +536,8 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
         created = []
         self.outlines = {}
         for region in geometry.regions.rooms():
+            if any(region is area for area in geometry.regions.low) and not low_walls.is_covered(geometry, region):
+                continue  # a yard or a terrace inside low walls
             region = rc.clean_outline(region)
             if any(region.intersection(t).area > 0.5 * region.area for t in taken):
                 continue

@@ -111,6 +111,20 @@ def children_elements(anchor: bpy.types.Object) -> list[bpy.types.Object]:
     return [o for o in anchor.children if o.get("bim_block_role") in ELEMENT_ROLES and o.library is None]
 
 
+def take_home(anchor: bpy.types.Object) -> None:
+    """An origin lies in the storey of what it holds, so that it is there when that is seen. A copy that was made on
+    another storey left its origin behind: with that storey hidden it had no card and could not be opened."""
+    home = next(
+        (c for o in anchor.children_recursive if o.get("bim_block_role") in ELEMENT_ROLES for c in o.users_collection),
+        None,
+    )
+    if home is None or anchor.name in home.objects:
+        return
+    for collection in list(anchor.users_collection):
+        collection.objects.unlink(anchor)
+    home.objects.link(anchor)
+
+
 def edited_anchor() -> Optional[bpy.types.Object]:
     """The origin of the copy being edited, or None."""
     from bonsai.bim.module.block import ifc_store

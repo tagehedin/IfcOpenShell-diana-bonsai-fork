@@ -352,6 +352,16 @@ def walkway(line, s: dict, planes) -> list:
     return out
 
 
+def beam(line, s: dict) -> list:
+    """A beam under the roof, also over a ridge. line: on the roof, with its heights. Its sides are upright, and its
+    height is measured square to it."""
+    half, steepest = s["beam_width"] / 2, 0.0
+    for a, b in zip(line, line[1:]):
+        steepest = max(steepest, abs(b[2] - a[2]) / max(math.dist(a[:2], b[:2]), 1.0))
+    high, top = s["beam_height"] * math.hypot(1, steepest), -s["beam_below"]
+    return [(*sweep([(-half, top - high), (half, top - high), (half, top), (-half, top)], line), FRAME)]
+
+
 def ladder(start, end, plane, s: dict) -> list:
     """Upright: it stands in front of the wall at `start` and is climbed from the side of `end`. On the roof: from
     `start` up to `end`."""

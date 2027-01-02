@@ -61,13 +61,26 @@ CLASSES = {
     "RAIL": ("IfcRailing", "GUARDRAIL", "IfcRailing", "IfcRailingType"),
     "WALKWAY": ("IfcDiscreteAccessory", "ROOF WALKWAY", "IfcDiscreteAccessory", "IfcDiscreteAccessoryType"),
     "LADDER": ("IfcDiscreteAccessory", "ROOF LADDER", "IfcDiscreteAccessory", "IfcDiscreteAccessoryType"),
+    "BEAM": ("IfcBeam", "BEAM", "IfcBeam", "IfcBeamType"),
     "VENT": ("IfcStackTerminal", "COWL", "IfcFlowTerminal", "IfcStackTerminalType"),
     "ANCHOR": ("IfcDiscreteAccessory", "ANCHOR EYE", "IfcDiscreteAccessory", "IfcDiscreteAccessoryType"),
     "WINDOW": ("IfcWindow", "SKYLIGHT", "IfcWindow", "IfcWindowStyle"),
     "HATCH": ("IfcWindow", "SKYLIGHT", "IfcWindow", "IfcWindowStyle"),
 }
-ON_LINE = ("GUTTER", "PIPE", "GUARD", "RAIL", "WALKWAY", "LADDER")
+ON_LINE = ("GUTTER", "PIPE", "GUARD", "RAIL", "WALKWAY", "LADDER", "BEAM")
 IN_HOLE = ("WINDOW", "HATCH")
+# how one of them stands, which says nothing of what is bought: not a part of its type
+OF_PLACE = (
+    "neck",
+    "neck_angle",
+    "pipe_top",
+    "pipe_bottom",
+    "into_gutter",
+    "drop",
+    "ladder_foot",
+    "ladder_out",
+    "beam_below",
+)
 
 
 def data_of(element) -> dict | None:
@@ -315,7 +328,7 @@ def _type(maker: Maker, what: str, name: str, mark: str, settings: dict, shape=N
     """The type of this name and these sizes, made when the project has none. shape: for what has it in its type."""
     ifc_class, predefined, _, old = CLASSES[what]
     of_class = old if maker.ifc2x3 else ifc_class + "Type"
-    data = {"what": what, "name": name, "settings": settings}
+    data = {"what": what, "name": name, "settings": {k: v for k, v in settings.items() if k not in OF_PLACE}}
     for found in maker.file.by_type(of_class):
         if data_of(found) == data:
             return found
@@ -333,7 +346,11 @@ def _type(maker: Maker, what: str, name: str, mark: str, settings: dict, shape=N
     tool.Ifc.link(element, obj)
     tool.Root.set_object_name(obj, element)
     tool.Collector.assign(obj, should_clean_users_collection=True)
-    parts = [logic.METAL] if shape is None else list(dict.fromkeys(part for _, _, part in shape))
+    parts = (
+        [logic.FRAME if what == "BEAM" else logic.METAL]
+        if shape is None
+        else list(dict.fromkeys(part for _, _, part in shape))
+    )
     maker._set_materials(element, parts)
     if shape:
         tool.Model.replace_object_ifc_representation(maker.body, obj, maker.bodies(shape))
@@ -384,7 +401,7 @@ def read_line(context, what: str, points, settings: dict, level: float) -> dict:
         else:
             top = start[0] - start[1] + 15  # a little into the gutter's bottom
         bottom = level * MM + settings["pipe_bottom"]
-        if settings["neck"] == "BOTTOM" and end is not None:
+        if settings["neck"] == "BOTTOM" and settings["into_gutter"] and end is not None:
             bottom = end[0] - 20  # it ends in the lower gutter
         return {"line": [[a[0] * MM, a[1] * MM, top], [b[0] * MM, b[1] * MM, bottom]]}
     roofs = Roofs(context, points)
@@ -418,6 +435,8 @@ def shape_of(what: str, place: dict, s: dict) -> list:
         return logic.rails(logic.on_surface(line, planes), s)
     if what == "WALKWAY":
         return logic.walkway(line, s, planes)
+    if what == "BEAM":
+        return logic.beam(line, s)
     return logic.ladder(line[0], line[1], planes[0], s)
 
 

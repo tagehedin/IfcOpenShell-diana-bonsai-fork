@@ -238,6 +238,9 @@ def _copy(context, things: Things, target, kinds: set[str] | None) -> Result:
     result.failed, result.copied = len(skipped), count - sum(1 for o in skipped if o not in goes_to)
     _put_in_place(context, copies, goes_to, up)
     _give_storeys(copies, goes_to, target, up.translation.z)
+    origins = {into for _own, into in goes_to.values()}
+    for origin in origins | {o.parent for o in origins if o.parent is not None}:
+        guard.take_home(origin)
     context.view_layer.update()
     block_members.write_placements(copies.values())
     _fill_walls_that_are_there(copies, twins)

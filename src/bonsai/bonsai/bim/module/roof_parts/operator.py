@@ -42,6 +42,7 @@ THINGS = {
     "LADDER": ("Ladder", "Upright: click its middle at the wall, then out from the wall. On the roof: its foot, then its top. Press Enter", 2, 2, "ALIGN_JUSTIFY"),
     "VENT": ("Vent", "Click where each one stands, then press Enter", 1, 0, "MESH_CYLINDER"),
     "ANCHOR": ("Anchor Eye", "Click where each one stands, then press Enter", 1, 0, "MESH_TORUS"),
+    "BEAM": ("Beam", "Click along its middle line, over the ridge if it goes there, then press Enter. It lies under the roof and follows it", 2, 0, "MOD_BUILD"),
 }  # fmt: skip
 # the sizes each thing has, in the order they are shown
 FIELDS = {
@@ -49,18 +50,20 @@ FIELDS = {
     "WINDOW": ("window_width", "window_height", "frame_side", "frame_end", "frame_above", "frame_below", "sash", "level_reveals", "frame_material", "glass_material"),
     "HATCH": ("hatch_width", "hatch_height", "curb", "curb_height", "frame_material", "metal_material"),
     "GUTTER": ("form", "width", "depth", "drop", "metal_material"),
-    "PIPE": ("diameter", "neck", "neck_angle", "pipe_top", "pipe_bottom", "metal_material"),
+    "PIPE": ("diameter", "neck", "neck_angle", "into_gutter", "pipe_top", "pipe_bottom", "metal_material"),
     "GUARD": ("bars", "bar", "first", "spacing", "posts", "stands", "metal_material"),
     "RAIL": ("bars", "bar", "first", "spacing", "posts", "stands", "metal_material"),
     "WALKWAY": ("walk_width", "walk_thickness", "walk_above", "posts", "metal_material"),
     "LADDER": ("ladder_form", "ladder_width", "ladder_height", "ladder_foot", "ladder_out", "metal_material"),
     "VENT": ("vent_form", "vent_length", "vent_width", "vent_height", "cap_height", "neck_inset", "vent_below", "turn", "metal_material"),
     "ANCHOR": ("anchor_height", "turn", "metal_material"),
+    "BEAM": ("beam_width", "beam_height", "beam_below", "frame_material"),
 }  # fmt: skip
 # what differs from the first values when this thing is chosen
 START = {"GUARD": {"bars": 3, "first": 60, "spacing": 60, "stands": "OUT", "posts": 1000},
          "RAIL": {"bars": 2, "first": 250, "spacing": 250, "stands": "UP", "posts": 1500},
-         "WALKWAY": {"posts": 1500}}  # fmt: skip
+         "WALKWAY": {"posts": 1500}, "BEAM": {"frame_material": "Timber"},
+         "WINDOW": {"frame_material": "Metal RAL 9005"}, "HATCH": {"frame_material": "Metal RAL 9005"}}  # fmt: skip
 OTHER_USES = ("frame_material", "glass_material", "metal_material", "frame_side", "frame_end", "frame_below", "turn")
 _types: list = []  # Blender needs the texts of a list that is made on the spot to stay alive
 
@@ -128,6 +131,11 @@ class ForkRoofPartProperties(bpy.types.PropertyGroup):
         ],
     )
     neck_angle: _size("Bend Angle", 45, 5, "Below the level", " (°)")
+    into_gutter: bpy.props.BoolProperty(
+        name="Down Into Lower Gutter",
+        description="A pipe with its bend at the foot ends in the gutter below. Otherwise at the height of its foot",
+        default=True,
+    )
     pipe_top: _size("Top Without Gutter", 2700, -1e6, "Above the storey, where no gutter is found at the first point")
     pipe_bottom: _size("Foot", 200, -1e6, "Above the storey")
     bars: bpy.props.IntProperty(name="Bars", default=3, min=1, max=10)
@@ -157,6 +165,9 @@ class ForkRoofPartProperties(bpy.types.PropertyGroup):
     neck_inset: _size("Neck Inset", 60, 0, "How much smaller the neck is than its hood, on every side")
     vent_below: _size("Goes Down", 200, 0, "Into the roof")
     turn: bpy.props.FloatProperty(name="Turned (°)", description="Anticlockwise from the X axis", min=-360, max=360)
+    beam_width: _size("Width", 90, 10)
+    beam_height: _size("Height", 270, 10, "Square to the beam")
+    beam_below: _size("Below the Roof", 300, 0, "From the top of the roof down to the top of the beam, straight down")
     anchor_height: _size("Height", 250, 100)
     metal_material: bpy.props.StringProperty(name="Metal", default="Metal RAL 7016")
     frame_material: bpy.props.StringProperty(name="Frame", default="Metal RAL 9005")
@@ -188,6 +199,8 @@ def draw_settings(layout, props) -> None:
         hidden.add("depth")
     if props.what == "LADDER" and props.ladder_form == "ROOF":
         hidden.update(("ladder_height", "ladder_foot"))
+    if props.what == "PIPE" and props.neck == "TOP":
+        hidden.add("into_gutter")
     if props.what == "VENT" and props.vent_form == "PIPE":
         hidden.update(("vent_length", "neck_inset", "turn"))
     for key in FIELDS[props.what]:

@@ -65,6 +65,8 @@ def select_copy(anchor: bpy.types.Object, context: Optional[bpy.types.Context] =
     while queue:
         obj = queue.pop()
         queue += [o for o in obj.children if o.library is None and o.get("bim_block_role")]
+        if obj.get("bim_block_role") in guard.ANCHOR_ROLES and not obj.visible_get():
+            guard.take_home(obj)
         try:
             obj.select_set(True)
         except RuntimeError:

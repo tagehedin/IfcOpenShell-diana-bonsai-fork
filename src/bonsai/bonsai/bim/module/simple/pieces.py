@@ -65,7 +65,7 @@ GROUPS = {
         for run, about in cabinets.RUNS.items()
     ),
     "ROOF_PARTS": (
-        ("The Roof Itself", ("SLOPE", "WINDOW", "HATCH")),
+        ("The Roof Itself", ("SLOPE", "WINDOW", "HATCH", "BEAM")),
         ("Water", ("GUTTER", "PIPE")),
         ("Safety", ("GUARD", "RAIL", "WALKWAY", "LADDER", "ANCHOR")),
         ("Air", ("VENT",)),
