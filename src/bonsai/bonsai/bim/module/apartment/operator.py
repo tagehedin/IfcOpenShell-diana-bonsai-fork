@@ -217,7 +217,10 @@ class WriteApartmentNumber(bpy.types.Operator, tool.Ifc.Operator):
         self.layout.prop(self, "number")
 
     def _execute(self, context):
-        ifc_file, zone, number = tool.Ifc.get(), self._zone(context), self.number.strip()
+        from bonsai.bim.module.block import apartments as block_apartments
+
+        ifc_file, number = tool.Ifc.get(), self.number.strip()
+        zone = block_apartments.own_apartment(next(s for s in _selected_spaces(context) if core.apartment_of(s)))
         other = next((z for z in core.apartments(ifc_file) if z != zone and core.number_of(z) == number), None)
         if number and other is not None:
             self.report({"WARNING"}, f"Another apartment has the number {number} too")  # at another stair it may

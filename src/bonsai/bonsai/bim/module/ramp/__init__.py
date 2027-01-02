@@ -50,6 +50,7 @@ class BIM_PT_fork_ramp(bpy.types.Panel):
         layout.row(align=True).prop(props, "shape", expand=True)
         layout.operator("bim.fork_ramp_draw", icon="GREASEPENCIL")
         layout.prop(props, "to_next_storey")
+        layout.prop(props, "base")
         layout.prop(props, "ramp_name")
         props.draw_settings(layout, drawn=False)
 

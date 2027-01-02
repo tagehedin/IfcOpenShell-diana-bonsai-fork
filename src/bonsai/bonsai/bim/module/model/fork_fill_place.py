@@ -44,8 +44,9 @@ typed = ""  # mm, as typed so far
 
 
 def hole(element_type, type_obj) -> tuple[float, float]:
-    """From where to where the hole goes along the type's own X axis. Its casing lies outside that."""
-    for pset in ("BBIM_Door", "BBIM_Window"):
+    """From where to where the hole goes along the type's own X axis. Its casing lies outside that. No type: an opening
+    without a door."""
+    for pset in ("BBIM_Door", "BBIM_Window") if element_type is not None else ():
         if text := ifcopenshell.util.element.get_pset(element_type, pset, "Data"):
             if width := json.loads(text).get("overall_width"):
                 return 0.0, width * ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())

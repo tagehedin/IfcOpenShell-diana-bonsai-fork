@@ -401,6 +401,27 @@ def _all(context, operator) -> None:
         context.view_layer.objects.active = label.obj
 
 
+class AllRooms(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_all_rooms"
+    bl_label = "Select the Rooms"
+    bl_description = "Select every room of the storey you are on"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        from . import modes
+
+        if tool.Ifc.get() is None or context.mode != "OBJECT" or context.area is None:
+            return False
+        return context.area.type == "VIEW_3D" and modes.mode_of(context.workspace) == "SPACES"
+
+    def execute(self, context):
+        look_again()
+        _all(context, self)
+        context.area.tag_redraw()
+        return {"FINISHED"}
+
+
 def tiles(context, key: str) -> list[Tile]:
     if key == "CHECK":
         there, out = {label.id for label in labels()}, []
@@ -740,4 +761,4 @@ class RoomText(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
-CLASSES = (DrawRoom, DivideRoom, FunctionMenu, RoomText)
+CLASSES = (DrawRoom, DivideRoom, FunctionMenu, RoomText, AllRooms)

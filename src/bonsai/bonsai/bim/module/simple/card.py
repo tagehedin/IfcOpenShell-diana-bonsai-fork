@@ -933,6 +933,7 @@ ITEMS = {
     "MERGE": Item("Merge", BUTTON, None, _run("merge_wall"), "Make one wall of two in line"),
     "UNJOIN": Item("Unjoin", BUTTON, None, _run("unjoin_walls")),
     "HOLE": Item("Cut a Hole", BUTTON, _has_outline, _run("fork_cut_hole"), "Click round a hole through the floor, then Enter"),
+    "FILL_OPENING": Item("Fill an Opening", BUTTON, _can("fork_wall_opening_fill"), _run("fork_wall_opening_fill"), "Take away the opening without a door that was made last"),
     "FILL_HOLE": Item("Fill a Hole", BUTTON, _has_own_hole, _run("fork_fill_hole"), "Take away the hole that was cut last"),
     "POOL_DEPTH": Item("Depth", NUMBER, _of_pool("depth"), _change_pool("depth"), least=0.05),
     "POOL_WATER": Item("Water", NUMBER, _of_pool("water"), _change_pool("water"), "How far below the floor the water lies", 0.0),
@@ -1075,7 +1076,20 @@ CARDS = (
     (
         "IfcWall",
         "Wall",
-        ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FRAME", "FLIP_WALL", "DOOR", "WINDOW", "FRAME_SHOW", "COPY"),
+        (
+            "LENGTH",
+            "HEIGHT",
+            "TYPE",
+            "STOREY",
+            "ABOVE",
+            "FRAME",
+            "FLIP_WALL",
+            "DOOR",
+            "WINDOW",
+            "FILL_OPENING",
+            "FRAME_SHOW",
+            "COPY",
+        ),
     ),
     ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "REPEAT", "FLIP", "HINGES", "SLIDE", "COPY")),
     ("IfcWindow", "Window", ("TYPE", "SILL", "INSET", "SIZE", "REPEAT", "FLIP", "HINGES", "SLIDE", "COPY")),
@@ -1357,10 +1371,13 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
         elif title == "Wall" and roof_walls.stands_on(element):
             keys = [*keys, "OFF_ROOF"]
         chosen = choices(keys, thing, element)
-    found = []
+    found, every = [], ((obj, element), *others)
+    from . import to_storey
+
+    moving = to_storey.leading(every) if others else every
     for key, item in chosen:
         values = []
-        for one, its_element in ((obj, element), *others):
+        for one, its_element in moving if key == "STOREY" else every:
             try:
                 value = item.read(one, its_element) if item.read else True
             except Exception as error:  # an unusual object: the rest of the card still works

@@ -55,6 +55,12 @@ def by_bonsai():
         _applying = before
 
 
+def typed_level(props, flag: str) -> None:
+    """Update callback of rl1 and rl2."""
+    if not _applying and not getattr(props, flag):
+        setattr(props, flag, True)
+
+
 def _active():
     """(object, element, usage) that the header's Edit Tools are about, or None."""
     if not tool.Ifc.get() or tool.Geometry.get_geometry_props().mode == "ITEM":

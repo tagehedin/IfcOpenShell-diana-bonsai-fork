@@ -133,6 +133,7 @@ modules = {
     "turning_stair": None,  # fork: L/U/round stairs with winders as IfcStair (bim/module/turning_stair)
     "ramp": None,  # fork: ramps with landing and guards as IfcRamp (bim/module/ramp)
     "railing": None,  # fork: railings of any kind, by type, along floors and stairs (bim/module/railing)
+    "wall_opening": None,  # fork: an opening in a wall without a door or window; after model (bim/module/wall_opening)
     "frame": None,  # fork: frames of timber or concrete, worked out and priced; after railing (bim/module/frame)
     "roof_parts": None,  # fork: slopes, roof windows, gutters, guards and walkways of a roof (bim/module/roof_parts)
     "analysis": None,  # fork: what a calculation tells, for the tabs Analysis and Cost Estimation (bim/module/analysis)

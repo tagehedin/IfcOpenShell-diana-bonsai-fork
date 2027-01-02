@@ -367,6 +367,9 @@ class BIMModelProperties(PropertyGroup):
     )
     # fork: how deep the next door or window is put in its wall. Until a value is typed it is what its type says
     own_inset: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
+    # fork: whether the level of the next door (rl1) or window (rl2) was typed: then it goes before all others
+    own_rl1: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
+    own_rl2: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
     own_inset_value: bpy.props.FloatProperty(default=0.0, subtype="DISTANCE", options={"SKIP_SAVE"})
     next_inset: bpy.props.FloatProperty(
         name="Inset",
@@ -428,9 +431,21 @@ class BIMModelProperties(PropertyGroup):
         default="BOTTOM",
     )
     # Used for things like walls, doors, flooring, skirting, etc
-    rl1: bpy.props.FloatProperty(name="RL", default=1, subtype="DISTANCE", description="Z offset for walls")
+    rl1: bpy.props.FloatProperty(
+        name="RL",
+        default=1,
+        subtype="DISTANCE",
+        description="Z offset for walls",
+        update=lambda self, context: _value_live().typed_level(self, "own_rl1"),  # fork
+    )
     # Used for things like windows, other hosted furniture, and MEP
-    rl2: bpy.props.FloatProperty(name="RL", default=1, subtype="DISTANCE", description="Z offset for windows")
+    rl2: bpy.props.FloatProperty(
+        name="RL",
+        default=1,
+        subtype="DISTANCE",
+        description="Z offset for windows",
+        update=lambda self, context: _value_live().typed_level(self, "own_rl2"),  # fork
+    )
     # fork: columns and piles. Its own value: the level left over from a wall or door would put columns there
     rl_column: bpy.props.FloatProperty(
         name="RL", default=0, subtype="DISTANCE", description="Height of the column's foot above the storey"

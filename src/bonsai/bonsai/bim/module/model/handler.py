@@ -28,7 +28,8 @@ from bonsai.bim.module.model import opening, product, profile, task
 def load_post(*args):
     # fork: a depth in the wall that was typed when the file was saved is not for the doors of another day
     if bpy.context.scene:
-        tool.Model.get_model_props().own_inset = False
+        props = tool.Model.get_model_props()
+        props.own_inset = props.own_rl1 = props.own_rl2 = False  # nor is a height that was typed
 
     # TODO: the goal is to slowly remove these API listeners. In hindsight it
     # isn't a good idea because it leads to domino events being triggered. It's

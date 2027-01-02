@@ -249,17 +249,24 @@ def is_filling_supported(element) -> bool:
     return element is not None and element.is_a() in ("IfcDoor", "IfcWindow")
 
 
-def get_filling_z(wall_obj: bpy.types.Object, relative_level: float) -> float:
+def get_filling_z(wall_obj: bpy.types.Object, relative_level: float, typed: bool = False) -> float:
     """World height of a new door or window: relative_level above the floor of the wall's storey. A wall often
-    starts below its floor, so its bottom edge is only used when it has no storey or that level is not on the wall."""
+    starts below its floor, so its bottom edge is only used when it has no storey, or when nobody typed the level
+    and there is no wall at that height."""
     corners = [wall_obj.matrix_world @ Vector(c) for c in wall_obj.bound_box]
     bottom, top = min(c.z for c in corners), max(c.z for c in corners)
     container = ifcopenshell.util.element.get_container(tool.Ifc.get_entity(wall_obj))
     if container and container.is_a("IfcBuildingStorey") and (storey := tool.Ifc.get_object(container)):
         z = storey.matrix_world.translation.z + relative_level
-        if bottom - 0.001 <= z < top:
+        if typed or bottom - 0.001 <= z < top:
             return z
     return wall_obj.matrix_world.translation.z + relative_level
+
+
+def next_level(element) -> tuple[float, bool]:
+    """The level of the next door or window, and whether somebody typed it."""
+    props = tool.Model.get_model_props()
+    return (props.rl1, props.own_rl1) if element.is_a("IfcDoor") else (props.rl2, props.own_rl2)
 
 
 class FilledOpeningGenerator:
@@ -283,7 +290,6 @@ class FilledOpeningGenerator:
             already positioned the filling intentionally.
         :return: None if there was no errors, otherwise returns a string with error message.
         """
-        props = tool.Model.get_model_props()
         opening_thickness_si = 0.0
 
         filling = tool.Ifc.get_entity(filling_obj)
@@ -329,8 +335,7 @@ class FilledOpeningGenerator:
                     new_matrix = new_matrix @ Matrix.Rotation(radians(180.0), 4, "Z")
 
                 if should_set_z_level:
-                    relative_level = props.rl1 if filling.is_a("IfcDoor") else props.rl2
-                    new_matrix.translation.z = get_filling_z(voided_obj, relative_level)
+                    new_matrix.translation.z = get_filling_z(voided_obj, *next_level(filling))
                 else:
                     new_matrix.translation.z = filling_obj.matrix_world.copy().translation.z
 

@@ -32,7 +32,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.block import guard, ifc_store, nested
+from bonsai.bim.module.block import apartments, guard, ifc_store, nested
 from bonsai.bim.module.block import members as block_members
 from bonsai.bim.module.block import mirror as block_mirror
 
@@ -173,6 +173,7 @@ def copy_into(
                 by_storey.setdefault(storey, []).append(new)
     for storey, objs in by_storey.items():
         block_members.assign_storey(storey, objs)
+    apartments.settle({tool.Ifc.get_entity(o): tool.Ifc.get_entity(new) for o, new in copies.items()}, source, target)
 
     # The places go to the IFC now, not at the next save: clash, drawings, schedules and BCF read the IFC
     context.view_layer.update()

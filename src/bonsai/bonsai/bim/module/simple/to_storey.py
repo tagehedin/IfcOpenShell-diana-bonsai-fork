@@ -50,9 +50,22 @@ def name(obj, element) -> str | None:
     return (storey.Name or "Unnamed") if storey else "None"
 
 
+def leading(found) -> list:
+    """Of several selected (object, element): those that don't go along with another one of them. A door goes with its
+    wall, and a part with the whole."""
+    chosen = {element for _obj, element in found}
+
+    def goes_along(element) -> bool:
+        fills = getattr(element, "FillsVoids", None)
+        wall = tool.Spatial.get_host_element(element) if fills else None
+        return wall in chosen or ifcopenshell.util.element.get_aggregate(element) in chosen
+
+    return [(obj, element) for obj, element in found if not goes_along(element)] or list(found)
+
+
 def choose() -> None:
     """The storeys as in the ladder, the highest first."""
-    now = {storey_of(e) for _o, e in card.subjects(bpy.context)}
+    now = {storey_of(e) for _o, e in leading(card.subjects(bpy.context))}
     now = now.pop().id() if len(now) == 1 and None not in now else 0
 
     def draw(menu, context):

@@ -214,6 +214,9 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
     def _wants_snap(self, event) -> bool:
         return event.ctrl if self._needs_wall() else super()._wants_snap(event)
 
+    def _type_object(self):
+        return tool.Ifc.get_object(self.relating_type)
+
     def _aim_at_wall(self, context, event) -> None:
         """Remember the wall under the mouse and let the preview stand in it."""
         self.wall_hit = fork_linked_hole.aimed = None
@@ -244,7 +247,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
                 self._aim_at_linked_hole(context, event)
                 return
             local = obj.matrix_world.inverted() @ location
-        frame, type_obj, text = wall_frame(obj), tool.Ifc.get_object(self.relating_type), None
+        frame, type_obj, text = wall_frame(obj), self._type_object(), None
         if frame is None or type_obj is None or curved_wall.is_curved(tool.Ifc.get_entity(obj)):
             local.x = round(local.x, 2)  # 10 mm steps from the start of the wall
         else:
@@ -258,9 +261,9 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
     def _aim_at_linked_hole(self, context, event) -> None:
         """A wall of a linked file has its holes already: the door is put in the one that is pointed at."""
-        if event.ctrl or (point := fork_linked_hole.pointed_at(context, event)) is None:
+        if event.ctrl:
             return
-        found = fork_linked_hole.aim(context, point, self.relating_type, tool.Ifc.get_object(self.relating_type))
+        found = fork_linked_hole.aim(context, event, self.relating_type, tool.Ifc.get_object(self.relating_type))
         if found is None:
             return
         fork_linked_hole.aimed, PolylineDecorator.wall_text = found
@@ -300,7 +303,7 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         """How far the door or window will stand from both ends of a curved wall, for the label at the mouse."""
         from bonsai.bim.module.model import curved_wall
 
-        type_obj = tool.Ifc.get_object(self.relating_type)
+        type_obj = self._type_object()
         if type_obj is None or not curved_wall.is_curved(tool.Ifc.get_entity(wall_obj)):
             return ()
         centre = curved_wall._local_centre(type_obj)
@@ -503,6 +506,13 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
                 self._place_typed(context, event)
                 return {"RUNNING_MODAL"}
             self.handle_keyboard_input(context, event)
+
+        # fork: Enter is a click for what goes in a wall, if it was pressed here and not to take the tool
+        if self._needs_wall() and event.type in {"RET", "NUMPAD_ENTER"}:
+            pressed, self.enter_pressed = getattr(self, "enter_pressed", False), event.value == "PRESS"
+            if pressed and event.value == "RELEASE":
+                self._place_in_wall(context, event)
+            return {"RUNNING_MODAL"}
 
         if not self.tool_state.is_input_on and event.value == "RELEASE" and event.type == "LEFTMOUSE":
             self._place_in_wall(context, event)

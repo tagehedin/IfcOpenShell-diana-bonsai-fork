@@ -488,11 +488,9 @@ def glue(obj: bpy.types.Object, target_obj: bpy.types.Object) -> str | None:
     local = frame.to_local(matrix.translation)
     height = obj.dimensions.z
     if local.z + height < frame.z0 or local.z > frame.z1:
-        props = tool.Model.get_model_props()
-        relative_level = props.rl1 if element.is_a("IfcDoor") else props.rl2
         matrix = matrix.copy()
         matrix.translation = frame.matrix @ local
-        matrix.translation.z = opening.get_filling_z(target_obj, relative_level)
+        matrix.translation.z = opening.get_filling_z(target_obj, opening.next_level(element)[0])
     return rehost(obj, target_obj, matrix)
 
 

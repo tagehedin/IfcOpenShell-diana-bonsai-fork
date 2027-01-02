@@ -103,6 +103,8 @@ classes = (
     explore_menu.Key,
     explore_menu.Pick,
     build.ChooseType,
+    build.DeleteType,
+    build.AddOpening,
     build.Settings,
     card.Number,
     card.GlassHeight,

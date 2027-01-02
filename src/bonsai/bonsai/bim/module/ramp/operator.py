@@ -124,6 +124,15 @@ class ForkRampProperties(RampSettings, bpy.types.PropertyGroup):
         default=True,
         description="Take the height from the active storey and the one above it",
     )
+    base: bpy.props.FloatProperty(
+        name="Base (mm)", default=0, min=-50000, max=50000, precision=0, description="Where it starts, above the storey"
+    )
+
+
+def next_rise(props) -> float:
+    """How high the next ramp will be."""
+    found = next_storey_rise() if props.to_next_storey else None
+    return props.rise if found is None else found - props.base
 
 
 def active_ramp(context):
@@ -196,7 +205,7 @@ class DrawRamp(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
 
     def build(self, context, start, end):
         props = context.window_manager.fork_ramp
-        z = tool.Root.get_default_container_elevation()
+        z = tool.Root.get_default_container_elevation() + props.base / 1000
         turn = Matrix.Rotation(math.atan2(end[1] - start[1], end[0] - start[0]), 4, "Z")
         settings = dict(props.to_dict(), run=round(math.dist(start, end) * 1000, 1))
         try:
@@ -215,10 +224,13 @@ class DrawRamp(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         props = context.window_manager.fork_ramp
         if props.to_next_storey:
             rise = next_storey_rise()
+            if rise is not None and rise - props.base < 50:
+                self.report({"ERROR"}, "The ramp starts above the next storey. Change its Base")
+                return {"CANCELLED"}
             if rise is None:
                 self.report({"ERROR"}, "There is no storey above the active one. Turn off Up to the Next Storey.")
                 return {"CANCELLED"}
-            props.rise = rise
+            props.rise = rise - props.base
         PolylineOperator.invoke(self, context, event)
         self.tool_state.use_default_container = True
         self.set_initial_plane_method(context, event, "XY")

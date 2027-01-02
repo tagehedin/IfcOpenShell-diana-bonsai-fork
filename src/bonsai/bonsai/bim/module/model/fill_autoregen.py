@@ -209,6 +209,11 @@ def _finalize() -> None:
     _pending.clear()
     if not tool.Ifc.get():
         return
+    from bonsai.bim.module.geometry import fork_apply_menu
+
+    if fork_apply_menu.take_back():  # Blender's Apply is no move
+        _moved_all.clear()
+        return
     objs = moved_fillings(bpy.data.objects.get(n) for n in names)
     moved = list(_moved_all)
     _moved_all.clear()

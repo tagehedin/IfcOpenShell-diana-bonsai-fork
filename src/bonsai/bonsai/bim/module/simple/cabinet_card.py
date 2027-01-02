@@ -16,14 +16,14 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 """What a kitchen cabinet or a wardrobe is behind its front, the row it stands in, and the letter a plan writes on it
-and on other fittings, on its card (fork)."""
+and on other pieces of furniture, on its card (fork)."""
 
 import bpy
 
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets import builder, logic, row
 from bonsai.bim.module.furniture import builder as furniture
-from bonsai.bim.module.furniture import fittings
+from bonsai.bim.module.furniture import foliage
 from bonsai.bim.module.furniture import logic as pieces
 
 
@@ -59,18 +59,14 @@ def edit_row() -> None:
     bpy.ops.bim.fork_cabinets_row("INVOKE_DEFAULT")
 
 
-FIXED = (*fittings.KINDS, "WC", "BASIN", "BATH", "HOB")  # the card of a chair does not ask for a letter
-
-
 def _letter(element) -> str | None:
     """None for what has no letter to change."""
     if data := builder.data_of(element):
         return logic.letter_of(data)
     data = furniture.data_of(element)
-    if data is None:
+    if data is None or data["kind"] in foliage.KINDS:  # trees and people are no furniture
         return None
-    letter = pieces.letter_of(data)
-    return letter if letter or data["kind"] in FIXED else None
+    return pieces.letter_of(data)
 
 
 def letter_of(_obj, element) -> str | None:

@@ -62,8 +62,13 @@ NAMES = {
 FIRST = ("FireRating", "AcousticRating", "LoadBearing", "ThermalTransmittance")
 # the kind of type says whether it is external, the status belongs to each element, and the slope to the roof
 LEFT_OUT = ("IsExternal", "Status", "PitchAngle")
+# what the glass lets through: in a property set of its own, where Daylight and Energy read it
+GLAZING = "Pset_DoorWindowGlazingType"
+U_VALUE, SUN = "ThermalTransmittance", "SolarHeatGainTransmittance"
+PART = "PART"  # the measure of these: a part of the whole, 0 to 1
 # lengths, angles and such of the other classes come from their shape
 MEASURES = ("IfcLabel", "IfcIdentifier", "IfcText", "IfcBoolean", "IfcThermalTransmittanceMeasure")
+NUMBERS = ("IfcThermalTransmittanceMeasure", PART)
 _kind_items: list = []  # Blender needs the texts of a list that is made on the spot to stay alive
 
 
@@ -156,6 +161,7 @@ class Value(bpy.types.PropertyGroup):
     """One property of the set; its own name is that of the IFC property."""
 
     measure: bpy.props.StringProperty()
+    pset: bpy.props.StringProperty()  # another property set than that of its class
     was: bpy.props.StringProperty()  # as it stands in the type
     text: bpy.props.StringProperty(name="Value", description="Empty: the property is left out")
     choice: bpy.props.EnumProperty(
@@ -163,13 +169,17 @@ class Value(bpy.types.PropertyGroup):
     )
 
     def wrong(self) -> bool:
-        return self.measure == "IfcThermalTransmittanceMeasure" and bool(self.text.strip()) and self.number() is None
+        return self.measure in NUMBERS and bool(self.text.strip()) and self.number() is None
 
     def number(self) -> float | None:
         try:
-            value = float(self.text.strip().replace(",", "."))
+            value = float(self.text.strip().removesuffix("%").replace(",", "."))
         except ValueError:
             return None
+        if self.measure == PART:
+            if value >= 5 or "%" in self.text:  # 53 is 53 %, but 1.2 is a slip
+                value = round(value / 100, 4)
+            return value if 0 < value <= 1 else None
         return value if 0 <= value < 1000 else None
 
     def shown(self) -> str:
@@ -185,7 +195,7 @@ class Value(bpy.types.PropertyGroup):
     def value(self):
         if self.measure == "IfcBoolean":
             return {"YES": True, "NO": False}.get(self.choice)
-        if self.measure == "IfcThermalTransmittanceMeasure":
+        if self.measure in NUMBERS:
             return self.number()
         return self.text.strip() or None
 
@@ -333,6 +343,45 @@ def _start(thing: str, type_id: int = 0) -> None:
         value = p.values.add()
         value.name, value.measure = name, measure
         value.read(now.get(name))
+    if thing in new_opening.PSETS:
+        _start_glass(element_type if type_id else None)
+
+
+def _light() -> str:
+    """What the light through the glass is called: IFC2X3 has only this one."""
+    return "Translucency" if tool.Ifc.get_schema() == "IFC2X3" else "VisibleLightTransmittance"
+
+
+def _start_glass(element_type) -> None:
+    from bonsai.bim.module.daylight import model as daylight
+
+    now = (ifcopenshell.util.element.get_pset(element_type, GLAZING) or {}) if element_type else {}
+    light = daylight.light_through(element_type) if element_type else None
+    for name, number in ((_light(), light), (SUN, now.get(SUN))):
+        value = props().values.add()
+        value.name, value.measure, value.pset = name, PART, GLAZING
+        value.read(number)
+
+
+def _has_glass(p) -> bool:
+    opening = new_opening.props()
+    return p.thing == "WINDOW" or not opening.has_size or opening.leaf != "BOARD"
+
+
+def _changed(every: bool = False) -> dict[str, dict]:
+    """{property set, empty for that of its class: what has changed in it}. every: what is filled in, for a new type."""
+    p, found = props(), {}
+    for v in p.values:
+        if v.pset and not _has_glass(p) or v.shown() == v.was or every and v.value() is None:
+            continue
+        found.setdefault(v.pset, {})[v.name] = v.value()
+    return found
+
+
+def _write_glass(ifc_file, element_type, values: dict) -> None:
+    from bonsai.bim.module.energy import window_values
+
+    window_values.put(ifc_file, element_type, GLAZING, values)
 
 
 def full_name() -> str:
@@ -383,7 +432,13 @@ def problems() -> list[str]:
             found.append(f"{layer.source} has two new names")
     looks = set(_look_names(None, None, ""))
     found += [f"There is no surface style named {name}" for name in _chosen_looks().values() if name not in looks]
-    found += [f"{_words(v.name)} has to be a number" for v in p.values if v.wrong()]
+    found += [
+        f"{'LT' if v.name != SUN else 'g'} is a number between 0 and 1, such as 0.53"
+        if v.pset
+        else f"{_words(v.name)} has to be a number"
+        for v in p.values
+        if v.wrong() and (not v.pset or _has_glass(p))
+    ]
     return found
 
 
@@ -665,10 +720,13 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
             layout.label(text="This type has a shape instead of layers")
         if p.thing in new_opening.PSETS:
             new_opening.draw(layout, p.thing)
+            self.draw_glass(layout, p)
         if len(p.values):
             self.draw_values(layout, p)
-        for text in problems():
-            layout.label(text=text, icon="ERROR")
+        # One line that is always there: one that comes and goes moves the field from under the one who types
+        wrong = problems()
+        more = f"  (and {len(wrong) - 1} more)" if len(wrong) > 1 else ""
+        layout.label(text=wrong[0] + more if wrong else "", icon="ERROR" if wrong else "BLANK1")
 
     @staticmethod
     def draw_layers(layout, p, ifc_file, element_type):
@@ -727,11 +785,28 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
                 box.label(text=f"{layer.source} gets this name everywhere. Write it above")
 
     @staticmethod
+    def draw_glass(layout, p):
+        """What the calculations of daylight and energy need. Empty: nothing is written, and they assume something."""
+        names = {U_VALUE: "U", _light(): "LT", SUN: "g"}
+        box = layout.box().column()
+        box.label(text="U-value in W/m²K, and the light (LT) and sun's heat (g) through the glass, 0 to 1")
+        row = box.row(align=True)
+        for name, text in names.items():
+            if (value := p.values.get(name)) is None:
+                continue
+            part = row.row(align=True)
+            part.alert = value.wrong()
+            part.enabled = name == U_VALUE or _has_glass(p)
+            part.prop(value, "text", text=text)
+
+    @staticmethod
     def draw_values(layout, p):
         box = layout.box().column()
         box.label(text="Properties")
         grid = box.grid_flow(row_major=True, columns=2, even_columns=True, align=False)
         for value in p.values:
+            if p.thing in new_opening.PSETS and (value.pset or value.name == U_VALUE):
+                continue  # above, with the glass
             split = grid.split(factor=0.5)
             split.alert = value.wrong()
             split.label(text=_words(value.name))
@@ -772,12 +847,14 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
         element_type = new_opening.make(p.thing, name, context)
         if p.mark.strip():
             _write_mark(ifc_file, element_type)
-        values = {v.name: v.value() for v in p.values if v.value() is not None}
-        if values:
+        changed = _changed(every=True)
+        if values := changed.get(""):
             pset = ifcopenshell.api.pset.add_pset(
                 ifc_file, product=element_type, name=_pset_of(p.thing, element_type).Name
             )
             ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties=values)
+        if glass := changed.get(GLAZING):
+            _write_glass(ifc_file, element_type, glass)
         self.offer(element_type)
         self.report({"INFO"}, f"{element_type.Name} is made")
         return {"FINISHED"}
@@ -814,7 +891,8 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
             layer_set.LayerSetName = element_type.Name
         if p.thing in new_opening.PSETS:
             self.write_opening(element_type, twin, p)
-        values = {v.name: v.value() for v in p.values if v.shown() != v.was}
+        changes = _changed()
+        values, glass = changes.get("", {}), changes.get(GLAZING)
         if p.kind_was and p.kind != p.kind_was:
             of_class, predefined, values["IsExternal"] = logic.KINDS[p.kind]
             if not (ifc_file.schema == "IFC2X3" and of_class == "IfcWallType"):
@@ -829,6 +907,9 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
             else:
                 pset = ifcopenshell.api.pset.add_pset(ifc_file, product=changed, name=pset_name)
             ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties=dict(values))
+        for changed in (element_type, twin) if glass else ():
+            if changed is not None:
+                _write_glass(ifc_file, changed, glass)
         if len(p.layers) and layer_set is not None and _write_layers(ifc_file, layer_set, _write_materials(ifc_file)):
             slab.DumbSlabPlaner().regenerate_from_layer_set(layer_set)
             wall.DumbWallPlaner().regenerate_from_layer_set(layer_set)

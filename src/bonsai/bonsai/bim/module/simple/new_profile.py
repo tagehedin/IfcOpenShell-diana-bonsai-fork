@@ -230,8 +230,8 @@ class NewProfileType(bpy.types.Operator, tool.Ifc.Operator):
             swatch = row.row(align=True)
             swatch.ui_units_x = 1.6
             swatch.prop(p.material, "colour", text="")
-        for text in problems():
-            layout.label(text=text, icon="ERROR")
+        wrong = problems()  # the line is always there: one that comes and goes moves the fields while one types
+        layout.label(text=wrong[0] if wrong else "", icon="ERROR" if wrong else "BLANK1")
 
     def _execute(self, context):
         p, ifc_file = props(), tool.Ifc.get()

@@ -31,7 +31,7 @@ import ifcopenshell.util.element
 from mathutils import Matrix
 
 import bonsai.tool as tool
-from bonsai.bim.module.apartment import core as apartment_core
+from bonsai.bim.module.apartment import copies as apartment_copies
 from bonsai.bim.module.block import copies as block_copies
 from bonsai.bim.module.block import guard, ifc_store, nested
 from bonsai.bim.module.block import members as block_members
@@ -386,27 +386,5 @@ def _number(copies: dict, source, target) -> int:
         elif one.is_a("IfcDoor") or one.is_a("IfcWindow"):
             if logic.is_door_number(one.Tag or "", old):
                 one.Tag = logic.renumber(one.Tag, old, new)
-    new_rooms = {one for one in made.values() if one.is_a("IfcSpace")}
-    for zone in apartment_core.apartments(ifc_file) if new_rooms else ():
-        # Copied, a room is in the apartment of its source
-        rooms = [r for r in apartment_core.rooms_of(zone) if r not in new_rooms]
-        copied = [made[r] for r in rooms if r in made]
-        if not copied:
-            continue
-        if len(copied) < len(rooms):  # some rooms of an apartment are no apartment
-            apartment_core._unassign(ifc_file, copied)
-            for room in copied:
-                if ifcopenshell.util.element.get_pset(room, apartment_core.ROOM_PSET, "Lägenhetsnummer"):
-                    apartment_core._edit_pset(ifc_file, room, apartment_core.ROOM_PSET, {"Lägenhetsnummer": None})
-            continue
-        data = ifcopenshell.util.element.get_pset(zone, apartment_core.PSET) or {}
-        data = {k: v for k, v in data.items() if k != "id" and v is not None}
-        new_zone = apartment_core.create(ifc_file, copied, logic.renumber(zone.Name or "", old, new))
-        if number := data.get("Lägenhetsnummer"):
-            data["Lägenhetsnummer"] = logic.renumber(number, old, new)
-            for room in copied:
-                number = {"Lägenhetsnummer": data["Lägenhetsnummer"]}
-                apartment_core._edit_pset(ifc_file, room, apartment_core.ROOM_PSET, number)
-        if data:
-            apartment_core._edit_pset(ifc_file, new_zone, apartment_core.PSET, data)
+    apartment_copies.settle(ifc_file, made, lambda text: logic.renumber(text, old, new), may_repeat=True)
     return kept

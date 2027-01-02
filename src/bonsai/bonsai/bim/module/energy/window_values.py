@@ -135,17 +135,17 @@ class WindowValues(bpy.types.Operator, tool.Ifc.Operator):
             sun = {
                 k: v for k, v in sun.items() if v is not None or ("g" if k.startswith("Solar") else "LT") not in kept
             }
-            _put(file, target, common, heat)
-            _put(file, target, GLAZING, sun)
+            put(file, target, common, heat)
+            put(file, target, GLAZING, sun)
             for one in ue.get_types(target) if target.is_a("IfcTypeObject") else ():
-                _put(file, one, common, heat, only_own=True)
-                _put(file, one, GLAZING, sun, only_own=True)
+                put(file, one, common, heat, only_own=True)
+                put(file, one, GLAZING, sun, only_own=True)
         many = f"{len(found)} types" if len(found) > 1 else next(iter(found.values()))[0].Name or "the window"
         self.report({"INFO"}, f"Written on {many}. Work out Energy and Daylight again to see what it means")
         return {"FINISHED"}
 
 
-def _put(file, element, name: str, new: dict, only_own: bool = False) -> None:
+def put(file, element, name: str, new: dict, only_own: bool = False) -> None:
     """only_own: a window that has a value of its own would keep it, whatever its type says. So it gets the new one too."""
     own = ue.get_pset(element, name, should_inherit=False) or {}
     if only_own:

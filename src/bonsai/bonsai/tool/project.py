@@ -394,6 +394,7 @@ class Project(bonsai.core.tool.Project):
         props.length = 1
         props.rl1 = 0
         props.rl2 = 1
+        props.own_rl1 = props.own_rl2 = False  # fork: nobody typed these
         props.x = 0.5
         props.y = 0.5
         props.z = 0.5

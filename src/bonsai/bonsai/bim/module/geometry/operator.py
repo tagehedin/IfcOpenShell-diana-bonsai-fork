@@ -1548,6 +1548,12 @@ class OverrideDuplicateMove(bpy.types.Operator):
                 linked=linked,
                 active_object=context.active_object,
             )
+        if of_copies:  # fork: the rooms of a copied block are no part of the original's apartment
+            from bonsai.bim.module.block import apartments as block_apartments
+            from bonsai.bim.module.block import guard as block_guard
+
+            of_blocks = {tool.Ifc.get_entity(o) for o in expanded_objects if block_guard.is_protected(o)}
+            block_apartments.settle({old: new[0] for old, new in old_to_new.items() if old in of_blocks and new})
 
         # Restore parent aggregate relationships, but only for parents that were NOT duplicated
         for old_elem, new_elems in old_to_new.items():

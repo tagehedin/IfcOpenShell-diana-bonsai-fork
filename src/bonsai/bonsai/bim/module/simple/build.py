@@ -20,8 +20,11 @@
 that is clicked is drawn at once. Nothing has to be deselected first."""
 
 import bpy
+import ifcopenshell.api.material
+import ifcopenshell.api.root
 import ifcopenshell.util.element
 
+import bonsai.bim.handler
 import bonsai.tool as tool
 from bonsai.bim.module.model import type_memory
 
@@ -39,6 +42,7 @@ THINGS = {
 }  # fmt: skip
 # what the last one shows as well, eight in a row, in the order they are used. To add a tool, add a line
 OTHERS = {
+    "INCLINE": ("Ramp", "builtin.select_box", None, "fork_ramp_draw", "BIM_PT_fork_ramp", [[(2, 20), (22, 20), (22, 9), (2, 20)], [(5, 11), (15, 5.5)], [(11, 4.5), (15, 5.5), (13.5, 9)]]),
     "GLASS": ("Curtain Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
     "GRID": ("Grid", "builtin.select_box", None, "fork_grid_draw", "", [[(7, 3), (7, 21)], [(16, 3), (16, 21)], [(3, 8), (21, 8)], [(3, 17), (21, 17)]]),
     "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
@@ -77,6 +81,7 @@ ALL_CHIPS = 7  # so many are all shown: a button for the rest would only hide on
 ON_A_PAGE = 8
 page = 0  # of the bar
 current = ""  # the thing on the bar that was started last
+bare = False  # the door tool cuts openings without a door
 _before = ""  # the one that was put down last: Space takes it again
 _first: dict[str, int] = {}  # thing: how many types are left out before the ones that are offered
 
@@ -221,13 +226,13 @@ def is_finish(element_type) -> bool:
 
 def put_down() -> None:
     """Nothing in hand, and the usual things on the bar again."""
-    global current, page, _before
+    global current, page, _before, bare
     from . import explore_menu, next_values
 
     _before = current or _before
     explore_menu.show(explore_menu.CLOSED)
     next_values.keep(current)  # taken again it stands where it stood
-    current, page = "", 0
+    current, page, bare = "", 0, False
     bpy.ops.wm.tool_set_by_id(name="builtin.select_box")
 
 
@@ -241,6 +246,7 @@ class Build(bpy.types.Operator):
     type_id: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
     draw: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"}, description="Also when it was not in hand")
     again: bpy.props.BoolProperty(default=True, options={"SKIP_SAVE"}, description="Draw when it is in hand already")
+    bare: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"}, description="With Door: an opening without one")
 
     @classmethod
     def poll(cls, context):
@@ -251,7 +257,7 @@ class Build(bpy.types.Operator):
         return tool.Ifc.get() is not None and context.space_data is not None and context.space_data.type == "VIEW_3D"
 
     def invoke(self, context, event):
-        global current, page
+        global current, page, bare
         from . import palette
 
         if self.thing == "OTHER":  # what is in hand stays there
@@ -267,7 +273,8 @@ class Build(bpy.types.Operator):
         from . import explore_menu, next_values, pieces
 
         explore_menu.show(explore_menu.GROUPS if self.thing == "EXPLORE" else explore_menu.CLOSED)
-        draw = self.draw or bool(self.type_id) or (self.again and is_chosen(context, self.thing))
+        draw = self.draw or self.bare or bool(self.type_id) or (self.again and is_chosen(context, self.thing))
+        bare = self.thing == "DOOR" and not self.type_id and (self.bare or (bare and current == "DOOR"))
         before, current = current, self.thing
         if set(type_memory.STANDING).intersection({of_class, ALL[before][2] if before else ""}):
             type_memory.restore_height()  # not that of a selected element
@@ -284,6 +291,11 @@ class Build(bpy.types.Operator):
                 self.report({"WARNING"}, f"{name} cannot be drawn right now")
                 return {"CANCELLED"}
             start("INVOKE_DEFAULT", **settings)
+            return {"FINISHED"}
+        if bare:  # needs no type
+            list_types(class_of(self.thing))
+            if draw:
+                bpy.ops.bim.fork_wall_opening_draw("INVOKE_DEFAULT")
             return {"FINISHED"}
         offered, of_class = [i for i, _name in types(self.thing)], class_of(self.thing)
         list_types(of_class)
@@ -363,6 +375,28 @@ class Draw(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class AddOpening(bpy.types.Operator):
+    bl_idname = "bim.fork_simple_opening"
+    bl_label = "Add Opening"
+    bl_description = (
+        "An opening in a wall without a door or a window. With a wall and shapes selected: the shapes cut the wall"
+    )
+    bl_options = {"INTERNAL"}
+
+    @classmethod
+    def poll(cls, context):
+        from . import modes
+
+        return context.mode == "OBJECT" and bool(modes.mode_of(context.workspace))
+
+    def invoke(self, context, event):
+        if not Build.poll(context):  # not where one builds: nothing, rather than Blender's menu for the same key
+            return {"CANCELLED"}
+        if len(context.selected_objects) > 1:
+            return bpy.ops.bim.add_opening("EXEC_DEFAULT", True)
+        return bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing="DOOR", bare=True)
+
+
 class StepType(bpy.types.Operator):
     bl_idname = "bim.fork_simple_step_type"
     bl_label = "Next Type"
@@ -395,6 +429,8 @@ class StepType(bpy.types.Operator):
             obj.select_set(False)
         list_types(class_of(current))
         now = chosen_type()
+        global bare
+        bare = False
         wanted = ids[max(0, min(ids.index(now) + self.step, len(ids) - 1))] if now in ids else ids[0]
         if wanted != now:
             tool.Model.get_model_props().relating_type_id = str(wanted)
@@ -438,6 +474,62 @@ class ChooseType(bpy.types.Operator):
         return bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing=self.thing, type_id=int(self.type_id))
 
 
+def _both_hands(element_type) -> list:
+    """The type, and the same door or window hung on its other side: one thing to choose, so one to delete."""
+    from bonsai.bim.module.model import door_hinge
+
+    twin = door_hinge.find_twin(element_type) if thing_of(element_type) in TWO_HANDED else None
+    return [element_type] + ([twin] if twin is not None and _turns_over(element_type.id()) else [])
+
+
+class DeleteType(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_simple_delete_type"
+    bl_label = "Delete Type"
+    bl_description = "Delete the chosen type. One that something in the project has stays"
+    bl_options = {"UNDO", "INTERNAL"}
+
+    type_id: bpy.props.IntProperty(options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return tool.Ifc.get() is not None
+
+    def _execute(self, context):
+        from bonsai.bim.module.type.operator import RemoveType
+
+        ifc_file = tool.Ifc.get()
+        try:
+            element_type = ifc_file.by_id(self.type_id)
+        except RuntimeError:
+            return {"CANCELLED"}
+        name, thing, both = element_type.Name or "The type", thing_of(element_type), _both_hands(element_type)
+        used = sum(len(ifcopenshell.util.element.get_types(t)) for t in both)
+        if used:
+            self.report(
+                {"WARNING"}, f"{name} stays: {used} {'has' if used == 1 else 'have'} it. Give them another type first"
+            )
+            return {"CANCELLED"}
+        for one in both:
+            layers = ifcopenshell.util.element.get_material(one, should_inherit=False)
+            RemoveType._detach_type_material_set(one)  # others may share its layers
+            if (obj := tool.Ifc.get_object(one)) is not None:
+                tool.Geometry.delete_ifc_object(obj)
+            else:
+                ifcopenshell.api.root.remove_product(ifc_file, product=one)
+            is_set = layers is not None and layers.is_a() in ("IfcMaterialLayerSet", "IfcMaterialProfileSet")
+            if is_set and not ifc_file.get_total_inverses(layers):
+                ifcopenshell.api.material.remove_material_set(ifc_file, material=layers)
+        bonsai.bim.handler.refresh_ui_data()
+        if thing:
+            list_types(class_of(thing))
+            left = [i for i, _name in types(thing)]
+            if left and chosen_type() not in left:
+                tool.Model.get_model_props().relating_type_id = str(left[0])
+        tool.Blender.update_viewport()
+        self.report({"INFO"}, f"{name} is deleted")
+        return {"FINISHED"}
+
+
 def _close_when_drawing(window) -> None:
     """A form closes when the pointer leaves it, but not when its own Draw button has started a tool, which gets the
     pointer's moves instead: the form then stayed on top of what one draws. Showing the same screen again closes it."""
@@ -474,6 +566,9 @@ class Settings(bpy.types.Operator):
     def invoke(self, context, event):
         _name, tool_id, of_class, _operator, panel, _icon = ALL[self.thing]
         if not of_class:
+            if self.thing in ("STAIR", "INCLINE"):  # the panel shows a selected one, and this is about the next
+                for obj in context.selected_objects:
+                    obj.select_set(False)
             _close_when_drawing(context.window)
             return bpy.ops.wm.call_panel("INVOKE_DEFAULT", name=panel, keep_open=True)
         for obj in context.selected_objects:

@@ -26,12 +26,14 @@ import bonsai.tool as tool
 from bonsai.bim.module.base_point import logic as base_point
 from bonsai.bim.module.model import value_live
 from bonsai.bim.module.model.grid import parse_spacings
+from bonsai.bim.module.ramp.operator import next_rise as next_ramp
 from bonsai.bim.module.town import logic as town
 from bonsai.bim.module.turning_stair.operator import next_rise
 from bonsai.bim.module.vaulted_roof import operator as vaults
 
 from . import card, pieces
 
+LEVELS = {"rl1": "own_rl1", "rl2": "own_rl2"}  # of doors and windows: whether it was typed
 LONGEST = 120  # of a name, or a list of names
 
 
@@ -62,6 +64,8 @@ class Next(NamedTuple):
             if self.of == "fork_furniture" and self.prop == "width" and holder.kind in pieces.foliage.KINDS:
                 holder.depth *= number / holder.width  # there is no depth in the row: a tree stays as round as it is
             setattr(holder, self.prop, round(number) if isinstance(getattr(holder, self.prop), int) else number)
+            if not self.of and self.prop in LEVELS:
+                setattr(holder, LEVELS[self.prop], True)
             if self.turns_off:
                 setattr(holder, self.turns_off, False)
 
@@ -170,6 +174,18 @@ VALUES = {
             of="fork_turning_stair",
         ),
     ),
+    "INCLINE": (
+        Next("Width", "width", 0.3, "Width of the next ramp", of="fork_ramp"),
+        Next("Rise", "rise", 0.05, "From floor to floor", of="fork_ramp", turns_off="to_next_storey", seen=next_ramp),
+        Next("Base", "base", about="How high above the storey the next ramp starts", of="fork_ramp"),
+        Next(
+            "",
+            "shape",
+            about="The next ramp is one slope, or goes up to a landing and back",
+            choices=(("U", "U Shape"), ("STRAIGHT", "Straight")),
+            of="fork_ramp",
+        ),
+    ),
     "RAILING": (
         Next("Base", "base", about="How high above the storey the next one stands", of="fork_railing"),
         Next(
@@ -205,6 +221,13 @@ VALUES = {
     "BEAM": (Next("Length", "extrusion_depth", 0.001, "Length of the next one"),),
     "MEMBER": (Next("Length", "extrusion_depth", 0.001, "Length of the next one"),),
 }
+
+
+OPENING = (  # the door tool without a door
+    Next("Width", "width", 0.05, "Width of the next opening", of="fork_wall_opening"),
+    Next("Height", "height", 0.05, "Height of the next opening", of="fork_wall_opening"),
+    Next("Level", "level", about="Height of the next opening's foot above the storey", of="fork_wall_opening"),
+)
 
 
 def _town(prop: str, label: str, least: float, about: str) -> Next:
@@ -348,6 +371,11 @@ ROOF_PARTS = {
 
 def of_thing(thing: str) -> tuple:
     """The values of the next one. Those of a town depend on what is drawn of it."""
+    if thing == "DOOR":
+        from . import build
+
+        if build.bare:
+            return OPENING
     if thing == "BLOCK" and not pieces.of(thing):
         return ()
     if thing == "UNDERLAY":
@@ -390,6 +418,8 @@ def keep(thing: str) -> None:
     for value in of_thing(thing):
         if not value.of:
             _kept[thing, value.prop] = getattr(props, value.prop)
+            if value.prop in LEVELS:
+                _kept[thing, LEVELS[value.prop]] = getattr(props, LEVELS[value.prop])
     if not props.own_inset:  # nothing typed: the next type says it again
         _kept.pop((thing, "next_inset"), None)
 
@@ -411,6 +441,8 @@ def change_tool(before: str, now: str) -> None:
         if kept is not None and getattr(props, value.prop) != kept:
             with value_live.by_bonsai():
                 setattr(props, value.prop, kept)
+        if value.prop in LEVELS:
+            setattr(props, LEVELS[value.prop], _kept.get((now, LEVELS[value.prop]), False))
 
 
 def shown(value: Next) -> str:

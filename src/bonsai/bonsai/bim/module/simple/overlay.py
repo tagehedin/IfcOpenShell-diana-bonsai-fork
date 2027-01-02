@@ -753,7 +753,8 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
             _draw_explore(s, y0)
         return
     chosen = build.chosen_type()
-    chips = [(name, ("build", thing, i), i == chosen) for i, name in build.types(thing)]
+    bare = thing == "DOOR" and build.bare
+    chips = [(name, ("build", thing, i), i == chosen and not bare) for i, name in build.types(thing)]
     if choices := pieces.row(thing):
         chips = [(name, ("piece", thing, kind), kind == pieces.chosen(thing)) for kind, name in choices]
         if thing in pieces.FIRST and len(pieces.of(thing)) > pieces.SHOWN:
@@ -774,6 +775,7 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         )
         if chosen and chosen in [i for i, _name in build.types(thing)]:
             chips.insert(0, ("Edit", ("edit_type", thing, chosen), False))
+            chips.append(("Delete", ("delete_type", thing, chosen), False))
         if thing in MAKES:
             chips.append(("+", ("new_type", thing), False))
         if thing == "COLUMN" and chosen and len(tool.Spatial.get_grid_props().grid_axes):
@@ -782,7 +784,10 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
             chips.append(("Along Edges", ("railing_edges",), False))
     if thing == "BLOCK" and not pieces.of(thing):
         chips = [("No blocks yet. Select what belongs together, then Make Block", ("nothing",), False)]
-    values = next_values.of_thing(thing) if chosen or not build.ALL[thing][2] else ()
+    if thing == "DOOR":  # a choice of its own, after the types
+        after = sum(1 for _name, action, _on in chips if action[0] in ("build", "edit_type"))
+        chips.insert(after, ("Opening", ("opening",), bare))
+    values = next_values.of_thing(thing) if chosen or bare or not build.ALL[thing][2] else ()
     parts = [(v, f"{v.label} " if v.label else "", next_values.shown(v)) for v in values]
     room = sum(_width(label + value, size) + 20 * u for _v, label, value in parts)
     most = min(170 * u, (s.right - s.left - 24 * u - room) / len(chips))
@@ -795,7 +800,13 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         s.button(x, y0, x + w, y0 + 26 * u, action)
         if on:
             _card(x + 8 * u, y0 + 2 * u, x + w - 8 * u, y0 + 4.5 * u, HOT, 1.2 * u)
-        _write(name, x + 10 * u, y0 + 9 * u, size, TEXT if action[0] in ("build", "piece") or len(chips) == 1 else DIM)
+        _write(
+            name,
+            x + 10 * u,
+            y0 + 9 * u,
+            size,
+            TEXT if action[0] in ("build", "piece", "opening") or len(chips) == 1 else DIM,
+        )
         x += w
     for v, label, value in parts:
         w = _width(label + value, size) + 20 * u
@@ -1469,6 +1480,8 @@ class Press(bpy.types.Operator):
             return found[_hover[1]].note if _hover[1] < len(found) else ""
         return {
             "room": "Choose this room. Shift: one more",
+            "opening": "An opening in a wall without a door or a window",
+            "delete_type": "Delete the chosen type. One that something has stays, and it says how many have it",
             "storey": (
                 "Show every storey. Double click to change the name of the project"
                 if _hover and _hover[2:] == ("ALL",)
@@ -1638,6 +1651,10 @@ class Press(bpy.types.Operator):
             more.press(*rest)
         elif what == "edit_type":
             make_type(rest[0], rest[1])
+        elif what == "opening":
+            bpy.ops.bim.fork_simple_build("INVOKE_DEFAULT", thing="DOOR", bare=True)
+        elif what == "delete_type":
+            bpy.ops.bim.fork_simple_delete_type("EXEC_DEFAULT", True, type_id=rest[1])
         elif what == "next":
             bpy.ops.bim.fork_simple_next("INVOKE_DEFAULT", thing=rest[0], prop=rest[1])
         elif what == "bar":

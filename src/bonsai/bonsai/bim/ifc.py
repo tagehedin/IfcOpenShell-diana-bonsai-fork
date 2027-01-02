@@ -500,11 +500,24 @@ class IfcStore:
                 # Bonsai devs to remember to handle the "cancel" state (i.e.
                 # detect escape keypress) and return {"FINISHED"}, we instead
                 # always enforce an undo step.
-                bpy.ops.ed.undo_push(message=f"Cancel {operator.bl_idname}")
+                # fork: but not for a tool that was put down without making anything: Ctrl+Z seemed to do nothing then,
+                # and what had been made before, such as a type, stayed
+                if cls._has_changed(operator):
+                    bpy.ops.ed.undo_push(message=f"Cancel {operator.bl_idname}")
                 end_top_level_operator()
         else:
             end_top_level_operator()
         return result
+
+    @staticmethod
+    def _has_changed(operator: tool.Ifc.Operator) -> bool:
+        """fork: Has a modal operator that is about to end done anything that has to be undone?"""
+        ifc_file = tool.Ifc.get()
+        if ifc_file and ifc_file.transaction and ifc_file.transaction.operations:
+            return True
+        last = IfcStore.history[-1] if IfcStore.history else None
+        # every transaction begins with one operation that does nothing
+        return bool(last) and last["key"] == IfcStore.current_transaction and len(last["operations"]) > 1
 
     @staticmethod
     def begin_transaction(operator: tool.Ifc.Operator) -> None:

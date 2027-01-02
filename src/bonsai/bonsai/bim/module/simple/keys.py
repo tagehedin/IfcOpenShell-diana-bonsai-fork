@@ -89,6 +89,10 @@ def register() -> None:
     # In the keymap of Object Mode, because Blender's own Space, playing an animation, is asked before "3D View"
     objects = config.keymaps.new(name="Object Mode", space_type="EMPTY")
     _items.append((objects, objects.keymap_items.new("bim.fork_simple_draw", "SPACE", "PRESS")))
+    # before Blender's own: the menu of Proportional Editing, and Select All, which takes everything there is
+    item = objects.keymap_items.new("bim.fork_simple_opening", "O", "PRESS", shift=True, head=True)
+    _items.append((objects, item))
+    _items.append((objects, objects.keymap_items.new("bim.fork_simple_all_rooms", "A", "PRESS", head=True)))
     _pick(objects, "CLICK")
     always = config.keymaps.new(name="Object Non-modal", space_type="EMPTY")
     # Tab itself is Bonsai's (OverrideModeSetEdit), which hands it on where Simple is

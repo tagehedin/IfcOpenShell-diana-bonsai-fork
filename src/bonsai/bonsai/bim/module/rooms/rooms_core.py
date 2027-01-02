@@ -83,7 +83,8 @@ CORNER_INSET = 0.3  # m, free height is also measured this far in from the room 
 
 # Room functions: (name, required free height in m). 2.40 m in rooms for more than temporary stay,
 # 2.10 m in rooms for temporary stay (older BBR 3:3111/3:312, still current practice). The 2.10 list
-# is the word list of A-Sidan's Revit tool Rumsdata.
+# is the word list of an office's Revit tool. Gym, Bastu and Omklädningsrum are not in it: which of the two
+# heights they have is our reading of the same rule (unverified).
 ROOM_FUNCTIONS: list[tuple[str, float]] = [
     ("Sovrum", 2.40),
     ("Vardagsrum", 2.40),
@@ -95,6 +96,7 @@ ROOM_FUNCTIONS: list[tuple[str, float]] = [
     ("Mötesrum", 2.40),
     ("Personalrum", 2.40),
     ("Samlingslokal", 2.40),
+    ("Gym", 2.40),
     ("Hall", 2.10),
     ("Entré", 2.10),
     ("Groventré", 2.10),
@@ -104,6 +106,8 @@ ROOM_FUNCTIONS: list[tuple[str, float]] = [
     ("Bad", 2.10),
     ("WC", 2.10),
     ("Dusch", 2.10),
+    ("Bastu", 2.10),
+    ("Omklädningsrum", 2.10),
     ("Tvätt", 2.10),
     ("Klädkammare", 2.10),
     ("Förråd", 2.10),
@@ -133,6 +137,7 @@ FUNCTION_LABELS = {
     "Mötesrum": "Meeting Room",
     "Personalrum": "Staff Room",
     "Samlingslokal": "Assembly Room",
+    "Gym": "Gym",
     "Hall": "Hall",
     "Entré": "Entrance",
     "Groventré": "Utility Entrance",
@@ -142,6 +147,8 @@ FUNCTION_LABELS = {
     "Bad": "Bathroom",
     "WC": "WC",
     "Dusch": "Shower",
+    "Bastu": "Sauna",
+    "Omklädningsrum": "Changing Room",
     "Tvätt": "Laundry",
     "Klädkammare": "Walk-in Closet",
     "Förråd": "Storage",
