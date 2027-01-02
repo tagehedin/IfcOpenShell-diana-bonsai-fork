@@ -22,16 +22,19 @@ Everything is worked out on the paper: x to the right and y up in the drawing, i
 
 from __future__ import annotations
 
+import re
 import time
 from typing import NamedTuple
 
 import bpy
+import ifcopenshell.util.element
+import ifcopenshell.util.unit
 import numpy as np
 from bpy_extras.view3d_utils import location_3d_to_region_2d
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import drawing_view
+from bonsai.bim.module.cad2 import drawing_view, layer_colours
 from bonsai.bim.module.model import fork_outer_first
 
 CORNER_PX, FACE_PX, AROUND_PX = 14.0, 11.0, 10.0
@@ -39,6 +42,7 @@ SLOW_RAY = 0.003  # s: in a large project one look down at what lies below takes
 MANY = 400  # faces: more than a wall with layers and windows has
 STRAIGHT = 0.02  # sine: pieces of a face that go on in the same direction have no corner between them
 JAMB = 0.06  # m: a corner of a wall this close to a door is the door's opening, and moves with the door
+STUD = re.compile(r"regel|\bregl|\bstud", re.I)  # names of a wall's layers
 NOT_MEASURED = ("IfcAnnotation", "IfcSpace", "IfcGrid", "IfcOpeningElement", "IfcVirtualElement")
 
 
@@ -60,6 +64,8 @@ class Paper:
         self.point, self.normal = drawing_view.cut_plane(camera)
         self.depth = float((self.inverse @ np.append(self.point, 1.0))[2])
         self._cuts: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
+        self.studs = False  # partitions are measured to their studs, not to the boards on them
+        self._layers: dict[int, tuple | None] = {}
         self.slow = False  # what lies below the cut is then only looked for where the pointer rests
         self._things, self._boxes = self._cut_through(context)
         self._levels = self._storeys()
@@ -145,6 +151,41 @@ class Paper:
         self._cuts[key] = pieces, corners
         return pieces, corners
 
+    def _stud_faces(self, element) -> tuple | None:
+        """(axis across the wall, where the layers with studs begin and end) in the wall's own coordinates."""
+        if (key := element.id()) not in self._layers:
+            self._layers[key] = None
+            external = ifcopenshell.util.element.get_pset(element, "Pset_WallCommon", "IsExternal")
+            if element.is_a("IfcWall") and not external:  # an outer wall is measured to its finished inside
+                unit = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+                axis, layers = layer_colours.layers_of(element, unit)
+                names = {i: tool.Ifc.get().by_id(i).Name or "" for *_, i in layers if i}
+                faces = {round(v, 5) for low, high, i in layers if STUD.search(names.get(i, "")) for v in (low, high)}
+                if faces and all(map(np.isfinite, faces)):
+                    self._layers[key] = axis, np.array(sorted(faces))
+        return self._layers[key]
+
+    def _to_studs(self, element, matrix, some: tuple[np.ndarray, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+        """Of a partition only the faces of its studs, its ends and its openings."""
+        if not self.studs or element is None or (wanted := self._stud_faces(element)) is None:
+            return some
+        axis, faces = wanted
+        inverse = np.linalg.inv(np.array(matrix))[axis]
+
+        def across(points: np.ndarray) -> np.ndarray:
+            flat = points.reshape(-1, 2)
+            world = np.column_stack((flat, np.full(len(flat), self.depth), np.ones(len(flat)))) @ self.matrix.T
+            return (world @ inverse).reshape(points.shape[:-1])
+
+        pieces, corners = some
+        if len(pieces):
+            v = across(pieces)
+            along = np.abs(v[:, 1] - v[:, 0]) < 0.0005
+            pieces = pieces[~along | (np.abs(v[:, :1] - faces).min(axis=1) < 0.0006)]
+        if len(corners):
+            corners = corners[np.abs(across(corners)[:, None] - faces).min(axis=1) < 0.0006]
+        return pieces, corners
+
     def _hits(self, context, depsgraph, mouse) -> list[tuple]:
         ways = [(0, 0)] + [(AROUND_PX * x, AROUND_PX * y) for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1), (0.7, 0.7), (-0.7, 0.7), (-0.7, -0.7), (0.7, -0.7))]  # fmt: skip
         out, seen, direction = [], set(), Vector(self.normal)
@@ -169,11 +210,11 @@ class Paper:
     def place(self, context, mouse, moving: bool = False) -> Place:
         depsgraph = context.evaluated_depsgraph_get()
         here = self.on_paper(mouse)
-        there = [(0, e, self._cut(o, m, depsgraph), o, m) for o, m, e in self._cut_here(here)]
+        there = [(0, e, self._to_studs(e, m, self._cut(o, m, depsgraph)), o, m) for o, m, e in self._cut_here(here)]
         best = self._nearest(here, there)
         if best is None or not self.slow:  # what is cut is nearly always what is measured, and is found at once
             if not (moving and self.slow):
-                there += [(1, e, self._seen(o, m, face, depsgraph), o, m) for o, m, face, e in self._hits(context, depsgraph, mouse)]  # fmt: skip
+                there += [(1, e, self._to_studs(e, m, self._seen(o, m, face, depsgraph)), o, m) for o, m, face, e in self._hits(context, depsgraph, mouse)]  # fmt: skip
                 best = self._nearest(here, there)
         if best is None:  # what is built goes first: a floor's top is usually at the same place
             best = self._nearest(here, self._levels)

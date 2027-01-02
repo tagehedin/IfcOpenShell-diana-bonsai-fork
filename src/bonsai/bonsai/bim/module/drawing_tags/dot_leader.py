@@ -77,12 +77,14 @@ def draw_view(decorator, context, obj: bpy.types.Object) -> None:
     place = points(obj)
     if len(place) < 2:
         return
-    mm = decorator._mm_to_px(context)
+    mm = decorator._mm_to_px(context) / 1000.0  # in spite of its name it is pixels to a metre of paper
     line = _from_text(list(worldspace_to_winspace(place, context)), GAP * mm)
-    r, middle = DOT * mm, line[-1]
-    ring = [middle + Vector((r * math.cos(a), r * math.sin(a), 0.0)) for a in (i * math.pi / 4 for i in range(8))]
-    n = len(line)
-    edges = [(i, i + 1) for i in range(n - 1)] + [(n + i, n + (i + 1) % 8) for i in range(8)]
-    edges += [(n + i, n + i + 4) for i in range(4)]
-    decorator.draw_lines(context, obj, line + ring, edges)
+    r, middle, n = DOT * mm, line[-1], len(line)
+    edges = [(i, i + 1) for i in range(n - 1) if (line[i + 1] - line[i]).length > 1.0]
+    ring = []
+    if r > 1.0:
+        ring = [middle + Vector((r * math.cos(a), r * math.sin(a), 0.0)) for a in (i * math.pi / 4 for i in range(8))]
+        edges += [(n + i, n + (i + 1) % 8) for i in range(8)] + [(n + i, n + i + 4) for i in range(4)]
+    if edges:
+        decorator.draw_lines(context, obj, line + ring, edges)
     decorator.draw_text(context, obj, place[0])

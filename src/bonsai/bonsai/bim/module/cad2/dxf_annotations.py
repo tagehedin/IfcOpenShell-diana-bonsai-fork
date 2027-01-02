@@ -562,6 +562,8 @@ def dimension_text(figure: str, measured: float) -> str:
     plain number, and inside a prefix/suffix ("ca 975 MIN" -> "ca <> MIN") when that number is the measurement.
     Anything else (a description shown instead of the measurement, "EQ") is written as it is, so the DXF says
     what the PDF says."""
+    if figure.isdigit() and abs(int(figure) - measured) < 0.6 and int(figure) != math.floor(measured + 0.5):
+        return figure  # half a millimetre: CAD would round it the other way
     if not figure or re.fullmatch(r"[\d.,\s]+", figure):
         return "<>"
     runs = list(_NUMBER_RUN.finditer(figure))

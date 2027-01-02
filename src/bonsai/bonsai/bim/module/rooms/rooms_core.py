@@ -876,7 +876,7 @@ def room_data_values(ifc_file: ifcopenshell.file, data: dict) -> tuple[dict, dic
     scale = unit_scale(ifc_file)
     area_scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "AREAUNIT")
     mm_digits = max(0, round(-math.log10(0.001 / scale)))
-    m2_digits = max(0, round(-math.log10(0.01 / area_scale)))
+    m2_digits = max(0, round(-math.log10(0.0001 / area_scale)))
 
     def length(m):
         return round(m / scale, mm_digits)
@@ -926,7 +926,7 @@ def write_room_data(ifc_file: ifcopenshell.file, space, data: dict) -> None:
     # Whole millimetres and hundredths of a square metre, as in the Revit tool, rounded in the
     # project's own unit so that 16072 mm is stored as 16072.0 and not 16071.999999.
     mm_digits = max(0, round(-math.log10(0.001 / scale)))
-    m2_digits = max(0, round(-math.log10(0.01 / area_scale)))
+    m2_digits = max(0, round(-math.log10(0.0001 / area_scale)))
 
     def length_value(m):
         return round(m / scale, mm_digits)

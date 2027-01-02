@@ -163,6 +163,9 @@ def find_best_precision(fractional_inches, max_precision=256, base_tolerance=0.0
 
 # This function stolen from https://github.com/kevancress/MeasureIt_ARCH/blob/dcf607ce0896aa2284463c6b4ae9cd023fc54cbe/measureit_arch_baseclass.py
 # MeasureIt-ARCH is GPL-v3
+HALF_MM = 0.05  # fork: coordinates far from the origin are this exact; without it alike rooms got 3012 and 3013
+
+
 def format_distance(
     value,
     isArea=False,
@@ -420,6 +423,8 @@ def format_distance(
             if hide_units is False:
                 fmt += " mm"
             d_mm = value * (1000)
+            if not decimal_places and abs(d_mm) > HALF_MM:  # fork: 3012.5 is 3012 in every copy of a room
+                d_mm -= math.copysign(HALF_MM, d_mm)
             tx_dist = fmt % d_mm
 
         # Otherwise Use Adaptive Units

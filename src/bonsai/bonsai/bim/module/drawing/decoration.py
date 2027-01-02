@@ -809,7 +809,8 @@ class DimensionDecorator(BaseDecorator):
             }
             base_pos = p0 + text_dir * 0.5
             if place:  # fork: as on paper
-                mm, right = self._mm_to_px(context), text_dir.normalized()
+                # _mm_to_px gives pixels to a metre of paper, in spite of its name
+                mm, right = self._mm_to_px(context) / 1000.0, text_dir.normalized()
                 base_pos = p0 + (right * place[0] + perpendicular * place[1]) * mm
                 if place[2]:
                     bent = [(p0 + (right * a + perpendicular * b) * mm).to_3d() for a, b in place[2]]

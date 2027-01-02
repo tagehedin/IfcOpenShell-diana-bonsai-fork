@@ -18,7 +18,7 @@
 
 import bpy
 
-from . import draw_tool, ifc_store, manage, operator, prop, selection, ui
+from . import draw_tool, ifc_store, manage, notes, operator, prop, selection, ui
 
 classes = (
     operator.CreateBlock,
@@ -42,6 +42,7 @@ classes = (
     draw_tool.DrawBlock,
     draw_tool.MoveOrigin,
     draw_tool.TurnBlock,
+    notes.RepeatNotes,
     prop.BIMBlockDefinition,
     prop.BIMBlockProperties,
     ui.BIM_PT_blocks,

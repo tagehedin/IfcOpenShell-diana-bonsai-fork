@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 
 import numpy as np
 from mathutils import Vector
@@ -65,8 +66,20 @@ class Sheet:
         self.mm = 1000.0 * frame.scale
         document = tool.Drawing.get_drawing_document(drawing)
         path = tool.Drawing.get_document_uri(document) if document else None
-        self.is_drawn = bool(path and os.path.isfile(path))
+        if path and os.path.isfile(path):
+            skip = {*skip, *self.gone(path)}
         self.paper = white.Paper.of(path, (right - self.left) * self.mm, (self.top - low) * self.mm, skip)
+
+    @staticmethod
+    def gone(path: str) -> set[str]:
+        """Notes in the picture of the drawing that have been deleted since it was made."""
+        with open(path, encoding="utf-8") as picture:
+            guids = set(re.findall(r"GlobalId-([0-9A-Za-z_$]{22})", picture.read()))
+        return (
+            guids
+            - {e.GlobalId for e in tool.Ifc.get().by_type("IfcAnnotation")}
+            - {e.GlobalId for e in tool.Ifc.get().by_type("IfcElement")}
+        )
 
     def on(self, x: float, y: float) -> tuple[float, float]:
         return (x - self.left) * self.mm, (self.top - y) * self.mm

@@ -34,7 +34,7 @@ GROUPS = (
         "Dimensions",
         (
             ("chain", "Chain", "Dimension the selected walls: ends, openings and walls that meet them, outside the building. Only in plans", [[(3, 15), (21, 15)], [(4, 11), (4, 19)], [(10, 11), (10, 19)], [(14, 11), (14, 19)], [(20, 11), (20, 19)]]),
-            ("DIMENSION", "Dimension", "Click two corners or faces, then where the line goes. Select what it measures to type another distance", TICKS),
+            ("DIMENSION", "Dimension", "Click two corners or faces, then where the line goes. S measures to the studs. Select what it measures to type another distance", TICKS),
             ("grid", "Grid", "Dimension the grid of this plan, outside the building. Press again when the grid has changed", [[(7, 8), (7, 21)], [(17, 8), (17, 21)], [(3, 13), (21, 13)], ((7, 5), 3), ((17, 5), 3)]),
             ("walls", "Fit to Walls", "Give the selected dimensions a point at every wall, door and window beside them", [*TICKS, [(9, 4), (9, 19)], [(14, 4), (14, 19)]]),
             ("LEVEL", "Level", "The height of a floor in a plan, or of a level in a section", [[(4, 19), (20, 19)], [(8, 11), (12, 18), (16, 11), (8, 11)]]),
@@ -49,6 +49,7 @@ GROUPS = (
             ("TEXT", "Text", "A text. Edit Text on its card changes it", [[(5, 5), (19, 5)], [(12, 5), (12, 19)]]),
             ("TEXT_LEADER", "Leader", "A text with a line to what it is about", [[(3, 20), (10, 9), (21, 9)], [(12, 5), (20, 5)]]),
             ("tags", "Tags", "Mark doors, windows, rooms and walls with what the model says: choose which. Press again after changes", [[(5, 7), (14, 7), (20, 12), (14, 17), (5, 17), (5, 7)]]),
+            ("copies", "To All Copies", "Write the notes of the selected block copy in its other copies too: dimensions, texts, tags and lines. Press again after changes", [[(4, 4), (13, 4), (13, 13), (4, 13), (4, 4)], [(8, 16), (8, 20), (20, 20), (20, 8), (16, 8)], [(6, 8), (11, 8)], [(11, 17), (17, 17)]]),
             ("callout", "Callout", "Draw a frame round a part and get it as a drawing in a larger scale", [[(4, 4), (15, 4), (15, 13), (4, 13), (4, 4)], [(15, 13), (21, 20)]]),
         ),
     ),
@@ -108,7 +109,7 @@ def start(context, key: str, operator) -> None:
         operator.report({"WARNING"}, "Open the drawing to write on first")
         return
     menus.show(drawing_menu.MODE, "")
-    names = {"chain": "fork_dimension_chain", "grid": "fork_dimension_grid", "walls": "dimension_to_walls", "tags": "fork_simple_tags", "callout": "fork_callout_frame", "DIMENSION": "fork_draw_dimension"}  # fmt: skip
+    names = {"chain": "fork_dimension_chain", "grid": "fork_dimension_grid", "walls": "dimension_to_walls", "tags": "fork_simple_tags", "callout": "fork_callout_frame", "copies": "fork_block_notes", "DIMENSION": "fork_draw_dimension"}  # fmt: skip
     if key in names:
         getattr(bpy.ops.bim, names[key])("INVOKE_DEFAULT", True)
         return
@@ -198,6 +199,10 @@ def _draw_tools(s, right: float, top: float) -> None:
 
 def _usable(key: str) -> bool:
     """Is what it needs selected? It can be pressed all the same, and says what is missing."""
+    if key == "copies":
+        from bonsai.bim.module.block import notes
+
+        return notes.source(bpy.context) is not None
     if key not in ("chain", "walls"):
         return True
     selected = [e for obj in bpy.context.selected_objects[:200] if (e := tool.Ifc.get_entity(obj))]

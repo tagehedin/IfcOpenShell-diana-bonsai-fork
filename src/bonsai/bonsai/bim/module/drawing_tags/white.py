@@ -60,17 +60,24 @@ class Paper:
             tag, words = el.tag.replace(SVG, ""), (el.get("class") or "").split()
             if tag in ("defs", "style", "marker", "pattern", "clipPath", "mask", "image", "symbol", "title", "desc"):
                 return
-            if "cut-fill" in words or any(w.startswith("GlobalId-") and w[9:] in skip for w in words):
+            if "cut-fill" in words:
                 return
-            if any(isinstance(c.tag, str) and any(f"GlobalId-{g}" in (c.get("class") or "") for g in skip) for c in el) and tag == "text":  # fmt: skip
+            if tag == "text":  # the note's own GlobalId stands at its lines
+                words += [w for c in el for w in (c.get("class") or "").split()]
+            if any(w.startswith("GlobalId-") and w[9:] in skip for w in words):
                 return
             if "IfcAnnotation" in words or "annotation" in words:
                 weight = NOTE
             if "FLOORPATTERN" in (el.get("data-layer") or "") or any("FLOORPATTERN" in w for w in words):
                 weight = LIGHT
+            if "IfcCovering" in words:  # the joints between tiles
+                weight = LIGHT
             m = m @ parse_transform(el.get("transform"))
-            number = lambda name: float(el.get(name, 0) or 0)
-            if tag in ("g", "a"):
+
+            def number(name: str) -> float:
+                return float(el.get(name, 0) or 0)
+
+            if tag in ("svg", "g", "a"):
                 for child in el:
                     walk(child, m, weight)
             elif tag == "use":
@@ -101,7 +108,9 @@ class Paper:
     def _read_text(self, el, m) -> None:
         spans = el.findall(f"{SVG}tspan") or [el]
         x, y = float(el.get("x", 0) or 0), float(el.get("y", 0) or 0)
-        anchor, baseline = el.get("text-anchor") or "start", el.get("dominant-baseline") or ""
+        style = dict(part.split(":", 1) for part in (el.get("style") or "").replace(" ", "").split(";") if ":" in part)
+        anchor = style.get("text-anchor") or el.get("text-anchor") or "start"
+        baseline = style.get("dominant-baseline") or el.get("dominant-baseline") or ""
         turn = math.atan2(m[1, 0], m[0, 0])
         for i, span in enumerate(spans):
             words = "".join(span.itertext()).strip()
@@ -111,7 +120,7 @@ class Paper:
             size = 1.8 if "small" in classes else 5.0 if {"header", "GRID"} & set(classes) else 2.5
             w = text_width(words, size)
             dx = {"middle": 0.0, "end": -w / 2}.get(anchor, w / 2)
-            dy = {"middle": 0.0, "hanging": size / 2}.get(baseline, -size / 2) + i * size * 1.65
+            dy = {"middle": 0.0, "central": 0.0, "hanging": size / 2}.get(baseline, -size / 2) + i * size * 1.65
             (cx, cy) = _moved(m, [(x + dx, y + dy)])[0]
             self.take(cx, cy, w, size, turn)
 

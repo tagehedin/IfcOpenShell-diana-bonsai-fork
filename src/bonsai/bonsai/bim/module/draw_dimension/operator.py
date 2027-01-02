@@ -29,6 +29,7 @@ from mathutils import Vector
 
 import bonsai.core.drawing
 import bonsai.tool as tool
+from bonsai.bim.module.drawing.helper import HALF_MM
 
 from . import references
 from .snap import Paper, Place
@@ -37,6 +38,7 @@ ORANGE, WHITE, SHADE = (0.95, 0.31, 0.12, 1.0), (0.93, 0.94, 0.93, 1.0), (0.13, 
 ON_LINE_PX = 9.0  # this close to the line of another dimension it goes on that line
 SQUARE = 0.01  # sine: this little off, the two places are straight across from each other
 _job: dict = {}
+_to_studs = False  # as the tool was left
 
 
 def direction(places: list[Place], mouse) -> np.ndarray:
@@ -118,7 +120,8 @@ class DrawDimension(bpy.types.Operator):
     bl_idname = "bim.fork_draw_dimension"
     bl_label = "Dimension"
     bl_description = (
-        "Click two corners or faces, then where the line goes. Ctrl click adds more places to the same line"
+        "Click two corners or faces, then where the line goes. Ctrl click adds more places to the same line. "
+        "S: measure partitions to their studs"
     )
 
     @classmethod
@@ -132,6 +135,7 @@ class DrawDimension(bpy.types.Operator):
         self.area, self.region = context.area, context.region
         context.region_data.view_perspective = "CAMERA"
         self.paper = Paper(context, references.active_camera())
+        self.paper.studs = _to_studs
         self.places: list[Place] = []
         self.hover: Place | None = None
         self.mouse = (event.mouse_region_x, event.mouse_region_y)
@@ -176,7 +180,8 @@ class DrawDimension(bpy.types.Operator):
     def words(self) -> list[str]:
         if len(self.places) < 2:
             first = "Click the first corner or face" if not self.places else "Click the second"
-            return [first, "Backspace: one back", "Esc: done"] if self.places else [first, "Esc: done"]
+            studs = "S: to the finished walls" if self.paper.studs else "S: to the studs of partitions"
+            return [first, studs, *(("Backspace: one back",) if self.places else ()), "Esc: done"]
         if self.adding:
             return ["Click one more place for the same line"]
         return ["Click where the line goes", "Ctrl click: one more place", "Backspace: one back", "Esc: start again"]
@@ -219,6 +224,9 @@ class DrawDimension(bpy.types.Operator):
                 self.end(context)
                 return {"FINISHED"}
             self.places = []
+        elif event.value == "PRESS" and event.type == "S" and not (event.ctrl or event.alt):
+            global _to_studs
+            self.paper.studs = _to_studs = not self.paper.studs
         elif event.value == "PRESS" and event.type == "BACK_SPACE":
             self.places = self.places[:-1]
         elif event.type == "Z" and event.ctrl and event.value == "PRESS":
@@ -287,7 +295,7 @@ class DrawDimension(bpy.types.Operator):
                 lines += [tuple(screen(place.at)), tuple(end)]
             for (a, b), (p, q) in zip(zip(ends, ends[1:]), zip(points, points[1:])):
                 lines += [tuple(a), tuple(b)]
-                labels.append(((a + b) / 2, f"{np.linalg.norm(q - p) * 1000:.0f}"))
+                labels.append(((a + b) / 2, f"{np.linalg.norm(q - p) * 1000 - HALF_MM:.0f}"))
         gpu.state.blend_set("ALPHA")
         if lines:
             shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
@@ -297,7 +305,7 @@ class DrawDimension(bpy.types.Operator):
             batch_for_shader(shader, "LINES", {"pos": [(float(x), float(y), 0.0) for x, y in lines]}).draw(shader)
         for (x, y), text in labels:
             _label(x, y, text, u)
-        _label(self.mouse[0], self.mouse[1] - 34 * u, self.words()[0], u)
+        _label(self.mouse[0], self.mouse[1] - 34 * u, self.words()[0] + (" (studs)" if self.paper.studs else ""), u)
         gpu.state.blend_set("NONE")
 
 

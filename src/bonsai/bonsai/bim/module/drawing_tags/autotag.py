@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Optional
@@ -249,9 +250,9 @@ def readable_angle(direction: Optional[Vector]) -> float:
     if direction is None:
         return 0.0
     a = math.atan2(direction.y, direction.x)
-    if a > math.pi / 2 + 1e-6:
+    if a > math.pi / 2 + 1e-3:
         a -= math.pi
-    elif a <= -math.pi / 2 + 1e-6:
+    elif a <= -math.pi / 2 + 1e-3:  # a wall that stands upright all but a hair reads from the right too
         a += math.pi
     return a
 
@@ -453,6 +454,7 @@ def opening_spot_plan(
     half_height: float,
     step: int = 0,
     large: bool = False,
+    rooms: Iterable = (),
 ):
     """Door/window in a plan: just beyond the wall face on the element's local +Y side (the side
     Martin's A-40 tags sit on: 59 of 59 doors and 8 of 8 windows), centred on the opening, text
@@ -462,7 +464,7 @@ def opening_spot_plan(
     y_dir = frame.direction(obj, 1)
     if x_dir is None or y_dir is None:
         return None
-    face_y, thickness = hi.y, 1.0
+    face_y, back_y, thickness = hi.y, lo.y, 1.0
     # The plan symbol includes the door swing, so take the wall face from the host wall.
     host = host_wall(element)
     host_obj = tool.Ifc.get_object(host) if host else None
@@ -470,10 +472,18 @@ def opening_spot_plan(
         to_local = obj.matrix_world.inverted() @ host_obj.matrix_world
         ys = [(to_local @ Vector(c)).y for c in host_obj.bound_box]
         if max(ys) - min(ys) < 2.0:  # a sane wall thickness in the element's frame
-            face_y, thickness = max(ys), max(ys) - min(ys)
+            face_y, back_y, thickness = max(ys), min(ys), max(ys) - min(ys)
     face = frame.to_plane(obj.matrix_world @ Vector(((lo.x + hi.x) / 2, face_y, 0.0)))
-    inner = frame.to_plane(obj.matrix_world @ Vector(((lo.x + hi.x) / 2, face_y - 0.01, 0.0)))
+    inner = frame.to_plane(obj.matrix_world @ Vector(((lo.x + hi.x) / 2, back_y, 0.0)))
     outward = face - inner
+    if large and element.is_a("IfcWindow") and outward.length > 1e-9:  # fork: outside the building
+        import shapely
+
+        way = outward.normalized() * 0.3
+        if any(r.contains(shapely.Point(face + way)) for r in rooms) and not any(
+            r.contains(shapely.Point(inner - way)) for r in rooms
+        ):
+            face, outward = inner, -outward
     if outward.length > 1e-9:
         y_dir = outward.normalized()  # follows mirrored elements too
     gap, apart = GAP_MM, 1.4
@@ -818,9 +828,12 @@ def create_tag(
         curve.name = tool.Loader.get_mesh_name(representation)
         tool.Ifc.link(representation, curve)
     bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
-    tool.Ifc.run("type.assign_type", related_objects=[element], relating_type=style_type)
-    tool.Ifc.run("drawing.assign_product", relating_product=target.product, related_object=element)
-    write_placement(element, obj.matrix_world)
+    if style_type is not None:
+        tool.Ifc.run("type.assign_type", related_objects=[element], relating_type=style_type)
+    if target.product is not None:
+        tool.Ifc.run("drawing.assign_product", relating_product=target.product, related_object=element)
+    if target.category:  # a text that somebody has written has none
+        write_placement(element, obj.matrix_world)
     refresh_text_display(obj)
     return element
 
@@ -920,7 +933,7 @@ def collect_targets(
 
     def opening_spot(e, cat, step):
         if is_plan:
-            return opening_spot_plan(frame, e, objs[e], half[cat], step, options.large)
+            return opening_spot_plan(frame, e, objs[e], half[cat], step, options.large, rooms_polygons)
         return above_spot(frame, objs[e], half[cat], step)
 
     if options.littera:
