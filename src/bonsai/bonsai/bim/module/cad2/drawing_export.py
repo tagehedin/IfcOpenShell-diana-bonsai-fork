@@ -99,6 +99,8 @@ def _depth_shader():
 class DepthImage:
     """Distance behind the cut of the nearest drawn surface, per pixel of the drawing frame."""
 
+    speck = 0.0  # m: shorter bits than this are left out (also for images that are made in other ways)
+
     def __init__(self, camera: bpy.types.Object, triangles: np.ndarray, depth: float):
         point, normal = drawing_view.cut_plane(camera)
         m = camera.matrix_world
