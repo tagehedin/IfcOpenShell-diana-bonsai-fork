@@ -26,6 +26,7 @@ classes = (
     operator.NewApartment,
     operator.FindApartments,
     operator.WriteApartmentNumber,
+    operator.CloseGaps,
     operator.DissolveApartment,
     operator.SelectApartment,
     operator.SetArrival,

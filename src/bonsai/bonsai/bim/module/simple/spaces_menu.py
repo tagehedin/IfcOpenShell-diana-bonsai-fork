@@ -419,6 +419,7 @@ def tiles(context, key: str) -> list[Tile]:
             Tile("Find on This Storey", _run("apartment_find"), "rooms with doors between"),
             Tile("New from Selected Rooms", _run("apartment_new")),
             Tile("Number", _run("apartment_number")),
+            Tile("Close Gaps", _run("apartment_close_gaps"), "when two have become one"),
             Tile("Check", _run("apartment_check")),
             Tile("Register", _run("apartment_register"), "for a spreadsheet"),
         ]

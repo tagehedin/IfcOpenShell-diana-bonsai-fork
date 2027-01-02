@@ -21,10 +21,11 @@ import os
 from pathlib import Path
 
 import bpy
+import ifcopenshell.util.element
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.apartment import core
+from bonsai.bim.module.apartment import core, gaps
 
 
 def _selected_spaces(context) -> list:
@@ -221,6 +222,83 @@ class WriteApartmentNumber(bpy.types.Operator, tool.Ifc.Operator):
         if number and other is not None:
             self.report({"WARNING"}, f"Another apartment has the number {number} too")  # at another stair it may
         core.write_number(ifc_file, zone, number)
+
+
+class CloseGaps(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.apartment_close_gaps"
+    bl_label = "Close Gaps in Numbers"
+    bl_description = (
+        "Two apartments have become one: those after it move up, so that the numbers of this storey have no gaps. "
+        "Rooms and door marks that begin with the apartment's number follow"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    first: bpy.props.IntProperty(name="First", description="1 begins with 1301", min=0, max=99, default=1)
+
+    @classmethod
+    def poll(cls, context):
+        return _poll_ifc(cls)
+
+    @staticmethod
+    def _storey_numbers(context) -> tuple:
+        from bonsai.bim.module.rooms import operator as rooms
+
+        storey = rooms.current_storey(context)
+        here = {
+            z: number
+            for z in core.apartments(tool.Ifc.get())
+            if gaps.split(number := core.number_of(z))
+            and any(ifcopenshell.util.element.get_aggregate(r) == storey for r in core.rooms_of(z))
+        }
+        return storey, here
+
+    def invoke(self, context, event):
+        storey, here = self._storey_numbers(context)
+        if not here:
+            self.report({"ERROR"}, "No apartment on this storey has a number such as 1304. Number them first")
+            return {"CANCELLED"}
+        self.first = min(gaps.split(n)[1] for n in here.values())
+        return context.window_manager.invoke_props_dialog(
+            self, title=f"Close Gaps on {storey.Name}", confirm_text="Number"
+        )
+
+    def draw(self, context):
+        column = self.layout.column(align=True)
+        column.prop(self, "first")
+        _storey, here = self._storey_numbers(context)
+        new = gaps.without_gaps(here, self.first)
+        changes = [(here[z], n) for z, n in new.items() if here[z] != n]
+        column.separator()
+        for old, number in changes[:30]:
+            column.label(text=f"{old} becomes {number}")
+        if not changes:
+            column.label(text="There are no gaps")
+
+    def _execute(self, context):
+        ifc_file = tool.Ifc.get()
+        storey, here = self._storey_numbers(context)
+        new = {z: n for z, n in gaps.without_gaps(here, self.first).items() if here[z] != n}
+        if not new:
+            self.report({"INFO"}, "There are no gaps")
+            return {"CANCELLED"}
+        numbers = list(here.values())
+        for zone, number in new.items():
+            old = here[zone]
+            for room in core.rooms_of(zone):
+                room.Name = gaps.follow(room.Name or "", {old: number})
+                core._edit_pset(ifc_file, room, core.ROOM_PSET, {"Lägenhetsnummer": number})
+                if obj := tool.Ifc.get_object(room):
+                    tool.Root.set_object_name(obj, room)
+            zone.Name = gaps.follow(zone.Name or "", {old: number})
+            core._edit_pset(ifc_file, zone, core.PSET, {"Lägenhetsnummer": number})
+        # A number that two had says nothing of whose a door is
+        sure = {here[z]: n for z, n in new.items() if numbers.count(here[z]) == 1}
+        for element in ifcopenshell.util.element.get_decomposition(storey):
+            if element.is_a("IfcDoor") or element.is_a("IfcWindow"):
+                element.Tag = gaps.follow(element.Tag, sure) if element.Tag else element.Tag
+        self.report(
+            {"INFO"}, f"{len(new)} apartments on {storey.Name} have new numbers. Draw the plan again for its tags"
+        )
 
 
 class DissolveApartment(bpy.types.Operator, tool.Ifc.Operator):
