@@ -53,6 +53,18 @@ DEFAULTS = {
     "lower_run": 0.0,
     "upper_run": 0.0,
     "wanted_going": 0.0,  # a drawn U stair's tread depth, as start and finish do not give it; 0 = suits the riser
+    # Straight flights with a landing, and solid flights: see flights.py
+    "turn_by": "WINDERS",  # or LANDING: how an L or U turns
+    "rest": False,  # a straight stair with a landing on the way
+    "build": "PLATES",  # or SOLID, as a concrete stair
+    "lower_risers": 0,  # steps up to the landing; 0 = shared evenly
+    "landing_depth": 0.0,  # 0 = as the stair is wide
+    "landing_thickness": 200.0,
+    "waist": 130.0,  # a solid flight where it is thinnest, square to the slope
+    "top_tread": 0.0,  # how far a flight goes on, level with the floor above, behind its last riser
+    "lip": 0.0,  # how far a solid flight rests on what it meets
+    "marks": False,  # contrast marks on the first and the last tread of every flight
+    "mark_material": "Kontrastmarkering",
 }
 
 # Warnings, not laws: the usual Swedish rules of thumb. Head height 2.0 m: Martin 2026-12-22.
@@ -66,6 +78,31 @@ MAX_POST = 150.0  # radius: a drawn stair with a wider well than this gets no po
 
 class StairError(ValueError):
     """The settings can't make a stair; the message is for the user."""
+
+
+def stair(settings: dict):
+    """The geometry of a solved stair: winders here, straight flights with landings in flights.py."""
+    from bonsai.bim.module.turning_stair import flights
+
+    return flights.Flights(settings) if flights.wanted(settings) else Stair(settings)
+
+
+def step_warnings(riser: float, rise: float, goings: dict[str, float]) -> list[str]:
+    """What is wrong with the steps; `goings`: where -> tread depth there."""
+    out = []
+    if riser > MAX_RISER + 0.05:
+        better = math.ceil(rise / MAX_RISER - EPS)
+        out.append(f"Steps too high: {riser:.0f} mm, use {better}")
+    for where, going in goings.items():
+        formula = 2 * riser + going
+        if not STEP_FORMULA[0] - 0.5 <= formula <= STEP_FORMULA[1] + 0.5:
+            word = "steep" if formula < STEP_FORMULA[0] else "stretched"
+            out.append(
+                f"Too {word}{where}: {formula:.0f} mm (2 risers + tread, {STEP_FORMULA[0]:.0f}-{STEP_FORMULA[1]:.0f})"
+            )
+        if going < MIN_GOING - 0.05:
+            out.append(f"Shallow treads{where}: {going:.0f} mm, min {MIN_GOING:.0f}")
+    return out
 
 
 class Stair:
@@ -234,22 +271,16 @@ class Stair:
 
     def warnings(self) -> list[str]:
         """What is wrong with the steps, for the user. Head height needs the model: see headroom.py."""
-        out = []
-        if self.riser > MAX_RISER + 0.05:
-            better = math.ceil(self.s["rise"] / MAX_RISER - EPS)
-            out.append(f"Steps too high: {self.riser:.0f} mm, use {better}")
         goings = {"": self.going} if self.drawn else {"": self.going, " in the turn": self.walking_going()}
-        for where, going in goings.items():
-            formula = 2 * self.riser + going
-            if not STEP_FORMULA[0] - 0.5 <= formula <= STEP_FORMULA[1] + 0.5:
-                word = "steep" if formula < STEP_FORMULA[0] else "stretched"
-                out.append(
-                    f"Too {word}{where}: {formula:.0f} mm "
-                    f"(2 risers + tread, {STEP_FORMULA[0]:.0f}-{STEP_FORMULA[1]:.0f})"
-                )
-            if going < MIN_GOING - 0.05:
-                out.append(f"Shallow treads{where}: {going:.0f} mm, min {MIN_GOING:.0f}")
-        return out
+        return step_warnings(self.riser, self.s["rise"], goings)
+
+    def outlines(self):
+        """(outline, height) of every tread, seen from above: for the picture while the stair is drawn."""
+        return [(outline, top) for outline, _bottom, top in self.tread_plates()]
+
+    def walking_line(self) -> list[tuple[float, float]]:
+        points = [self.at(u, self.walk_radius) for u in self.steps(0, self.treads)]
+        return [p for i, p in enumerate(points) if i == 0 or math.dist(p, points[i - 1]) > 0.01]
 
     def start(self) -> tuple[float, float]:
         """Where the first step begins, in the middle of the flight: the point the user clicked."""
@@ -269,6 +300,18 @@ def solve(settings: dict) -> dict:
     """Settings that can be built. Set up by hand: as they are. Otherwise work out a drawn stair from its shape, span, height, number of risers and width."""
     s = dict(DEFAULTS, **settings)
     if s["shape"] == "CUSTOM":
+        return s
+    from bonsai.bim.module.turning_stair import flights
+
+    if flights.wanted(s):
+        made = flights.Flights(s)
+        s.update(
+            turn="LEFT" if s["span"][1] > 0 else "RIGHT",
+            angle=made.turn,
+            going=made.going,
+            lower_run=(made.lower - 1) * made.going,
+            upper_run=max(made.upper - 1, 0) * made.going,
+        )
         return s
     dx, dy = (float(v) for v in s["span"])
     treads, width = int(s["risers"]) - 1, float(s["width"])

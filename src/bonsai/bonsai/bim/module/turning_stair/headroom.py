@@ -48,7 +48,7 @@ _results: dict[str, tuple] = {}  # stair GlobalId -> (place, height mm or None, 
 
 
 def _obstacles(stair, low: Vector, high: Vector) -> list:
-    own = {e.id() for k, e in builder.parts_of(stair).items() if k != "flight"}
+    own = {e.id() for k, e in builder.parts_of(stair).items() if k not in ("flight", "landing", "flight2")}
     trees = []
     ifc_file = tool.Ifc.get()
     for ifc_class in CLASSES:
@@ -76,7 +76,7 @@ def measure(context, stair) -> tuple | None:
         return None
     context.view_layer.update()
     matrix = obj.matrix_world.copy()
-    points = [(i, matrix @ Vector((x / 1000, y / 1000, z / 1000))) for i, x, y, z in logic.Stair(data).samples()]
+    points = [(i, matrix @ Vector((x / 1000, y / 1000, z / 1000))) for i, x, y, z in logic.stair(data).samples()]
     low = Vector([min(p[k] for _, p in points) for k in range(3)])
     high = Vector([max(p[k] for _, p in points) for k in range(3)])
     trees = _obstacles(stair, low, high + Vector((0, 0, REACH)))

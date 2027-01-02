@@ -18,12 +18,13 @@
 """Turning stair: from the geometry (logic.py) to IFC and Blender (fork, 2026-12-22).
 
 One IfcStair without a body of its own, made of an IfcStairFlight (treads, risers), IfcRailing for the guards and an
-IfcMember for the centre post. The settings are kept in the stair's pset AS_Trappa (JSON, millimetres), so it can be
+IfcMember for the centre post; or of straight flights, IfcSlab for the landing and IfcCovering for the contrast marks. The settings are kept in the stair's pset AS_Trappa (JSON, millimetres), so it can be
 edited; on an edit the parts that remain keep their GlobalId."""
 
 from __future__ import annotations
 
 import json
+import math
 
 import bpy
 import ifcopenshell.api.aggregate
@@ -38,13 +39,17 @@ from mathutils import Matrix, Vector
 import bonsai.core.geometry
 import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import builder as shared
-from bonsai.bim.module.turning_stair import logic
+from bonsai.bim.module.turning_stair import flights, logic
 
 PSET = "AS_Trappa"
 PART_PSET = "AS_TrappaDel"
 GUARDS = ("outer", "inner")
+PARTS = ("flight", "landing", "flight2", "marks")
 CLASSES = {
     "flight": ("IfcStairFlight", "WINDER", "Trapplöp"),
+    "landing": ("IfcSlab", "LANDING", "Vilplan"),
+    "flight2": ("IfcStairFlight", "STRAIGHT", "Trapplöp 2"),
+    "marks": ("IfcCovering", "FLOORING", "Kontrastmarkering"),
     "outer": ("IfcRailing", "BALUSTRADE", "Räcke utsida"),
     "inner": ("IfcRailing", "BALUSTRADE", "Räcke insida"),
     "post": ("IfcMember", "POST", "Spindel"),
@@ -79,8 +84,40 @@ def parts_of(stair) -> dict:
     return out
 
 
+def _solids(shapes, geometry, key) -> list:
+    """The items of a part of a stair of straight flights."""
+    mm, build, out = shapes.mm, shapes.builder, []
+    for kind, *what in geometry.solids(key):
+        if kind == "slab":
+            outline, z0, z1 = what
+            curve = shapes._curve(outline)
+            out.append(build.extrude(build.profile(curve), (z1 - z0) * mm, position=(0.0, 0.0, z0 * mm)))
+        elif kind == "side":  # drawn in the plane along the flight, from its left side to its right
+            flight, outline = what
+            x, y = flight.at(0.0, geometry.width / 2)
+            along, right = (
+                (math.cos(flight.angle), math.sin(flight.angle)),
+                (math.sin(flight.angle), -math.cos(flight.angle)),
+            )
+            out.append(
+                build.extrude(
+                    build.profile(shapes._curve(outline)),
+                    geometry.width * mm,
+                    position=(x * mm, y * mm, flight.level * mm),
+                    position_x_axis=(*along, 0.0),
+                    position_z_axis=(*right, 0.0),
+                )
+            )
+        else:
+            points, faces = what
+            out.append(build.mesh([[c * mm for c in p] for p in points], faces))
+    return out
+
+
 def _items(shapes, geometry, key):
     mm = shapes.mm
+    if key in PARTS and isinstance(geometry, flights.Flights):
+        return _solids(shapes, geometry, key)
     if key == "flight":
         plates = geometry.tread_plates() + geometry.riser_plates()
         return [
@@ -103,7 +140,7 @@ def _without_removed(stair, settings: dict) -> dict:
     before, parts = data_of(stair), parts_of(stair)
     if not before or "flight" not in parts:  # a new stair
         return settings
-    settings, old = dict(settings), logic.Stair(before)
+    settings, old = dict(settings), logic.stair(before)
     for key, value in (("outer", "outer_guard"), ("inner", "inner_guard")):
         if key not in parts and old.guard(key) is not None and settings.get(value) == before.get(value):
             settings[value] = 0.0
@@ -115,8 +152,9 @@ def _without_removed(stair, settings: dict) -> dict:
 def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
     """Make the parts match the settings (raises StairError before touching anything when it can't be built)."""
     ifc_file = tool.Ifc.get()
-    geometry = logic.Stair(logic.solve(_without_removed(stair, settings)))
-    wanted = ["flight"]
+    geometry = logic.stair(logic.solve(_without_removed(stair, settings)))
+    straight = isinstance(geometry, flights.Flights)
+    wanted = geometry.parts() if straight else ["flight"]
     wanted += [k for k in ("outer", "inner") if geometry.guard(k) is not None]
     wanted += ["post"] if geometry.post() else []
     body = ifcopenshell.util.representation.get_context(ifc_file, "Model", "Body", "MODEL_VIEW")
@@ -133,7 +171,7 @@ def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
         raise logic.StairError("Some parts of this stair are not loaded in Blender. Load the whole model first.")
     before = data_of(stair)
     if (
-        keep_start and geometry.drawn and before and (old := logic.Stair(before)).drawn
+        keep_start and geometry.drawn and before and (old := logic.stair(before)).drawn
     ):  # the start stays where it was clicked
         (x0, y0), (x1, y1) = old.start(), geometry.start()
         shift = stair_obj.matrix_world.to_3x3() @ Vector(((x0 - x1) / 1000, (y0 - y1) / 1000, 0.0))
@@ -171,6 +209,9 @@ def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
             tool.Collector.assign(obj, should_clean_users_collection=True)
             shared._set_pset(ifc_file, element, PART_PSET, {"Nyckel": key})
         own_name, own_before = (guard_name, guard_before) if key in GUARDS else (name, material_before)
+        if key == "marks":
+            own_name = geometry.s["mark_material"].strip() or logic.DEFAULTS["mark_material"]
+            own_before = (before or {}).get("mark_material")
         material, style = materials.get(own_name)
         if element in new or own_before != own_name:  # or a material the user has chosen would be lost
             ifcopenshell.api.material.assign_material(ifc_file, products=[element], material=material)
@@ -184,6 +225,9 @@ def rebuild(stair, settings: dict, keep_start: bool = True) -> None:
 
 
 def _describe(ifc_file, mm, geometry, stair, parts):
+    if isinstance(geometry, flights.Flights):
+        _describe_flights(ifc_file, mm, geometry, stair, parts)
+        return
     attribute = "PredefinedType" if hasattr(stair, "PredefinedType") else "ShapeType"  # the latter: IFC2X3
     if hasattr(stair, attribute):
         kinds = {0.0: "STRAIGHT_RUN_STAIR", 90.0: "QUARTER_WINDING_STAIR", 180.0: "HALF_WINDING_STAIR"}
@@ -215,16 +259,43 @@ def _describe(ifc_file, mm, geometry, stair, parts):
     if not ifc2x3:
         values.pop("TreadLengthAtInnerSide")
     shared._set_pset(ifc_file, stair, "Pset_StairCommon", {k: values[k] for k in list(values)[:4]})
+    _describe_guards(ifc_file, mm, geometry, stair, parts)
+
+
+def _describe_guards(ifc_file, mm, geometry, stair, parts) -> None:
     for key, setting in (("outer", "outer_guard"), ("inner", "inner_guard")):
         if key in parts:
             shared._set_pset(ifc_file, parts[key], "Pset_RailingCommon", {"Height": geometry.s[setting] * mm})
     shared._set_pset(ifc_file, stair, PSET, {"Data": ifc_file.createIfcText(json.dumps(geometry.s))})
 
 
+def _describe_flights(ifc_file, mm, geometry, stair, parts) -> None:
+    """Each flight with its own number of steps."""
+    attribute = "PredefinedType" if hasattr(stair, "PredefinedType") else "ShapeType"  # the latter: IFC2X3
+    kinds = {90.0: "QUARTER_TURN_STAIR", 180.0: "HALF_TURN_STAIR"}
+    straight = "TWO_STRAIGHT_RUN_STAIR" if geometry.landing else "STRAIGHT_RUN_STAIR"
+    setattr(stair, attribute, kinds.get(geometry.turn, straight))
+    size = {"RiserHeight": geometry.riser * mm, "TreadLength": geometry.going * mm}
+    for key, flight in zip(("flight", "flight2"), geometry.flights):
+        element = parts[key]
+        treads = flight.risers - (0 if flight.after >= geometry.going - 1 else 1)
+        if hasattr(element, "PredefinedType"):
+            element.PredefinedType = "STRAIGHT"
+        counts = {"NumberOfRiser": flight.risers, "NumberOfTreads": treads}
+        for name, value in {"NumberOfRisers": flight.risers, **counts, **size}.items():
+            if hasattr(element, name):
+                setattr(element, name, value)
+        values = dict(counts, **size, TreadLengthAtInnerSide=geometry.going * mm)
+        shared._set_pset(ifc_file, element, "Pset_StairFlightCommon", values)
+    counts = {"NumberOfRiser": geometry.n, "NumberOfTreads": geometry.treads}
+    shared._set_pset(ifc_file, stair, "Pset_StairCommon", dict(counts, **size))
+    _describe_guards(ifc_file, mm, geometry, stair, parts)
+
+
 def create(matrix, name: str, settings: dict, container=None):
     """A stair at a place and direction in the model (Blender matrix, metres)."""
     ifc_file = tool.Ifc.get()
-    logic.Stair(logic.solve(settings)).guard("inner")  # raises before anything is made
+    logic.stair(logic.solve(settings)).guard("inner")  # raises before anything is made
     stair = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcStair", name=name or "Trappa")
     obj = bpy.data.objects.new("IfcStair", None)
     obj.matrix_world = matrix
@@ -242,7 +313,7 @@ def create(matrix, name: str, settings: dict, container=None):
 def ends_of(stair) -> tuple | None:
     """(start, finish) of a drawn stair in the model, mm."""
     data, obj = data_of(stair), tool.Ifc.get_object(stair)
-    if data is None or obj is None or not (geometry := logic.Stair(data)).drawn:
+    if data is None or obj is None or not (geometry := logic.stair(data)).drawn:
         return None
     x, y = geometry.start()
     dx, dy = data["span"]
@@ -254,7 +325,7 @@ def matrix_between(settings: dict, start, finish, flip: bool, z: float) -> tuple
     """Place and settings of a stair from start to finish (mm in the model, `z` in metres)."""
     direction, span = logic.span_between(settings["shape"], start, finish, flip)
     solved = logic.solve(dict(settings, span=[round(v, 3) for v in span]))
-    x, y = logic.Stair(solved).start()
+    x, y = logic.stair(solved).start()
     turn = Matrix.Rotation(direction, 4, "Z")
     place = Matrix.Translation((start[0] / 1000, start[1] / 1000, z))
     return place @ turn @ Matrix.Translation((-x / 1000, -y / 1000, 0.0)), solved

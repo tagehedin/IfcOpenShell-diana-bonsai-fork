@@ -40,6 +40,7 @@ ELEMENTARY = {"Y": (1.0, 0.83, 0.0), "R": (0.77, 0.0, 0.2), "B": (0.0, 0.53, 0.7
 
 # word in the material's name: colour. The first that fits is used, so colour words stand before materials.
 COLOURS = (
+    ("kontrast", (0.05, 0.05, 0.055)),
     ("rödbrun", (0.33, 0.12, 0.07)),
     ("silver", (0.55, 0.56, 0.55)),
     ("mörkgrön", (0.05, 0.16, 0.11)),

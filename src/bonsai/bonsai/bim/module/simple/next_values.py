@@ -27,6 +27,7 @@ from bonsai.bim.module.base_point import logic as base_point
 from bonsai.bim.module.model import value_live
 from bonsai.bim.module.model.grid import parse_spacings
 from bonsai.bim.module.town import logic as town
+from bonsai.bim.module.turning_stair.operator import next_rise
 from bonsai.bim.module.vaulted_roof import operator as vaults
 
 from . import card, pieces
@@ -45,11 +46,14 @@ class Next(NamedTuple):
     distances: bool = False  # several of them, as 6000, 2x5400: kept as they are written
     words: bool = False  # a name, kept as it is written
     degrees: bool = False  # an angle: counted as the millimetres are, and shown with its fractions
+    seen: object = None  # what the next one gets, asked from the group, where that is not always the value itself
 
     def holder(self):
         return getattr(bpy.context.window_manager, self.of) if self.of else tool.Model.get_model_props()
 
     def read(self) -> float:
+        if self.seen:
+            return self.seen(self.holder())
         return getattr(self.holder(), self.prop) * (1 if self.of else 1000)
 
     def write(self, metres: float) -> None:
@@ -141,13 +145,28 @@ VALUES = {
     "STAIR": (
         Next("Steps", "risers", 0.003, "Steps up, counting the last one onto the floor above", of="fork_turning_stair"),
         Next("Width", "width", 0.4, "Width of the next stair", of="fork_turning_stair"),
-        Next("Rise", "rise", 0.3, "From floor to floor", of="fork_turning_stair", turns_off="to_next_storey"),
+        Next(
+            "Rise",
+            "rise",
+            0.3,
+            "From floor to floor",
+            of="fork_turning_stair",
+            turns_off="to_next_storey",
+            seen=next_rise,
+        ),
         Next("Base", "base", about="How high above the storey the next stair starts", of="fork_turning_stair"),
         Next(
             "",
             "shape",
             about="The next stair is straight, turns once, or turns back",
             choices=(("U", "U Shape"), ("L", "L Shape"), ("STRAIGHT", "Straight")),
+            of="fork_turning_stair",
+        ),
+        Next(
+            "",
+            "kind",
+            about="Steel plates that turn on the treads, or concrete flights with a landing. More under Edit Stair",
+            choices=(("STEEL", "Steel"), ("CONCRETE", "Concrete")),
             of="fork_turning_stair",
         ),
     ),

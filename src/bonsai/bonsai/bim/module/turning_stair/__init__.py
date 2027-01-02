@@ -36,15 +36,18 @@ class BIM_PT_fork_turning_stair(bpy.types.Panel):
             return
         props = context.window_manager.fork_turning_stair
         self.layout.row(align=True).prop(props, "shape", expand=True)
+        to_next = None
         if props.shape == "CUSTOM":
             self.layout.operator("bim.fork_turning_stair_add", icon="ADD")
         else:
             self.layout.operator("bim.fork_turning_stair_draw", icon="GREASEPENCIL")
-            self.layout.prop(props, "to_next_storey")
+            to_next = operator.next_rise(props) if props.to_next_storey else None
+            text = f"Up to the Next Storey: {to_next:.0f} mm" if to_next else "Up to the Next Storey"
+            self.layout.prop(props, "to_next_storey", text=text)
             if props.shape != "STRAIGHT":
                 self.layout.prop(props, "flip")
         self.layout.prop(props, "stair_name")
-        props.draw_settings(self.layout)
+        props.draw_settings(self.layout, to_next)
 
 
 classes = (
