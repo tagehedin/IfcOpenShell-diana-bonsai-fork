@@ -30,7 +30,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.drawing.decoration import CutDecorator
-from bonsai.bim.module.model import door_glass  # fork
+from bonsai.bim.module.model import door_glass, window_leaves  # fork
 from bonsai.bim.module.model.data import AuthoringData
 from bonsai.bim.module.model.decorator import (
     BoundingBoxDecorator,
@@ -944,6 +944,11 @@ def window_type_prop_update(self, context):
     update_window(self, context)
 
 
+def window_opening_update(self, context):
+    """fork: somebody has chosen how the window opens, so it is no longer one that nobody has said anything about."""
+    self.opening_is_known = True
+
+
 # default prop values are in mm and converted later
 class BIMWindowProperties(PropertyGroup):
     non_si_units_props = (
@@ -990,6 +995,19 @@ class BIMWindowProperties(PropertyGroup):
         subtype="DISTANCE",
         update=update_window,
     )
+
+    # fork: how each light opens (model/window_leaves.py). Only the plan symbol shows it, not the 3D shape
+    light_0: bpy.props.EnumProperty(
+        name="First Light", items=[k[:3] for k in window_leaves.KINDS], update=window_opening_update
+    )
+    light_1: bpy.props.EnumProperty(
+        name="Second Light", items=[k[:3] for k in window_leaves.KINDS], update=window_opening_update
+    )
+    light_2: bpy.props.EnumProperty(
+        name="Third Light", items=[k[:3] for k in window_leaves.KINDS], update=window_opening_update
+    )
+    opens: bpy.props.EnumProperty(name="Opens", items=window_leaves.WAYS, update=window_opening_update)
+    opening_is_known: bpy.props.BoolProperty(default=False, options={"HIDDEN"})
 
     # lining properties
     lining_depth: bpy.props.FloatProperty(
@@ -1091,7 +1109,8 @@ class BIMWindowProperties(PropertyGroup):
             kwargs["arch_rise"] = self.arch_rise
         if not convert_to_project_units:
             return kwargs
-        return tool.Model.convert_data_to_project_units(kwargs, ["window_type"])
+        # fork: how it opens goes into the file with the rest, but those are words and not lengths
+        return tool.Model.convert_data_to_project_units(kwargs, ["window_type"]) | window_leaves.stored(self)
 
     def get_lining_kwargs(
         self, window_type: Optional[tool.Model.WindowType] = None, convert_to_project_units: bool = False
@@ -1148,6 +1167,7 @@ class BIMWindowProperties(PropertyGroup):
         return tool.Model.convert_data_to_project_units(kwargs)
 
     def set_props_kwargs_from_ifc_data(self, kwargs: dict[str, Any]):
+        window_leaves.take(self, kwargs)  # fork
         kwargs = tool.Model.convert_data_to_si_units(kwargs, self.non_si_units_props)
         kwargs.setdefault("arch_rise", 0.0)  # diana-bonsai-fork: a straight window doesn't store it
         for prop_name in kwargs:
@@ -1157,6 +1177,7 @@ class BIMWindowProperties(PropertyGroup):
         """Copy preset values to target window properties, excluding materials."""
         exclude_props = {"lining_material", "framing_material", "glazing_material"}
         target_props.arch_rise = self.arch_rise  # diana-bonsai-fork: get_general_kwargs leaves 0 out
+        window_leaves.give(target_props, window_leaves.of(self))  # fork
         for kwargs_dict in (self.get_general_kwargs(), self.get_lining_kwargs(), self.get_panel_kwargs()):
             for prop_name, prop_value in kwargs_dict.items():
                 if prop_name not in exclude_props:

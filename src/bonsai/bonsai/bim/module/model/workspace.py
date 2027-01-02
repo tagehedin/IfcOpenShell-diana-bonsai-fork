@@ -27,7 +27,7 @@ from bpy.types import Menu, WorkSpaceTool
 import bonsai.core.model as core
 import bonsai.tool as tool
 from bonsai.bim.helper import draw_attribute, prop_with_search
-from bonsai.bim.module.model import type_memory
+from bonsai.bim.module.model import door_hinge, type_memory
 from bonsai.bim.module.model.data import AuthoringData, ItemData
 from bonsai.bim.module.model.prop import get_ifc_class
 from bonsai.bim.module.model.wall import DumbWallAligner, DumbWallJoiner
@@ -890,7 +890,11 @@ class EditObjectUI:
         if ui_context != "TOOL_HEADER":
             cls.draw_regen_operations(row, ui_context)
 
-        if AuthoringData.data["active_class"] in ("IfcDoor", "IfcDoorStandardCase"):  # fork: only the selected doors
+        # fork: only the selected doors, or windows with a light that is hung on a side
+        if AuthoringData.data["active_class"] in ("IfcDoor", "IfcDoorStandardCase") or (
+            AuthoringData.data["active_class"] in ("IfcWindow", "IfcWindowStandardCase")
+            and door_hinge.has_other_side(tool.Ifc.get_entity(context.active_object))
+        ):
             row = cls.layout.row(align=True) if ui_context != "TOOL_HEADER" else row
             row.operator("bim.fork_change_hinge_side", text="Hinge Side", icon="MOD_MIRROR")
 

@@ -1067,7 +1067,7 @@ def _swap_map_representation(rmap, new) -> None:
 def regenerate(element_type) -> None:
     """Rebuild the type's elevation, body and plan symbol from its BBIM_Window data. The body gets fresh
     Lining/Framing/Glazing shape aspects (the library's were stale) and no trim."""
-    from bonsai.bim.module.model import window_arch, window_plan  # pure ifcopenshell
+    from bonsai.bim.module.model import window_arch, window_leaves, window_plan  # pure ifcopenshell
 
     file = element_type.file
     data = parametric_data(element_type)
@@ -1092,7 +1092,7 @@ def regenerate(element_type) -> None:
         _remove_items(file, stale)
         _style_aspect_items(element_type, rmap)
     if (rmap := _map_in(element_type, plan)) is not None:
-        new = window_plan.representation(file, plan, rep_data)
+        new = window_plan.representation(file, plan, {**rep_data, "opening": window_leaves.read(data)})
         _swap_map_representation(rmap, new)
 
 

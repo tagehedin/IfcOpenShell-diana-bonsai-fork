@@ -41,6 +41,7 @@ from bonsai.bim.module.drawing.gizmos import DimensionGizmoConfig
 from bonsai.bim.module.model import (
     fill_materials,  # fork
     window_arch,  # diana-bonsai-fork: Arched Top
+    window_leaves,  # fork: lights that open
 )
 from bonsai.bim.module.model.wall_offset_gizmos import WALL_OFFSET_GIZMO_CONFIGS
 from bonsai.bim.parametric_lifecycle import FeatureModifierEditMixin, PickTypeMixin
@@ -136,6 +137,7 @@ def update_window_modifier_representation(context: bpy.types.Context) -> None:
         # diana-bonsai-fork 2026-12-11: A-Sidan's plan symbol (karm band, posts, glass line; no båge)
         from bonsai.bim.module.model import window_plan
 
+        representation_data["opening"] = window_leaves.of(props)
         plan_representation = window_plan.representation(ifc_file, plan, representation_data)
         tool.Model.replace_object_ifc_representation(plan, obj, plan_representation)
 
@@ -149,6 +151,14 @@ def update_window_modifier_representation(context: bpy.types.Context) -> None:
     # type attributes
     if tool.Ifc.get_schema() != "IFC2X3":
         element.PartitioningType = props.window_type
+    panels = representation_data["panel_properties"]
+    window_leaves.store(  # fork: how the lights open, as standard IFC
+        element,
+        window_leaves.of(props),
+        props.window_type,
+        [panel["FrameDepth"] for panel in panels],
+        [panel["FrameThickness"] for panel in panels],
+    )
 
     # occurrences attributes
     occurrences = tool.Ifc.get_all_element_occurrences(element)

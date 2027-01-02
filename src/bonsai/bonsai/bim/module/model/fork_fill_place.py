@@ -19,8 +19,8 @@
 """Where a door or window stands in the wall it is put in (fork, 2027-01-01).
 
 An architect says "45 from the corner": from the face of the wall that crosses this one, on the side one stands on, to
-the hole. Those are the two distances shown, and the one to the nearest corner can be typed. F hangs the door on its
-other side before it is put in."""
+the hole. Those are the two distances shown, and the one to the nearest corner can be typed. F hangs the door, or a
+window that opens, on its other side before it is put in."""
 
 from __future__ import annotations
 
@@ -142,11 +142,18 @@ def read(event) -> str:
     return ""
 
 
-def other_hand(element_type):
-    """The same door, hung on its other side: one that is there, or a new one. None: it has no such side."""
+def has_other_hand(element_type) -> bool:
+    """Doors with hinges, and windows with a light that is hung on a side."""
     from . import door_hinge
 
-    data = door_hinge.data_of(element_type) if element_type.is_a() in ("IfcDoorType", "IfcDoorStyle") else None
-    if not data or not door_hinge.other_side(data["door_type"]):
+    of_class = element_type.is_a() in ("IfcDoorType", "IfcDoorStyle", "IfcWindowType", "IfcWindowStyle")
+    return of_class and door_hinge.turned(element_type) is not None
+
+
+def other_hand(element_type):
+    """The same door or window, hung on its other side: one that is there, or a new one. None: it has no such side."""
+    from . import door_hinge
+
+    if not has_other_hand(element_type):
         return None
     return door_hinge.find_twin(element_type) or door_hinge.make_twin(element_type)

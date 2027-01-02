@@ -20,7 +20,10 @@
 """Change Hinge Side (fork, 2026-12-23): hang only the selected doors on the other side.
 
 Which side a door is hung on belongs to its type, so Bonsai's own swing button turns every door of the type. Here the
-selected doors move to the mirrored twin of their type instead: one that is in the project already, or a new one."""
+selected doors move to the mirrored twin of their type instead: one that is in the project already, or a new one.
+
+Windows with a light that is hung on a side work the same way (2027-01-02, model/window_leaves.py). Their twin is the
+whole window in a mirror: where the left one of two lights opens, it is the right one that opens in the twin."""
 
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ import ifcopenshell.util.element
 
 import bonsai.core.type
 import bonsai.tool as tool
+from bonsai.bim.module.model import window_leaves
 
 PSET = "BBIM_Door"
 MARK = "spegelvänd"  # project data, so in Swedish like the other type names
@@ -49,6 +53,32 @@ def other_side(door_type: str) -> str | None:
         if a in door_type:
             return door_type.replace(a, b)
     return None  # double doors and the like have no hinge side
+
+
+def settings_of(element_type) -> dict | None:
+    """What the type of a door or a window is made from; None for a shape of another kind."""
+    if element_type is None:
+        return None
+    return window_leaves.data_of(element_type) if "Window" in element_type.is_a() else data_of(element_type)
+
+
+def turned(element_type) -> dict | None:
+    """The settings of this type hung on its other side; None when it has no such side. A door's sidelight stays where
+    it is, only the leaf turns. A window is mirrored as a whole."""
+    if not (data := settings_of(element_type)):
+        return None
+    if "door_type" in data:
+        kind = other_side(data["door_type"])
+        return {**data, "door_type": kind} if kind else None
+    if not window_leaves.has_side(data):
+        return None
+    wanted = window_leaves.mirrored(data)  # a window that opens from its middle is the same in a mirror
+    return None if _same(wanted, data) else wanted
+
+
+def has_other_side(element) -> bool:
+    """Can this door or window be hung on its other side?"""
+    return element is not None and turned(ifcopenshell.util.element.get_type(element)) is not None
 
 
 def twin_name(name: str) -> str:
@@ -107,15 +137,14 @@ def related(a, b) -> bool:
     return all(_same(pa.get(k), pb.get(k)) for k in RATINGS)
 
 
-def find_twin(element_type):
-    """The type that only differs in its hinge side, or None."""
-    data = data_of(element_type)
-    wanted = {**data, "door_type": other_side(data["door_type"])}
-    # a sidelight stays where it is, only the leaf turns
+def find_twin(element_type, wanted: dict | None = None):
+    """The type that only differs in its hinge side, or None. wanted: other settings to look for than those."""
+    if (wanted := wanted or turned(element_type)) is None:
+        return None
     for candidate in element_type.file.by_type(element_type.is_a()):
         if (
             candidate != element_type
-            and _same(data_of(candidate), wanted)
+            and _same(settings_of(candidate), wanted)
             and related(candidate, element_type)
             and _materials(candidate) == _materials(element_type)
         ):
@@ -128,7 +157,8 @@ def make_twin(element_type):
     from bonsai.bim.module.model.door import FinishEditingDoor
 
     file = tool.Ifc.get()
-    name = twin_name(element_type.Name or "Dörr")
+    is_window, wanted = "Window" in element_type.is_a(), turned(element_type)
+    name = twin_name(element_type.Name or ("Fönster" if is_window else "Dörr"))
     types = file.by_type(element_type.is_a())
     before, taken = {t.id() for t in types}, {t.Name for t in types}
     base, number = name, 2
@@ -136,6 +166,9 @@ def make_twin(element_type):
         name, number = f"{base} {number}", number + 1
     bpy.ops.bim.duplicate_type(element=element_type.id(), name=name)
     twin = next(t for t in file.by_type(element_type.is_a()) if t.id() not in before)
+    if is_window:
+        write_window(twin, wanted)
+        return twin
     obj = tool.Ifc.get_object(twin)
     FinishEditingDoor._enable_one(obj)
     props = tool.Model.get_door_props(obj)
@@ -144,16 +177,42 @@ def make_twin(element_type):
     return twin
 
 
+def write_window(element_type, data: dict) -> None:
+    """Make the type of a window from these settings, which are as they stand in the file."""
+    from bonsai.bim.module.model.window import FinishEditingWindow
+
+    obj = tool.Ifc.get_object(element_type)
+    flat = {k: v for k, v in data.items() if k not in ("lining_properties", "panel_properties")}
+    flat |= data["lining_properties"] | data["panel_properties"]
+    # Bonsai makes a window of the active object, whichever one is asked for
+    with bpy.context.temp_override(active_object=obj, selected_objects=[obj]):
+        FinishEditingWindow._enable_one(obj)
+        tool.Model.get_window_props(obj).set_props_kwargs_from_ifc_data(flat)
+        FinishEditingWindow._finish_one(obj, bpy.context)
+
+
 def operation_of(door) -> str | None:
     element_type = ifcopenshell.util.element.get_type(door)
     return getattr(door, "OperationType", None) or getattr(element_type, "OperationType", None)
 
 
+def _is_editing(obj) -> bool:
+    return tool.Model.get_door_props(obj).is_editing or tool.Model.get_window_props(obj).is_editing
+
+
+def _called(elements) -> str:
+    """ "1 door", "3 windows"."""
+    kinds = {"window" if e.is_a("IfcWindow") else "door" for e in elements}
+    plural = "s" if len(elements) > 1 else ""
+    return f"{len(elements)} " + " and ".join(f"{kind}{plural}" for kind in sorted(kinds))
+
+
 def selected_doors(context) -> list:
+    """Windows too: whether one has a hinge side is looked up when the button is pressed."""
     out = []
     for obj in context.selected_objects:
         element = tool.Ifc.get_entity(obj)
-        if element is not None and element.is_a("IfcDoor"):
+        if element is not None and (element.is_a("IfcDoor") or element.is_a("IfcWindow")):
             out.append(element)
     return out
 
@@ -162,15 +221,15 @@ class ChangeHingeSide(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_change_hinge_side"
     bl_label = "Change Hinge Side"
     bl_description = (
-        "Hang the selected doors on the other side. Only these doors change: they move to the mirrored version of "
-        "their type, which is made when the project has none. Use Flip to make a door open the other way"
+        "Hang the selected doors or windows on the other side. Only these change: they move to the mirrored version "
+        "of their type, which is made when the project has none. Use Flip to make a door open the other way"
     )
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context):
         if tool.Ifc.get() is None or not selected_doors(context):
-            cls.poll_message_set("Select one or more doors")
+            cls.poll_message_set("Select one or more doors, or windows that open")
             return False
         return True
 
@@ -180,7 +239,11 @@ class ChangeHingeSide(bpy.types.Operator, tool.Ifc.Operator):
 
         # a door in a curtain wall has its hinge side in the wall's settings, not in a type
         doors = selected_doors(context)
-        in_walls = [d for d in doors if builder.is_own_filling(d) and "DOUBLE" not in (operation_of(d) or "")]
+        in_walls = [
+            d
+            for d in doors
+            if d.is_a("IfcDoor") and builder.is_own_filling(d) and "DOUBLE" not in (operation_of(d) or "")
+        ]
         if in_walls:
             objs = [tool.Ifc.get_object(d) for d in in_walls]
             with context.temp_override(selected_objects=objs, active_object=objs[0]):
@@ -194,15 +257,10 @@ class ChangeHingeSide(bpy.types.Operator, tool.Ifc.Operator):
         by_type, skipped = {}, []
         for door in doors:
             element_type, obj = ifcopenshell.util.element.get_type(door), tool.Ifc.get_object(door)
-            data = data_of(element_type)
-            if not data or not other_side(data["door_type"]) or not tool.Ifc.get_object(element_type):
+            if turned(element_type) is None or not tool.Ifc.get_object(element_type):
                 skipped.append(door)
-            elif any(
-                tool.Model.get_door_props(o).is_editing
-                for o in (obj, tool.Ifc.get_object(element_type))
-                if o is not None
-            ):
-                self.report({"ERROR"}, "Finish editing the door first")
+            elif any(_is_editing(o) for o in (obj, tool.Ifc.get_object(element_type)) if o is not None):
+                self.report({"ERROR"}, f"Finish editing the {'window' if door.is_a('IfcWindow') else 'door'} first")
                 return {"CANCELLED"}
             else:
                 by_type.setdefault(element_type, []).append(door)
@@ -226,7 +284,6 @@ class ChangeHingeSide(bpy.types.Operator, tool.Ifc.Operator):
         for obj in selected:
             obj.select_set(True)
         context.view_layer.objects.active = active
-        count = sum(map(len, by_type.values())) + len(in_walls)
-        text = f"{count} door{'s' if count > 1 else ''} hung on the other side: {', '.join(used)}"
+        text = f"{_called([*sum(by_type.values(), []), *in_walls])} hung on the other side: {', '.join(used)}"
         self.report({"INFO"}, text + (". New type, check its type mark" if made else ""))
         return {"FINISHED"}

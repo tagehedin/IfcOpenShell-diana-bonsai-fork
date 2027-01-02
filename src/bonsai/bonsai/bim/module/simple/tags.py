@@ -107,7 +107,9 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
         name="Each One's Own Mark", description="D9-1-2 instead of the type's D9-1", options={"SKIP_SAVE"}
     )
     hinge: bpy.props.BoolProperty(
-        name="Hinge Side", description="D9-1:H or D9-1:V after the mark of a door", options={"SKIP_SAVE"}
+        name="Hinge Side",
+        description="D9-1:H or D9-1:V after the mark of a door, and of a window where one light opens",
+        options={"SKIP_SAVE"},
     )
     rooms: bpy.props.BoolProperty(name="Rooms", description="Name, number and floor area", options={"SKIP_SAVE"})
     numbers: bpy.props.EnumProperty(

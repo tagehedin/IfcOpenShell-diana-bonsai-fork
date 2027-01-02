@@ -788,7 +788,7 @@ class NewType(bpy.types.Operator, tool.Ifc.Operator):
         before = {t: auto.module(tool.Ifc.get(), t) for t in (element_type, twin) if t} if follows else {}
         if new_opening.write(p.thing, element_type, bpy.context):
             if twin is not None:
-                new_opening.write(p.thing, twin, bpy.context, is_twin=True)
+                new_opening.write_twin(p.thing, element_type, twin, bpy.context)
             auto.widths_after(self, before)
 
     @staticmethod

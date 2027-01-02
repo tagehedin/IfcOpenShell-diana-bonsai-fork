@@ -151,7 +151,8 @@ def _shape_is_alike(obj: Optional[bpy.types.Object], element_type) -> bool:
 
 
 # ---------------------------------------------------------------------------------------------
-# Doors made with Bonsai's door tool: their settings are mirrored, not their shape
+# Doors made with Bonsai's door tool, and its windows when it is known how they open: their settings are mirrored, not
+# their shape
 # ---------------------------------------------------------------------------------------------
 
 
@@ -165,6 +166,14 @@ def mirrored_door(data: dict) -> dict:
     if data.get("sidelight_side") in ("LEFT", "RIGHT"):
         out["sidelight_side"] = _other(data["sidelight_side"])
     return out
+
+
+def _make_window(element_type, wanted: dict):
+    from bonsai.bim.module.model import door_hinge
+
+    twin = _copy_of(element_type)
+    door_hinge.write_window(twin, wanted)
+    return twin
 
 
 def _find_door(element_type, wanted: dict):
@@ -337,6 +346,9 @@ def _make_shape(element_type, obj: bpy.types.Object):
         value = getattr(twin, name, None)
         if value and _other(value) != value:
             setattr(twin, name, _other(value))
+    for panel in twin.HasPropertySets or ():  # of a window of another program
+        if panel.is_a("IfcWindowPanelProperties"):
+            panel.OperationType, panel.PanelPosition = _other(panel.OperationType), _other(panel.PanelPosition)
     _remember(twin, element_type)
     return twin
 
@@ -368,7 +380,7 @@ def is_handed(obj: bpy.types.Object, element_type) -> bool:
 
 def twin_of(element_type, obj: bpy.types.Object):
     """(the type to use in a mirrored copy, whether that is another one). None for the type when it can't be made."""
-    from bonsai.bim.module.model import door_hinge
+    from bonsai.bim.module.model import door_hinge, window_leaves
 
     data = door_hinge.data_of(element_type) if element_type.is_a("IfcTypeProduct") else None
     if data and data.get("door_type"):
@@ -376,9 +388,16 @@ def twin_of(element_type, obj: bpy.types.Object):
         if door_hinge._same(data, wanted):
             return element_type, False
         return _find_door(element_type, wanted) or _make_door(element_type, wanted), True
+    opening = window_leaves.opening_of(element_type) if "Window" in element_type.is_a() else None
+    if opening and (data := window_leaves.data_of(element_type)):  # its twin is the one Change Hinge Side gives
+        wanted = window_leaves.mirrored(data)
+        if door_hinge._same(data, wanted):
+            return element_type, False
+        return door_hinge.find_twin(element_type, wanted) or _make_window(element_type, wanted), True
     type_obj = tool.Ifc.get_object(element_type)
     swings = _other(getattr(element_type, "OperationType", None) or "")
     one_handed = bool(swings) and swings != element_type.OperationType
+    one_handed = one_handed or bool(opening and window_leaves.OTHER_SIDE.keys() & set(opening.lights))
     drawn_alike = _drawn_is_alike(obj, element_type)
     if not one_handed and drawn_alike and _shape_is_alike(obj, element_type):
         return element_type, False
