@@ -27,6 +27,7 @@ from __future__ import annotations
 DIGIT = 1.3  # mm: a figure of the 1.8 mm text, with its space, in the old narrow font
 SPACE = 0.2  # mm round a text, in the font of today
 AIR = 0.4  # mm between a text and the next, or the ends of its stretch
+FULL = 0.1  # mm that a text may be longer than its stretch in the font of today: 300 in 1:50. The ticks are lower
 ROW = 2.6  # mm from one row of texts to the next
 BESIDE = 1.2  # mm from a stretch's end to a text beside it: the line runs on 1 mm there
 
@@ -49,6 +50,12 @@ def width(text: str, large: bool = False) -> float:
     )
 
 
+def _fits(width_: float, length: float) -> bool:
+    from bonsai.bim.module.drawing import drawing_font
+
+    return width_ + AIR <= length if drawing_font.is_old() else width_ - SPACE - FULL <= length
+
+
 def places(lengths: list[float], widths: list[float]) -> list[tuple[float, int]]:
     """For every stretch, in mm on paper: the text's middle from the stretch's start, and how many rows up."""
     ends = [0.0]
@@ -68,7 +75,7 @@ def places(lengths: list[float], widths: list[float]) -> list[tuple[float, int]]
         return not any(r == row and low < b + AIR and high > a - AIR for a, b, r in taken)
 
     for i, length in enumerate(lengths):
-        if widths[i] + AIR <= length:
+        if _fits(widths[i], length):
             put(i, (ends[i] + ends[i + 1]) / 2, 0)
     for i in range(len(lengths)):
         if out[i] is not None:
@@ -97,11 +104,11 @@ def spots(lengths: list[float], widths: list[float], large: bool = False) -> lis
         ends.append(ends[-1] + length)
     out, taken = [], []  # taken: from, to, level
     for i, length in enumerate(lengths):
-        if widths[i] + AIR <= length:
+        if _fits(widths[i], length):
             middle = (ends[i] + ends[i + 1]) / 2
             taken.append((middle - widths[i] / 2, middle + widths[i] / 2, 0))
     for i, length in enumerate(lengths):
-        if widths[i] + AIR <= length:
+        if _fits(widths[i], length):
             out.append((length / 2, 0.0, None))
             continue
         middle, level = length / 2, 0

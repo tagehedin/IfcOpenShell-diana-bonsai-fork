@@ -101,7 +101,7 @@ def _set_camera(ifc_file, drawing, view: notes.View, scale) -> list[str]:
     props = tool.Drawing.get_camera_props(obj.data)
     # the plan of the room has its own mark for the views: their section marks belong in no other drawing
     properties = {"GlobalReferencing": False, "AutomaticMarks": False, crop.PLAIN: True}
-    if view.name != "PLAN":
+    if not view.is_plan:
         properties["LinesInFront"] = False
     width, height = view.box[2] - view.box[0], view.box[3] - view.box[1]
     depth = view.depth or obj.data.clip_end
@@ -298,6 +298,17 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
     bl_label = "Room Sheets (sheets)"
     bl_options = {"INTERNAL"}
 
+    # what the stairs do in another way (stair_sheets/operator.py): a room is a dict with key, label, group, own_sheet,
+    # rows and views
+    MAIN = "PLAN"  # the picture that the other ones stand beside
+
+    def _title(self, room, name: str) -> str | None:
+        """What is written under a view."""
+        return {self.MAIN: room["label"], "LIST": None}.get(name, name)
+
+    def _arrange(self, main, sides: list, listed, area: tuple) -> tuple:
+        return logic.block(main, sides, listed, area[2])
+
     def _execute(self, context):
         self.ifc_file = ifc_file = tool.Ifc.get()
         notes = _job["notes"]
@@ -343,14 +354,13 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
                 self._titles(sheet, {there[loc].id(): self._picture(loc, pictures[wanted[loc][0]]) for loc in wanted if loc in there and wanted[loc][0] in pictures}, under)  # fmt: skip
             if missing:
                 sizes = {loc: self._size(loc, wanted[loc][1]) for loc in missing}
-                sides = [loc for loc in missing if wanted[loc][0] not in ("PLAN", "LIST")]
-                plan = next((loc for loc in missing if wanted[loc][0] == "PLAN"), None)
+                sides = [loc for loc in missing if wanted[loc][0] not in (self.MAIN, "LIST")]
+                plan = next((loc for loc in missing if wanted[loc][0] == self.MAIN), None)
                 listed = next((loc for loc in missing if wanted[loc][0] == "LIST"), None)
                 if plan is not None:
-                    x, y, aw, _ah = self._area(None)
                     drawn = {loc: self._picture(loc, pictures[wanted[loc][0]]) for loc in (plan, *sides)}
-                    at, size = logic.block(
-                        drawn[plan], [drawn[loc] for loc in sides], sizes[listed] if listed else None, aw
+                    at, size = self._arrange(
+                        drawn[plan], [drawn[loc] for loc in sides], sizes[listed] if listed else None, self._area(None)
                     )
                     blocks = [([plan, *sides, *([listed] if listed else [])], at, size)]
                 else:  # one more wall, or the list
@@ -375,10 +385,10 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
             for sheet, r in [sr for loc in wanted for sr in sheets_of_views(ifc_file).get(loc, ())]:
                 used.add(sheet.id())
                 name = wanted[r.Location][0]
-                title = {"PLAN": label, "LIST": None}.get(name, name)
+                title = self._title(room, name)
                 if title and r.Name != title and (not r.Name or r.Name in self._old_titles(key)):
                     ifcopenshell.api.document.edit_reference(ifc_file, reference=r, attributes={"Name": title})
-            self._remember_titles(key, label, views)
+            self._remember_titles(key, {self._title(room, n) for n, _d in views})
         rooms.store("Ark", {g: ids for g, ids in series.items() if ids})
         self._letters(used)
         for i in touched:
@@ -448,6 +458,23 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         except ET.ParseError:
             return False
 
+    def _own_texts(self, sheet) -> list[tuple]:
+        """Lists that the title block itself has where the views stand, such as references to other sheets."""
+        from bonsai.bim.module.sheet_view import display, svg_scene
+
+        x, y, w, h = self._area(sheet)
+        try:
+            scene = svg_scene.read_svg(*self._title_block(sheet), display.font_for, display._tessellate)
+        except (ET.ParseError, ValueError):
+            return []
+        boxes = []
+        for text in (t for level in scene.texts.values() for t in level):
+            p = np.asarray(text[2], float).reshape(-1, 2)
+            (x0, y0), (x1, y1) = (p.min(0), p.max(0)) if len(p) else ((0, 0), (0, 0))
+            if x1 > x and x0 < x + w and y1 > y and y0 < y + h:
+                boxes.append((float(x0), float(y0), float(x1 - x0), float(y1 - y0)))
+        return boxes
+
     def _free_in_column(self, sheet, x: float, y: float, w: float, h: float) -> float:
         """Where the list stands: the first place in the column of texts where the title block leaves room for it."""
         from bonsai.bim.module.sheet_view import display, svg_scene
@@ -493,9 +520,9 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
     def _old_titles(self, key) -> set:
         return set((rooms.stored("Rum").get(key) or {}).get("titlar", ()))
 
-    def _remember_titles(self, key, label, views) -> None:
+    def _remember_titles(self, key, titles: set) -> None:
         data = rooms.stored("Rum")
-        data.setdefault(key, {})["titlar"] = sorted({label, *(n for n, _d in views if n != "PLAN")})
+        data.setdefault(key, {})["titlar"] = sorted(t for t in titles if t)
         rooms.store("Rum", data)
 
     def _table(self, room):
@@ -575,17 +602,22 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         ids = series.setdefault(series_key, [])
         for i in sorted(ids, key=lambda i: i not in prefer):
             sheet = self.ifc_file.by_id(i)
-            spot = logic.free_spot(size, self._boxes(sheet), self._area(sheet))
+            spot = logic.free_spot(size, self._boxes(sheet) + self._own_texts(sheet), self._area(sheet))
             if spot is not None:
                 return sheet, spot, False
         from bonsai.bim.module.uppstallning import sheets
 
-        # the project's own title block for such rooms, else the one it has for rooms of any kind
-        words = next((g for g in (room["group"], "RUM") if sheets.title_block_for(g, "") != sheets.TITLE_BLOCK), "RUM")
-        paper = sheets.title_block_for(words, "")
+        paper = self._paper(room)
         sheet = sheets.new_sheet(self._number(series, room["group"]), room["group"], paper, _job["scale"])
         ids.append(sheet.id())
         return sheet, self._area(sheet)[:2], True
+
+    def _paper(self, room) -> str:
+        """The project's own title block for such rooms, else the one it has for rooms of any kind."""
+        from bonsai.bim.module.uppstallning import sheets
+
+        words = next((g for g in (room["group"], "RUM") if sheets.title_block_for(g, "") != sheets.TITLE_BLOCK), "RUM")
+        return sheets.title_block_for(words, "")
 
     def _number(self, series, group: str) -> str:
         """A-46-4-101 ...: 2 for wet rooms, 3 kitchens, 4 laundries, 5 and up for names of the user's own."""
@@ -653,7 +685,7 @@ def with_symbols() -> None:
         return  # copied with the mark in it when the first drawing is made
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    for name in ("view-mark", "letter-ring"):
+    for name in ("view-mark", "letter-ring", "height-arrow"):
         mark = re.search(rf'[ \t]*<g id="{name}">.*?</g>\n', ours, re.DOTALL).group()
         if f'id="{name}"' not in text and "</svg>" in text:
             head, tail = text.rsplit("</svg>", 1)
@@ -707,14 +739,20 @@ def make(context, chosen: list, choices: dict) -> tuple[int, int, int, list[str]
         if choices.get("lista"):
             listed = [p for p in found if choices.get("losa") or not p.loose]
             room["rows"] = equipment.rows(listed, columns)
+    job = dict(rooms=measured, notes=told, scale=scale, columns=columns, codes=codes)
+    return carry_out(context, job, bpy.ops.bim.fork_rumsupp_build, bpy.ops.bim.fork_rumsupp_sheets)
+
+
+def carry_out(context, job: dict, build, put) -> tuple[int, int, int, list[str]]:
+    """The three steps: the views in the IFC, their drawings, and the sheets. Returns what make() does."""
     props = tool.Drawing.get_document_props()
     active = props.active_drawing_id
-    wm = context.window_manager
+    wm, told = context.window_manager, job["notes"]
     _job.clear()
-    _job.update(rooms=measured, notes=told, scale=scale, columns=columns, codes=codes)
+    _job.update(job)
     try:
         with_symbols()
-        bpy.ops.bim.fork_rumsupp_build()
+        build()
         bpy.ops.bim.load_drawings()
         views = [did for made in _job["views"].values() for _name, did in made]
         wm.progress_begin(0, len(views))
@@ -726,11 +764,11 @@ def make(context, chosen: list, choices: dict) -> tuple[int, int, int, list[str]
         finally:
             wm.progress_end()
         bpy.ops.bim.load_sheets()
-        bpy.ops.bim.fork_rumsupp_sheets()
+        put()
         if active in {d.id() for d in tool.Ifc.get().by_type("IfcAnnotation")}:  # not one that was just removed
             bpy.ops.bim.activate_drawing(drawing=active, should_view_from_camera=False)
         else:
             bpy.ops.bim.activate_model()
-        return len(measured), _job["sheets"], _job["new_sheets"], list(dict.fromkeys(told))
+        return len(job["rooms"]), _job["sheets"], _job["new_sheets"], list(dict.fromkeys(told))
     finally:
         _job.clear()

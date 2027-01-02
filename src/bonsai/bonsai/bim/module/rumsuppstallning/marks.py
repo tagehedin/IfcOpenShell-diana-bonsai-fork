@@ -59,17 +59,26 @@ class Thing:
 
 @dataclass
 class Note:
-    kind: str  # DIMENSION, TEXT, LEADER, RING, and in a plan MARK or DOOR
+    kind: str  # DIMENSION, TEXT, LEADER, RING, in a plan MARK or DOOR, and in a section LEVEL or HEIGHT
     points: list[tuple[float, float]]  # a text's middle, then where its line goes; or what a dimension measures
     text: str = ""
     measures: list = field(default_factory=list)  # what each point of a dimension is on, or None
     turned: float = 0.0  # degrees
+    name: str = (
+        ""  # what it is, when what it measures or says doesn't tell; the text of a dimension replaces its figure
+    )
+    before: str = ""  # of a dimension: written before its figure
+    storey: object = None  # of a level
 
     def box(self, measure: Callable) -> tuple[float, float, float, float]:
         xs, ys = [p[0] for p in self.points], [p[1] for p in self.points]
         if self.kind == "DIMENSION":
             level = max(ys) - min(ys) < max(xs) - min(xs)
             over = (2.5, 1.5, 2.5, WIDE) if level else (WIDE, 2.0, 1.2, 2.0)
+        elif self.kind == "LEVEL":  # its outer end first
+            over = (0.0, 0.5, 0.0, 7.0)
+        elif self.kind == "HEIGHT":
+            over = (1.5, 0.5, max(8.8, measure(self.text) - 1.0), 8.5)
         elif self.kind == "RING":
             over = (RING, RING, RING, RING)
         else:

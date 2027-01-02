@@ -63,6 +63,7 @@ TITLE_BLOCKS = {
     "KÖK/PENTRY": ("Kök",),
     "TVÄTTSTUGOR": ("Tvättstugor", "Tvättstuga"),
     "RUM": ("Rum", "Rumsuppställningar", "Fast inredning"),
+    "STAIRS": ("Trappor", "Trappa"),
 }
 # BIP 3.0, BSABe building part 41 and 42 for codes that do not start with Y
 ROOF = {"TF", "TL", "LUR", "LURT", "LUT"}
@@ -228,7 +229,12 @@ def new_sheet(number: str, name: str, paper: str, scale: float = layout.SCALE):
     core.add_sheet(tool.Ifc, tool.Drawing, titleblock=paper)
     sheet = next(s for s in _sheets() if s.id() not in before)
     core.rename_sheet(tool.Ifc, tool.Drawing, sheet, number, name)
-    fields = {**title_block.suggested(sheet), "Ritningskategori": "UPPSTÄLLNING", "Skala": f"1:{scale:g}"}
+    fields = {
+        **title_block.suggested(sheet),
+        "Specifikation": name.upper(),
+        "Ritningskategori": "UPPSTÄLLNING",
+        "Skala": f"1:{scale:g}",
+    }
     title_block.store(sheet, {}, fields)
     return sheet
 

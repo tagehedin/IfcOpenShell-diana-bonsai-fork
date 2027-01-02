@@ -49,6 +49,16 @@ LEVEL_LINE = 0.035  # m on paper: a level's line stands beside the building, not
 STEP = 0.1  # the frame's size is a whole number of these
 
 
+def level_line() -> float:
+    """m on paper: how long a level's line is made. With the standard look the storey's name stands at its end."""
+    from bonsai.bim.module.drawing import level_mark
+
+    if not level_mark.is_used():
+        return LEVEL_LINE
+    names = [s.Name or "" for s in tool.Ifc.get().by_type("IfcBuildingStorey")]
+    return max([LEVEL_LINE, *(level_mark.width(n) / 1000 for n in names)])
+
+
 def _town() -> set[int]:
     """The blocks, buildings and streets around the building: a view is of the building. All of it when there is only
     a town."""
@@ -154,7 +164,9 @@ def frame(camera: bpy.types.Object, target_view: str, location_hint) -> bool:
         margin = max(margin, PAPER_MARGIN / ratio)
     sides = margin
     if target_view in ("SECTION_VIEW", "ELEVATION_VIEW") and (ratio := _paper_ratio(camera)):
-        sides = max(margin, LEVEL_MARGIN / ratio)  # the levels are written beside the building, not on it
+        sides = max(
+            margin, max(LEVEL_MARGIN, level_line() + 0.003) / ratio
+        )  # the levels are written beside the building, not on it
         margin = max(margin, LEVEL_TEXT / ratio)
     width, height = (math.ceil(round((s + 2 * m) / STEP, 6)) * STEP for s, m in zip((high - low)[:2], (sides, margin)))
     props = tool.Drawing.get_camera_props(camera.data)

@@ -124,6 +124,7 @@ def tiles(context, key: str) -> list[Tile]:
             Tile("One for Each Storey", _run("fork_sheet_series"), "as the chosen plan sheet"),
             Tile("Types", _run("fork_type_sheets"), "doors, windows, walls"),
             Tile("Rooms", _run("fork_rumsuppstallning"), "every wall of a room"),
+            Tile("Stairs", _run("fork_stair_sheets"), "a section and every plan"),
             Tile("Paper", lambda c, o: sheet_set.next_paper(), sheet_set.paper()),
         ]
     now = session.sheet().id() if is_open() else 0

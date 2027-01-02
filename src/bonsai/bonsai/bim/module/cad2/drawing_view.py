@@ -1384,7 +1384,7 @@ def compute_drawing_lines(
     if fills_out is not None:
         fills_out.append(fills)
     cut = cut_joints.Cut(fills)  # fork 2027-01-02: walls, floors and columns, put together by their materials
-    cut.is_plain = crop.is_plain(drawing)
+    cut.is_plain, cut.plain_colour = crop.is_plain(drawing), crop.plain_colour(drawing)
     pressed: dict[str, np.ndarray] = {}
     marks_gap = 0.0  # fork 2027-01-02: metres between the lines on contrast marks, in plans
     if normal[2] < -0.99:

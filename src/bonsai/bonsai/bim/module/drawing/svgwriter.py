@@ -40,7 +40,7 @@ from mathutils import Vector, geometry
 
 import bonsai.bim.module.drawing.helper as helper
 import bonsai.tool as tool
-from bonsai.bim.module.drawing import dimension_row, drawing_font  # fork
+from bonsai.bim.module.drawing import dimension_row, drawing_font, level_mark  # fork
 from bonsai.bim.module.drawing.data import DecoratorData, DrawingsData
 
 
@@ -441,6 +441,28 @@ class SvgWriter:
         self.draw_measureit_arch_dimension_annotations()
         return self
 
+    def _draw_level_mark(self, mark, classes: list[str], level: str | None, name: str | None) -> None:
+        """fork: a triangle on a short line with the height over it and the storey's name beside it."""
+        plain = "marker-start: none; marker-end: none; stroke-width: 0.13"
+        classes = " ".join(classes)
+        for (x0, y0), (x1, y1) in mark.dashes:
+            line = self.svg.path(d=f"M {x0:.3f},{y0:.3f} L {x1:.3f},{y1:.3f}", class_=classes)
+            line["style"] = f"{plain}; stroke-dasharray: none"
+            self.svg.add(line)
+        corners = " L ".join(f"{x:.3f},{y:.3f}" for x, y in mark.triangle)
+        triangle = self.svg.path(d=f"M {corners} Z", class_=classes)
+        triangle["style"] = f"{plain}; stroke-dasharray: none; fill: black"
+        self.svg.add(triangle)
+        if level:
+            for text in self.create_text_tag(
+                level, Vector(mark.height_at), box_alignment="bottom-middle", class_str="regular"
+            ):
+                self.svg.add(text)
+        if name:
+            side = "bottom-right" if mark.to_left else "bottom-left"
+            for text in self.create_text_tag(name, Vector(mark.name_at), box_alignment=side, class_str="large"):
+                self.svg.add(text)
+
     def draw_section_level_annotation(self, obj):
         offset = Vector([self.raw_width, self.raw_height]) / 2
         matrix_world = obj.matrix_world
@@ -456,6 +478,11 @@ class SvgWriter:
             points = self.get_spline_points(spline)
             projected_points = [self.project_point_onto_camera(matrix_world @ p.co.xyz) for p in points]
             projected_points_svg = [(offset + p.xy * Vector((1, -1))) * self.svg_scale for p in projected_points]
+            if level_mark.is_used() and (
+                mark := level_mark.layout(projected_points_svg, tag or "", self.raw_width * self.svg_scale)
+            ):  # fork
+                self._draw_level_mark(mark, classes, helper.metric_level((matrix_world @ points[0].co.xyz).z), tag)
+                continue
             d = " ".join(["L {} {}".format(*p) for p in projected_points_svg])
             d = "M{}".format(d[1:])
             # fork: written on the line, because a project keeps its own copy of the style sheet

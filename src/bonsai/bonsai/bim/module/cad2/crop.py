@@ -22,6 +22,7 @@ enclosed by is drawn."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import ifcopenshell.util.element
@@ -29,8 +30,7 @@ import numpy as np
 
 PSET, PROP = "EPset_Drawing", "Crop"
 PLAIN = "PlainWalls"
-
-
+PLAIN_COLOUR = "PlainWallsColour"
 ENCLOSING = ("IfcWall", "IfcDoor", "IfcWindow", "IfcColumn", "IfcCurtainWall", "IfcPlate", "IfcMember")
 BESIDE = 0.01  # metres outside the room that still are in it: a cabinet against the wall
 
@@ -62,6 +62,12 @@ def text_of(rectangle, room=None) -> str:
 def is_plain(drawing) -> bool:
     """Walls, floors and columns as one white body, without their layers and fire boundaries."""
     return drawing is not None and ifcopenshell.util.element.get_pset(drawing, PSET, PLAIN) is True
+
+
+def plain_colour(drawing) -> str | None:
+    """What such a body is filled with; None: left white."""
+    colour = ifcopenshell.util.element.get_pset(drawing, PSET, PLAIN_COLOUR) if drawing is not None else None
+    return colour if isinstance(colour, str) and re.fullmatch("#[0-9a-fA-F]{6}", colour) else None
 
 
 def inside(points: np.ndarray, rectangle, origin, axis_x, axis_y) -> np.ndarray:

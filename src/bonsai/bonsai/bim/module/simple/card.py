@@ -446,6 +446,11 @@ def _can(name: str) -> Callable:
     return lambda obj, element: getattr(bpy.ops.bim, name).poll() or None
 
 
+def _is_of_stair(element) -> bool:
+    whole = ifcopenshell.util.element.get_aggregate(element) or element
+    return whole.is_a("IfcStair") or element.is_a("IfcStairFlight")
+
+
 def _shown_view(element):
     """The drawing that a section or elevation mark stands for."""
     drawing = tool.Drawing.get_annotation_element(element)
@@ -858,6 +863,13 @@ ITEMS = {
     "ROOF": Item("Slope Into Roof", BUTTON, _can("fork_slope_into_roof"), _run("fork_slope_into_roof")),
     "EDIT_STAIR": Item("Edit Stair", BUTTON, _can("fork_turning_stair_edit"), _run("fork_turning_stair_edit")),
     "TURN_STAIR": Item("Turn Other Way", BUTTON, _can("fork_turning_stair_flip"), _run("fork_turning_stair_flip")),
+    "STAIR_SHEET": Item(
+        "Stair Sheet",
+        BUTTON,
+        lambda obj, element: _is_of_stair(element) or None,
+        _run("fork_stair_sheets", selected=True),
+        "A section through the whole stairwell and a plan of every storey, with measures, on a sheet",
+    ),
     "EDIT_RAMP": Item("Edit Ramp", BUTTON, _can("fork_ramp_edit"), _run("fork_ramp_edit")),
     "EDIT_RAIL": Item("Edit Rail", BUTTON, _can("fork_bent_rail_edit"), _run("fork_bent_rail_edit")),
     "FRAME": Item("Frame", CHOICE, lambda obj, element: frames.words(element), _run("fork_frame"), "Work out what holds it up: sizes and price of a frame of timber or concrete"),
@@ -989,7 +1001,8 @@ ITEMS.update(PANES)
 
 # What can be changed, in the order it is used most (counted while houses were built): what is said first stands nearest
 # the mouse. X deletes, with a question, so that is not here. The first class that fits decides.
-OWN = ("EDIT_STAIR", "TURN_STAIR", "EDIT_RAMP", "EDIT_RAIL", "PANELS", "EDIT_GLASS")  # each only for its own objects
+# each only for its own objects
+OWN = ("EDIT_STAIR", "TURN_STAIR", "STAIR_SHEET", "EDIT_RAMP", "EDIT_RAIL", "PANELS", "EDIT_GLASS")
 PIECE = ("PIECE_WIDTH", "PIECE_DEPTH", "PIECE_HEIGHT")  # furniture and plants
 FLAT = ("ROAD_WIDTH", "ROAD_LENGTH", "FLAT_AREA")
 BLOCK = ("BLOCK_PATTERN", "BLOCK_HEIGHT", "BLOCK_DEPTH", "BLOCK_CORNER")

@@ -1690,6 +1690,8 @@ class Drawing(bonsai.core.tool.Drawing):
         if not cls.get_assigned_product(element):  # placed with the tool: it is named after its kind
             return bool(re.fullmatch(rf"{element.ObjectType}(\.\d+)?", element.Name or ""))
         psets = ifcopenshell.util.element.get_psets(element)
+        if "AS_Rumsuppstallning" in psets:  # written by what makes the sheets of rooms and stairs, which keeps it right
+            return True
         return element.ObjectType == "SECTION" and ("BBIM_Section" in psets or "EPset_Annotation" in psets)
 
     @classmethod
@@ -1785,7 +1787,7 @@ class Drawing(bonsai.core.tool.Drawing):
         from bonsai.bim.module.drawing import view_framing  # fork: beside the building, not across it
 
         ratio = view_framing._paper_ratio(camera)
-        end = max(xmin, xmax - view_framing.LEVEL_LINE / ratio) if ratio else xmin
+        end = max(xmin, xmax - view_framing.level_line() / ratio) if ratio else xmin
         return (Vector((xmax, y, 0.0)), Vector((end, y, 0.0)))
 
     @classmethod

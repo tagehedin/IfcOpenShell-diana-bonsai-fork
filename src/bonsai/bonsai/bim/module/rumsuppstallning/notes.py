@@ -43,6 +43,7 @@ from bonsai.bim.module.rumsuppstallning import equipment, logic, marks, rooms
 
 PSET = rooms.PSET
 NAME = "Rumsuppställning"  # how everything that this tool has written begins
+NAMES = (NAME, "Trappuppställning")  # also by what makes other sheets with its help
 MARK = 10.2  # mm on paper from the middle of the mark for the views to its corners
 BEHIND = 0.4  # metres into the wall looked at, for a door that is set deep in it
 DIM_MEASURES = "BBIM_Dimension"
@@ -60,6 +61,11 @@ class View:
     side: tuple = ()  # the wall looked at
     fixed: bool = True  # something that is no loose furniture stands at the wall
     room: np.ndarray | None = None  # the room's outline in a plan, metres from its lower left corner
+    flat: bool = False  # a plan with another name than PLAN
+
+    @property
+    def is_plan(self) -> bool:
+        return self.flat or self.name == "PLAN"
 
     @property
     def crop_text(self) -> str:
@@ -266,7 +272,7 @@ def _about(element) -> dict:
 
 
 def is_ours(element) -> bool:
-    return (element.Name or "").startswith(NAME)
+    return (element.Name or "").startswith(NAMES)
 
 
 def _guid(what) -> str:
@@ -280,12 +286,12 @@ def _place_now(element) -> list[float]:
     points = [(0.0, 0.0, 0.0)]
     if obj is not None:
         m = np.array(tool.Surveyor.get_absolute_matrix(obj))
-        if element.ObjectType == "DIMENSION" and obj.type == "CURVE":
+        if element.ObjectType in ("DIMENSION", "SECTION_LEVEL") and obj.type == "CURVE":
             points = [tuple(p.co[:3]) for s in obj.data.splines for p in s.points]
     else:
         m = ifcopenshell.util.placement.get_local_placement(element.ObjectPlacement).astype(float)
         m[:3, 3] *= unit
-        if element.ObjectType == "DIMENSION":
+        if element.ObjectType in ("DIMENSION", "SECTION_LEVEL"):
             curve = element.Representation.Representations[0].Items[0].Elements[0]
             found = (
                 curve.Points.CoordList if curve.is_a("IfcIndexedPolyCurve") else [p.Coordinates for p in curve.Points]
@@ -305,8 +311,8 @@ def _read(text) -> list:
         return []
 
 
-def write(ifc_file, drawing, view: View, scale: float, in_drawing: list) -> None:
-    """The view's notes into the drawing. in_drawing: what is there."""
+def write(ifc_file, drawing, view: View, scale: float, in_drawing: list, name: str = NAME) -> None:
+    """The view's notes into the drawing. in_drawing: what is there. name: what theirs begin with, one of NAMES"""
     camera = tool.Ifc.get_object(drawing)
     actual = np.array(camera.matrix_world)  # where somebody has moved it, perhaps
     before = {}
@@ -317,9 +323,10 @@ def write(ifc_file, drawing, view: View, scale: float, in_drawing: list) -> None
     wanted = []
     for note in view.notes:
         # a height and a place along the wall may measure the same thing
-        points = note.points if note.kind == "DIMENSION" else note.points[:1]
+        points = note.points if note.kind in ("DIMENSION", "LEVEL") else note.points[:1]
         level = len(points) > 1 and abs(points[0][1] - points[-1][1]) < abs(points[0][0] - points[-1][0])
-        about = " ".join([_guid(m) for m in note.measures] or [note.text])
+        about = note.name or " ".join([_guid(m) for m in note.measures] or [note.text])
+        text = _said(note)
         what = f"{note.kind} {'längs ' if level else ''}{about}"
         used[what] = n = used.get(what, 0) + 1
         if note.kind == "LEADER":
@@ -328,21 +335,27 @@ def write(ifc_file, drawing, view: View, scale: float, in_drawing: list) -> None
         local = [np.linalg.inv(actual) @ (*p, 1.0) for p in at]
         local = [(float(p[0]), float(p[1])) for p in local]
         wish = [round(v, 3) for p in at for v in map(float, p)]
-        wanted.append((f"{what} {n}" if n > 1 else what, note, at, local, [*wish, round(note.turned, 1)]))
+        wanted.append((f"{what} {n}" if n > 1 else what, note, at, local, [*wish, round(note.turned, 1)], text))
     made = []
-    for what, note, at, local, wish in wanted:
+    for what, note, at, local, wish, text in wanted:
         there = before.pop(what, None)
         if there is not None:
             about = _about(there)
             moved = _far(_place_now(there), _read(about.get("Lagd"))) > 0.002
-            if moved or (_far(wish, _read(about.get("Plats"))) < 0.002 and about.get("Text", "") == note.text):
+            if moved or (_far(wish, _read(about.get("Plats"))) < 0.002 and about.get("Text", "") == text):
                 continue
             _remove(ifc_file, there)
-        made.append(_make(ifc_file, drawing, camera, actual, what, note, at, local, wish))
+        made.append(_make(ifc_file, drawing, camera, actual, what, note, at, local, wish, name))
     for e in before.values():
         _remove(ifc_file, e)
     if made:
         ifcopenshell.api.group.assign_group(ifc_file, products=made, group=tool.Drawing.get_drawing_group(drawing))
+
+
+def _said(note: marks.Note) -> str:
+    """All that is written by it, to know whether it has to be made again."""
+    storey = "" if note.storey is None else f"#{note.storey.GlobalId}"
+    return f"{note.before}{note.text}{storey}"
 
 
 def _remove(ifc_file, element) -> None:
@@ -359,25 +372,29 @@ STYLES = {
     "DOOR": {"Classes": "regular"},
     "MARK": {"Classes": "regular", "Symbol": "view-mark"},
     "RING": {"Classes": "small", "Symbol": "letter-ring"},
+    "HEIGHT": {"Classes": "regular", "Symbol": "height-arrow"},
 }
+KINDS = {"DIMENSION": "DIMENSION", "LEADER": "TEXT_LEADER", "LEVEL": "SECTION_LEVEL"}
+SAYS = {"DIMENSION": "mått", "MARK": "vyer", "DOOR": "dörr", "LEVEL": "nivå", "HEIGHT": "höjd", "TEXT": "text"}
 
 
-def _make(ifc_file, drawing, camera, actual, what: str, note: marks.Note, at: list, local: list, wish: list):
+def _make(ifc_file, drawing, camera, actual, what: str, note: marks.Note, at: list, local: list, wish: list, name: str):
     from bonsai.bim.module.provision.operator import _to_project
 
     unit = ifcopenshell.util.unit.calculate_unit_scale(ifc_file)
-    kind = {"DIMENSION": "DIMENSION", "LEADER": "TEXT_LEADER"}.get(note.kind, "TEXT")
+    kind = KINDS.get(note.kind, "TEXT")
     target = tool.Drawing.get_drawing_target_view(drawing)
     context = tool.Drawing.get_annotation_context(target, kind) or tool.Drawing.create_annotation_context(target, kind)
     element = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcAnnotation", predefined_type=kind)
-    element.Name = f"{NAME} {({'DIMENSION': 'mått', 'MARK': 'vyer', 'DOOR': 'dörr'}).get(note.kind, 'littera')}"
+    letters = "littera" if name == NAME and note.kind == "TEXT" else SAYS.get(note.kind, "littera")
+    element.Name = f"{name} {letters}"
     items = []
     if kind != "TEXT":
         x0, y0 = local[0]
         points = [((x - x0) / unit, (y - y0) / unit) for x, y in local]
         line = ifc_file.createIfcPolyline([ifc_file.createIfcCartesianPoint(p) for p in points])
         items.append(ifc_file.createIfcGeometricCurveSet([line]))
-    if kind != "DIMENSION":
+    if kind not in ("DIMENSION", "SECTION_LEVEL"):
         words = [*(n if n in note.text else " " for n in "ABCD"), "VY"] if note.kind == "MARK" else [note.text]
         if note.kind == "DOOR":
             words = [f"{note.text}{{{{fork.hinge}}}}"]
@@ -409,7 +426,14 @@ def _make(ifc_file, drawing, camera, actual, what: str, note: marks.Note, at: li
         )
     elif measures := _measures(note, at):
         _edit(ifc_file, element, DIM_MEASURES, {"Measures": ifc_file.createIfcText(measures)})
-    about = {"Vad": what, "Plats": _json(wish), "Lagd": _json(_place_now(element)), "Text": note.text}
+    if note.kind == "DIMENSION" and note.text:
+        element.Description = note.text
+        _edit(ifc_file, element, DIM_MEASURES, {"ShowDescriptionOnly": True})
+    elif note.kind == "DIMENSION" and note.before:
+        _edit(ifc_file, element, DIM_MEASURES, {"TextPrefix": note.before})
+    elif note.kind == "LEVEL":
+        ifcopenshell.api.drawing.assign_product(ifc_file, relating_product=note.storey, related_object=element)
+    about = {"Vad": what, "Plats": _json(wish), "Lagd": _json(_place_now(element)), "Text": _said(note)}
     _edit(ifc_file, element, PSET, {k: ifc_file.createIfcText(v) for k, v in about.items()})
     return element
 

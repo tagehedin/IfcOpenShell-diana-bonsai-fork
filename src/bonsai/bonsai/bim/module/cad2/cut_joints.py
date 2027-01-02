@@ -148,6 +148,7 @@ class Cut:
         self._materials: dict[int, tuple] = {}
         self._solid = None
         self.is_plain = False  # one white body: what it is made of is left out
+        self.plain_colour: str | None = None  # or in this colour
         file = tool.Ifc.get()
         self.unit = ifcopenshell.util.unit.calculate_unit_scale(file) if file else 1.0
 
@@ -168,8 +169,10 @@ class Cut:
             self._materials[id_] = (name, strength.of(material), self.fills.colours.get(id_))
         return self._materials[id_]
 
-    def _as_one(self, part: Part) -> list[tuple]:
-        kind = kinds([(("plain", part.status), strength.UNKNOWN, None)])[0]
+    def _as_one(self, part: Part, ifc_class: str) -> list[tuple]:
+        """A flight of stairs lies on the floor: there is a line between them."""
+        body = "flight" if ifc_class.startswith(SLOPED) else "plain"
+        kind = kinds([((body, part.status), strength.UNKNOWN, self.plain_colour)])[0]
         return [(p, kind) for p in _areas(part.area)]
 
     def add(self, entity, key: str, thin: str, status: str, segments: np.ndarray, matrix: np.ndarray) -> bool:
@@ -178,7 +181,7 @@ class Cut:
             return False
         part = Part(area, key, thin, False, False, status)
         if self.is_plain:
-            part.pieces = self._as_one(part)
+            part.pieces = self._as_one(part, entity.is_a())
             self.parts.append(part)
             return True
         axis, layers = layer_colours.layers_of(entity, self.unit)
@@ -244,7 +247,7 @@ class Cut:
             return False
         part = Part(area, key, key, True, outlined, status)
         if self.is_plain:
-            part.pieces = self._as_one(part)
+            part.pieces = self._as_one(part, ifc_class)
         else:
             self._waiting.append((part, database, guid, ifc_class))
         self.parts.append(part)
