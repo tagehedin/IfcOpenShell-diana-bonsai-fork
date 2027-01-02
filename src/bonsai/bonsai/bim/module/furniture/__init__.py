@@ -51,6 +51,7 @@ classes = (
     operator.PlaceFurniture,
     crowd.PlaceCrowd,
     operator.ChangeFurniture,
+    operator.MirrorPiece,
     operator.StoreFurnitureShapes,
     BIM_PT_fork_furniture,
 )

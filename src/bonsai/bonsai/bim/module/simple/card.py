@@ -426,6 +426,12 @@ def _is_free(obj, element) -> bool | None:
     return not (element.FillsVoids or tool.Model.get_usage_type(element) in ("LAYER2", "LAYER3")) or None
 
 
+def _is_handed(obj, element) -> bool | None:
+    from bonsai.bim.module.furniture.operator import MirrorPiece
+
+    return MirrorPiece.handed(obj, element) or None
+
+
 def _can(name: str) -> Callable:
     """For a tool of its own that knows which objects it is for."""
     return lambda obj, element: getattr(bpy.ops.bim, name).poll() or None
@@ -844,6 +850,7 @@ ITEMS = {
     "PANELS": Item("Panes, Doors", BUTTON, _can("fork_curtain_wall_panels"), _run("fork_curtain_wall_panels"), "Pick single panes and doors. Esc goes out"),
     "EDIT_GLASS": Item("Grid, Frame", BUTTON, _can("fork_curtain_wall_edit"), _run("fork_curtain_wall_edit")),
     "TURN": Item("Turn 90", BUTTON, _is_free, _turn),
+    "PIECE_MIRROR": Item("Mirror", BUTTON, _is_handed, _run("fork_piece_mirror"), "Turn it into its mirror image, where it stands"),
     "COPY": Item("Copy", BUTTON, _copies, _run("override_object_duplicate_move_macro"), "Make a copy and move it with the mouse"),
     "JOIN": Item("Join Corner", BUTTON, None, _hotkey("S_T"), "Let the two walls meet in a corner"),
     "MERGE": Item("Merge", BUTTON, None, _run("merge_wall"), "Make one wall of two in line"),
@@ -1041,7 +1048,11 @@ CARDS = (
             "COPY",
         ),
     ),
-    ("IfcElement", "", ("CABINET", *PIECE, "LETTER", "TYPE", "STOREY", *OWN, "CABINET_ROW", "TURN", "COPY")),
+    (
+        "IfcElement",
+        "",
+        ("CABINET", *PIECE, "LETTER", "TYPE", "STOREY", *OWN, "CABINET_ROW", "TURN", "PIECE_MIRROR", "COPY"),
+    ),
     ("IfcGridAxis", "Grid Axis", AXIS),
     ("IfcAnnotation", "Note", ("OPEN_VIEW", "TEXT", "COPY")),
 )

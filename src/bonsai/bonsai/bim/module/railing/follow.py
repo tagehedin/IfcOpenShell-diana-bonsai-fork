@@ -35,7 +35,7 @@ from bpy.app.handlers import persistent
 from mathutils import Matrix, Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.railing import builder, edges, logic
+from bonsai.bim.module.railing import builder, edges, logic, stair_parts
 from bonsai.bim.module.railing.edges import Side
 
 HOSTS = ("IfcStairFlight", "IfcStair", "IfcRampFlight", "IfcRamp", "IfcSlab", "IfcRoof")
@@ -127,12 +127,12 @@ def _shifted(sides: list[Side], by: float) -> list[Side]:
 
 
 class Host:
-    """The edges of one object, read once."""
+    """The edges of one object, or of all flights and landings of a stair, read once."""
 
     def __init__(self, obj):
         self.obj = obj
-        self.edges = edges.Edges(obj, bpy.context.evaluated_depsgraph_get())
-        self._stairs = self._sides = None
+        self.edges = stair_parts.edges_of(obj, bpy.context.evaluated_depsgraph_get())
+        self._stairs = self._sides = self._flights = None
 
     def stairs(self) -> list[list[Side]]:
         """Every side of every stair in it, all the way."""
@@ -155,6 +155,19 @@ class Host:
                     whole.append(found)
             self._stairs = whole
         return self._stairs
+
+    def flights(self) -> list[list[Side]]:
+        """Every side of every flight by itself, from its first step to the landing."""
+        if self._flights is None:
+            found = {}
+            for i in range(len(self.edges.a)):
+                for side in self.edges.flight(i):
+                    found.setdefault(side.key, [side])
+            self._flights = list(found.values())
+        return self._flights
+
+    def all_climbs(self) -> list[tuple[str, list[Side]]]:
+        return [("STAIR", s) for s in self.stairs()] + [("FLIGHT", s) for s in self.flights()]
 
     def _under(self, sides) -> set:
         """The edges that lie along these sides."""
@@ -186,9 +199,10 @@ class Host:
 
 
 def _read(read: dict, obj) -> Host:
-    if obj.name not in read:
-        read[obj.name] = Host(obj)
-    return read[obj.name]
+    first = stair_parts.parts(obj)[0].name
+    if first not in read:
+        read[first] = Host(obj)
+    return read[first]
 
 
 def _hosts_near(sides: list[Side]) -> list:
@@ -223,7 +237,7 @@ def _find_stair(sides: list[Side], at: int, hosts: list, read: dict) -> dict | N
     """The stair whose side begins at this side of the line. It may stop short of the stair's own end."""
     for element, obj in hosts:
         host = _read(read, obj)
-        for stair in host.stairs():
+        for kind, stair in host.all_climbs():
             for back in (False, True):
                 theirs = _back(stair) if back else stair
                 own = sides[at : at + len(theirs)]
@@ -232,7 +246,7 @@ def _find_stair(sides: list[Side], at: int, hosts: list, read: dict) -> dict | N
                 return {
                     "n": len(theirs),
                     "on": element.GlobalId,
-                    "kind": "STAIR",
+                    "kind": kind,
                     "back": back,
                     "up": _climbs(stair),
                     "beside": round(float(off), 5),
@@ -291,11 +305,12 @@ def look(railing, line: dict) -> dict:
 def _stair_again(part: dict, obj, host: Host) -> tuple[list[Side], list] | None:
     """The same side of the stair: what tells them apart is whether it climbs with the floor to the left."""
     was = np.mean([obj.matrix_world @ Vector(p) for p in part["was"]], axis=0)
-    fits = [s for s in host.stairs() if _climbs(s) == part["up"]]
+    fits = [s for kind, s in host.all_climbs() if kind == part["kind"] and _climbs(s) == part["up"]]
     if not fits:
         return None
-    most = max(math.dist(_points(s)[0], _points(s)[-1]) for s in fits)
-    fits = [s for s in fits if math.dist(_points(s)[0], _points(s)[-1]) > most * 0.5]
+    if part["kind"] == "STAIR":
+        most = max(math.dist(_points(s)[0], _points(s)[-1]) for s in fits)
+        fits = [s for s in fits if math.dist(_points(s)[0], _points(s)[-1]) > most * 0.5]
     best = min(fits, key=lambda s: math.dist(np.mean(_points(s), axis=0), was))
     return _shifted(_back(best) if part["back"] else best, part["beside"]), _points(best)
 
@@ -413,7 +428,7 @@ def new_line(sides: list[Side], line: dict, follows: dict, read: dict) -> tuple[
             continue
         obj = _object_of(part["on"])
         if obj is not None:
-            found = (_stair_again if part["kind"] == "STAIR" else _edge_again)(part, obj, _read(read, obj))
+            found = (_edge_again if part["kind"] == "EDGE" else _stair_again)(part, obj, _read(read, obj))
         if found:
             part = dict(part, was=_local(obj, found[1]), found=True)
         groups.append(found[0] if found else own)
@@ -456,12 +471,15 @@ def follows_of(railing, line: dict) -> dict | None:
 
 
 def _look_of(obj) -> int:
-    """A number for how it looks and where it is."""
-    mesh = obj.data
-    points = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
-    mesh.vertices.foreach_get("co", points)
-    place = np.array(obj.matrix_world, dtype=np.float64).round(5) + 0.0
-    return zlib.crc32(place.tobytes(), zlib.crc32((points.round(5) + 0.0).tobytes(), len(mesh.polygons)))
+    """A number for how it looks and where it is, with the other flights and landings of the same stair."""
+    look = 0
+    for part in stair_parts.parts(obj):
+        mesh = part.data
+        points = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+        mesh.vertices.foreach_get("co", points)
+        place = np.array(part.matrix_world, dtype=np.float64).round(5) + 0.0
+        look = zlib.crc32(place.tobytes(), zlib.crc32((points.round(5) + 0.0).tobytes(), look + len(mesh.polygons)))
+    return look
 
 
 def write(railing, line: dict) -> None:
@@ -501,7 +519,7 @@ def words(railing) -> str:
     if not follows:
         return "It stays where it is"
     kinds = [p["kind"] for p in follows["parts"] if _object_of(p["on"])]
-    stairs, floors = kinds.count("STAIR"), kinds.count("EDGE")
+    stairs, floors = len(kinds) - kinds.count("EDGE"), kinds.count("EDGE")
     said = [f"{n} {what}{'s' if n > 1 else ''}" for n, what in ((stairs, "stair side"), (floors, "floor edge")) if n]
     return "Follows " + " and ".join(said) if said else "It does not lie on a stair or a floor edge"
 

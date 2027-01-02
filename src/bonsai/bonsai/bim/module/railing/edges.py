@@ -24,6 +24,8 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 SAME = 0.02  # metres: ends this close are one point
 REACH = 20  # pixels from the pointer
@@ -43,15 +45,53 @@ class Side:
 
 
 class Edges:
-    """The edges round the upward faces of an object."""
+    """The edges round the upward faces of an object, or of several that are one stair. `rests`: the heights of its
+    landings and of the floor it leads to, in metres, where they are known: a flight has arrived there."""
 
-    def __init__(self, obj, depsgraph):
-        evaluated = obj.evaluated_get(depsgraph)
-        mesh = evaluated.to_mesh()
-        try:
-            self._read(mesh, np.array(obj.matrix_world))
-        finally:
-            evaluated.to_mesh_clear()
+    def __init__(self, obj, depsgraph, more=(), rests=()):
+        self.rests, found = rests, []
+        every = [obj, *(m for m in more if m != obj)]
+        self.parts = len(every)
+        trees = {o: BVHTree.FromObject(o, depsgraph) for o in every} if len(every) > 1 else {}
+        for one in every:
+            self.others = [(o.matrix_world.inverted(), tree) for o, tree in trees.items() if o != one]
+            evaluated = one.evaluated_get(depsgraph)
+            mesh = evaluated.to_mesh()
+            try:
+                self._read(mesh, np.array(one.matrix_world))
+            finally:
+                evaluated.to_mesh_clear()
+            found.append((self.a, self.b))
+        if len(found) > 1:
+            self.a, self.b = (np.concatenate([f[k] for f in found]) for k in (0, 1))
+            self._join()
+        self._drop_hidden()
+
+    def _join(self, near: float = 0.015) -> None:
+        """Where a flight meets a landing at the same height, one walks on: the edges between them go. `near`: as wide
+        as the joint between them can be, in metres. Sides are also cut where the next flight begins."""
+        a, b = [], []
+        ends = np.concatenate((self.a, self.b))
+        for p, q in zip(self.a, self.b):
+            way = q - p
+            long = float(np.linalg.norm(way))
+            along = (ends - p) @ way / long
+            aside = np.linalg.norm((ends - p - np.outer(along / long, way))[:, :2], axis=1)
+            high = np.abs(ends[:, 2] - p[2] - way[2] * along / long)
+            meets = (aside < near) & ((high < near) | ((high > 0.08) & (high < 0.26)))
+            cuts = np.sort(along[meets & (along > near) & (along < long - near)])
+            cuts = cuts[np.append(True, np.diff(cuts) > near)] if len(cuts) else cuts
+            points = [p, *(p + way * c / long for c in cuts), q]
+            a += points[:-1]
+            b += points[1:]
+        a, b = np.array(a).reshape(-1, 3), np.array(b).reshape(-1, 3)
+        keep = np.ones(len(a), dtype=bool)
+        for i in range(len(a)):
+            if keep[i]:
+                back = (np.abs(a - b[i]).max(axis=1) < near) & (np.abs(b - a[i]).max(axis=1) < near) & keep
+                if back.any():
+                    keep[[i, int(np.argmax(back))]] = False
+        self.a, self.b = a[keep], b[keep]
 
     def _read(self, mesh, matrix) -> None:
         self.a = self.b = np.zeros((0, 3))
@@ -67,6 +107,10 @@ class Edges:
         turned = normals.reshape(-1, 3) @ np.linalg.inv(matrix[:3, :3])
         turned /= np.maximum(np.linalg.norm(turned, axis=1, keepdims=True), 1e-9)
         up = turned[:, 2] > 0.7
+        if self.others:
+            places = centres.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+            for n in np.flatnonzero(up):
+                up[n] = not self._is_covered(places[n])
         total = np.empty(faces, dtype=np.int32)
         mesh.polygons.foreach_get("loop_total", total)
         edge_of, corner = np.empty(corners, dtype=np.int32), np.empty(corners, dtype=np.int32)
@@ -90,7 +134,14 @@ class Edges:
         flat = np.linalg.norm((self.b - self.a)[:, :2], axis=1)
         keep = flat > 0.005
         self.a, self.b = self.a[keep], self.b[keep]
-        self._drop_hidden()
+
+    def _is_covered(self, place) -> bool:
+        """Does another part rest on it, as a flight does on the edge of a landing?"""
+        for back, tree in self.others:
+            way = back.to_3x3() @ Vector((0, 0, 1))
+            if tree.ray_cast(back @ Vector(place) - way * 0.002, way, 0.04)[0] is not None:
+                return True
+        return False
 
     @staticmethod
     def _strips(spots, corner, face_of, up, faces) -> np.ndarray:
@@ -198,10 +249,25 @@ class Edges:
             last += 1
         return Side(tuple(self.a[line[first][0]]), tuple(self.b[line[last][0]]))
 
+    def _is_rest(self, z: float) -> bool:
+        return any(abs(z - r) < 0.02 for r in self.rests)
+
+    def flight(self, i: int) -> list[Side]:
+        """Only the flight this edge belongs to, from its first step to the landing or floor. Empty when it is none."""
+        found = self._flight(i)
+        return [found] if found else []
+
     def _flight(self, i: int) -> Side | None:
         way, found = self._along(i)
-        level = [f for f in found if abs(f[3] - f[4]) < 0.003]
-        at = next((k for k, f in enumerate(level) if f[0] == i), None)
+        level: list = []
+        for n, start, end, za, zb in found:
+            if abs(za - zb) > 0.003:
+                continue
+            if self.parts > 1 and level and abs(level[-1][3] - za) < 0.003 and abs(start - level[-1][2]) < SAME:
+                level[-1] = (level[-1][0] + (n,), level[-1][1], end, level[-1][3], zb)  # a step and the landing
+            else:
+                level.append(((n,), start, end, za, zb))
+        at = next((k for k, f in enumerate(level) if i in f[0]), None)
         if at is None or level[at][2] - level[at][1] > 0.6:  # a landing is a side of its own
             return None
 
@@ -226,10 +292,14 @@ class Edges:
         fronts = [s[1] if rise > 0 else s[2] for s in steps]
         if rise < 0:
             steps, fronts = steps[::-1], fronts[::-1]
-        going = abs(fronts[2] - fronts[1])
-        long = steps[-1][2] - steps[-1][1] > going * 1.5  # the last one is the landing
+        if self._is_rest(steps[0][3]):  # it begins at a landing
+            steps, fronts = steps[1:], fronts[1:]
+            if len(steps) < 3:
+                return None
+        going = abs(fronts[-1] - fronts[1]) / (len(fronts) - 2)
+        long = steps[-1][2] - steps[-1][1] > going * 1.5 or self._is_rest(steps[-1][3])  # the last one is the landing
         n = len(steps) - 1 if long else len(steps)
-        riser = abs(rise)
+        riser = abs(steps[-1][3] - steps[0][3]) / (len(steps) - 1)
         bottom, top = fronts[0], fronts[0] + math.copysign(n * going, rise)
         low = (*(self.a[i, :2] + way * bottom), steps[0][3])
         high = (*(self.a[i, :2] + way * top), steps[0][3] + n * riser)
@@ -259,6 +329,8 @@ class Edges:
                     lift += riser
                     continue
                 points = self._up_to(tread, after)
+            elif self._is_rest(z):  # the last one is level with the floor: one has arrived
+                continue
             elif len(treads) > 1:  # to the floor above, as deep as the step before
                 riser = z - treads[k - 1][0][2]
                 deep = float(np.linalg.norm(np.array(sides[-1].b[:2]) - sides[-1].a[:2])) if len(sides) else 0.25
@@ -284,11 +356,11 @@ class Edges:
         sides = _straightened(sides)
         return sides if rising else [turned(s) for s in sides[::-1]]
 
-    @staticmethod
-    def _going(treads: list, k: int) -> float:
+    def _going(self, treads: list, k: int) -> float:
         lengths = sorted(_length(t) for t in treads)
         usual = lengths[len(lengths) // 2]
-        return usual if _length(treads[k]) > usual * 1.8 else math.inf
+        long = 1.3 if self.parts > 1 else 1.8  # landings of their own: then there are no winders
+        return usual if _length(treads[k]) > usual * long else math.inf
 
     @staticmethod
     def _up_to(tread: list, after) -> list:
@@ -351,7 +423,27 @@ class Edges:
             return False
         # a landing turns too: it goes on when there is a step along the new side
         trial = [b, point] if forward else [point, b]
-        return self._step_at(point, trial, forward, higher) is None and self._step_near_side(b, point) is None
+        if self._step_at(point, trial, forward, higher) is not None or self._step_near_side(b, point) is not None:
+            return False
+        return not self._comes_round(trial, u, forward, higher)
+
+    def _comes_round(self, side: list, before, forward, higher) -> bool:
+        """A landing that one walks round: does a step begin where its outline has turned back?"""
+        ends, others = (self.a, self.b) if forward else (self.b, self.a)
+        for _ in range(4):
+            tip = side[-1] if forward else side[0]
+            gaps = np.linalg.norm(ends - tip, axis=1)
+            n = int(np.argmin(gaps))
+            if gaps[n] > SAME:
+                return False
+            point = tuple(others[n])
+            side = [tip, point] if forward else [point, tip]
+            way = np.array(side[1][:2]) - side[0][:2]
+            if (way @ before) > 0.5 * np.linalg.norm(way) * np.linalg.norm(before):
+                return False  # it is on its way out again
+            if self._step_at(point, side, forward, higher) is not None:
+                return True
+        return False
 
     def _step_near_side(self, b, point):
         """A step that begins somewhere along this side of a landing."""
@@ -447,7 +539,7 @@ def turned(side: Side) -> Side:
     """The same side walked the other way."""
     step = side.step
     if step:
-        riser, going, sink, phase = step
+        riser, going, sink, _phase = (*step, 0.0, 0.0)[:4]
         long = math.dist(side.a[:2], side.b[:2]) * 1000
         n = round(long / going)
         step = (

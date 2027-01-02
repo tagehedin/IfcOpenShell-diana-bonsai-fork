@@ -235,6 +235,46 @@ class ChangeFurniture(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
+class MirrorPiece(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_piece_mirror"
+    bl_label = "Mirror"
+    bl_description = "Turn the selected pieces into their mirror image, where they stand"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @staticmethod
+    def handed(obj, element) -> bool:
+        """A piece of ours that is not alike on both sides."""
+        from bonsai.bim.module.block import mirrored_types
+
+        element_type = ifcopenshell.util.element.get_type(element) if element is not None else None
+        if element_type is None or element_type == element or builder.data_of(element_type) is None:
+            return False
+        return mirrored_types.is_handed(obj, element_type)
+
+    @classmethod
+    def poll(cls, context):
+        return tool.Ifc.get() is not None and any(
+            cls.handed(o, tool.Ifc.get_entity(o)) for o in context.selected_objects
+        )
+
+    def _execute(self, context):
+        from bonsai.bim.module.block import mirrored_types
+
+        swap = mirrored_types.Swap()
+        for obj in context.selected_objects:
+            element = tool.Ifc.get_entity(obj)
+            if self.handed(obj, element):
+                swap.add(obj, element)
+        names = {e: (e.Name, ifcopenshell.util.element.get_type(e).Name) for p in swap.by_type.values() for _o, e in p}
+        if swap.run():
+            self.report({"WARNING"}, "Some have a shape of their own and were left as they are")
+        for element, (name, of_type) in names.items():  # a name of its own stays
+            if name == of_type:
+                element.Name = ifcopenshell.util.element.get_type(element).Name
+                tool.Root.set_object_name(tool.Ifc.get_object(element), element)
+        return {"FINISHED"}
+
+
 class StoreFurnitureShapes(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_furniture_shapes"
     bl_label = "Add Missing 2D Shapes"

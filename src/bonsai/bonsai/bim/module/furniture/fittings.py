@@ -13,6 +13,7 @@ from bonsai.bim.module.furniture.side_shapes import FRONT, SIDE
 
 FURNITURE, SANITARY, APPLIANCE = "IfcFurniture", "IfcSanitaryTerminal", "IfcElectricAppliance"
 AUDIOVISUAL, VALVE, BOARD = "IfcAudioVisualAppliance", "IfcValve", "IfcElectricDistributionBoard"
+TRANSPORT, SWITCH = "IfcTransportElement", "IfcSwitchingDevice"
 STEEL, WHITE, BLACK = "Rostfritt stål", "Vitt stål", "Svart stål"
 
 # as logic.KINDS: name in the panel, name in the model, type class, predefined type, (width, depth, height), {part: material}
@@ -88,6 +89,16 @@ KINDS = {
         (688, 1096, 909),
         {"main": "Grå textil", "legs": BLACK},
     ),
+    "LIFT": (
+        "Lift",
+        "Hiss",
+        TRANSPORT,
+        "ELEVATOR",
+        (1650, 2540, 2200),
+        {"main": STEEL, "legs": "Vitt stål"},
+    ),
+    "LIFT_BUTTON": ("Lift Button", "Hissknapp", SWITCH, "MOMENTARYSWITCH", (100, 100, 250), {"main": STEEL}),
+    "ELBOW_SWITCH": ("Elbow Switch", "Armbågskontakt", SWITCH, "MOMENTARYSWITCH", (95, 22, 250), {"main": STEEL}),
     "CONSUMER_UNIT": (
         "Electrical Cabinet",
         "Elcentral",
@@ -99,6 +110,8 @@ KINDS = {
 }
 # how high above the floor it usually hangs
 ABOVE_FLOOR = {
+    "LIFT_BUTTON": 825,
+    "ELBOW_SWITCH": 675,
     "SHOWER_MIXER": 1013,
     "MIRROR_CABINET": 1258,
     "TOWEL_RAIL": 600,
@@ -111,6 +124,9 @@ ABOVE_FLOOR = {
     "CONSUMER_UNIT": 780,
 }
 LEAST = {  # width, depth, height; the others as furniture
+    "LIFT": (1400, 1700, 2000),
+    "LIFT_BUTTON": (50, 15, 50),
+    "ELBOW_SWITCH": (50, 15, 50),
     "SHOWER_CORNER": (500, 500, 1000),
     "SHOWER_MIXER": (200, 150, 500),
     "MIRROR_CABINET": (200, 80, 200),
@@ -128,12 +144,33 @@ LEAST = {  # width, depth, height; the others as furniture
     "TV_BENCH": (400, 200, 250),
     "COFFEE_TABLE": (300, 300, 200),
 }
-LETTERS = {"WASHING_MACHINE": "TM", "DRYER": "TT", "CONSUMER_UNIT": "ELC"}
+LETTERS = {"WASHING_MACHINE": "TM", "DRYER": "TT", "CONSUMER_UNIT": "ELC", "LIFT_BUTTON": "HK", "ELBOW_SWITCH": "AK"}
 SEE_THROUGH = ("SHOWER_CORNER", "SHOWER_MIXER")  # the tiles of the floor are seen under them
 UNDER_A_TOP = ("WASHING_MACHINE", "DRYER")  # dashed where a worktop lies over them
 BUILT_IN = ("MIRROR_CABINET", "TOWEL_RAIL", "PAPER_HOLDER", "COAT_SHELF", "HOOKS", "WALL_SHELF")  # furniture that stays
 GLASS = 8.0  # thickness of a shower screen
 SIGN = 300.0  # width of the sign of a shower
+
+
+def lift(w: float, d: float) -> dict[str, tuple]:
+    """The parts of a lift seen from above, {name: (x0, y0, x1, y1)}. The box is the shaft from its back wall to the
+    face of the frame on the landing. The doors slide to the left of somebody who looks at them from the landing; the
+    counterweight runs on that side too, and a mirrored lift has both on the other."""
+    x = w / 2
+    car = (x - 125 - min(1100.0, w - 300), -d + 345, x - 125, -95.0)
+    opening = min(900.0, car[2] - car[0] - 200)
+    b = car[2] - 100  # the right side of the opening
+    a, half = b - opening, opening / 2 + 10
+    out = {"car": car, "mouth": (a, -d + 260, b, car[1])}
+    for name, y in (("landing", -d + 85), ("inner", -d + 260)):
+        slow, fast = y, y + 50 if name == "landing" else y - 50
+        out[name + " slow"] = (a - 5, slow, a - 5 + half, slow + 45)
+        out[name + " fast"] = (b + 5 - half, fast, b + 5, fast + 45)
+    out["post"] = (b, -d, x - 45, -d + 125)
+    out["panel"] = (-x + 45, -d, a, -d + 75)
+    if car[0] + x >= 325 and car[3] - car[1] >= 1000:  # room for it beside the car
+        out["counterweight"] = (-x + 100, -750 - min(1000.0, d - 1200), -x + 300, -750.0)
+    return out
 
 
 def _rect(x0, y0, x1, y1) -> list:
@@ -259,6 +296,10 @@ def solids(kind: str, w: float, d: float, h: float) -> list[tuple]:
         t, leg = min(30.0, h / 3), 40.0
         out = [_box(m, -x, -d, h - t, x, 0, h)]
         return out + [_box("legs", a, b, 0, a + leg, b + leg, h - t) for a in (-x + 50, x - 90) for b in (-d + 50, -90)]
+    if kind in ("LIFT_BUTTON", "ELBOW_SWITCH"):
+        return [_box(m, -x, -d, 0, x, 0, h)]
+    if kind == "LIFT":
+        return _lift_solids(w, d, h)
     if kind == "CONSUMER_UNIT":  # a box in the wall's face with a door a little larger
         return [_box(m, -x + 15, -d + 18, 15, x - 15, 0, h - 15), _box(m, -x, -d, 0, x, -d + 18, h)]
     # WHEELCHAIR: two large wheels, two small ones, a seat of cloth between them and handles at the back
@@ -285,6 +326,30 @@ def solids(kind: str, w: float, d: float, h: float) -> list[tuple]:
             _box(m, -side, -d, 65, side, -d + 130, 80)]  # fmt: skip
 
 
+def _lift_solids(w: float, d: float, h: float) -> list[tuple]:
+    """The car with its floor, walls and ceiling, two pairs of doors and the frame on the landing."""
+    parts, door, skin = lift(w, d), h - 100, 30.0
+    top = h - skin
+    x0, y0, x1, y1 = parts.pop("car")
+    a, c, b, _ = parts.pop("mouth")
+    out = [
+        _box("legs", x0, y0, 0, x1, y1, 20),
+        _box("legs", x0, y0, h - skin, x1, y1, h),
+        _box("main", x0, y1 - skin, 20, x1, y1, top),
+        _box("main", x0, y0, 20, x0 + skin, y1 - skin, top),
+        _box("main", x1 - skin, y0, 20, x1, y1 - skin, top),
+        _box("main", x0 + skin, y0, 20, a, y0 + skin, top),
+        _box("main", b, y0, 20, x1 - skin, y0 + skin, top),
+        _box("main", a, y0, door, b, y0 + skin, top),
+        _box("legs", a, c, 0, b, y0, 20),
+    ]
+    if weight := parts.pop("counterweight", None):
+        out.append(_box("legs", *weight[:2], 0, *weight[2:], h))
+    out += [_box("main", *part[:2], 0, *part[2:], door) for part in parts.values()]
+    left, right, front = parts["panel"][0], parts["post"][2], parts["panel"][1]
+    return [*out, _box("main", left, front, door, right, front + 75, h)]
+
+
 # --- as they are drawn in a plan ---
 
 Line = list  # of (x, y), the first one repeated when it is closed
@@ -309,6 +374,11 @@ def plan(kind: str, w: float, d: float, h: float) -> list[Line]:
         return [_closed(_rect(-x, -d, x, -d + g)), _closed(_rect(x - g, -d + g, x, 0))]
     if kind == "SHOWER_MIXER":
         return [sign(0.0, w, d)[0]]
+    if kind == "LIFT":
+        parts = lift(w, d)
+        (x0, y0, x1, y1), (a, c, b, _) = parts.pop("car"), parts.pop("mouth")
+        car = [(a, c + 50), (a, y0), (x0, y0), (x0, y1), (x1, y1), (x1, y0), (b, y0), (b, c)]
+        return [car, *(_closed(_rect(*part)) for part in parts.values())]
     box = _closed(_rect(-x, -d, x, 0))
     if kind == "MIRROR_CABINET":
         return [box, *([[(0.0, -d), (0.0, -d + 20)]] if w >= 450 else [])]
@@ -356,4 +426,6 @@ def more(kind: str, w: float, d: float, h: float) -> list[tuple[str, Line]]:
 
 def letter_place(kind: str, w: float, d: float) -> tuple[float, float]:
     """The middle of its letter. That of a cabinet too thin to write in stands in front of it."""
+    if kind == "LIFT_BUTTON":
+        return 0.0, -d - 290
     return (0.0, -d / 2) if d >= 250 else (0.0, -d - 200)

@@ -33,7 +33,7 @@ from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.model import arc_drawing
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
-from bonsai.bim.module.railing import builder, edges, follow, logic, rules
+from bonsai.bim.module.railing import builder, edges, follow, logic, rules, stair_parts
 from bonsai.bim.module.turning_stair.operator import _select
 
 ARC_SIDE = 0.15  # metres: arcs become straight pieces of this length
@@ -62,6 +62,10 @@ class ForkRailingProperties(bpy.types.PropertyGroup):
         precision=0,
         description="From the edge of the floor or the stair to the middle of the railing. Types that are fixed to "
         "the side of the floor have a distance of their own",
+    )
+    one_flight: bpy.props.BoolProperty(
+        name="One Flight",
+        description="Follow only one flight of a stair, up to its landing, instead of the whole stair",
     )
 
 
@@ -152,8 +156,13 @@ class DrawRailing(_In3D, bpy.types.Operator, PolylineOperator, tool.Ifc.Operator
         if self.pointer:
             if event.type == "MOUSEMOVE" and not self._is_navigating:
                 self.pointer.point(context, event, stairs_only=True)
+            if event.type == "L" and event.value == "PRESS" and not self.tool_state.is_input_on:
+                settings().one_flight = not settings().one_flight
+                self.pointer.point(context, event, stairs_only=True)
             if self.pointer.pointed:
-                instructions["Follow the Stair"] = {"icons": True, "keys": ["EVENT_F"]}
+                one = settings().one_flight
+                instructions["Follow the Flight" if one else "Follow the Stair"] = {"icons": True, "keys": ["EVENT_F"]}
+                instructions["Whole Stair" if one else "One Flight"] = {"icons": True, "keys": ["EVENT_L"]}
             if (
                 event.type == "F"
                 and event.value == "PRESS"
@@ -203,7 +212,7 @@ class DrawRailing(_In3D, bpy.types.Operator, PolylineOperator, tool.Ifc.Operator
             lone = logic.Line({"path": [[c * 1000 for c in p] for p in path], "closed": False})
             shift = [[c / 1000 for c in p] for p in lone.beside(inset * 1000)]
             path, inset = [tuple(p) for p in shift], 0.0
-            if math.dist(before[-1][:2], path[0][:2]) < 0.3:
+            if _is_start(before[-1], path):
                 before.pop()
         return self.build(context, [*before, *path], [None] * len(before) + list(steps), inset * 1000)
 
@@ -316,6 +325,15 @@ def view_region(context):
     return next((r for r in context.area.regions if r.type == "WINDOW"), context.region)
 
 
+def _is_start(point, path) -> bool:
+    """Was the last point a click at the first step? A point exactly ahead of the steps is one the railing goes through."""
+    first, way = Vector(path[0][:2]), Vector(path[1][:2]) - Vector(path[0][:2])
+    off = Vector(point[:2]) - first
+    ahead = -off.dot(way.normalized())
+    aside = (off + way.normalized() * ahead).length
+    return off.length < 0.3 and not (ahead > 0.05 and aside < 0.003)
+
+
 class EdgePointer:
     """Finds the edge or the stair at the pointer, and shows it."""
 
@@ -341,15 +359,18 @@ class EdgePointer:
         best = None
         for obj in self.around(context, region, view, (x, y)):
             if obj.name not in self.read:
-                self.read[obj.name] = edges.Edges(obj, context.evaluated_depsgraph_get())
+                whole = stair_parts.parts(obj)
+                known = next((self.read[o.name] for o in whole if o.name in self.read), None)
+                self.read[obj.name] = known or stair_parts.edges_of(obj, context.evaluated_depsgraph_get())
             found = self.read[obj.name].near(x, y, view.perspective_matrix, region.width, region.height)
             if found and (best is None or found[0] < best[0] - 2):  # what is hit first goes first
                 best = (*found, self.read[obj.name])
         if best is not None:
             _far, i, of = best
-            key = (id(of), i, self.whole, stairs_only)
+            one = settings().one_flight
+            key = (id(of), i, self.whole, stairs_only, one)
             if key not in self.known:
-                stair = of.stair(i)
+                stair = of.flight(i) if one else of.stair(i)
                 self.known[key] = stair or ([] if stairs_only else of.around(i) if self.whole else [of.side(i)])
             self.pointed = self.known[key]
         if [s.key for s in before] != [s.key for s in self.pointed]:
@@ -397,7 +418,7 @@ class PlaceOnEdges(_In3D, bpy.types.Operator, tool.Ifc.Operator):
     bl_label = "Railing along Edges"
     bl_description = (
         "Click the edges of floors, stairs and ramps that get a railing. A stair is followed all the way, and edges that "
-        "meet become one railing. A takes the whole outline, Enter or right-click finishes"
+        "meet become one railing. A takes the whole outline, L only one flight of a stair, Enter or right-click finishes"
     )
 
     type_id: bpy.props.IntProperty(options={"SKIP_SAVE", "HIDDEN"})
@@ -415,7 +436,9 @@ class PlaceOnEdges(_In3D, bpy.types.Operator, tool.Ifc.Operator):
         return {"RUNNING_MODAL"}
 
     def tell(self, context) -> None:
-        text = "Click the edges that get a railing     A: whole outline " + ("(on)" if self.pointer.whole else "(off)")
+        on = ("(off)", "(on)")
+        text = f"Click the edges that get a railing     A: whole outline {on[self.pointer.whole]}"
+        text += f"     L: one flight of a stair {on[settings().one_flight]}"
         context.workspace.status_text_set(text + "     Backspace: one back     Enter: make it     Esc: leave")
 
     def modal(self, context, event):
@@ -434,6 +457,10 @@ class PlaceOnEdges(_In3D, bpy.types.Operator, tool.Ifc.Operator):
             else:  # clicked again: taken away
                 gone = {s.key for s in self.pointer.pointed}
                 self.pointer.taken = [s for s in self.pointer.taken if s.key not in gone]
+        elif event.type == "L":
+            settings().one_flight = not settings().one_flight
+            self.tell(context)
+            self.pointer.point(context, event)
         elif event.type == "A":
             self.pointer.whole = not self.pointer.whole
             self.tell(context)

@@ -46,6 +46,7 @@ CLASSES = (
     "IfcFlowTerminal",
     "IfcFlowController",
     "IfcBuildingElementProxy",
+    "IfcTransportElement",
 )
 Lines = list  # of (N, 2) arrays in millimetres, the first point repeated when closed
 # how a line of more_of is drawn. HIDDEN: dashed where something low lies over it (a worktop), else not at all: there its

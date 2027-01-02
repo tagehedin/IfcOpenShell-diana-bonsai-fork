@@ -46,6 +46,7 @@ GROUPS = {
             ("WC", "BASIN", "BATH", "SHOWER_CORNER", "SHOWER_MIXER", "MIRROR_CABINET", "TOWEL_RAIL", "PAPER_HOLDER"),
         ),
         ("Light", ("PENDANT", "PAPER_LAMP", "FLOOR_LAMP")),
+        ("Lifts and Switches", ("LIFT", "LIFT_BUTTON", "ELBOW_SWITCH")),
         ("Roof and Shops", ("SOLAR_PANEL", "MARKET_STALL")),
         ("Rugs, Curtains, More", ("RUG", "CURTAIN", "MAILBOX", "LADDER", "WHEELCHAIR", "CONSUMER_UNIT")),
     ),

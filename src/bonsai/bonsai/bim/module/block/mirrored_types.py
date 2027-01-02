@@ -347,6 +347,11 @@ def _refresh(twin, element_type) -> None:
             tool.Ifc.run("type.map_type_representations", related_object=occurrence, relating_type=twin)
 
 
+def is_handed(obj: bpy.types.Object, element_type) -> bool:
+    """Whether a mirror would show another thing: a lift with its counterweight on the other side."""
+    return not (_drawn_is_alike(obj, element_type) and _shape_is_alike(obj, element_type))
+
+
 def twin_of(element_type, obj: bpy.types.Object):
     """(the type to use in a mirrored copy, whether that is another one). None for the type when it can't be made."""
     from bonsai.bim.module.model import door_hinge

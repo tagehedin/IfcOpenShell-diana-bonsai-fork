@@ -26,6 +26,7 @@ shared.MATERIALS.setdefault("Spegel", ((0.74, 0.79, 0.82), 0.0))
 IN_IFC2X3 = {
     fittings.AUDIOVISUAL: ("IfcElectricAppliance", "TV"),
     fittings.BOARD: ("IfcBuildingElementProxy", "CONSUMERUNIT"),
+    fittings.SWITCH: (fittings.SWITCH, "USERDEFINED"),
 }
 
 
@@ -202,7 +203,9 @@ class Maker(cabinets.Maker):
             return ifc_class
         if ifc_class in (logic.LANDSCAPE, logic.SOLAR, fittings.BOARD):
             return self.type_class(ifc_class)
-        if ifc_class == fittings.VALVE:
+        if ifc_class == fittings.TRANSPORT:
+            return ifc_class
+        if ifc_class in (fittings.VALVE, fittings.SWITCH):
             return "IfcFlowController"
         return "IfcFurnishingElement" if ifc_class == logic.FURNITURE else "IfcFlowTerminal"
 
