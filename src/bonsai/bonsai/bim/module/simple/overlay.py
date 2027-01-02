@@ -485,6 +485,11 @@ def _draw_welcome(s: _Sheet) -> None:
 
 PLUS = [[(12, 5), (12, 19)], [(5, 12), (19, 12)]]
 MINUS = [[(5, 12), (19, 12)]]
+TWO_STOREYS = [  # one floor, and the same floor again above it
+    [(4, 15), (16, 15), (20, 20), (8, 20), (4, 15)],
+    [(4, 4), (16, 4), (20, 9), (8, 9), (4, 4)],
+    [(12, 11.5), (12, 13.5)],
+]
 PADLOCK = [[(5, 11), (19, 11), (19, 21), (5, 21), (5, 11)]]
 OPEN = PADLOCK + [[(8, 11), (8, 6), (10, 3), (14, 3), (16, 6), (16, 7)]]
 SHUT = PADLOCK + [[(8, 11), (8, 6), (10, 3), (14, 3), (16, 6), (16, 11)]]
@@ -587,7 +592,7 @@ def _draw_ladder(s: _Sheet, scene, rows) -> None:
     locked = storey_edit.is_locked(scene)
     small_buttons = [(("lock",), SHUT if locked else OPEN)] + ([] if locked else [(("add_storey",), PLUS)])
     if not locked and len(rows) > 1 and any(r[3] for r in rows):
-        small_buttons.append((("remove_storey",), MINUS))
+        small_buttons += [(("remove_storey",), MINUS), (("copy_storey",), TWO_STOREYS)]
     for i, (action, mark) in enumerate(small_buttons):
         right = x0 + wide - 2 * u - i * 22 * u
         s.button(right - 21 * u, y - 24 * u, right, y - 2 * u, action)
@@ -1471,6 +1476,7 @@ class Press(bpy.types.Operator):
             "lock": "Lock the storeys, or open them for changes: add one, or double click a name or a height",
             "add_storey": "Add a storey",
             "remove_storey": "Delete the storey you are on. If something is on it you are asked where that goes",
+            "copy_storey": "Copy what is selected, or everything on the storey you are on, to other storeys",
             "scroll": "Show more storeys",
             "scroll_files": "Show more files",
             "dock": "Keep the card at the right edge, or let it open beside what is selected",
@@ -1585,6 +1591,8 @@ class Press(bpy.types.Operator):
             bpy.ops.bim.fork_simple_lock_storeys()
         elif what == "add_storey":
             bpy.ops.bim.fork_simple_add_storey("INVOKE_DEFAULT")
+        elif what == "copy_storey":
+            bpy.ops.bim.fork_copy_to_storeys("INVOKE_DEFAULT", True)
         elif what == "remove_storey":
             bpy.ops.bim.fork_simple_remove_storey("INVOKE_DEFAULT", True)
         elif what == "scroll":

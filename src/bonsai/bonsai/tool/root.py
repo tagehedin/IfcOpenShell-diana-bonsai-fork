@@ -385,6 +385,10 @@ class Root(bonsai.core.tool.Root):
         new_aggregate = None
         for old, new in old_to_new.items():
             old_aggregate = ifcopenshell.util.element.get_aggregate(old)
+            # fork: a room is part of its storey, and so is the copy of it. It lost its storey here when something made of
+            # parts was copied with it.
+            if old_aggregate and old_aggregate not in old_to_new and old_aggregate.is_a("IfcSpatialStructureElement"):
+                continue
             if old_aggregate:
                 try:
                     new_aggregate = old_to_new[old_aggregate]

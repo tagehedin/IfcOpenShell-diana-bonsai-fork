@@ -98,7 +98,9 @@ class Geometry(bonsai.core.tool.Geometry):
 
     @classmethod
     def change_object_data(cls, obj: bpy.types.Object, data: bpy.types.ID, is_global: bool = False) -> None:
-        if is_global:
+        # fork: nobody else uses it, so there is no need to look for others through the whole file
+        alone = obj.data is not None and obj.data.users == 1 and not getattr(obj.data, "is_editmode", None)
+        if is_global and not alone:
             cls.replace_object_data_globally(obj.data, data)
         else:
             obj.data = data
@@ -197,6 +199,7 @@ class Geometry(bonsai.core.tool.Geometry):
             if tool.Ifc.get_entity(voided_obj) is None:
                 continue
             bpy.ops.bim.update_representation(obj=voided_obj.name)
+        together: dict[int, ifcopenshell.entity_instance] = {}  # fork: loaded in one go
         for voided_obj, _ in recut_queue.values():
             try:
                 if not voided_obj or not voided_obj.data:
@@ -208,7 +211,14 @@ class Geometry(bonsai.core.tool.Geometry):
             current_rep = cls.get_active_representation(voided_obj)
             if current_rep is None:
                 continue
+            if len(recut_queue) > 1:
+                shape = ifcopenshell.util.representation.resolve_representation(current_rep)
+                if len(ifcopenshell.util.element.get_elements_by_representation(tool.Ifc.get(), shape)) == 1:
+                    together[tool.Ifc.get_entity(voided_obj).id()] = shape
+                    continue
             bonsai.core.geometry.switch_representation(tool.Ifc, cls, obj=voided_obj, representation=current_rep)
+        if together:
+            cls.reimport_elements_batch(together, as_loaded=True)
 
     @classmethod
     def recut_host(cls, voided_obj: bpy.types.Object, representation: ifcopenshell.entity_instance) -> None:
@@ -1414,6 +1424,7 @@ class Geometry(bonsai.core.tool.Geometry):
         cls,
         representation_targets: dict[int, ifcopenshell.entity_instance],
         apply_openings: bool = True,
+        as_loaded: bool = False,
     ) -> None:
         """Switch many elements to (possibly different) representations in one pass.
 
@@ -1428,6 +1439,7 @@ class Geometry(bonsai.core.tool.Geometry):
             representation (already resolved via
             ifcopenshell.util.representation.resolve_representation) that
             element's object should be switched to.
+        :param as_loaded: (fork) Curves as fine as when the project is opened.
         """
         ifc_file = tool.Ifc.get()
 
@@ -1482,9 +1494,20 @@ class Geometry(bonsai.core.tool.Geometry):
             settings.set("context-ids", [context_id])
             if not apply_openings:
                 settings.set("disable-opening-subtractions", True)
+            how = {}
+            if as_loaded:
+                tool.Loader.set_fineness(
+                    settings,
+                    ifc_file.by_id(context_id),
+                    ifc_import_settings.deflection_tolerance,
+                    ifc_import_settings.angular_tolerance,
+                )
+                how["geometry_library"] = ifc_import_settings.geometry_library
 
             elements = {ifc_file.by_id(eid) for eid in targets}
-            iterator = ifcopenshell.geom.iterator(settings, ifc_file, multiprocessing.cpu_count(), include=elements)
+            iterator = ifcopenshell.geom.iterator(
+                settings, ifc_file, multiprocessing.cpu_count(), include=elements, **how
+            )
 
             meshes: dict[str, bpy.types.Mesh] = {}
             if not iterator.initialize():
@@ -2964,6 +2987,21 @@ class Geometry(bonsai.core.tool.Geometry):
         active_object: Optional[bpy.types.Object] = None,
         linked: bool = False,
     ) -> tuple[dict[ifcopenshell.entity_instance, list[ifcopenshell.entity_instance]], Union[bpy.types.Object, None]]:
+        from bonsai.bim.module.geometry import bulk_copy  # fork: many at once, faster
+
+        with bulk_copy.together():
+            result = cls._duplicate_ifc_objects(objects_to_duplicate, active_object, linked)
+        bonsai.bim.handler.refresh_ui_data()
+        tool.Root.reload_grid_decorator()
+        return result
+
+    @classmethod
+    def _duplicate_ifc_objects(
+        cls,
+        objects_to_duplicate: Iterable[bpy.types.Object],
+        active_object: Optional[bpy.types.Object] = None,
+        linked: bool = False,
+    ) -> tuple[dict[ifcopenshell.entity_instance, list[ifcopenshell.entity_instance]], Union[bpy.types.Object, None]]:
         """Duplicate IFC objects
 
         Duplication is surprisingly complicated because you might only select
@@ -3015,9 +3053,8 @@ class Geometry(bonsai.core.tool.Geometry):
                     new_obj.matrix_world = world_matrix
 
         # Recreate aggregate relationship
-        for old in old_to_new.keys():
-            if tool.Aggregate.is_copied_with_parts(old):  # fork: curtain walls too
-                tool.Root.recreate_aggregate(old_to_new)
+        if any(tool.Aggregate.is_copied_with_parts(old) for old in old_to_new):  # fork: curtain walls too
+            tool.Root.recreate_aggregate(old_to_new)  # fork: does them all, was done once for each
 
         # Remove connections with old objects and recreates paths
         cls.remove_old_connections(old_to_new)
@@ -3034,10 +3071,7 @@ class Geometry(bonsai.core.tool.Geometry):
         # walls that just received an IfcRelConnectsPathElements have stale
         # junction geometry — recalculate them now that their connection graph
         # is complete.
-        cls._recalculate_walls_with_new_connections(old_to_new)
-
-        bonsai.bim.handler.refresh_ui_data()
-        tool.Root.reload_grid_decorator()
+        # fork: bulk_copy.build_walls does it, once for each wall
         return old_to_new, new_active_obj or active_object
 
     @classmethod
@@ -3090,9 +3124,8 @@ class Geometry(bonsai.core.tool.Geometry):
                     new_obj.parent = new_parent
                     new_obj.matrix_world = world_matrix
 
-        for old in old_to_new.keys():
-            if tool.Aggregate.is_copied_with_parts(old):  # fork: curtain walls too
-                tool.Root.recreate_aggregate(old_to_new)
+        if any(tool.Aggregate.is_copied_with_parts(old) for old in old_to_new):  # fork: curtain walls too
+            tool.Root.recreate_aggregate(old_to_new)  # fork: does them all, was done once for each
 
         cls.remove_old_connections(old_to_new)
         tool.Duplicate.recreate_connections(connection_relationships, old_to_new)
@@ -3124,6 +3157,8 @@ class Geometry(bonsai.core.tool.Geometry):
         keep_source_selected: when True, skip the source deselect so batched
         callers can run N iterations without N×2 select flips and without
         needing a post-loop restore on the source."""
+        from bonsai.bim.module.geometry import bulk_copy  # fork
+
         new_active_obj: Optional[bpy.types.Object] = None
         element = tool.Ifc.get_entity(obj)
         if element:
@@ -3167,8 +3202,8 @@ class Geometry(bonsai.core.tool.Geometry):
 
         if obj == active_object:
             new_active_obj = new_obj
-        for collection in obj.users_collection:
-            collection.objects.link(new_obj)
+        for collection in tool.Collector._collections_of(obj):  # fork: was obj.users_collection
+            tool.Collector.link_collection_object_safe(collection, new_obj)
         if not keep_source_selected:
             obj.select_set(False)
         new_obj.select_set(True)
@@ -3190,7 +3225,7 @@ class Geometry(bonsai.core.tool.Geometry):
                 temp_data.name = f"0/{surface.id()}"
                 tool.Ifc.link(surface, temp_data)
             else:
-                tool.Blender.remove_data_block(temp_data)
+                bulk_copy.drop_mesh(temp_data)  # fork: was removed one at a time
 
         if new:
             # TODO: handle array data for other cases of duplication
@@ -3214,10 +3249,11 @@ class Geometry(bonsai.core.tool.Geometry):
             if new.is_a("IfcWall"):
                 if tool.Model.strip_underside_booleans(new):
                     tool.Model.reload_body_representation(new_obj)
+                    bulk_copy.wall_later(new_obj, always=False)  # fork: and again if it meets other copies
                 # HasOpenings rels don't follow object duplication, so
                 # the duplicate's body must rebuild to match its current
                 # opening set.
-                else:
+                elif not bulk_copy.wall_later(new_obj):  # fork
                     tool.Model.regenerate_wall(new_obj)
 
         return new_active_obj

@@ -235,6 +235,8 @@ class Duplicate(bonsai.core.tool.Duplicate):
                     voided_objs = [voided_obj]
                     # Openings affect all subelements of an aggregate
                     for child_subelement in ifcopenshell.util.element.get_decomposition(element):
+                        if getattr(child_subelement, "FillsVoids", None):
+                            continue  # fork: a door in the wall is not cut by its own hole. It loaded every door of its type
                         subobj = tool.Ifc.get_object(child_subelement)
                         if subobj:
                             voided_objs.append(subobj)

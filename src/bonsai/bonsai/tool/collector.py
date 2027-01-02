@@ -17,6 +17,9 @@
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
 
+import contextlib
+from collections.abc import Generator
+
 import bpy
 import ifcopenshell.util.element
 
@@ -29,7 +32,7 @@ class Collector(bonsai.core.tool.Collector):
     def assign(cls, obj: bpy.types.Object, should_clean_users_collection=True) -> None:
         """Links an object to an appropriate Blender collection."""
         if should_clean_users_collection:
-            for users_collection in obj.users_collection:
+            for users_collection in cls._collections_of(obj):
                 if tool.Blender.get_object_bim_props(obj).collection == users_collection:
                     continue
                 # Users are free to use extra collections for their own
@@ -43,7 +46,7 @@ class Collector(bonsai.core.tool.Collector):
                     or users_collection.name in ("Collection", "Unsorted")
                     or users_collection == bpy.context.scene.collection
                 ):
-                    users_collection.objects.unlink(obj)
+                    cls._unlink(users_collection, obj)
 
         element = tool.Ifc.get_entity(obj)
         assert element
@@ -149,6 +152,50 @@ class Collector(bonsai.core.tool.Collector):
             obj.display_type = "WIRE"
             obj.display.show_shadows = False
 
+    # fork: while many objects are copied or moved, which collections each object is in (see know_places)
+    _places: dict[int, list[bpy.types.Collection]] | None = None
+
+    @classmethod
+    @contextlib.contextmanager
+    def know_places(cls) -> Generator[None]:
+        """fork: look up once where all objects are, and keep count. Inside it, link objects with link_collection_object_safe."""
+        if cls._places is not None:
+            yield
+            return
+        cls._places = {}
+        for collection in (*bpy.data.collections, *(s.collection for s in bpy.data.scenes)):
+            for obj in collection.objects:
+                cls._places.setdefault(obj.session_uid, []).append(collection)
+        try:
+            yield
+        finally:
+            cls._places = None
+
+    @classmethod
+    def _unlink(cls, collection: bpy.types.Collection, obj: bpy.types.Object) -> None:
+        if cls._places is None:
+            collection.objects.unlink(obj)
+            return
+        places = cls._places.get(obj.session_uid, [])
+        if collection in places:
+            places.remove(collection)
+        try:
+            collection.objects.unlink(obj)
+        except RuntimeError:
+            pass  # something else took it out already
+
+    @classmethod
+    def _collections_of(cls, obj: bpy.types.Object) -> list[bpy.types.Collection]:
+        """fork: obj.users_collection makes a list of every object of every collection each time it is asked"""
+        if cls._places is not None:
+            return list(cls._places.get(obj.session_uid, ()))
+        found = []
+        for collection in (*bpy.data.collections, *(s.collection for s in bpy.data.scenes)):
+            one = collection.objects.get(obj.name)
+            if one == obj or (one is not None and obj in collection.objects[:]):
+                found.append(collection)
+        return found
+
     @classmethod
     def _create_project_child_collection(cls, name: str) -> bpy.types.Collection:
         """get or create new collection inside project"""
@@ -192,7 +239,9 @@ class Collector(bonsai.core.tool.Collector):
         try:
             collection.objects.link(obj)
         except:
-            pass
+            return
+        if cls._places is not None:
+            cls._places.setdefault(obj.session_uid, []).append(collection)
 
     @classmethod
     def link_collection_child_safe(cls, collection: bpy.types.Collection, child: bpy.types.Collection) -> None:

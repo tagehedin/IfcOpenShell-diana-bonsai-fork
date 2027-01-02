@@ -89,6 +89,14 @@ PROJECT = (
     ),
     Entry("Light View", "View", _call("fork_light_view"), "", "", "dark white background grid ljus mörk vit bakgrund"),
     Entry("Parallax Settings", "View", _call("fork_parallax_settings"), "", "", "strength styrka kamera"),
+    Entry(
+        "Copy to Other Storeys",
+        "Selected things, or the whole storey",
+        _call("fork_copy_to_storeys"),
+        "MODEL",
+        "",
+        "duplicate paste aligned level floor kopiera våning plan klistra in",
+    ),
     Entry("New Storey", "Project", _call("fork_simple_add_storey"), "MODEL", "", "level floor våning plan"),
 )
 # the keys of the bars that open a row; what is in the row is offered instead

@@ -90,6 +90,11 @@ class Usecase:
     def copy_indirect_attributes(
         self, from_element: ifcopenshell.entity_instance, to_element: ifcopenshell.entity_instance
     ) -> None:
+        # fork: where each of them names the element. Looking through the lists themselves compared it with every other
+        # element of the storey, for every copy.
+        places: dict[int, set[int]] = {}
+        for inverse, i in self.file.get_inverse(from_element, allow_duplicate=True, with_attribute_indices=True):
+            places.setdefault(inverse.id(), set()).add(i)
         for inverse in self.file.get_inverse(from_element):
             if inverse.is_a("IfcRelDefinesByProperties"):
                 # Properties must not be shared between objects for convenience of authoring
@@ -171,14 +176,14 @@ class Usecase:
                 inverse.RelatingMaterial = ifcopenshell.api.material.copy_material(self.file, inverse.RelatingMaterial)
                 inverse.RelatedObjects = [to_element]
             else:
-                for i, value in enumerate(inverse):
-                    if value == from_element:
+                for i in sorted(places.get(inverse.id(), ())):
+                    value = inverse[i]
+                    if isinstance(value, (tuple, list)):
+                        if not isinstance(value[0], (tuple, list)):
+                            inverse[i] = [*value, to_element]
+                    else:
                         new_inverse = ifcopenshell.util.element.copy(self.file, inverse)
                         new_inverse[i] = to_element
-                    elif isinstance(value, (tuple, list)) and from_element in value:
-                        new_value = list(value)
-                        new_value.append(to_element)
-                        inverse[i] = new_value
 
     def remove_representations(self, element: ifcopenshell.entity_instance) -> None:
         if element.is_a("IfcProduct"):

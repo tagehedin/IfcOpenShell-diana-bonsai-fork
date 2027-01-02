@@ -3186,14 +3186,18 @@ class Model(bonsai.core.tool.Model):
 
     @classmethod
     def recreate_wall(cls, element: ifcopenshell.entity_instance, obj: bpy.types.Object) -> None:
+        from bonsai.bim.module.geometry import bulk_copy  # fork
+
         if tool.Parametric.is_fillet_corner_wall(element):
             from bonsai.bim.module.model.wall import regenerate_fillet_corner_wall
 
+            bulk_copy.load_shapes()  # fork: it looks at its neighbours
             regenerate_fillet_corner_wall(element, obj)
             return
         from bonsai.bim.module.model import curved_wall  # fork
 
         if curved_wall.is_curved(element):
+            bulk_copy.load_shapes()
             curved_wall.regenerate(element, obj)
             return
         # Pass current length as fallback so walls from other software don't get reset
@@ -3203,13 +3207,14 @@ class Model(bonsai.core.tool.Model):
         rep = ifcopenshell.api.geometry.regenerate_wall_representation(tool.Ifc.get(), element, length=current_length)
         if rep is None:
             return
-        bonsai.core.geometry.switch_representation(
-            tool.Ifc,
-            tool.Geometry,
-            obj=obj,
-            representation=rep,
-        )
-        tool.Geometry.record_object_materials(obj)
+        if not bulk_copy.shape_later(element, rep):  # fork: many walls are loaded in one go
+            bonsai.core.geometry.switch_representation(
+                tool.Ifc,
+                tool.Geometry,
+                obj=obj,
+                representation=rep,
+            )
+            tool.Geometry.record_object_materials(obj)
 
         matrix = ifcopenshell.util.placement.get_placement(element.ObjectPlacement, should_return_si=True)
         obj.matrix_world = tool.Loader.apply_blender_offset_to_matrix_world(obj, matrix)
@@ -3226,6 +3231,9 @@ class Model(bonsai.core.tool.Model):
             return
         cls.recreate_wall(element, obj)
         if cls.has_underside_connection(element):
+            from bonsai.bim.module.geometry import bulk_copy  # fork
+
+            bulk_copy.load_shapes()
             bonsai.core.model.regenerate_wall_to_underside(tool.Ifc, tool.Geometry, cls, [obj])
 
     @classmethod
