@@ -21,19 +21,25 @@ Drawn straight from the type's shape. Nothing is placed in the model."""
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 
 import ifcopenshell.util.element as ue
 import numpy as np
+import shapely
 
 from bonsai.bim.module.cad2 import drawing_export, drawing_view
+from bonsai.bim.module.model import window_leaves
 from bonsai.bim.module.type_legend import logic as legend
-from bonsai.bim.module.uppstallning import gather, layout
+from bonsai.bim.module.uppstallning import gather, layout, looks
 
-STUB = 0.23  # m of wall on each side
+STUB = 0.2  # m of wall on each side
 PIXEL = 0.003  # m
 INSIDE = 0.06  # m: a frame's outside is at most this far inside the opening
 PANE = 0.1  # m: smaller pieces of glass get no mark
+SMALL = 0.3  # m: what is smaller than this on a door is a handle, a lock or a hinge
+GLASS, METAL = "#ecf0ef", "#7f7f7f"
+WHITE = 0.85  # a colour this light is white paper
 MM = 1000.0 / layout.SCALE  # metres -> mm on paper
 
 
@@ -79,29 +85,43 @@ class _Depth(drawing_export.DepthImage):
 class Figure:
     """Millimetres on paper; x from the opening's middle, up is positive."""
 
-    item: gather.Item
+    item: gather.Item  # the first of them
     width: float
     height: float
     sill: float = 0.0
     top: float = 0.0  # over the floor line, dimensions left out
-    plan_up: float = 0.0  # from the wall's outside face
+    plan_up: float = 0.0  # from the wall's outside face, or from the frame where no wall is shown
     plan_down: float = 0.0
     front: np.ndarray = field(default_factory=lambda: np.zeros((0, 2, 2)))
     plan: np.ndarray = field(default_factory=lambda: np.zeros((0, 2, 2)))
     wall: np.ndarray = field(default_factory=lambda: np.zeros((0, 2, 2)))
+    hole: np.ndarray = field(default_factory=lambda: np.zeros((0, 2, 2)))  # the opening's sides in the wall, in plan
     equal: bool = False  # a double door with equal leaves
     frame: tuple = ()  # (left, right, bottom, top) of the frame's outside where it is smaller than the opening
-    panes: list = field(default_factory=list)  # (left, bottom) of each piece of glass
+    panes: list = field(default_factory=list)  # (left, bottom, right, top) of each piece of glass
     mark: str = ""  # SG, HG
+    look: looks.Look = looks.LOOKS["DOORS"]
+    fills: list = field(default_factory=list)  # [(colour, [rings])], what is farthest away first
+    ways: np.ndarray = field(default_factory=lambda: np.zeros((0, 2, 2)))  # how it opens
+    items: list = field(default_factory=list)  # every type this figure stands for
+    headings: list = field(default_factory=list)  # the marks over it
+    family: str = ""
+
+    @property
+    def opening(self) -> float:
+        return self.item.shown.width / layout.SCALE
 
 
-def _front(member: gather.Member, turned: bool) -> np.ndarray:
-    points, faces = member.shape()
+def _turned(points: np.ndarray, member: gather.Member) -> np.ndarray:
+    """Seen from the other side."""
+    points = points * (-1.0, -1.0, 1.0)
+    points[:, 0] += member.width / 1000.0 + 2 * member.left
+    return points
+
+
+def _front(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
     if not len(faces):
         return np.zeros((0, 2, 2))
-    if turned:
-        points = points * (-1.0, -1.0, 1.0)
-        points[:, 0] += member.width / 1000.0 + 2 * member.left
     edges, _elem = drawing_view.feature_edges(points, faces, np.zeros(len(faces), np.int64), np.array((0.0, 1.0, 0.0)))
     seen = _Depth(points[faces]).visible_parts(edges)
     flat = seen[:, :, (0, 2)]
@@ -124,64 +144,261 @@ def _frame(front: np.ndarray, half: float, sill: float, top: float) -> tuple:
     return found if gaps.max() >= 1.0 else ()
 
 
-def _panes(member: gather.Member, turned: bool) -> list:
+def _panes(member: gather.Member, points: np.ndarray, faces: np.ndarray) -> list:
     """[(x0, z0, x1, z1)] in metres of the pieces of glass, seen from the front. Glass behind glass is one."""
-    import shapely
-
-    points, faces = member.shape()
     if member.glass is None or not member.glass.any():
         return []
-    flat = shapely.polygons((points * (-1.0 if turned else 1.0, 1.0, 1.0))[faces[member.glass]][:, :, (0, 2)])
+    flat = shapely.polygons(points[faces[member.glass]][:, :, (0, 2)])
     whole = shapely.union_all(shapely.buffer(flat[shapely.area(flat) > 1e-6], 1e-4))
-    shift = member.width / 1000.0 + 2 * member.left if turned else 0.0
-    boxes = [shapely.bounds(p) + (shift, 0, shift, 0) for p in shapely.get_parts(whole)]
+    boxes = [shapely.bounds(p) for p in shapely.get_parts(whole)]
     return [b for b in boxes if b[2] - b[0] >= PANE and b[3] - b[1] >= PANE]
 
 
-def of(item: gather.Item, kind: str, turned: bool = False) -> Figure:
-    """turned: seen from the side it opens towards."""
+def _boxes(member: gather.Member, points: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """(x0, z0, x1, z1) of every board and bar that isn't glass."""
+    if member.pieces is None:
+        return np.zeros((0, 4))
+    found = []
+    for piece in np.unique(member.pieces[~member.glass]):
+        corners = points[faces[member.pieces == piece]].reshape(-1, 3)
+        found.append((*corners.min(0)[[0, 2]], *corners.max(0)[[0, 2]]))
+    return np.array(found).reshape(-1, 4)
+
+
+def _around(box, boxes: np.ndarray) -> tuple:
+    """The smallest of the boxes round this one: a pane's sash, else the pane."""
+    x0, z0, x1, z1 = box
+    near = 0.002
+    round_it = boxes[(boxes[:, 0] < x0 + near) & (boxes[:, 1] < z0 + near) & (boxes[:, 2] > x1 - near) & (boxes[:, 3] > z1 - near)]  # fmt: skip
+    return tuple(min(round_it, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))) if len(round_it) else tuple(box)
+
+
+def _in_order(panes: list, positions: tuple) -> list | None:
+    """The panes in the order of the window's lights. None when they aren't the same number."""
+    if len(panes) != len(positions):
+        return None
+    left = sorted(panes, key=lambda b: (b[0] + b[2], -(b[1] + b[3])))
+    if len(panes) == 1:
+        return left
+    out = {}
+    at = {
+        "LEFT": lambda b: b[0] + b[2],
+        "RIGHT": lambda b: -(b[0] + b[2]),
+        "TOP": lambda b: -(b[1] + b[3]),
+        "BOTTOM": lambda b: b[1] + b[3],
+    }
+    alone = {"TRIPLE_BOTTOM": ("LEFT", "RIGHT", "BOTTOM"), "TRIPLE_TOP": ("TOP", "LEFT", "RIGHT"), "TRIPLE_LEFT": ("LEFT", "TOP", "BOTTOM"), "TRIPLE_RIGHT": ("TOP", "RIGHT", "BOTTOM")}  # fmt: skip
+    first = {"TRIPLE_BOTTOM": "BOTTOM", "TRIPLE_TOP": "TOP", "TRIPLE_LEFT": "LEFT", "TRIPLE_RIGHT": "RIGHT"}
+    order = [first[k] for k, v in alone.items() if v == positions]
+    for position in [*order, *(p for p in positions if p not in order and p != "MIDDLE")]:
+        out[position] = min(left, key=at[position])
+        left.remove(out[position])
+    if "MIDDLE" in positions:
+        out["MIDDLE"] = left.pop()
+    return [out[p] for p in positions]
+
+
+def _triangle(box, hung: str) -> list:
+    """Dashed from the corners at the hinges to the middle of the handle's side."""
+    x0, z0, x1, z1 = box
+    x, z = (x0 + x1) / 2, (z0 + z1) / 2
+    corners, point = {
+        "LEFT": (((x0, z0), (x0, z1)), (x1, z)),
+        "RIGHT": (((x1, z0), (x1, z1)), (x0, z)),
+        "TOP": (((x0, z1), (x1, z1)), (x, z0)),
+        "BOTTOM": (((x0, z0), (x1, z0)), (x, z1)),
+    }[hung]
+    return [(corner, point) for corner in corners]
+
+
+def _ways(member: gather.Member, points, faces, panes: list, turned: bool) -> np.ndarray:
+    boxes, lines = _boxes(member, points, faces), []
+    if gather.is_door(member.type):
+        operation = getattr(member.type, "OperationType", None) or ""
+        high = member.height / 1000.0
+        leaves = sorted({_around(p, boxes[boxes[:, 3] - boxes[:, 1] > 0.5 * high]) for p in panes})
+        if not leaves and len(boxes):  # a solid leaf: the largest thing inside the frame
+            largest = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+            inner = [b for b in boxes if b[0] > largest[0] + 0.005 and b[2] < largest[2] - 0.005 and b[3] - b[1] > 0.5 * (largest[3] - largest[1])]  # fmt: skip
+            leaves = sorted(map(tuple, inner))[:2]
+        hung = ["LEFT", "RIGHT"] if operation.startswith("DOUBLE_DOOR") else ["RIGHT" if "RIGHT" in operation else "LEFT"]  # fmt: skip
+        if turned:
+            hung = [window_leaves.OTHER_SIDE[h] for h in reversed(hung)]
+        if "SWING" in operation and len(leaves) == len(hung):
+            for leaf, side in zip(leaves, hung):
+                lines += _triangle(leaf, side)
+        return np.array(lines).reshape(-1, 2, 2)
+    opening = window_leaves.opening_of(member.type)
+    if opening is None or not opening.opens:
+        return np.zeros((0, 2, 2))
+    data = window_leaves.data_of(member.type) or {}
+    kind = data.get("window_type") or getattr(member.type, "PartitioningType", None) or getattr(member.type, "OperationType", "")  # fmt: skip
+    lights = _in_order(panes, window_leaves.POSITIONS.get(kind, ("NOTDEFINED",)))
+    for pane, light in zip(lights or (), opening.lights):
+        box = _around(pane, boxes)
+        for hung in {"TILT_LEFT": ("LEFT", "BOTTOM"), "TILT_RIGHT": ("RIGHT", "BOTTOM")}.get(light, (light,)):
+            if hung in ("LEFT", "RIGHT", "TOP", "BOTTOM"):
+                lines += _triangle(box, hung)
+    return np.array(lines).reshape(-1, 2, 2)
+
+
+def _fills(member: gather.Member, points: np.ndarray, faces: np.ndarray) -> list:
+    """[(colour, [rings in metres])] of what faces the viewer, farthest first, so each hides what is behind it.
+    What is white or has no colour is white paper, and handles and thresholds are grey metal."""
+    if member.colours is None or not len(faces):
+        return []
+    corners = points[faces]
+    normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    length = np.linalg.norm(normal, axis=1)
+    ahead = (length > 1e-9) & (np.abs(normal[:, 1]) > 0.95 * np.maximum(length, 1e-9))
+    metal = np.zeros(len(faces), bool)
+    for piece in np.unique(member.pieces):
+        mine = member.pieces == piece
+        size = np.ptp(corners[mine].reshape(-1, 3), axis=0)
+        metal |= mine & (max(size[0], size[2]) < SMALL or (size[2] < 0.04 and size[0] > 0.4))
+    coloured = np.nan_to_num(member.colours, nan=1.0)
+    groups: dict[tuple, list[int]] = {}
+    for i in np.nonzero(ahead)[0]:
+        if member.glass[i]:
+            colour = GLASS
+        elif metal[i]:
+            colour = METAL
+        else:
+            colour = "#{:02x}{:02x}{:02x}".format(*(int(round(255 * min(1.0, max(0.0, c)))) for c in coloured[i]))
+            if coloured[i].min() >= WHITE:
+                colour = "#ffffff"
+        groups.setdefault((round(float(corners[i, :, 1].mean()), 3), colour), []).append(i)
+    out = []
+    for (_depth, colour), mine in sorted(groups.items(), key=lambda g: -g[0][0]):
+        flat = shapely.polygons(corners[mine][:, :, (0, 2)])
+        whole = shapely.union_all(shapely.buffer(flat[shapely.area(flat) > 1e-7], 1e-5, join_style="mitre"))
+        rings = [np.array(r.coords) for p in shapely.get_parts(whole) if p.geom_type == "Polygon" for r in (p.exterior, *p.interiors)]  # fmt: skip
+        if rings:
+            out.append((colour, rings))
+    return out if any(colour != "#ffffff" for colour, _r in out) else []
+
+
+def of(item: gather.Item, kind: str) -> Figure:
+    """One type, drawn as types with its BIP code are."""
     m = item.shown
+    group = layout.group_of(item.littera)
+    look = looks.look_of(kind, group)
     width, height = m.width / 1000.0, m.height / 1000.0
     sill = m.sill / 1000.0
-    front = _front(m, turned)
-    out = Figure(item, width * MM, height * MM, sill * MM)
+    # a door is seen from the side it opens towards, and a balcony door from outside
+    ahead = gather.outside_ahead(m) if look.outside and gather.is_door(m.type) else None
+    turned = gather.is_door(m.type) and ahead is not False
+    points, faces = m.shape()
+    if turned and len(faces):
+        points = _turned(points, m)
+    front = _front(points, faces)
+    move = np.array((m.left + width / 2, -sill))
+    out = Figure(item, width * MM, height * MM, sill * MM, look=look, items=[item])
+    out.family, _stem = looks.family(item.littera)
     if len(front):
-        out.front = (front - (m.left + width / 2, 0.0) + (0.0, sill)) * MM
+        out.front = (front - move) * MM
         out.top = float(out.front[:, :, 1].max())
         out.width = max(out.width, 2 * float(np.abs(out.front[:, :, 0]).max()))
         out.mark = gather.mark_of(m)
-        out.panes = [tuple((np.array(b[:2]) - (m.left + width / 2, -sill)) * MM) for b in _panes(m, turned)]
-        if kind == "WINDOWS" and m.width and m.height:
+        panes = _panes(m, points, faces)
+        out.panes = [tuple((np.array(b) - (*move, *move)) * MM) for b in panes]
+        if m.width and m.height:
             out.frame = _frame(out.front, width * MM / 2, out.sill, out.sill + out.height)
+        if look.ways:
+            out.ways = (_ways(m, points, faces, panes, turned) - move) * MM
+        if look.fills:
+            out.fills = [(colour, [(ring - move) * MM for ring in rings]) for colour, rings in _fills(m, points, faces)]
+        if m.mirrored:
+            out.panes = [(-b[2], b[1], -b[0], b[3]) for b in out.panes]
+            if out.frame:
+                out.frame = (-out.frame[1], -out.frame[0], *out.frame[2:])
+            over = np.array((-1.0, 1.0))
+            out.front, out.ways = out.front * over, out.ways * over
+            out.fills = [(colour, [ring * over for ring in rings]) for colour, rings in out.fills]
     out.top = max(out.top, out.height + out.sill)
     if (getattr(m.type, "OperationType", "") or "").startswith("DOUBLE_DOOR") and _equal_leaves(m.type):
         out.equal = True
 
-    # plan: the outside downwards on the sheet
-    faces = gather.wall_faces(m)
+    # plan: a window's outside and the side a door opens towards downwards on the sheet
+    lines = gather.wall_faces(m) if look.wall else []
     plan = np.array(legend.symbol_lines(m.file, m.type), float).reshape(-1, 2, 2)
     if turned:
         plan = plan * (-1.0, -1.0) + (width + 2 * m.left, 0.0)
-        faces = sorted(-f for f in faces)
-    outside = faces[0] if faces else (float(plan[:, :, 1].min()) if len(plan) else 0.0)
-    move = np.array((width / 2, outside))
+        lines = sorted(-f for f in lines)
+    if lines:
+        edge = lines[0]
+    else:  # the frame's side that the door doesn't open towards, or the outside of a window
+        edge = float(plan[:, :, 1].max() if turned else plan[:, :, 1].min()) if len(plan) else 0.0
+    move = np.array((width / 2, edge))
     if len(plan):
+        if not lines and gather.is_door(m.type) and (deep := gather.frame_depth(m)):  # the frame over the opening
+            low, high = (edge - deep, edge) if turned else (edge, edge + deep)
+            head = [((m.left, y), (m.left + width, y)) for y in (low, high)]
+            plan = np.concatenate([plan, np.array(head)])
         out.plan = (plan - move - (m.left, 0.0)) * MM
-    if faces:
-        lines = []
-        for y in faces:
-            lines += [((-STUB, y), (0.0, y)), ((width, y), (width + STUB, y))]
-        lines += [((x, faces[0]), (x, faces[-1])) for x in (0.0, width)]
-        out.wall = (np.array(lines, float) - move) * MM
+    if lines:
+        low, high = lines[0], lines[-1]
+        sides = [((-STUB, y), (0.0, y)) for y in (low, high)] + [((width, y), (width + STUB, y)) for y in (low, high)]
+        out.wall = (np.array(sides, float) - move) * MM
+        hole = [((0.0, low), (0.0, high)), ((width, low), (width, high))]
+        if kind == "WINDOWS" and not gather.is_door(m.type):  # its sill and the edge of the wall under it
+            hole += [((0.0, y), (width, y)) for y in (low, high)]
+        out.hole = (np.array(hole, float) - move) * MM
         out.width = max(out.width, (width + 2 * STUB) * MM)
     if m.mirrored:
-        out.panes = [(-(b[2] - m.left - width / 2) * MM, (b[1] + sill) * MM) for b in _panes(m, turned)]
-        if out.frame:
-            out.frame = (-out.frame[1], -out.frame[0], *out.frame[2:])
-        out.front, out.plan = out.front * (-1.0, 1.0), out.plan * (-1.0, 1.0)
+        out.plan = out.plan * (-1.0, 1.0)
     heights = np.concatenate([a[:, :, 1].reshape(-1) for a in (out.plan, out.wall)])
     if len(heights):
         out.plan_up, out.plan_down = max(0.0, float(heights.max())), max(0.0, -float(heights.min()))
+    return out
+
+
+# ---------------------------------------------------------------- variants of a type
+
+
+def _alike(a: np.ndarray, b: np.ndarray) -> bool:
+    """Whether two drawings are the same but for the odd short piece: lines are cut where a pixel ends."""
+
+    def ends(lines):
+        long = lines[np.hypot(*(lines[:, 1] - lines[:, 0]).T) > 0.6] if len(lines) else lines.reshape(-1, 2, 2)
+        turn = (long[:, 0, 0] > long[:, 1, 0] + 1e-3) | (np.abs(long[:, 0, 0] - long[:, 1, 0]) <= 1e-3) & (long[:, 0, 1] > long[:, 1, 1])  # fmt: skip
+        long = np.where(turn[:, None, None], long[:, ::-1], long)
+        return long.reshape(-1, 4)
+
+    a, b = ends(a), ends(b)
+    if not len(a) or not len(b):
+        return len(a) == len(b)
+    apart = np.abs(a[:, None, :] - b[None, :, :]).max(2)
+    return bool((apart.min(1) < 0.2).mean() > 0.95 and (apart.min(0) < 0.2).mean() > 0.95)
+
+
+def _same(a: Figure, b: Figure) -> bool:
+    if a.family != b.family or a.look != b.look or a.mark != b.mark or (a.sill > 0) != (b.sill > 0):
+        return False
+    if max(abs(a.width - b.width), abs(a.height - b.height), abs(a.sill - b.sill)) > 0.05:
+        return False
+    if [c for c, _r in a.fills] != [c for c, _r in b.fills]:
+        return False
+    return any(_alike(a.front, b.front * over) and _alike(a.ways, b.ways * over) for over in ((1.0, 1.0), (-1.0, 1.0)))
+
+
+def together(figures: list[Figure], apart=lambda item: None) -> list[Figure]:
+    """One figure for the variants of a type that look the same: F1a, F1b and F1c under the heading F1. apart(item): two
+    with different answers are not put together."""
+    out: list[Figure] = []
+    for f in figures:
+        for other in out:
+            if f.item.littera and apart(f.item) == apart(other.item) and _same(other, f):
+                other.items += f.items
+                break
+        else:
+            out.append(f)
+    of_family = Counter(f.family for f in out)
+    for f in out:
+        stem, alone = looks.family(f.item.littera)
+        f.headings = [stem] if alone and of_family[f.family] == 1 else [i.littera for i in f.items]
+        if alone and of_family[f.family] > 1:
+            f.headings = [", ".join(f.headings)]
     return out
 
 

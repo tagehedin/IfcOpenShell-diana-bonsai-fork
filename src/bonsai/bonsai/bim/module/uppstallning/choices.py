@@ -28,12 +28,25 @@ import bpy
 import ifcopenshell.util.element as ue
 
 import bonsai.tool as tool
+from bonsai.bim.module.littera import logic as littera_logic
 from bonsai.bim.module.sheet_view import placement
-from bonsai.bim.module.uppstallning import gather, partitions
+from bonsai.bim.module.uppstallning import layout, looks, partitions
 
 PROPERTY = "Uppstallningar"
 WIDTH = 24.0  # mm: of a column the user has added
-TABLES = {"DOORS": gather.DOOR_COLUMNS, "WINDOWS": gather.WINDOW_COLUMNS, "PARTITIONS": partitions.COLUMNS}
+TABLES = {**looks.TABLES, "PARTITIONS": partitions.COLUMNS}
+TABLE_NAMES = {**looks.TABLE_NAMES, "PARTITIONS": "Glazed Partitions"}
+# which sheets a table is on, as they are made. A hatch or a gate may be a door or a window in IFC
+SHEETS_WITH = {
+    "DOORS": ("DOORS",),
+    "OUTER_DOORS": ("DOORS",),
+    "WINDOWS": ("WINDOWS",),
+    "ROOF_WINDOWS": ("WINDOWS", "DOORS"),
+    "HATCHES": ("DOORS", "WINDOWS"),
+    "GATES": ("DOORS", "WINDOWS"),
+    "GRILLES": ("DOORS", "WINDOWS"),
+    "PARTITIONS": ("PARTITIONS",),
+}
 OUR_OWN = ("BBIM_", "AS_", "EPset_")  # property sets that hold the programs' own data
 
 
@@ -60,8 +73,8 @@ def store(**changes) -> bool:
 
 
 def columns(kind: str) -> tuple:
-    """((heading, width, names of the properties), ...) as gather.DOOR_COLUMNS."""
-    known = {c[0]: c for c in TABLES[kind]}
+    """((heading, width, names of the properties), ...) of the table, as looks.INNER_DOORS."""
+    known = {c[0]: c for c in (*more(kind), *TABLES[kind])}
     chosen = (stored().get("columns") or {}).get(kind)
     out = []
     for c in chosen if isinstance(chosen, list) else ():
@@ -70,6 +83,12 @@ def columns(kind: str) -> tuple:
         elif isinstance(c, list) and len(c) == 2 and all(isinstance(v, str) for v in c):
             out.append((c[0], WIDTH, (c[1],)))
     return tuple(out) or TABLES[kind]
+
+
+def more(kind: str) -> tuple:
+    """Columns that are offered but not shown until somebody chooses them."""
+    there = {c[0] for c in TABLES[kind]}
+    return () if kind == "PARTITIONS" else tuple(c for c in looks.MORE if c[0] not in there)
 
 
 def set_columns(kind: str, chosen: list) -> bool:
@@ -81,20 +100,31 @@ def set_columns(kind: str, chosen: list) -> bool:
     return store(columns=all_)
 
 
+PARTITION_CLASSES = ("IfcCurtainWall", "IfcCurtainWallType")
+OPENING_CLASSES = ("IfcDoorType", "IfcDoorStyle", "IfcWindowType", "IfcWindowStyle")
+
+
+def _table_of(element_type) -> str:
+    group = layout.group_of(littera_logic.littera_of(element_type))
+    door = "Door" in element_type.is_a() and group not in looks.BALCONY_DOORS
+    return looks.table_of("DOORS" if door else "WINDOWS", group)
+
+
 def property_names(kind: str) -> list[str]:
     """What the types in use have written on them, in this file and the linked ones, and the standard table lacks."""
     from bonsai.bim.module.uppstallning import sheets
 
     classes = sheets.CURTAIN if kind == "PARTITIONS" else sheets.OPENINGS
-    wanted = {"DOORS": ("IfcDoorType", "IfcDoorStyle"), "WINDOWS": ("IfcWindowType", "IfcWindowStyle")}.get(kind)
-    known = {n for c in TABLES[kind] for n in (c[0], *c[2])}
+    known = {n for c in (*TABLES[kind], *more(kind)) for n in (c[0], *c[2])}
     names = set()
     for _name, file, _mirrored in sheets.sources(True, classes)[0]:
-        for ifc_class in wanted or ("IfcCurtainWall", "IfcCurtainWallType"):
+        for ifc_class in PARTITION_CLASSES if kind == "PARTITIONS" else OPENING_CLASSES:
             try:
                 elements = file.by_type(ifc_class)
             except RuntimeError:  # not in this IFC version
                 continue
+            if kind != "PARTITIONS":
+                elements = [e for e in elements if _table_of(e) == kind]
             for e in elements:
                 for pset, values in ue.get_psets(e).items():
                     if not pset.startswith(OUR_OWN):
@@ -193,11 +223,11 @@ def _load_columns(self, _context=None) -> None:
     self.rows.clear()
     self.names.clear()
     now = columns(self.kind)
-    standard = {c[0] for c in TABLES[self.kind]}
-    for c in (*now, *(c for c in TABLES[self.kind] if c not in now)):
+    known = (*TABLES[self.kind], *more(self.kind))
+    for c in (*now, *(c for c in known if c not in now)):
         row = self.rows.add()
         row.heading, row.use = c[0], c in now
-        row.source = "" if c[0] in standard and c in TABLES[self.kind] else c[2][0]
+        row.source = "" if c in known else c[2][0]
     for name in property_names(self.kind):
         self.names.add().name = name
     self.active = 0
@@ -219,7 +249,7 @@ def _add_column(self, _context) -> None:
 class TypeTableSettings(bpy.types.PropertyGroup):
     kind: bpy.props.EnumProperty(
         name="Table",
-        items=[("DOORS", "Doors", ""), ("WINDOWS", "Windows", ""), ("PARTITIONS", "Glazed Partitions", "")],
+        items=[(key, name, "") for key, name in TABLE_NAMES.items()],
         update=_load_columns,
     )
     rows: bpy.props.CollectionProperty(type=ColumnRow)
@@ -281,22 +311,23 @@ class ResetColumns(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _redraw(operator, kind: str) -> None:
-    """Update the sheets there are of this kind, as they were made last."""
+def _redraw(operator, *kinds: str) -> None:
+    """Update the sheets there are of these kinds, as they were made last."""
     from bonsai.bim.module.uppstallning import sheets
 
-    prefix = f"references/uppstallning_{sheets.NAMES[kind]}_"
-    there = any(
-        (r.Location or "").startswith(prefix) for s in sheets._sheets() for r in tool.Drawing.get_document_references(s)
-    )
+    there = [k for k in kinds if k in sheets.kinds_made()]
     if not there:
         operator.report({"INFO"}, "Kept for when the type sheets are made")
         return
     made = stored().get("made") or {}
-    scale = float((made.get("scale") or {}).get(kind) or 20.0)
-    with_links = bool((made.get("links") or {}).get(kind, True))
-    new, redrawn, notes = sheets.make([kind], with_links, sheets.TITLE_BLOCK, scale)
-    sheets.last_notes[:] = notes
+    new = redrawn = 0
+    sheets.last_notes.clear()
+    for kind in there:
+        scale = float((made.get("scale") or {}).get(kind) or 20.0)
+        with_links = bool((made.get("links") or {}).get(kind, True))
+        more_new, more_redrawn, notes = sheets.make([kind], with_links, None, scale)
+        new, redrawn = new + more_new, redrawn + more_redrawn
+        sheets.last_notes.extend(notes)
     text = f"{sheets.count(redrawn, 'sheet')} updated" + (f" and {new} new" if new else "")
     operator.report({"INFO"}, text)
 
@@ -323,7 +354,7 @@ class TableColumns(bpy.types.Operator, tool.Ifc.Operator):
 
     def draw(self, context):
         s = settings()
-        self.layout.prop(s, "kind", expand=True)
+        self.layout.prop(s, "kind")
         row = self.layout.row()
         row.template_list("BIM_UL_fork_type_columns", "", s, "rows", s, "active", rows=14)
         side = row.column(align=True)
@@ -343,7 +374,7 @@ class TableColumns(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"ERROR"}, "Leave at least one column")
             return {"CANCELLED"}
         set_columns(s.kind, [[r.heading.strip() or r.source, r.source] if r.source else r.heading for r in rows])
-        _redraw(self, s.kind)
+        _redraw(self, *SHEETS_WITH[s.kind])
         return {"FINISHED"}
 
 

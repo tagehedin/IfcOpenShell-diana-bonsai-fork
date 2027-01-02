@@ -34,17 +34,18 @@ ORIGIN = (20.0, 10.0)  # the drawing area's corner on the sheet
 AREA = (706.0, 544.0)  # up to the right column (title block, notes) and down to the scale bar
 GRID_LEFT, GRID_WIDTH = 10.0, 700.0
 TABLE_LEFT, TABLE_WIDTH = 15.0, 686.0
-FIRST_FLOOR = 79.3  # the first row's floor line
+FIRST_FLOOR = 79.7  # the first row's floor line
 AIR = 5.0
 TOP_AIR = 0.5  # the area already starts 10 mm inside the frame's edge
 PLAN_TOP = 18.0  # the highest thing in plan, under the floor line
-LITTERA = 65.1  # the littera's middle over the floor line
+LITTERA = 63.6  # the littera's middle over the floor line
 LITTERA_OVER = 18.0  # and at least this much over the highest figure
-TEXT = 2.5
+TEXT = 2.5  # the height of a capital
+MARK_STEP = 4.9  # between type marks over each other
 
 GROUP_ORDER = (
-    "YD YDS YDT YDA YPO YPOM YGP YGPA YGPS YGPT YJ YJR D DS DT DA FD PO POM GP GPA GPS GPT J JR VR VRM "
-    "F FO FF FL TF LU LUI LUR LURT LUT LUB YLU YLUI GR YGR GF"
+    "YD YDS YDT YDA YPO YPOM YGP YGPA YGPS YGPT YJ YJR D DS DT DA PO POM GP GPA GPS GPT J JR VR VRM "
+    "F FO FF FL FD TF LU LUI LUR LURT LUT LUB YLU YLUI GR YGR GF"
 ).split()
 NO_LITTERA = "(utan littera)"
 REMARKS = "Övrigt"  # the column that takes the room left over
@@ -56,10 +57,17 @@ class Kind:
     table: float  # the table's top under the floor line, at least
     per_row: int
     cell: float  # 0: after the widest figure
+    plan_top: float = PLAN_TOP
+    littera: float = LITTERA
+    over: float = LITTERA_OVER
+    air: float = AIR  # between a table and what is highest in the row under it
+    left: float | None = None  # from a cell's edge to the opening. None: the figure stands in its cell's middle
+    families: bool = False  # a type with variants has a row and a table to itself
 
 
-DOORS = Kind(204.0, 50.0, 10, 70.0)
-WINDOWS = Kind(160.0, 36.0, 5, 0.0)
+DOORS = Kind(0.0, 50.0, 10, 70.0, 18.1, LITTERA, 21.0, 9.0)
+OUTER_DOORS = Kind(0.0, 50.0, 10, 70.0, 18.1, 0.0, 14.0, 9.0)  # their marks only stand beside the plan
+WINDOWS = Kind(0.0, 28.0, 10, 70.0, 5.5, 0.0, 16.0, 9.0, 24.4, True)
 
 
 @dataclass
@@ -100,14 +108,21 @@ def cell_width(kind: Kind, widths: list[float]) -> float:
     return max(5.0 * -(-(max(widths, default=0.0) + 20.0) // 5.0), 40.0)
 
 
-def split_rows(kind: Kind, widths: list[float]) -> list[list[tuple[int, float, float]]]:
-    """[[(figure, left edge, width of its cells)] per row]. A figure wider than its cell takes two, three ..."""
+def split_rows(kind: Kind, widths: list[float], families: list[tuple[str, int]] = ()) -> list[list[tuple]]:
+    """[[(figure, left edge, width of its cells)] per row]. A figure wider than its cell takes two, three ...
+    families: (the type a figure is a variant of, how many variants the figure stands for)"""
+    room = 4.0 if kind.left is None else kind.left + 10.0
+    variants: dict[str, int] = {}
+    for name, n in families:
+        variants[name] = variants.get(name, 0) + n
     cell = min(cell_width(kind, widths), GRID_WIDTH)
     columns = max(1, int(GRID_WIDTH / cell + 1e-6))
     rows, used = [[]], 0
     for i, width in enumerate(widths):
-        need = min(columns, max(1, int(-(-(width + 4.0) // cell))))
-        if rows[-1] and (used + need > columns or len(rows[-1]) >= kind.per_row):
+        need = min(columns, max(1, int(-(-(width + room) // cell))))
+        before, here = (families[i - 1][0], families[i][0]) if i and kind.families and families else ("", "")
+        apart = before != here and max(variants.get(before, 1), variants.get(here, 1)) > 1
+        if rows[-1] and (apart or used + need > columns or len(rows[-1]) >= kind.per_row):
             rows.append([])
             used = 0
         rows[-1].append((i, GRID_LEFT + used * cell, need * cell))
@@ -118,21 +133,26 @@ def split_rows(kind: Kind, widths: list[float]) -> list[list[tuple[int, float, f
 def arrange(kind: Kind, figures: list, table_height) -> list[list[Row]]:
     """The rows on each sheet. A figure has width, top (over the floor line), plan_up and plan_down (from the wall's
     outside face). table_height(figures) -> mm."""
-    sheets, bottom = [[]], None
-    for cells in split_rows(kind, [f.width for f in figures]):
+    sheets = [[]]
+    families = [(f.family, len(f.items)) for f in figures] if kind.families else []
+    for cells in split_rows(kind, [f.width for f in figures], families):
         mine = [figures[i] for i, _x, _w in cells]
-        littera = max(LITTERA, max(f.top for f in mine) + LITTERA_OVER)
-        plan = PLAN_TOP + max(f.plan_up for f in mine)
-        table = max(kind.table, plan + max(f.plan_down for f in mine) + AIR)
-        row = Row(mine, [x + w / 2 for _i, x, w in cells], littera, plan, table)
+        littera = max(kind.littera, max(f.top for f in mine) + kind.over)
+        plan = kind.plan_top + max(f.plan_up for f in mine)
+        table = max(kind.table, plan + max(f.plan_down for f in mine) + kind.air)
+        middles = [
+            x + (w / 2 if kind.left is None else kind.left + f.opening / 2) for (_i, x, w), f in zip(cells, mine)
+        ]
+        row = Row(mine, middles, littera, plan, table)
         row.cells = [(x, w) for _i, x, w in cells]
         height = table + table_height(mine)
-        over = littera + TEXT
+        marks = max((len(getattr(f, "headings", ())) for f in mine), default=1)
+        over = littera + TEXT + MARK_STEP * max(0, marks - 1)
 
         def floor():
             if not sheets[-1]:
                 return max(FIRST_FLOOR, TOP_AIR + over)
-            return max(sheets[-1][-1].floor + kind.pitch, sheets[-1][-1].bottom + AIR + over)
+            return max(sheets[-1][-1].floor + kind.pitch, sheets[-1][-1].bottom + kind.air + over)
 
         row.floor = floor()
         if sheets[-1] and row.floor + height > AREA[1]:
@@ -143,22 +163,22 @@ def arrange(kind: Kind, figures: list, table_height) -> list[list[Row]]:
     return [s for s in sheets if s]
 
 
-def column_widths(columns: list[tuple[str, float]], cells: list[list[str]], measure) -> list[float]:
+def column_widths(columns: list[tuple[str, float]], cells: list[list[str]], measure, total=TABLE_WIDTH) -> list[float]:
     """Widths that fill the table. No column is narrower than its longest word, the last one takes the difference."""
     need = []
     for i, (heading, _w) in enumerate(columns):
         words = [w for text in (heading, *(row[i] for row in cells)) for w in text.split()] or [""]
         need.append(max(measure(w) for w in words) + 2.0)
     widths = [max(w, n) for (_h, w), n in zip(columns, need)]
-    if columns[-1][0] != REMARKS and sum(widths) < TABLE_WIDTH:  # the user's own table: every column gets its share
-        return [w * TABLE_WIDTH / sum(widths) for w in widths]
-    rest = TABLE_WIDTH - sum(widths[:-1])
+    if columns[-1][0] != REMARKS and sum(widths) < total:  # the user's own table: every column gets its share
+        return [w * total / sum(widths) for w in widths]
+    rest = total - sum(widths[:-1])
     if rest < need[-1]:  # take it from the columns that have more than they need
         spare = [w - n for w, n in zip(widths[:-1], need)]
         short = need[-1] - rest
         share = min(1.0, short / sum(spare)) if sum(spare) > 0 else 0.0
         widths[:-1] = [w - s * share for w, s in zip(widths[:-1], spare)]
-        rest = max(need[-1], TABLE_WIDTH - sum(widths[:-1]))
+        rest = max(need[-1], total - sum(widths[:-1]))
     widths[-1] = rest
     return widths
 

@@ -36,7 +36,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.health.littera_bip import BIP_OPENING_CODES
 from bonsai.bim.module.littera import logic as littera_logic
 from bonsai.bim.module.type_legend.operator import _reference_document, refresh_sheet_sizes, write_svg
-from bonsai.bim.module.uppstallning import choices, drawing, figure, gather, layered, layout, linked, partitions
+from bonsai.bim.module.uppstallning import choices, drawing, figure, gather, layered, layout, linked, looks, partitions
 
 NAMES = {
     "DOORS": "dorrar",
@@ -47,9 +47,54 @@ NAMES = {
     "PARTITIONS": "glaspartier",
 }
 TITLE_BLOCK = "BEAst A1"
+# In the office's title blocks for one kind of sheet, as the name of its file ends. The first that the project has
+TITLE_BLOCKS = {
+    "DOORS": ("Dörrar",),
+    "WINDOWS": ("Fönster",),
+    "ROOF_WINDOWS": ("Takfönster", "Fönster"),
+    "HATCHES": ("Luckor", "Dörrar"),
+    "GATES": ("Portar", "Dörrar"),
+    "GRILLES": ("Ventilationsgaller", "Fönster"),
+    "PARTITIONS": ("Glaspartier", "Entréparti"),
+    "WALLS": ("Väggar",),
+    "FLOORS": ("Golv", "Bjälklag"),
+    "CEILINGS": ("Undertak",),
+}
 # BIP 3.0, BSABe building part 41 and 42 for codes that do not start with Y
-ROOF = {"TF", "LUR", "LURT", "LUT"}
-OUTSIDE = {"F", "FD", "FF", "FL", "FO", "GF", "LU", layout.NO_LITTERA}
+ROOF = {"TF", "TL", "LUR", "LURT", "LUT"}
+OUTSIDE = {"F", "FD", "FF", "FL", "FO", "GF", "VG", "LU", layout.NO_LITTERA}
+# The office's own order within a building part: A-42-4-101 steel doors, 201 wooden, 301 gates, 401 windows ...
+HUNDREDS = {
+    1: {"D", "DT", "YD", "YDS"},
+    2: {"DS", "YDT"},
+    3: {"DA", "YDA", "PO", "POM", "YPO", "YPOM", "YP"},
+    4: {"F", "FF", "FO", "FL", "FD"},
+    5: {"TF", "TL", "LUR", "LURT", "LUT"},
+    6: {"GP", "GPA", "GPS", "GPT", "YGP", "YGPA", "YGPS", "YGPT"},
+    7: {"LU", "LUI", "LUB", "YLU", "YLUI", "IL"},
+    8: {"GF", "VG", "J", "YJ", "JR", "YJR"},
+}
+SHEET_NAMES = {
+    "D": "INV DÖRRAR",
+    "DT": "INV TRÄDÖRRAR",
+    "DS": "INV STÅLDÖRRAR",
+    "DA": "INV ALUMINIUMDÖRRAR",
+    "YD": "UTV DÖRRAR",
+    "YDT": "UTV TRÄDÖRRAR",
+    "YDS": "UTV STÅLDÖRRAR",
+    "YDA": "UTV ALUMINIUMDÖRRAR",
+    "PO": "INV PORTAR",
+    "POM": "INV PORTAR",
+    "YPO": "UTV PORTAR",
+    "YPOM": "UTV PORTAR",
+    "F": "FÖNSTER",
+    "FD": "FÖNSTERDÖRRAR",
+    "TF": "TAKFÖNSTER",
+    "LU": "LUCKOR",
+    "LUI": "INSPEKTIONSLUCKOR",
+    "YLU": "UTV LUCKOR",
+    "GF": "VENTILATIONSGALLER",
+}
 SVG = "{http://www.w3.org/2000/svg}"
 
 OPENINGS = "IFCDOORTYPE|IFCWINDOWTYPE|IFCDOORSTYLE|IFCWINDOWSTYLE"
@@ -109,6 +154,8 @@ def name_of(kind: str, group: str, page: int) -> str:
         return layered.GROUPS[group] + (f" ({page})" if page > 1 else "")
     if group == layout.NO_LITTERA:
         what = {"DOORS": "DÖRRAR", "WINDOWS": "FÖNSTER"}.get(kind, "GLASPARTIER") + " UTAN LITTERA"
+    elif group in SHEET_NAMES and kind in ("DOORS", "WINDOWS"):
+        return f"{SHEET_NAMES[group]} - UPPSTÄLLNING" + (f" ({page})" if page > 1 else "")
     else:
         what = f"{group} {BIP_OPENING_CODES.get(group, '')}".strip().upper()
     return f"UPPSTÄLLNING {what}" + (f" ({page})" if page > 1 else "")
@@ -116,7 +163,7 @@ def name_of(kind: str, group: str, page: int) -> str:
 
 def number_of(kind: str, group: str, page: int) -> str:
     """A-<building part>-4-: 41 roof, 42 outer walls, 43 inside, as BIP places the code. Each code has its own
-    hundreds: 101, 102 ... 201 ... The first page's number decides for the others."""
+    hundreds: 101, 102 ... 201 ..., windows and balcony doors the same. The first page's number decides for the others."""
     used = {tool.Drawing.get_sheet_identification(s) or "" for s in _sheets()}
     first = sheet_with(uri_of(kind, group, 1)) if page > 1 else None
     number = re.fullmatch(r"(.*?)(\d+)", tool.Drawing.get_sheet_identification(first) or "") if first else None
@@ -135,13 +182,35 @@ def number_of(kind: str, group: str, page: int) -> str:
     else:
         part = 43
     base = f"A-{part}-4-"
-    hundred = 1
-    while any(u.startswith(f"{base}{hundred}") and len(u) == len(base) + len(str(hundred)) + 2 for u in used):
+
+    def taken(hundred: int) -> list[str]:
+        return [u for u in used if u.startswith(f"{base}{hundred}") and len(u) == len(base) + len(str(hundred)) + 2]
+
+    own = next((h for h, codes in HUNDREDS.items() if group in codes), 0) if kind not in layered.KINDS else 0
+    if own == 4 or (group == layout.NO_LITTERA and kind == "WINDOWS"):
+        return next(n for i in range(1, 100) if (n := f"{base}4{i:02d}") not in used)
+    if own and not taken(own):
+        return f"{base}{own}01"
+    hundred = 9 if own else 1  # past the ones that other codes have their place in
+    while taken(hundred):
         hundred += 1
     return f"{base}{hundred}01"
 
 
 # ---------------------------------------------------------------- one sheet
+
+
+def title_block_for(kind: str, group: str) -> str:
+    """The project's own title block for this kind of sheet if it has one, else the one its last type sheet got."""
+    path = tool.Drawing.get_default_titleblock_path("x")
+    folder = os.path.dirname(tool.Ifc.resolve_uri(path))
+    there = sorted(f[:-4] for f in os.listdir(folder) if f.lower().endswith(".svg")) if os.path.isdir(folder) else []
+    table = looks.table_of(kind, group) if kind in ("DOORS", "WINDOWS") else kind
+    for word in TITLE_BLOCKS.get(table.replace("OUTER_", ""), ()):
+        for name in there:
+            if re.search(rf"\bA1 {word}$", name):
+                return name
+    return TITLE_BLOCK
 
 
 def new_sheet(number: str, name: str, paper: str, scale: float = layout.SCALE):
@@ -185,19 +254,34 @@ def put_on(sheet, info, uri: str, middle: tuple[float, float] | None = None):
     return reference
 
 
+def grouped(kind: str, items: list) -> dict[str, list]:
+    """{BIP code: its types}. Inner doors without a word for what they are made of stand with the wooden ones, unless
+    they already have a sheet of their own."""
+    groups = choices.regrouped(kind, items, lambda item: layout.group_of(item.littera))
+    if kind == "DOORS" and "D" in groups and "DT" in groups and sheet_with(uri_of(kind, "D", 1)) is None:
+        groups["DT"] = [*groups.pop("D"), *groups["DT"]]
+    return groups
+
+
+def figures_of(kind: str, items: list) -> list:
+    """The figures for the types of one group, in order: variants that look the same share one."""
+    to = choices.moved(kind)
+    return figure.together([figure.of(i, kind) for i in items], lambda item: to.get(choices.key_of(item)))
+
+
 def _openings(files, kind: str) -> tuple[list[tuple[str, list[tuple[int, str]]]], list[str]]:
     """([(group, [(page, its picture)])], what the user should know)"""
     items = gather.gather(files, kind)
     notes = [n for item in items for n in item.notes]
     unmarked.extend(item.unmarked for item in items if item.unmarked)
     notes += gather.left_out(files, kind)
-    groups = choices.regrouped(kind, items, lambda item: layout.group_of(item.littera))
+    groups = grouped(kind, items)
     out = []
     for group in sorted(groups, key=layout.group_key):
         if group != layout.NO_LITTERA and group not in BIP_OPENING_CODES:
             marks = ", ".join(item.littera for item in groups[group][:4])
             notes.append(f"{group} is not a BIP code: {marks}")
-        figures = [figure.of(item, kind, turned=kind == "DOORS") for item in groups[group]]
+        figures = figures_of(kind, groups[group])
         notes += [f"{f.item.littera or f.item.name}: no 3D shape to draw" for f in figures if not len(f.front)]
         glazed = [f for f in figures if f.panes and not f.mark]
         notes += [
@@ -206,12 +290,12 @@ def _openings(files, kind: str) -> tuple[list[tuple[str, list[tuple[int, str]]]]
         if kind == "DOORS" and glazed:
             names = ", ".join(f.item.littera or f.item.name for f in glazed)
             notes.append(f"Doors with glass but no SG or HG (write it in the type's Övrigt): {names}")
-        pages, full = choices.spread(kind, figures, lambda some: drawing.pages(kind, some), lambda f: f.item)
+        pages, full = choices.spread(kind, figures, drawing.pages, lambda f: f.item)
         notes += full
         for page, rows in pages:
             if rows[-1].bottom > layout.AREA[1]:
                 notes.append(f"{name_of(kind, group, page)}: the table goes below the drawing area")
-        out.append((group, [(page, drawing.sheet(kind, rows)) for page, rows in pages]))
+        out.append((group, [(page, drawing.sheet(rows)) for page, rows in pages]))
     return out, notes
 
 
@@ -251,8 +335,10 @@ def _show_scale(sheet, scale: float) -> None:
         title_block.store(sheet, {}, {**values, "Skala": f"1:{scale:g}"})
 
 
-def make(kinds: list[str], with_links: bool, title_block: str, layer_scale: float = 20.0) -> tuple[int, int, list[str]]:
-    """(new sheets, redrawn sheets, what the user should know)"""
+def make(
+    kinds: list[str], with_links: bool, title_block: str | None = None, layer_scale: float = 20.0
+) -> tuple[int, int, list[str]]:
+    """(new sheets, redrawn sheets, what the user should know). title_block None: the project's own for each kind."""
     ifc_file = tool.Ifc.get()
     new = redrawn = 0
     fresh, seen = [], []
@@ -284,7 +370,8 @@ def make(kinds: list[str], with_links: bool, title_block: str, layer_scale: floa
                     info = _reference_document(ifc_file, uri)
                     info.Name = name.capitalize()
                 if (sheet := sheet_with(uri)) is None:
-                    fresh.append(sheet := new_sheet(number_of(kind, group, page), name, title_block, scale))
+                    paper = title_block or title_block_for(kind, group)
+                    fresh.append(sheet := new_sheet(number_of(kind, group, page), name, paper, scale))
                     put_on(sheet, info, uri)
                     new += 1
                 else:
@@ -322,8 +409,11 @@ def laid_out(kind: str) -> dict[tuple[str, int], list[str]]:
         groups = choices.regrouped(kind, things, lambda item: item.group)
         order = [g for g in layered.GROUPS if g in groups]
     else:
-        items = partitions.gather(files)[0] if kind in partitions.KINDS else gather.gather(files, kind)
-        groups = choices.regrouped(kind, items, lambda item: layout.group_of(item.littera))
+        if kind in partitions.KINDS:
+            items = partitions.gather(files)[0]
+            groups = choices.regrouped(kind, items, lambda item: layout.group_of(item.littera))
+        else:
+            groups = grouped(kind, gather.gather(files, kind))
         order = sorted(groups, key=layout.group_key)
     out = {}
     for group in order:
@@ -335,10 +425,12 @@ def laid_out(kind: str) -> dict[tuple[str, int], list[str]]:
             if kind in partitions.KINDS:
                 figures, pages_of = [partitions.figure_of(i) for i in mine], partitions.pages
             else:
-                figures = [figure.of(i, kind, turned=kind == "DOORS") for i in mine]
-                pages_of = lambda some: drawing.pages(kind, some)
+                figures, pages_of = figures_of(kind, mine), drawing.pages
             pages, _full = choices.spread(kind, figures, pages_of, lambda f: f.item)
-            found = [(page, [f.item for row in rows for f in row.figures]) for page, rows in pages]
+            found = [
+                (page, [i for row in rows for f in row.figures for i in getattr(f, "items", [f.item])])
+                for page, rows in pages
+            ]
         for page, there in found:
             out[group, page] = [choices.key_of(item) for item in there]
     return out
@@ -428,7 +520,7 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
         kinds = [k for k in NAMES if k in self.kinds]
         try:
-            new, redrawn, notes = make(kinds, self.with_links, TITLE_BLOCK, float(self.layer_scale))
+            new, redrawn, notes = make(kinds, self.with_links, None, float(self.layer_scale))
         except PermissionError as e:
             self.report(
                 {"ERROR"}, f"{os.path.basename(e.filename or '')} is open in another program. Close it and retry"

@@ -419,9 +419,7 @@ def _rows(items: list[Item]) -> tuple[list[float], list[list[list[str]]]]:
     from bonsai.bim.module.uppstallning import choices
 
     columns = [(h, w) for h, w, _n in choices.columns("PARTITIONS")]
-    widths = layout.column_widths(columns, cells, drawing.measure)
-    rows = [[h for h, _w in columns], *cells]
-    return widths, [[layout.wrap(t, w - 1.9, drawing.measure) for t, w in zip(row, widths)] for row in rows]
+    return drawing.wrapped(columns, cells)
 
 
 def pages(figures: list[Figure]) -> list[list[layout.Row]]:

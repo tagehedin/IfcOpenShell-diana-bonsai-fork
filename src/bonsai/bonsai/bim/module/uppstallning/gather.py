@@ -34,12 +34,13 @@ import ifcopenshell.util.unit
 import numpy as np
 
 from bonsai.bim.module.littera import logic as littera_logic
+from bonsai.bim.module.model import window_leaves
 from bonsai.bim.module.rooms import door_core
 from bonsai.bim.module.type_legend import logic as legend
-from bonsai.bim.module.uppstallning import layout
+from bonsai.bim.module.uppstallning import layout, looks
 
 CLASSES = {"DOORS": ("IfcDoorType", "IfcDoorStyle"), "WINDOWS": ("IfcWindowType", "IfcWindowStyle")}
-COMMON = {"DOORS": "Pset_DoorCommon", "WINDOWS": "Pset_WindowCommon"}
+LEAST_SILL = 100.0  # mm: a door that stands nearer the floor than this stands on it
 SIDE_WORDS = littera_logic.SIDE_WORDS
 
 
@@ -60,6 +61,8 @@ class Member:
     left: float = 0.0  # m: where the opening starts in the shape's own axes
     _shape: tuple | None = None
     glass: np.ndarray | None = None  # which of the shape's triangles are glass
+    colours: np.ndarray | None = None  # each triangle's colour, as on a screen; nan: none
+    pieces: np.ndarray | None = None  # which board, pane or handle of the shape each triangle belongs to
 
     def shape(self) -> tuple[np.ndarray, np.ndarray]:
         """(points in metres, triangles): the type's shape, else that of the first one that has a shape of its own."""
@@ -77,6 +80,9 @@ class Member:
                     self._shape = np.array(found.verts, float).reshape(-1, 3), np.array(found.faces).reshape(-1, 3)
                     clear = np.array([_is_glass(x) for x in found.materials] + [False])  # -1: no material
                     self.glass = clear[np.array(found.material_ids, int)]
+                    shown = np.array([_colour(self.file, x) for x in found.materials] + [(np.nan,) * 3])
+                    self.colours = shown[np.array(found.material_ids, int)]
+                    self.pieces = _pieces(self._shape[1], np.array(getattr(found, "item_ids", ()), np.int64))
                     break
         return self._shape
 
@@ -113,6 +119,30 @@ class Item:
     @property
     def hands(self) -> Counter:
         return sum((m.hands for m in self.members), Counter())
+
+
+def _colour(file, material) -> tuple[float, float, float]:
+    """Of a surface style as the file gives it: the shape's own "diffuse" may be another colour or nothing."""
+    number = re.search(r"-(\d+)$", material.name or "")
+    try:
+        colour = file.by_id(int(number.group(1))).SurfaceColour if number else None
+        linear = [colour.Red, colour.Green, colour.Blue] if colour else list(material.diffuse.components)
+    except (RuntimeError, AttributeError):
+        return (np.nan,) * 3
+    return tuple(12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in linear)
+
+
+def _pieces(faces: np.ndarray, items: np.ndarray) -> np.ndarray:
+    """A number for each triangle, the same for all that hang together and come from the same part of the shape."""
+    label = np.arange(int(faces.max()) + 1)
+    while True:
+        least = label[faces].min(1)
+        before = label.copy()
+        np.minimum.at(label, faces.ravel(), np.repeat(least, 3))
+        if (label == before).all():
+            break
+    found = label[faces].min(1)
+    return found + items * len(label) if len(items) == len(found) else found
 
 
 def _is_glass(material) -> bool:
@@ -202,14 +232,31 @@ def _by_size(occurrences: list, scale: float) -> list[tuple[list[float], list]]:
     return [(list(s), found) for s, found in sorted(groups.items(), key=lambda g: -len(g[1]))]
 
 
+def is_door(element_type) -> bool:
+    return element_type.is_a() in CLASSES["DOORS"]
+
+
+def _in_use(file, kind: str) -> dict:
+    """{type: its doors or windows}. A balcony door goes with the windows."""
+    found = {}
+    for t, occurrences in legend._in_use(file, CLASSES["DOORS"] + CLASSES["WINDOWS"]).items():
+        balcony = layout.group_of(littera_logic.littera_of(t)) in looks.BALCONY_DOORS
+        if ("DOORS" if is_door(t) and not balcony else "WINDOWS") == kind:
+            found[t] = occurrences
+    return found
+
+
 def _members(file, source: str, kind: str, side: str) -> list[Member]:
     scale = ifcopenshell.util.unit.calculate_unit_scale(file) * 1000.0
     out = []
-    in_use = legend._in_use(file, CLASSES[kind])
+    in_use = _in_use(file, kind)
     for t, size, occurrences in ((t, *s) for t, all_ in in_use.items() for s in _by_size(all_, scale)):
-        hands = Counter(h for o in occurrences if (h := door_core.door_hand(o, side))) if kind == "DOORS" else Counter()
-        sill = _most([_sill(o, scale) for o in occurrences]) if kind == "WINDOWS" else 0.0
-        common = ue.get_pset(t, COMMON[kind]) or {}
+        hand = door_core.door_hand if is_door(t) else window_leaves.hand
+        hands = Counter(h for o in occurrences if (h := hand(o, side)))
+        sill = _most([_sill(o, scale) for o in occurrences])
+        if is_door(t) and sill < LEAST_SILL:
+            sill = 0.0
+        common = ue.get_pset(t, "Pset_DoorCommon" if is_door(t) else "Pset_WindowCommon") or {}
         classes = tuple(text_of(common.get(k)) for k in ("FireRating", "AcousticRating", "SecurityRating"))
         member = Member(file, source, t, occurrences, hands, *size, sill)
         member.measure()
@@ -287,6 +334,18 @@ def wall_of(occurrence):
 
 def wall_faces(member: Member) -> list[float]:
     """Where the most common wall's faces and layer lines run across the opening: y in the type's own axes, metres."""
+    return sorted(wall_lines(member))
+
+
+def outside_ahead(member: Member) -> bool | None:
+    """Whether outside is towards the type's own +y, the way a door opens: an outer wall's first layer is its outside.
+    None: no wall tells."""
+    lines = wall_lines(member)
+    return lines[0] > lines[-1] if lines else None
+
+
+def wall_lines(member: Member) -> list[float]:
+    """The same from the wall's first layer to its last."""
     scale = ifcopenshell.util.unit.calculate_unit_scale(member.file)
     found = Counter()
     for o in member.occurrences[:50]:
@@ -303,58 +362,17 @@ def wall_faces(member: Member) -> list[float]:
         into = np.linalg.inv(place[0]) @ place[1]
         if abs(into[1, 1]) < 0.99:  # an oblique or curved wall
             continue
-        found[tuple(sorted(round(float(into[1, 3] + into[1, 1] * v) * scale, 4) for v in lines))] += 1
+        found[tuple(round(float(into[1, 3] + into[1, 1] * v) * scale, 4) for v in lines)] += 1
     return list(found.most_common(1)[0][0]) if found else []
 
 
 # ---------------------------------------------------------------- the table
 
-# heading, width, property names to look for in any property set (the first that has a value)
-DOOR_COLUMNS = (
-    ("Type", 60.0, ()),
-    ("Littera", 17.5, ()),
-    ("Antal", 11.0, ()),
-    ("H/V", 14.0, ()),
-    ("Bredd", 12.0, ()),
-    ("Höjd", 11.0, ()),
-    ("Brandklass", 22.5, ("Brandklass", "FireRating")),
-    ("Ljudklass", 18.5, ("Ljudklass", "AcousticRating")),
-    ("Dörrbladstyp", 24.0, ("Dörrbladstyp",)),
-    ("Karmdjup", 18.0, ("Karmdjup",)),
-    ("Väggtjocklek", 22.0, ("Väggtjocklek",)),
-    ("Tröskel", 24.0, ("Tröskel",)),
-    ("DA/DS/M", 18.0, ("DA/DS/M",)),
-    ("Dörrautomatik", 25.0, ("Dörrautomatik",)),
-    ("Dörrstängare", 24.0, ("Dörrstängare", "SelfClosing")),
-    ("Frångänglighet", 26.0, ("Frångänglighet", "FireExit")),
-    ("Kortläsare", 20.0, ("Kortläsare",)),
-    ("Skyddsklass", 22.0, ("Skyddsklass", "SecurityRating")),
-    ("Beslagskod", 20.0, ("Beslagskod",)),
-    ("Kulör dörrblad", 30.0, ("Kulör dörrblad",)),
-    ("Kulör foder", 24.0, ("Kulör foder", "Kulör karm")),
-    ("Övrigt", 60.0, ("Övrigt",)),
-)
-WINDOW_COLUMNS = (
-    ("Type", 90.0, ()),
-    ("Littera", 20.0, ()),
-    ("Antal", 14.0, ()),
-    ("Bredd", 16.0, ()),
-    ("Höjd", 16.0, ()),
-    ("Bröstning", 20.0, ()),
-    ("Utförande", 70.0, ("Utförande",)),
-    ("Glas", 50.0, ("Glas", "GlazingType")),
-    ("U-värde", 18.0, ("U-värde", "ThermalTransmittance")),
-    ("Ljudklass", 30.0, ("Ljudklass", "AcousticRating")),
-    ("Brandklass", 30.0, ("Brandklass", "FireRating")),
-    ("Skyddsklass", 30.0, ("Skyddsklass", "SecurityRating")),
-    ("Övrigt", 100.0, ("Övrigt",)),
-)
 
-
-def columns(kind: str) -> list[tuple[str, float]]:
+def columns(table: str) -> list[tuple[str, float]]:
     from bonsai.bim.module.uppstallning import choices
 
-    return [(heading, width) for heading, width, _n in choices.columns(kind)]
+    return [(heading, width) for heading, width, _n in choices.columns(table)]
 
 
 def _settings(psets: dict) -> dict:
@@ -366,29 +384,115 @@ def _settings(psets: dict) -> dict:
         return {}
 
 
-def values(item: Item, kind: str) -> list[str]:
+def frame_depth(m: Member) -> float:
+    """Of one of our own doors, metres; 0 when it isn't known."""
+    return (_settings(ue.get_psets(m.type)).get("lining_depth") or 0.0) / 1000.0
+
+
+LIGHTS = ("", "en", "två", "tre")
+OPENS = {"TOP": "Överkantshängt", "BOTTOM": "Underkantshängt", "TILT_LEFT": "Dreh-kipp", "TILT_RIGHT": "Dreh-kipp"}
+
+
+def sort_of(m: Member) -> str:
+    """What sort it is in words, when nobody has written it: from how a window opens, else from the BIP code."""
+    from bonsai.bim.module.health.littera_bip import BIP_OPENING_CODES
+
+    mark = littera_logic.littera_of(m.type)
+    code = BIP_OPENING_CODES.get(layout.group_of(mark), "")
+    if is_door(m.type):
+        return code
+    opening = window_leaves.opening_of(m.type)
+    if opening is None:  # its name without the mark and the size in modules, which have their own columns
+        name = SIDE_WORDS.sub("", m.type.Name or "").replace(mark, "", 1)
+        parts = getattr(m.type, "PartitioningType", None) or getattr(m.type, "OperationType", None) or ""
+        many = next((n for n, word in enumerate(("SINGLE", "DOUBLE", "TRIPLE"), 1) if parts.startswith(word)), 0)
+        if many and re.search(r"\bfast\b", name, re.IGNORECASE):
+            return f"Fast {LIGHTS[many]}luftsfönster"
+        return re.sub(r"\b\d+\s?x\s?\d+\b", "", name).strip(" ,-") or code
+    opened = [light for light in opening.lights if light != "FIXED"]
+    way = f"{OPENS.get(opened[0], 'Sidhängt')} {'utåt' if opening.outwards else 'inåt'}gående" if opened else "Fast"
+    return f"{way} {LIGHTS[min(3, len(opening.lights))]}luftsfönster"
+
+
+PAINT = re.compile(r"\bRAL\s?\d{4}\b|\bNCS\s(?:S\s)?\d{4}-[A-Z0-9]+\b")
+
+
+def paint_of(m: Member) -> str:
+    """The colour codes in the names of its materials and their styles: RAL 8028 / NCS S 8010-Y30R."""
+    names = []
+    for material in ue.get_materials(m.type) or [x for o in m.occurrences[:1] for x in ue.get_materials(o)]:
+        names.append(material.Name or "")
+        names += [style.Name or "" for style in ue.get_styles(material)]
+    return " / ".join(dict.fromkeys(code for name in names for code in PAINT.findall(name)))
+
+
+def codes_of(m: Member) -> list[str]:
+    """DA, DS, M or PS for a door that opens or closes by itself: what is written, else what IFC says of it."""
+    for pset in ue.get_psets(m.type).values():
+        if text := text_of(pset.get("DA/DS/M")):
+            return [text]
+    common = ue.get_pset(m.type, "Pset_DoorCommon") or {}
+    return ["DA"] if common.get("HasDrive") is True else ["DS"] if common.get("SelfClosing") is True else []
+
+
+def fire_of(m: Member) -> str:
+    psets = ue.get_psets(m.type).values()
+    return next((t for n in looks.FIRE for p in psets if (t := text_of(p.get(n)))), "")
+
+
+def description_of(item: Item) -> str:
+    """What stands in italics under a door, and in the table: the type's own words, else its name."""
+    psets = ue.get_psets(item.shown.type).values()
+    return next((t for n in looks.TELL for p in psets if (t := text_of(p.get(n)))), "") or item.name
+
+
+def _decimals(value, least: int) -> str:
+    """1,0 and 0,69: a zero at the end is part of what the figure says."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return text_of(value)
+    text = f"{value:.3f}".rstrip("0")
+    whole, _, rest = text.partition(".")
+    return f"{whole},{rest.ljust(least, '0')}"
+
+
+SAID = {"Dörrautomatik": "DÖRRAUTOMATIK", "Dörrstängare": "DÖRRSTÄNGARE"}  # for "yes"
+DECIMALS = {"U-värde": 1, "Lt-värde": 2, "G-värde": 2}
+
+
+def values(item: Item, table: str) -> list[str]:
     m = item.shown
     psets = ue.get_psets(m.type)
     lining = _settings(psets)
+    hands = item.hands
+    by_hand = f"{hands[door_core.RIGHT]}H/{hands[door_core.LEFT]}V" if hands else ""
     known = {
         "Type": item.name,
+        "Sort/typ": m.type.Description or sort_of(m),
+        "Beskrivning": item.name,
         "Littera": item.littera,
         "Antal": str(item.count),
+        "Antal H/V": by_hand if sum(hands.values()) == item.count else str(item.count),
         "Bredd": f"{m.width:.0f}",
         "Höjd": f"{m.height:.0f}",
         "Bröstning": f"{m.sill:.0f}",
-        "H/V": f"{item.hands[door_core.RIGHT]}h/{item.hands[door_core.LEFT]}v" if item.hands else "",
-        "Övrigt": m.type.Description or "",
+        "H/V": by_hand,
+        "Kulör": (paint := paint_of(m)),
+        "Utvändig kulör": paint,
+        "DA/DS/M": " ".join(codes_of(m)),
     }
-    if kind == "DOORS":
+    if is_door(m.type):
         faces = wall_faces(m)
-        known["Väggtjocklek"] = f"{(faces[-1] - faces[0]) * 1000:.0f}" if faces else ""
+        known["Väggtjocklek"] = f"{abs(faces[-1] - faces[0]) * 1000:.0f}" if faces else ""
         known["Karmdjup"] = f"{lining['lining_depth']:.0f}" if lining.get("lining_depth") else ""
         known["Tröskel"] = f"{lining['threshold_thickness']:.0f} mm" if lining.get("threshold_thickness") else ""
     from bonsai.bim.module.uppstallning import choices
 
     out = []
-    for heading, _w, names in choices.columns(kind):
-        found = (text_of(p[n]) for n in names for p in psets.values() if p.get(n) not in (None, ""))
-        out.append(next(found, "") or known.get(heading, ""))
+    for heading, _w, names in choices.columns(table):
+        found = next((p[n] for n in names for p in psets.values() if p.get(n) not in (None, "")), None)
+        if found is True and heading in SAID:
+            text = SAID[heading]
+        else:
+            text = _decimals(found, DECIMALS[heading]) if heading in DECIMALS else text_of(found)
+        out.append(text or known.get(heading, ""))
     return out
