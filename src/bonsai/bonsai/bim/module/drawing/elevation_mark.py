@@ -22,7 +22,7 @@ user has moved stays where it was put: the place we chose is remembered on the m
 is not ours any more.
 
 With the standard look it is the office's mark: a black triangle that points at the facade, and the elevation's name
-beyond its tip (Martin 2027-01-02).
+beyond its tip (2027-01-02).
 """
 
 from __future__ import annotations

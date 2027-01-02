@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""The facades of the building, found in its walls and rooms (fork, Martin 2027-01-02): one for each way the outer walls
+"""The facades of the building, found in its walls and rooms (fork, 2027-01-02): one for each way the outer walls
 face, those around a courtyard too. An elevation is seen square to its facade also when that one is slanting, and is
 named after the way it faces by the map.
 

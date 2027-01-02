@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 # This file was generated with the assistance of an AI coding tool.
-"""The section mark on plans, as Swedish drawings have it (diana-bonsai-fork; from Martin's example).
+"""The section mark on plans, as Swedish drawings have it (diana-bonsai-fork).
 
 An open arrow in the direction one looks, its tip on the section line. The line is heavy at its ends and thin through
 the building. Beside each end: the sheet's number and the view's name. Replaces the circle, where a full sheet number
