@@ -26,11 +26,13 @@ import ifcopenshell.util.element
 import numpy as np
 import shapely
 
+from bonsai.bim.module.draw_dimension import guides
 from bonsai.bim.module.link_alike import flat
 
 ALIKE = 0.9  # of the floor of both together: they are the same room
 COVERS = 0.1  # of the room: less than this, and nothing is known of what is there on the other storey
 MOST = 0.5  # of a note: it stands there
+ALL = 0.98  # of a turning circle: there is room for it
 
 
 def _rooms(storey) -> list[tuple[str, shapely.Geometry]]:
@@ -78,21 +80,32 @@ def elsewhere(notes: list, here, there) -> set:
             return False
         return theirs[i][0] != name or area < ALIKE * theirs[i][1].union(outline).area
 
+    def has_room(note, drawn, name: str) -> bool:
+        """A turning circle asks for a free floor in a hall, and not for the same hall."""
+        classes = ifcopenshell.util.element.get_pset(note, "EPset_Annotation", "Classes") or ""
+        if guides.CIRCLE not in classes.split():
+            return False
+        return any(
+            theirs[i][0] == name and drawn.intersection(theirs[i][1]).length >= ALL * drawn.length
+            for i in tree.query(drawn)
+        )
+
     others: dict[int, bool] = {}
     around = shapely.STRtree([outline for _n, outline in ours])
     out = set()
     for note in notes:
         if (obj := flat._object(note)) is None:
             continue
-        drawn, inside, strange = _drawn(obj), 0.0, 0.0
+        drawn, inside, strange, stands = _drawn(obj), 0.0, 0.0, ("", 0.0)
         for i in around.query(drawn):
             share = 1.0 if drawn.geom_type == "Point" else drawn.intersection(ours[i][1]).length
             if drawn.geom_type == "Point" and not ours[i][1].intersects(drawn):
                 continue
             if i not in others:
                 others[i] = is_another(*ours[i])
+            stands = max(stands, (ours[i][0], share), key=lambda s: s[1])
             inside += share
             strange += share * others[i]
-        if strange > 1e-3 and strange >= MOST * inside:
+        if strange > 1e-3 and strange >= MOST * inside and not has_room(note, drawn, stands[0]):
             out.add(note)
     return out
