@@ -384,6 +384,8 @@ class SvgWriter:
         self.precision = precision
         self.decimal_places = decimal_places
 
+        from bonsai.bim.module.revision import clouds  # fork
+
         # Sort annotations to ensure FILLAREA types are drawn first (at the bottom)
         def sort_key(element):
             predefined_type = ifcopenshell.util.element.get_predefined_type(element)
@@ -398,6 +400,8 @@ class SvgWriter:
                 not isinstance(obj, bpy.types.Object)
                 or (object_type := ifcopenshell.util.element.get_predefined_type(element)) == "DRAWING"
             ):
+                continue
+            elif object_type == "REVISION_CLOUD" and clouds.is_ours(element):  # fork: see CreateDrawing
                 continue
             elif object_type == "GRID":
                 self.draw_grid_annotation(obj)

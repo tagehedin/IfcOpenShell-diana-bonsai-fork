@@ -206,7 +206,9 @@ def strip(context) -> list[Tile]:
 
     if frame.is_open(context):
         return picture_menu.tiles(context)
-    return view_card.tiles()
+    from . import change_menu
+
+    return view_card.tiles() + change_menu.strip()
 
 
 def press(context, key: str, operator) -> None:

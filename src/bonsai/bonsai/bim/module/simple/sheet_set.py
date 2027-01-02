@@ -27,6 +27,7 @@ import bpy
 
 import bonsai.core.drawing
 import bonsai.tool as tool
+from bonsai.bim.module.revision import pages
 from bonsai.bim.module.sheet_view import add_views, placement, title_block
 
 # the third part of the number, the drawing category in the title block, target views
@@ -51,7 +52,11 @@ def paper() -> str:
     if _paper:
         return _paper
     for sheet in reversed(tool.Ifc.get().by_type("IfcDocumentInformation")):
-        if sheet.Scope == "SHEET" and (uri := tool.Drawing.get_document_uri(sheet, "TITLEBLOCK")):
+        if (
+            sheet.Scope == "SHEET"
+            and pages.page_of(sheet) is None
+            and (uri := tool.Drawing.get_document_uri(sheet, "TITLEBLOCK"))
+        ):
             return os.path.splitext(os.path.basename(uri))[0]
     return PAPERS[0]
 

@@ -178,7 +178,10 @@ class Fingerprints:
         total = _crc([_plain(v) for v in self._frame(drawing, pset)], _crc(self._placed(drawing), total))
         inside = self.inside(drawing, pset)
         group = tool.Drawing.get_drawing_group(drawing)
+        from bonsai.bim.module.revision import clouds
+
         notes = [e for e in (tool.Drawing.get_group_elements(group) or ()) if e != drawing] if group else []
+        notes = [e for e in notes if not clouds.is_ours(e)]  # they are put into the SVG without making it again
         parts = []
         for e in {*inside, *notes}:
             obj = tool.Ifc.get_object(e)

@@ -549,6 +549,7 @@ def draw_buttons(layout, context) -> None:
     row.operator("bim.fork_sheet_draw", text="Line", icon="IPO_LINEAR").shape = "LINE"
     row.operator("bim.fork_sheet_draw", text="Rectangle", icon="MESH_PLANE").shape = "RECTANGLE"
     row.operator("bim.fork_sheet_write", text="Text", icon="FONT_DATA")
+    row.operator("bim.fork_sheet_draw_cloud", text="Cloud", icon="OUTLINER_DATA_VOLUME")
     lines, texts = chosen(context, "line"), chosen(context, "text")
     if lines or not texts:
         first = lines[0] if lines else None

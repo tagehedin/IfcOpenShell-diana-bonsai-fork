@@ -63,7 +63,8 @@ GROUPS = (
             ("FILL_AREA", "Filled Area", "An area with a pattern or a colour", [FRAME, [(4, 12), (12, 4)], [(4, 20), (20, 4)], [(12, 20), (20, 12)]]),
             ("BREAKLINE", "Break Line", "Shows that something goes on", [[(3, 12), (9, 12), (11, 5), (13, 19), (15, 12), (21, 12)]]),
             ("BATTING", "Insulation", "The wavy pattern of insulation along a line", [[(3, 17), (6, 7), (9, 17), (12, 7), (15, 17), (18, 7), (21, 17)]]),
-            ("REVISION_CLOUD", "Revision Cloud", "Round what has been changed", [[(6, 17), (3, 13), (6, 9), (9, 5), (14, 6), (19, 7), (21, 12), (18, 17), (12, 19), (6, 17)]]),
+            ("REVISION_CLOUD", "Revision Cloud", "Round what has been changed, with a few words. It belongs to the change memo (PM) that is open; Changes in Sheets issues it", [[(6, 17), (3, 13), (6, 9), (9, 5), (14, 6), (19, 7), (21, 12), (18, 17), (12, 19), (6, 17)]]),
+            ("cloud_around", "Cloud Around", "A revision cloud round what is selected", [[(6, 17), (3, 13), (6, 9), (9, 5), (14, 6), (19, 7), (21, 12), (18, 17), (12, 19), (6, 17)], [(9, 10), (15, 10), (15, 14), (9, 14), (9, 10)]]),
             ("STAIR_ARROW", "Stair Arrow", "The way up. With a stair flight selected it follows that", [[(3, 19), (8, 19), (8, 14), (13, 14), (13, 9), (18, 9), (18, 4)]]),
             ("FALL", "Slope", "Which way it slopes, and how much", [[(4, 8), (20, 16)], [(14, 17), (20, 16), (17, 11)]]),
             ("IMAGE", "Picture", "A picture from a file", [FRAME, [(4, 17), (10, 10), (14, 15), (17, 12), (20, 15)]]),
@@ -112,9 +113,10 @@ def start(context, key: str, operator) -> None:
         operator.report({"WARNING"}, "Open the drawing to write on first")
         return
     menus.show(drawing_menu.MODE, "")
-    names = {"chain": "fork_dimension_chain", "grid": "fork_dimension_grid", "walls": "dimension_to_walls", "tags": "fork_simple_tags", "callout": "fork_callout_frame", "copies": "fork_block_notes", "DIMENSION": "fork_draw_dimension", "least": "fork_draw_clear_space", "turning": "fork_draw_turning_circle", "possible": "fork_draw_possible_door"}  # fmt: skip
+    names = {"chain": "fork_dimension_chain", "grid": "fork_dimension_grid", "walls": "dimension_to_walls", "tags": "fork_simple_tags", "callout": "fork_callout_frame", "copies": "fork_block_notes", "DIMENSION": "fork_draw_dimension", "least": "fork_draw_clear_space", "turning": "fork_draw_turning_circle", "possible": "fork_draw_possible_door", "REVISION_CLOUD": "fork_draw_cloud", "cloud_around": "fork_draw_cloud"}  # fmt: skip
     if key in names:
-        getattr(bpy.ops.bim, names[key])("INVOKE_DEFAULT", True)
+        settings = {"around": True} if key == "cloud_around" else {}
+        getattr(bpy.ops.bim, names[key])("INVOKE_DEFAULT", True, **settings)
         return
     if key == "LEVEL":
         key = "PLAN_LEVEL" if now[1] in drawing_menu.GROUPS["PLANS"] else "SECTION_LEVEL"
@@ -206,9 +208,11 @@ def _usable(key: str) -> bool:
         from bonsai.bim.module.block import notes
 
         return notes.source(bpy.context) is not None
-    if key not in ("chain", "walls"):
+    if key not in ("chain", "walls", "cloud_around"):
         return True
     selected = [e for obj in bpy.context.selected_objects[:200] if (e := tool.Ifc.get_entity(obj))]
+    if key == "cloud_around":
+        return bool(selected)
     if key == "walls":
         return any(e.is_a("IfcAnnotation") and e.ObjectType == "DIMENSION" for e in selected)
     now = _drawing()

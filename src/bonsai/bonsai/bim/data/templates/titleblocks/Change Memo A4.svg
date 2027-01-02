@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">
+<title>Change Memo A4</title>
+<rect x="0" y="0" width="210" height="297" fill="#ffffff" stroke="none"/>
+<line x1="10.5" y1="21.0" x2="199.5" y2="21.0" stroke="#000000" stroke-width="0.35"/>
+<line x1="10.5" y1="32.0" x2="199.5" y2="32.0" stroke="#000000" stroke-width="0.35"/>
+<line x1="10.5" y1="43.0" x2="199.5" y2="43.0" stroke="#000000" stroke-width="0.35"/>
+<line x1="73.5" y1="21.0" x2="73.5" y2="43.0" stroke="#000000" stroke-width="0.35"/>
+<line x1="136.5" y1="10.0" x2="136.5" y2="54.0" stroke="#000000" stroke-width="0.35"/>
+<line x1="168.0" y1="43.0" x2="168.0" y2="54.0" stroke="#000000" stroke-width="0.35"/>
+<rect x="10.5" y="10.0" width="189.0" height="44.0" fill="none" stroke="#000000" stroke-width="0.7"/>
+<text x="12.3" y="17.2" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="5.0">ÄNDRINGS-PM {{PMNummer}}</text>
+<text x="168.0" y="17.0" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="4.0" text-anchor="middle">{{Foretag}}</text>
+<text x="12.3" y="25.0" font-family="Arial Bold, Arial, Liberation Sans, Helvetica, sans-serif" font-weight="bold" font-size="3.5">Projektnamn</text>
+<text x="12.3" y="30.2" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="3.5">{{Projektnamn}}</text>
+<text x="75.3" y="25.0" font-family="Arial Bold, Arial, Liberation Sans, Helvetica, sans-serif" font-weight="bold" font-size="3.5">Projektnummer</text>
+<text x="75.3" y="30.2" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="3.5">{{Projektnummer}}</text>
+<text x="138.3" y="25.0" font-family="Arial Bold, Arial, Liberation Sans, Helvetica, sans-serif" font-weight="bold" font-size="3.5">Uppdragsnummer</text>
+<text x="138.3" y="30.2" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="3.5">{{Uppdragsnummer}}</text>
+<text x="12.3" y="36.0" font-family="Arial Bold, Arial, Liberation Sans, Helvetica, sans-serif" font-weight="bold" font-size="3.5">Status</text>
+<text x="12.3" y="41.2" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="3.5">{{Status}}</text>
+<text x="75.3" y="36.0" font-family="Arial Bold, Arial, Liberation Sans, Helvetica, sans-serif" font-weight="bold" font-size="3.5">Handling</text>
+<text x="75.3" y="41.2" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="3.5">{{Handling}}</text>
+<text x="138.3" y="36.0" font-family="Arial Bold, Arial, Liberation Sans, Helvetica, sans-serif" font-weight="bold" font-size="3.5">Godkänd av</text>
+<text x="138.3" y="41.2" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="3.5">{{GodkandAv}}</text>
+<text x="12.3" y="47.0" font-family="Arial Bold, Arial, Liberation Sans, Helvetica, sans-serif" font-weight="bold" font-size="3.5">Avser</text>
+<text x="12.3" y="52.2" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="3.5">{{PMTitel}}</text>
+<text x="138.3" y="47.0" font-family="Arial Bold, Arial, Liberation Sans, Helvetica, sans-serif" font-weight="bold" font-size="3.5">Datum</text>
+<text x="138.3" y="52.2" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="3.5">{{Datum}}</text>
+<text x="169.8" y="47.0" font-family="Arial Bold, Arial, Liberation Sans, Helvetica, sans-serif" font-weight="bold" font-size="3.5">Sidnr</text>
+<text x="169.8" y="52.2" font-family="Arial, Liberation Sans, Helvetica, sans-serif" font-size="3.5">{{Sidnr}}</text>
+</svg>

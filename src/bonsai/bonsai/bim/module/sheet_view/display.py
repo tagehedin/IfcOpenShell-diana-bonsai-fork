@@ -118,6 +118,7 @@ def _font_file(family: str) -> Path | None:
         "Arial": ("arial.ttf", "Arial.ttf", "LiberationSans-Regular.ttf"),
         "Helvetica": ("arial.ttf", "Arial.ttf", "LiberationSans-Regular.ttf"),
         "sans-serif": ("arial.ttf", "Arial.ttf", "LiberationSans-Regular.ttf", "DejaVuSans.ttf"),
+        "Arial Bold": ("arialbd.ttf", "Arial Bold.ttf", "LiberationSans-Bold.ttf"),
         "Arial Narrow": ("arialn.ttf", "ARIALN.TTF", "Arial Narrow.ttf", "LiberationSansNarrow-Regular.ttf"),
     }.get(family, (f"{squeezed}.ttf", f"{squeezed}-Regular.ttf", f"{squeezed.lower()}.ttf", f"{family}.ttf"))
     for folder in _font_folders():
@@ -264,9 +265,12 @@ def _stamp(path: str) -> tuple | None:
     return info.st_mtime_ns, info.st_size
 
 
-def _picture(key: str, path: str, data: dict | None = None) -> None:
+def _picture(key: str, path: str, data: dict | None = None, drawing=None) -> None:
     """Read an SVG again only when the file or the texts put into it have changed."""
-    stamp = (path, _stamp(path), repr(sorted(data.items(), key=str)) if data else None)
+    from bonsai.bim.module.revision import clouds
+
+    earlier = clouds.looked_at if drawing is not None else 0  # the clouds of a change memo that is not printed any more
+    stamp = (path, _stamp(path), repr(sorted(data.items(), key=str)) if data else earlier or None)
     if _stamps.get(key) == stamp:
         return
     _pictures.pop(key, None)
@@ -281,6 +285,8 @@ def _picture(key: str, path: str, data: dict | None = None) -> None:
         text = pystache.render(text, data)
     if key == "titleblock":
         text = _turn_north(text)
+    if earlier:
+        text = clouds.instead(text, drawing)
     _pictures[key] = Picture(svg_scene.read_svg(text, os.path.dirname(path), font_for, _tessellate))
     _stamps[key] = stamp
 
@@ -352,6 +358,11 @@ def _draw_marks(space, viewport, px_per_mm: float, weights: bool) -> None:
                 _outline(frame, SELECTED, 1.5, viewport)
             if obj.mode == "EDIT":
                 _handles(obj, px_per_mm, viewport)
+    from . import draw_on_sheet
+
+    if d := draw_on_sheet._overlay.get("mark"):  # the cloud that is being drawn
+        picture, x, y = _mark(d)
+        picture.draw(Matrix.Translation(session.to_world(x, y)), viewport, px_per_mm, weights)
 
 
 def _handles(obj, px_per_mm: float, viewport) -> None:
@@ -410,6 +421,13 @@ def load() -> None:
     if not os.path.exists(path):
         problems.append(f"The layout file is missing: {path}")
         return
+    from bonsai.bim.module.revision import clouds
+    from bonsai.bim.module.revision import pages as revision_pages
+
+    clouds.forget()
+    clouds.freshen_views(the_sheet)
+    clouds.hide_marks(the_sheet)
+    revision_pages.freshen(the_sheet)
     _w, _h, _titleblock, entries = placement.read_layout(path)
     _stamps["layout"] = (path, _stamp(path))
     _picture("titleblock", _titleblock, titleblock_data.collect(the_sheet))
@@ -424,7 +442,9 @@ def load() -> None:
         except RuntimeError:
             continue
         _entries[entry.ref] = entry
-        _picture(f"view{entry.ref}", entry.path)
+        _picture(
+            f"view{entry.ref}", entry.path, drawing=clouds.index().drawing_at(entry.path) if clouds.looked_at else None
+        )
         if f"view{entry.ref}" not in _pictures:
             problems.append(f"{name}: not created yet")
         if entry.title_path:

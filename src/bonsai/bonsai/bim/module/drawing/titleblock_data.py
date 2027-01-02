@@ -154,6 +154,9 @@ def collect(sheet: ifcopenshell.entity_instance) -> dict:
 
     if revision.supported(tool.Ifc.get()):
         data.update(revision.titleblock_fields(sheet))
+    from bonsai.bim.module.revision import pages
+
+    data.update(pages.fields(sheet))  # fork: the change memo and the drawing list know these themselves
     from bonsai.bim.module.sheet_view import title_block
 
     data.update(title_block.sheet_values(sheet))

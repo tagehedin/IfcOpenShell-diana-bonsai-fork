@@ -271,6 +271,7 @@ def list_rows(infos: list[SheetInfo]) -> list[dict]:
 
     ifc_file = tool.Ifc.get()
     issues = revision.issues(ifc_file) if revision.supported(ifc_file) else []
+    issues = [issue for issue in issues if not revision.is_open(issue)]
     rows = []
     for info in infos:
         stamp = info.stamp

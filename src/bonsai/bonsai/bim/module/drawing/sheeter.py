@@ -300,6 +300,11 @@ class SheetBuilder:
         layout_path = tool.Drawing.get_document_uri(sheet, "LAYOUT")
         assert layout_path
         self.layout_dir = os.path.dirname(layout_path)
+        from bonsai.bim.module.revision import clouds, pages  # fork: only the clouds of the last change memo
+
+        clouds.forget()
+        clouds.freshen_views(sheet)
+        pages.freshen(sheet)
 
         sheet_path = tool.Ifc.resolve_uri(tool.Drawing.get_default_sheet_path(sheet[0], sheet.Name))
         self.sheets_dir = os.path.dirname(sheet_path)

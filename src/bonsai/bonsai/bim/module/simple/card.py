@@ -465,6 +465,12 @@ def _is_text(obj, element) -> bool | None:
     return element.ObjectType in ("TEXT", "TEXT_LEADER") or None
 
 
+def _is_cloud(obj, element) -> bool | None:
+    from bonsai.bim.module.revision import clouds
+
+    return clouds.is_ours(element) or None
+
+
 # --- doing -----------------------------------------------------------------------------------------------------
 # Only the object of the card is selected when these run. True: an undo step of its own.
 
@@ -943,6 +949,7 @@ ITEMS = {
     "OPEN_VIEW": Item("Open View", BUTTON, _leads_to_view, _open_view, "Go to the drawing this mark stands for"),
     "BUBBLES": Item("Bubbles", CHOICE, _bubbles, _choose_bubbles, "The round mark with its name: at which end"),
     "TEXT": Item("Edit Text", BUTTON, _is_text, _run("edit_text_popup")),
+    "CLOUD": Item("Edit Words", BUTTON, _is_cloud, _run("fork_cloud_words"), "What has been changed. Also in the change memo"),
     "READ": Item("Info", BUTTON, None, _read, "Show what the project says about it, bottom left. Again: away"),
     "HIDE": Item("Hide", BUTTON, None, _hide, SEEN),
     "HIDE_CLASS": Item("Hide IFC Class", BUTTON, None, _hide_class, SEEN),
@@ -1085,7 +1092,7 @@ CARDS = (
         ),
     ),
     ("IfcGridAxis", "Grid Axis", AXIS),
-    ("IfcAnnotation", "Note", ("OPEN_VIEW", "BUBBLES", "TEXT", "COPY")),
+    ("IfcAnnotation", "Note", ("OPEN_VIEW", "BUBBLES", "TEXT", "CLOUD", "COPY")),
 )
 # With Explore in hand: the numbers and texts of CARDS, only to read, and these
 EXPLORING = ("MEASURE_0", "READ", "HIDE", "HIDE_CLASS", "CLIP", "ONLY", "ONLY_CLASS", *list(MEASURING)[1:])

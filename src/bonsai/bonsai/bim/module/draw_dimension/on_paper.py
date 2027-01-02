@@ -32,6 +32,9 @@ from .snap import Paper, Place
 class OnPaper:
     """A modal tool on the open drawing. The tool gives words() and act(), and draw() what the pointer carries."""
 
+    snaps = True  # False: the pointer does not look for corners and faces
+    writes = False  # while words are typed: Backspace belongs to them
+
     def invoke(self, context, event):
         self.area, self.region = context.area, context.region
         context.region_data.view_perspective = "CAMERA"
@@ -81,12 +84,12 @@ class OnPaper:
         inside = 0 <= self.mouse[0] < self.region.width and 0 <= self.mouse[1] < self.region.height
         if not self.paper.look():
             return {"PASS_THROUGH"}
-        self.hover = self.paper.place(context, self.mouse) if inside else None
+        self.hover = self.paper.place(context, self.mouse) if inside and self.snaps else None
         pressed = event.value in {"PRESS", "DOUBLE_CLICK"}
         if pressed and event.type == "LEFTMOUSE" and not inside or pressed and event.type == "Z" and event.ctrl:
             self.end(context)
             return {"FINISHED", "PASS_THROUGH"}
-        if pressed and event.type == "BACK_SPACE":
+        if pressed and event.type == "BACK_SPACE" and not self.writes:
             self.typed = self.typed[:-1]
         elif pressed and event.unicode.isdigit() and len(self.typed) < 6 and self.takes_figures():
             self.typed += event.unicode
