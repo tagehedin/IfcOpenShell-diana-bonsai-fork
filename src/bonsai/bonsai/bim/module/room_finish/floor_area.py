@@ -226,6 +226,7 @@ class DrawFloorArea(bpy.types.Operator, TwoClicks, finish.FinishBuilder, tool.If
             if before is None or before.intersection(shape).area < 1e-4:
                 continue
             self._cut(context, file, space, old, before.difference(shape))
+        z = finish.finish_base(context, shape, z, t)
         (covering,) = self._place(context, file, space, covering_type, [_piece(shape, z, t)], t)
         _mark(file, covering)
         finish._drop_empty_rels(file)

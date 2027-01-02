@@ -169,10 +169,19 @@ def _info(context) -> bool:
     return building and context.area is not None and bool(hidden_list.queried(context.scene))
 
 
+def _can_let_go(context) -> bool:
+    """Nothing else is open and something of the building is selected: Esc lets it go, as in other programs."""
+    from . import modes
+
+    if context.mode != "OBJECT" or context.area is None or context.area.type != "VIEW_3D" or not tool.Ifc.get():
+        return False
+    return modes.mode_of(context.workspace) in {"MODEL", "SPACES"} and bool(context.selected_objects)
+
+
 class Back(bpy.types.Operator):
     bl_idname = "bim.fork_simple_back"
     bl_label = "Simple: One Step Back"
-    bl_description = "Close the row that was opened last, or put down the tool in hand"
+    bl_description = "Close the row that was opened last, put down the tool in hand, or let go of what is selected"
     bl_options = {"INTERNAL"}
 
     @classmethod
@@ -189,7 +198,7 @@ class Back(bpy.types.Operator):
             return (
                 build_here.is_list_open or _something_in_hand(context) or bool(_info(context))
             )  # only Done ends it: Esc is often pressed twice
-        return bool(opened(mode(context))) or _something_in_hand(context) or _info(context)
+        return bool(opened(mode(context))) or _something_in_hand(context) or _info(context) or _can_let_go(context)
 
     def execute(self, context):
         from . import answers, build_here, palette
@@ -214,7 +223,7 @@ class Back(bpy.types.Operator):
             from . import build
 
             info = _info(context)
-            if _something_in_hand(context):
+            if in_hand := _something_in_hand(context):
                 build.put_down()
             if info:
                 from bonsai.bim.module.project import hidden_list
@@ -224,5 +233,8 @@ class Back(bpy.types.Operator):
                 for obj in selected:  # only the text goes away
                     obj.select_set(True)
                 context.view_layer.objects.active = active
+            elif not in_hand and _can_let_go(context):
+                for obj in context.selected_objects:
+                    obj.select_set(False)
         context.area.tag_redraw()
         return {"FINISHED"}

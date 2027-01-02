@@ -379,6 +379,21 @@ def _check_link_storey(target: Target, context) -> Optional[Reason]:
     return None
 
 
+def _check_plan_floor(target: Target, context) -> Optional[Reason]:
+    """A plan leaves out the doors and windows of the storeys below it."""
+    from bonsai.bim.module.cad2 import plan_floor
+
+    camera, element = context.scene.camera, target.element
+    drawing = tool.Ifc.get_entity(camera) if camera else None
+    if target.obj is None or element is None or drawing is None or drawing.ObjectType != "DRAWING":
+        return None
+    if plan_floor.without_those_below(camera, {element}):
+        return None
+    return Reason(
+        f"The plan {drawing.Name} shows the doors and windows of its own floor; this one is on a storey below."
+    )
+
+
 def _check_unmaskable(target: Target, context) -> Optional[Reason]:
     if not target.is_linked or target.chunk is None:
         return None
@@ -397,6 +412,7 @@ for _name, _fn in (
     ("link_storey", _check_link_storey),
     ("work_area", _check_work_area),
     ("plan_2d", _check_2d_swap),
+    ("plan_floor", _check_plan_floor),
     ("clip_box", _check_clip_box),
     ("clipping_planes", _check_clipping_planes),
     ("unmaskable", _check_unmaskable),

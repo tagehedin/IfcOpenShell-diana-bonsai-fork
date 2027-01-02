@@ -57,6 +57,7 @@ FIELDS = {
             ],
         ),
         "corner_gap": ("From the Corner", 0, 1000),
+        "end_gap": ("From the Ends", 0, 1000, "From where the railing ends, at a wall for instance, to the first post"),
         "offset": ("Beside the Line", -1000, 1000),
         "above": ("Past the Height", -500, 1000, "For posts that no rail lies on top of"),
         "foot": (
@@ -563,7 +564,7 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
             self._stands(layout, p)
         size = ("width",) if g.shape == "ROUND" else ("width", "depth")
         self._rows(layout, g, ("shape", "material"), size, ("spacing", "twin"))
-        self._rows(layout, g, ("corner", "corner_gap") if g.corner == "TWO" else ("corner",))
+        self._rows(layout, g, ("corner", *(("corner_gap",) if g.corner == "TWO" else ()), "end_gap"))
         self._rows(layout, g, ("foot",), ("drop", *(("plate", "plate_thickness") if g.foot != "NONE" else ())))
         self._rows(layout, g, ("offset", "above"))
 

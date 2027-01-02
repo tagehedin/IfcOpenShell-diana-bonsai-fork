@@ -157,4 +157,7 @@ def collect(sheet: ifcopenshell.entity_instance) -> dict:
     from bonsai.bim.module.sheet_view import title_block
 
     data.update(title_block.sheet_values(sheet))
+    from bonsai.bim.module.sheet_view import own_fields
+
+    data.update(own_fields.shown(own_fields.file_of(sheet), data))
     return data

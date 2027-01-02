@@ -372,6 +372,7 @@ classes = (
     FrameSheet,
     ViewTitles,
     CaptionSize,
+    title_block.TitleBlockOwnField,
     title_block.EditTitleBlock,
     title_block_many.EditTickedSheets,
     add_views.ViewChoice,

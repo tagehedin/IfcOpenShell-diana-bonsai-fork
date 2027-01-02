@@ -57,6 +57,7 @@ def register():
     bpy.app.handlers.load_post.append(ifc_store.load_post)
     # A click on a block copy selects the whole copy (message bus; cleared on every file load).
     bpy.app.handlers.load_post.append(_subscribe_selection)
+    bpy.app.handlers.depsgraph_update_post.append(selection.forget_when_deselected)
     selection.subscribe()
 
 
@@ -70,6 +71,8 @@ def unregister():
         bpy.app.handlers.load_post.remove(ifc_store.load_post)
     if _subscribe_selection in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_subscribe_selection)
+    if selection.forget_when_deselected in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(selection.forget_when_deselected)
     selection.unsubscribe()
     draw_tool.stop_showing()
     del bpy.types.WindowManager.fork_block

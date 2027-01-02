@@ -18,7 +18,8 @@
 """Which rooms belong to the objects a block is made of.
 
 Rooms are locked (and mostly hidden) in Bonsai, so nobody can pick them together with the walls of a flat. A room that
-clearly belongs to the picked objects therefore comes along by itself, and the message says which ones did.
+clearly belongs to the picked objects therefore comes along by itself, and the message says which ones did. It takes
+walls for that: the furniture of a bathroom alone is no room, and every copy of it is put down in a room that is there.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import bonsai.tool as tool
 
 NEAR = 0.06  # m: a room's edge stands against a wall when it is this close to it
 STEP = 0.25  # m between the points looked at along a room's edge
+MOST, SOME = 0.5, 0.1  # of a room's outline
 
 
 def outline(room: bpy.types.Object) -> list[tuple[Vector, Vector]]:
@@ -85,18 +87,24 @@ def _stands_against(edges: list[tuple[Vector, Vector]], tree: Optional[BVHTree])
 
 def belonging(objs: list[bpy.types.Object]) -> list[bpy.types.Object]:
     """Rooms of this file, in no block and not possible to pick, that belong to the objects: at least half of the
-    room's outline stands against them, or one of their loose things (a toilet, a table) stands in it."""
+    room's outline stands against their walls, or some of it does and one of their loose things (a toilet, a table)
+    stands in it."""
     ifc = tool.Ifc.get()
     if ifc is None or not objs:
         return []
-    bounds = [o for o in objs if (e := tool.Ifc.get_entity(o)) is not None and not e.is_a("IfcSlab")]
-    loose = []
-    for obj in bounds:
+    bounds, loose = [], []
+    for obj in objs:
         element = tool.Ifc.get_entity(obj)
-        if not element.is_a("IfcBuildingElement" if ifc.schema != "IFC4X3" else "IfcBuiltElement"):
+        if element is None or element.is_a("IfcSlab"):
+            continue
+        if element.is_a("IfcBuildingElement" if ifc.schema != "IFC4X3" else "IfcBuiltElement"):
+            bounds.append(obj)
+        else:
             box = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
             loose.append((sum(box, Vector()) / 8, min(p.z for p in box)))
-    tree = None
+    tree = _tree(bounds)
+    if tree is None:
+        return []
     result = []
     for space in ifc.by_type("IfcSpace"):
         room = tool.Ifc.get_object(space)
@@ -109,11 +117,7 @@ def belonging(objs: list[bpy.types.Object]) -> list[bpy.types.Object]:
             continue
         floor = edges[0][0].z
         top = max((room.matrix_world @ Vector(c)).z for c in room.bound_box)
-        if any(floor - 0.1 <= low < top and _inside(edges, middle.x, middle.y) for middle, low in loose):
-            result.append(room)
-            continue
-        if tree is None and (tree := _tree(bounds)) is None:
-            continue
-        if _stands_against(edges, tree) >= 0.5:
+        furnished = any(floor - 0.1 <= low < top and _inside(edges, middle.x, middle.y) for middle, low in loose)
+        if _stands_against(edges, tree) >= (SOME if furnished else MOST):
             result.append(room)
     return result

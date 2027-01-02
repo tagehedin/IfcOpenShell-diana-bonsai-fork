@@ -30,7 +30,7 @@ import ifcopenshell.util.element
 
 import bonsai.tool as tool
 
-from . import display, placement, session
+from . import display, own_fields, placement, session
 
 PROPERTY = "Stampelfalt"
 
@@ -162,6 +162,15 @@ ALL = [(f"p_{key}", label, choices) for key, label, choices in PROJECT] + [
 ]
 
 
+class TitleBlockOwnField(bpy.types.PropertyGroup):
+    """A field that only this title block has."""
+
+    name: bpy.props.StringProperty()
+    value: bpy.props.StringProperty(name="Value")
+    known: bpy.props.StringProperty()
+    values: bpy.props.StringProperty()
+
+
 class EditTitleBlock(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_title_block_edit"
     bl_label = "Edit Title Block"
@@ -172,6 +181,7 @@ class EditTitleBlock(bpy.types.Operator, tool.Ifc.Operator):
         **{name: bpy.props.StringProperty(name=label) for name, label, _choices in ALL},
         **{f"pick_{name}": _pick(name, label, choices) for name, label, choices in ALL if choices},
         "number": bpy.props.StringProperty(name="Dokumentnummer"),
+        "own": bpy.props.CollectionProperty(type=TitleBlockOwnField, options={"HIDDEN", "SKIP_SAVE"}),
         "sheet_id": bpy.props.IntProperty(options={"HIDDEN"}),
     }
 
@@ -196,6 +206,11 @@ class EditTitleBlock(bpy.types.Operator, tool.Ifc.Operator):
             setattr(self, f"p_{key}", project.get(key, ""))
         for key, _label, _choices in SHEET:
             setattr(self, f"s_{key}", own.get(key, ""))
+        self.own.clear()
+        usual = {key for key, *_ in PROJECT + SHEET}
+        for name, known, values in own_fields.of_sheet(sheet, usual, self.shown):
+            field = self.own.add()
+            field.name, field.value, field.known, field.values = name, own.get(name, ""), known, values
         return context.window_manager.invoke_props_dialog(self, width=760, confirm_text="Save")
 
     def draw(self, context):
@@ -217,14 +232,28 @@ class EditTitleBlock(bpy.types.Operator, tool.Ifc.Operator):
                     row.prop(self, name)
                 if choices:
                     row.prop(self, f"pick_{name}", text="", icon_only=True)
+        if len(self.own):
+            col.separator()
+            col.label(text="Of This Title Block")
+            for field in self.own:
+                hint = field.known or (f"one or more of {field.values}" if field.values else "")
+                if hint and not field.value:
+                    col.prop(field, "value", text=field.name, placeholder=hint)
+                else:
+                    col.prop(field, "value", text=field.name)
         self.layout.label(text="Grey text comes from the model. Type over it to change it on the sheet", icon="INFO")
 
     def _execute(self, context):
         sheet = tool.Ifc.get().by_id(self.sheet_id)
+        here = {key for key, *_ in SHEET}
+        others = {
+            key: value for key, value in sheet_values(sheet).items() if key not in here
+        }  # of an earlier title block
+        others.update({field.name: field.value.strip() for field in self.own})
         changed = store(
             sheet,
             {key: getattr(self, f"p_{key}").strip() for key, *_ in PROJECT},
-            {key: getattr(self, f"s_{key}").strip() for key, *_ in SHEET},
+            {**others, **{key: getattr(self, f"s_{key}").strip() for key in here}},
         )
         if changed and session.collection() is not None:
             display.load()

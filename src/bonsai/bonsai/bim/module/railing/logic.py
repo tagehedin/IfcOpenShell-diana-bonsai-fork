@@ -78,6 +78,7 @@ POSTS = {
     "spacing": 1200.0,  # at most
     "corner": "ONE",  # ONE, TWO (one on each side of it), NONE
     "corner_gap": 80.0,  # from the corner to each of the two
+    "end_gap": 0.0,  # from the end of the railing to the middle of its first post. 0: the post is the end
     "offset": 0.0,
     "above": 0.0,  # past the height of the railing, when no rail lies on top of it
     "foot": "NONE",  # NONE, PLATE, SIDE (fixed to the edge of the floor), ARM (turns in to a plate on the edge)
@@ -687,6 +688,7 @@ class Railing:
             own = {"path": points, "steps": steps, "flip": self.l["flip"], "offset": self.l["offset"]}
             own["start_post"] = self.l["start_post"] if first else True
             own["end_post"] = self.l["end_post"] if last else True
+            own["cut"] = (not first, not last)
             cut = [("START", first), ("END", last)]
             keys = [f"{i}:{side}" for i in range(len(d["handrails"])) for side in ("+1", "-1")]
             own["bare"] = [f"{end}:{key}" for end, outer in cut if not outer for key in keys]
@@ -844,8 +846,11 @@ class Railing:
         if line.closed:
             fixed += [] if 0.0 in corners else [0.0]
         else:
-            fixed += [half] if self.l["start_post"] else []
-            fixed += [end - half] if self.l["end_post"] else []
+            first, last = (half if cut else max(half, posts["end_gap"]) for cut in self.l.get("cut", (False, False)))
+            if first + last > end - posts["width"]:  # too short for it
+                first = last = half
+            fixed += [first] if self.l["start_post"] else []
+            fixed += [end - last] if self.l["end_post"] else []
         near = max(posts["corner_gap"], half)
         for s in corners:
             if mode == "ONE":
@@ -1664,7 +1669,7 @@ def _flat(top: float, **more) -> dict:
 
 GLASS = {"kind": "GLASS", "material": "Glas"}
 STEEL, STAINLESS, OAK = "Svart stål", "Rostfritt stål", "Ek"
-GALVANISED, WHITE = "Galvaniserat stål", "Vitmålat trä"
+GALVANISED, WHITE, ALUMINIUM = "Galvaniserat stål", "Vitmålat trä", "Aluminium"
 # key: (name in the menu, name of the type in the project, design)
 PRESETS = {
     "FLAT_STEEL": ("Flat Steel", "Pinnräcke stål", {
@@ -1741,6 +1746,17 @@ PRESETS = {
         "posts": {"width": 50, "depth": 12, "spacing": 1200, "foot": "SIDE", "drop": 200, "plate": 90},
         "rails": [_flat(1100, width=50, height=10), _flat(20, width=40, height=10, run="BETWEEN")],
         "infill": {"kind": "BALUSTERS", "shape": "ROUND", "width": 12, "depth": 12, "gap": 98},
+    }),
+    "SQUARE_BARS": ("Square Bars, on Edge", "Balkongräcke aluminium", {
+        "offset": -35,
+        "posts": {"width": 30, "depth": 50, "spacing": 1200, "foot": "SIDE", "drop": 142, "plate": 80, "material": ALUMINIUM},
+        "rails": [_flat(1100, width=68, height=25, material=ALUMINIUM), _flat(-170, width=20, height=30, run="BETWEEN", material=ALUMINIUM)],
+        "infill": {"kind": "BALUSTERS", "shape": "RECT", "width": 20, "depth": 20, "gap": 98, "bottom": -170, "material": ALUMINIUM},
+    }),
+    "SQUARE_BARS_ONLY": ("Square Bars, No Posts", "Pinnräcke aluminium", {
+        "offset": -25, "posts": {"on": False},
+        "rails": [_flat(1100, width=50, height=8, material=ALUMINIUM), _flat(-200, width=50, height=8, material=ALUMINIUM)],
+        "infill": {"kind": "BALUSTERS", "shape": "RECT", "width": 20, "depth": 20, "gap": 90, "bottom": -200, "material": ALUMINIUM},
     }),
     "WALL_RAIL": ("On a Wall", "Ledstång på vägg", {
         "height": 900, "posts": {"on": False}, "rails": [], "infill": {"kind": "NONE"},

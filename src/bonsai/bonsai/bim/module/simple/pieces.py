@@ -136,7 +136,11 @@ def row(thing: str) -> list[tuple[str, str]]:
     found, names = of(thing), dict(of(thing))
     if thing not in FIRST:  # few enough to show them all
         return found
-    return found[:SHOWN] + [(k, names[k]) for k in _latest.get(thing, ()) if k in names]
+    after = list(_latest.get(thing, ()))
+    if thing == "BLOCK" and found:  # the newest one is what one has just made to put down
+        after += [blocks.chosen(), found[-1][0]]
+    first = [k for k, _name in found[:SHOWN]]
+    return found[:SHOWN] + [(k, names[k]) for k in dict.fromkeys(after) if k in names and k not in first]
 
 
 def grouped(thing: str) -> list[tuple[str, list[tuple[str, str]]]]:

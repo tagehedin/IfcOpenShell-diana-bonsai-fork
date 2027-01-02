@@ -60,6 +60,7 @@ from bonsai.bim.module.cad2 import (
     above_cut,
     fire_lines,
     ground_line,
+    layer_colours,
     layer_keys,
     plan_floor,
     plot_styles,
@@ -1305,6 +1306,7 @@ def compute_drawing_lines(
     depth_image_out: list | None = None,
     surfaces_out=None,
     letters_out: list | None = None,
+    fills_out: list | None = None,
 ) -> tuple[dict[str, np.ndarray], str]:
     """Cut and projection lines of everything in the drawing camera's view box, per export layer.
 
@@ -1316,7 +1318,8 @@ def compute_drawing_lines(
     depth_image_out: if given, the (DepthImage, depth) made for silhouettes is appended to it, so the export
     can reuse it instead of rendering the same triangles again (perf 2026-12-16).
     surfaces_out: if given, a surface_colours.Surfaces that gets every drawn face with its colour.
-    letters_out: if given, the letters of fittings are appended to it, for fitting_letters.write."""
+    letters_out: if given, the letters of fittings are appended to it, for fitting_letters.write.
+    fills_out: if given, a layer_colours.Fills with the coloured layers of what is cut is appended to it."""
     t0 = time.perf_counter()
     point, normal = cut_plane(camera)
     m = camera.matrix_world
@@ -1358,6 +1361,10 @@ def compute_drawing_lines(
     n_joint = 0
     suffix = ""  # "@<aci>" for lines of a link with a print colour
     patterns = surface_patterns.View(tool.Ifc.get_entity(camera) if tool.Ifc.get() else None, point, normal)
+
+    fills = None
+    if fills_out is not None:
+        fills_out.append(fills := layer_colours.Fills(drawing, point, normal, axis_x, axis_y))
 
     def add(name: str, seg: np.ndarray, sil: bool = False) -> None:
         name += suffix
@@ -1620,6 +1627,11 @@ def compute_drawing_lines(
                         surfaces_out.add_cut(
                             seg[of_e], point, normal, axis_x, axis_y, stems[e], mesh, np.unique(poly[tri_idx[of_e]])
                         )
+                if fills is not None and not is_link_chunk:
+                    try:
+                        fills.add(entity, seg, matrix)
+                    except Exception as e:  # a colour must never stop a drawing
+                        print(f"Layer colours: {obj.name}: {e!r}")
                 if not is_link_chunk and entity is not None and entity.is_a("IfcWall"):
                     # the thin lines between the wall's material layers, inside its cut (cad2/wall_layers.py);
                     # on the projection layer: thin pen, as Revit plans draw them

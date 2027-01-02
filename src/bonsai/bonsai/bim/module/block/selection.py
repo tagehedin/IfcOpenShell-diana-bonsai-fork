@@ -144,6 +144,18 @@ def subscribe() -> None:
     )
 
 
+@bpy.app.handlers.persistent
+def forget_when_deselected(*args) -> None:
+    """After Esc, or a click beside everything, the next click takes the whole copy again. Nothing in Blender tells that
+    a selection was emptied, so this looks at one object, and only while a copy has been clicked."""
+    if not (_state["expanded"] or _state["inside"]):
+        return
+    view_layer = getattr(bpy.context, "view_layer", None)
+    obj = view_layer.objects.active if view_layer else None
+    if view_layer is not None and (obj is None or not obj.select_get()):
+        reset()
+
+
 def unsubscribe() -> None:
     bpy.msgbus.clear_by_owner(_owner)
 

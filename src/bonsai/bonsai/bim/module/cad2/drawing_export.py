@@ -587,6 +587,7 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
     blocks: list = []
     letters: list = []
     silhouette_image: list = []
+    fills: list = []
     surfaces = None
     if surface_colours.is_shown(operator.drawing):
         surfaces = surface_colours.Surfaces(presentation.look_of(operator.drawing))
@@ -598,6 +599,7 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         depth_image_out=silhouette_image,
         surfaces_out=surfaces,
         letters_out=letters,
+        fills_out=fills,
     )
     depth = max(1e-3, camera.data.clip_end - camera.data.clip_start * drawing_view.CUT_OFFSET_FACTOR)
     tris = np.concatenate(triangles) if triangles else np.empty((0, 3, 3), np.float32)
@@ -777,6 +779,15 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
         if n_voids:
             print(f"[CAD2] void crosses: {n_voids}", flush=True)
     except Exception:  # a symbol must never stop a drawing
+        import traceback
+
+        traceback.print_exc()
+
+    # fork 2027-01-02: the layers of cut walls and floors in their materials' colours (cad2/layer_colours.py)
+    try:
+        if fills and (n_colours := fills[0].write(group, to_paper)):
+            print(f"[CAD2] layer colours: {n_colours} areas", flush=True)
+    except Exception:  # a colour must never stop a drawing
         import traceback
 
         traceback.print_exc()

@@ -41,6 +41,7 @@ from bonsai.bim.module.dim_chain.logic import footprint_all
 from bonsai.bim.module.room_finish import logic
 
 AREA_PSET = "AS_Golvyta"
+LOWEST = 0.35  # how far below the floor level the slab can lie (m)
 KINDS = {"WALLS": "CLADDING", "FLOOR": "FLOORING", "CEILING": "CEILING"}
 LABELS = {"CLADDING": "Wall", "FLOORING": "Floor", "CEILING": "Ceiling"}
 
@@ -100,6 +101,31 @@ def plan_shape(covering):
 def polygons(shape, smallest: float = 0.01) -> list:
     """The polygons of a shape without slivers (m²)."""
     return [p for p in getattr(shape, "geoms", [shape]) if p.geom_type == "Polygon" and p.area > smallest]
+
+
+def finish_base(context, shape, z: float, t: float) -> float:
+    """Where a floor finish of thickness t begins. z is the room's floor: that is the slab's upper side in a project
+    drawn from the structure, and the finished floor where the slab, often in a linked file, lies a bit lower. Then the
+    finish goes down from it. No slab to be seen: as the other floor finishes of the storey lie."""
+    from bonsai.bim.module.cabinets import operator as cabinets
+
+    place = shape.representative_point()
+    top, down = Vector((place.x, place.y, z + 0.5)), Vector((0.0, 0.0, -1.0))
+    reach = 0.5 + LOWEST
+    slabs = cabinets._surfaces(context, ("IfcSlab", "IfcRoof"), *cabinets._around([top, top + down * reach], 0.0))
+    found = cabinets._cast(slabs, top, down, reach)
+    if found and found[1].z > 0.99:
+        return round(max(z - t, min(found[0].z, z)), 6)
+    for covering in tool.Ifc.get().by_type("IfcCovering"):
+        if ifcopenshell.util.element.get_predefined_type(covering) != "FLOORING":
+            continue
+        obj = tool.Ifc.get_object(covering)
+        mesh = _world_mesh(obj) if obj else None
+        if mesh and abs(mesh["top_z"] - z) < 1e-4:
+            return round(z - t, 6)
+        if mesh and abs(mesh["bottom_z"] - z) < 1e-4:
+            break
+    return z
 
 
 def _prism(name: str, polygon, z0: float, z1: float) -> bpy.types.Object:
@@ -409,8 +435,9 @@ class ApplyRoomFinish(bpy.types.Operator, FinishBuilder, tool.Ifc.Operator):
                 pieces.append((logic.strip(a, b, room, t), za, zb, ifc_file.by_id(wall_id), gross, net))
         elif predefined == "FLOORING":
             areas = [f for c in coverings_of(space, predefined) if (f := plan_shape(c)) is not None]
+            base = finish_base(context, room, z0, t)
             for part in polygons(room.difference(shapely.union_all(areas)) if areas else room):
-                pieces.append((part, z0, z0 + t, None, part.area, part.area))
+                pieces.append((part, base, base + t, None, part.area, part.area))
         else:
             pieces.append((room, z1 - t, z1, None, room.area, room.area))
         return len(self._place(context, ifc_file, space, covering_type, pieces, t))

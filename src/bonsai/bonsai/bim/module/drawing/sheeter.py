@@ -349,8 +349,9 @@ class SheetBuilder:
         titleblock = root.findall(f'{SVG}g[@data-type="titleblock"]')[0]
         image = titleblock.findall(f"{SVG}image")[0]
         from bonsai.bim.module.drawing import titleblock_data  # fork: stamp fields beyond the sheet's own
+        from bonsai.bim.module.sheet_view import own_fields
 
-        g = self.parse_embedded_svg(image, titleblock_data.collect(sheet))
+        g = self.parse_embedded_svg(image, own_fields.printed(titleblock_data.collect(sheet)))
         grid_north = ifcopenshell.util.geolocation.get_grid_north(tool.Ifc.get()) * -1
         true_north = ifcopenshell.util.geolocation.get_true_north(tool.Ifc.get()) * -1
         for north in g.iterfind(f'.//{SVG}g[@data-type="grid-north"]'):
