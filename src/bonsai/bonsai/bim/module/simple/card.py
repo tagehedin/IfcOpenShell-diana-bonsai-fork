@@ -856,6 +856,7 @@ ITEMS = {
     "BLOCK_TURN": Item("Turn 90", BUTTON, None, _run("fork_block_turn"), "A quarter about the point it is held by"),
     "BLOCK_ANOTHER": Item("Put Down Another", BUTTON, None, lambda: block_card.another(), "Take the Block tool with this one, turned and mirrored as it is here"),
     "BLOCK_UNIQUE": Item("Make Unique", BUTTON, None, _run("make_block_copy_unique"), "Make a block of its own of this copy. The others stay as they are"),
+    "BLOCK_ALIKE": Item("Link Alike", BUTTON, None, _run("fork_link_alike"), "Find what is the same already, on all storeys, and make copies of this block of it. Nothing moves"),
     "BLOCK_ORIGIN": Item("Move Origin", BUTTON, None, _run("fork_block_origin"), "Click the point it is held by when it is put down. Nothing that is built moves"),
     "BLOCK_DISSOLVE": Item("Dissolve", BUTTON, None, _run("dissolve_block"), "Make ordinary things of this copy. They no longer follow the others"),
     "BLOCK_LEAVE_OUT": Item("Leave Out Here", BUTTON, None, _run("exclude_from_block_copy"), "Take it away in this copy only. The other copies keep it"),

@@ -599,6 +599,48 @@ def _room_text(room: bpy.types.Object) -> str:
     return " ".join(filter(None, (space.Name, space.LongName))) or "a room without a name"
 
 
+def make_block(
+    context: bpy.types.Context,
+    name: str,
+    objs: list[bpy.types.Object],
+    inner: list[bpy.types.Object],
+    rooms: list[bpy.types.Object] = [],
+    at_corner: bool = False,
+) -> bpy.types.Object:
+    """A new block of free elements, and of copies of other blocks by their origins. Nothing moves. Returns its origin;
+    the caller writes it to the IFC (ifc_store.write_blocks). rooms: what came along, it does not move the origin."""
+    props, edited = _get_block_props(context), guard.edited_anchor()
+    # Block origin: centre of the object origins in X/Y, lowest origin in Z, so the origin
+    # sits at floor level (like a Revit group origin on its level) and a window's sill height
+    # does not lift it. Placing at the 3D cursor then puts the block's floor at the cursor.
+    context.view_layer.update()
+    positions = [obj.matrix_world.translation.copy() for obj in objs + inner]
+    centroid = sum(positions, Vector()) / len(positions)
+    centroid.z = min(p.z for p in positions)
+    objs = [*objs, *rooms]  # after the origin: a room added or not does not move it
+
+    place = Matrix.Translation(centroid)
+    corner = block_copies.corner_of(objs) if at_corner else None
+    if corner is not None:
+        place = Matrix.Translation((0, 0, centroid.z)) @ corner
+    anchor = block_copies.new_origin(context, name, "definition_anchor", place)
+    context.view_layer.update()
+    for obj in objs:
+        local = anchor.matrix_world.inverted() @ obj.matrix_world
+        block_copies.tag(obj, anchor)
+        # The original is protected like every copy: change it with Edit Block.
+        block_copies.hang(obj, anchor, local)
+    for one in inner:
+        nested.take_out(one)
+        nested.put_in(one, anchor)
+    if edited is not None:  # made while another block is edited: it is part of that one
+        anchor[nested.EDITED] = True
+        nested.key_of(anchor)
+    props.block_definitions.add().name = name
+    props.active_block_index = len(props.block_definitions) - 1
+    return anchor
+
+
 class CreateBlock(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.create_block"
     bl_label = "Create Block"
@@ -718,37 +760,8 @@ class CreateBlock(bpy.types.Operator, tool.Ifc.Operator):
                 + (" ..." if len(rooms) > 5 else ""),
             )
 
-        # Block origin: centre of the object origins in X/Y, lowest origin in Z, so the origin
-        # sits at floor level (like a Revit group origin on its level) and a window's sill height
-        # does not lift it. Placing at the 3D cursor then puts the block's floor at the cursor.
-        context.view_layer.update()
-        positions = [obj.matrix_world.translation.copy() for obj in ifc_objects + inner]
-        centroid = sum(positions, Vector()) / len(positions)
-        centroid.z = min(p.z for p in positions)
-        ifc_objects += rooms  # after the origin: a room added or not does not move it
-
-        place = Matrix.Translation(centroid)
-        corner = block_copies.corner_of(ifc_objects) if self.at_corner else None
-        if corner is not None:
-            place = Matrix.Translation((0, 0, centroid.z)) @ corner
-        anchor = block_copies.new_origin(context, self.block_name, "definition_anchor", place)
-        context.view_layer.update()
-        for obj in ifc_objects:
-            local = anchor.matrix_world.inverted() @ obj.matrix_world
-            block_copies.tag(obj, anchor)
-            # The original is protected like every copy: change it with Edit Block.
-            block_copies.hang(obj, anchor, local)
-        for one in inner:
-            nested.take_out(one)
-            nested.put_in(one, anchor)
-        if edited is not None:  # made while another block is edited: it is part of that one
-            anchor[nested.EDITED] = True
-            nested.key_of(anchor)
-
-        # Register the block definition
-        entry = props.block_definitions.add()
-        entry.name = self.block_name
-        props.active_block_index = len(props.block_definitions) - 1
+        anchor = make_block(context, self.block_name, ifc_objects, inner, rooms, self.at_corner)
+        ifc_objects += rooms
         ifc_store.write_blocks()
         if edited is None:
             from bonsai.bim.module.block import selection
@@ -1016,7 +1029,10 @@ def _remap_key(block_name: str, old: str, new: str) -> None:
 
 
 def sync_block(
-    context: bpy.types.Context, block_name: str, source_anchor: bpy.types.Object | None = None
+    context: bpy.types.Context,
+    block_name: str,
+    source_anchor: bpy.types.Object | None = None,
+    only: list[bpy.types.Object] | None = None,
 ) -> SyncSummary:
     """Make every copy of block_name equal to source_anchor's copy (default: the original).
 
@@ -1026,7 +1042,7 @@ def sync_block(
     element left out of one copy (Exclude from This Copy) is neither re-added there nor deleted
     from the others. Copies of other blocks in it are moved, mirrored, added and removed in the same way; what
     they look like is their own block's business. Runs inside the caller's IFC operator: one undo step.
-    Raises BlockError when the block cannot be synced now.
+    Raises BlockError when the block cannot be synced now. only: these copies, and not the others.
     """
     summary = SyncSummary(block_name)
     def_anchor = _get_definition_anchor(block_name)
@@ -1038,7 +1054,7 @@ def sync_block(
     if guard.is_being_edited(source_anchor):
         raise BlockError("Finish editing this block copy first.")
     tree = nested.Tree()
-    all_inst_anchors = [a for a in tree.copies(block_name) if a is not def_anchor]
+    all_inst_anchors = [a for a in tree.copies(block_name) if a is not def_anchor and (only is None or a in only)]
     edited = guard.edited_anchor()
     if edited is not None and any(edited in tree.all_inner(a) for a in tree.copies(block_name)):
         raise BlockError(f"Finish editing block '{edited.get('bim_block')}' first.")
@@ -1382,6 +1398,39 @@ def _anchor_from_context(context: bpy.types.Context) -> bpy.types.Object | None:
     return None
 
 
+ROOM_NAME = "bim_block_room_name"  # what a room was called when the editing began
+
+
+def _remember_room_names(members: list[bpy.types.Object]) -> None:
+    for obj in members:
+        element = tool.Ifc.get_entity(obj)
+        if element is not None and element.is_a("IfcSpace"):
+            obj[ROOM_NAME] = element.LongName or ""
+
+
+def _rename_rooms_alike(anchor: bpy.types.Object, members: list[bpy.types.Object]) -> int:
+    """A room that got another name while the block was edited gets it in every copy where it had the same name as here. A
+    copy whose room has a name of its own keeps it, and the numbers stay."""
+    renamed = {}
+    for obj in members:
+        if ROOM_NAME not in obj:
+            continue
+        was = obj[ROOM_NAME]
+        del obj[ROOM_NAME]
+        element, key = tool.Ifc.get_entity(obj), _source_key(obj)
+        if element is not None and key and (element.LongName or "") != was:
+            renamed[key] = (was, element.LongName)
+    count = 0
+    for other in nested.Tree().copies(anchor.get("bim_block")) if renamed else ():
+        for key, obj in _objects_by_key(other).items() if other is not anchor else ():
+            element = tool.Ifc.get_entity(obj)
+            if key in renamed and element is not None and (element.LongName or "") == renamed[key][0]:
+                element.LongName = renamed[key][1]
+                tool.Root.set_object_name(obj, element)
+                count += 1
+    return count
+
+
 class EnterBlockEdit(bpy.types.Operator, tool.Ifc.Operator):
     """Edit this block copy with Bonsai's tools. Move, change, add or delete elements; when you click
     Finish Editing Block every copy of the block is updated"""
@@ -1421,6 +1470,7 @@ class EnterBlockEdit(bpy.types.Operator, tool.Ifc.Operator):
             m.parent = None
             m.matrix_world = world
             _lock_obj(m, False)
+        _remember_room_names(members)
         # Copies of other blocks in it can now be moved, mirrored and deleted, each as a whole.
         inner = nested.Tree().inner(anchor)
         for one in inner:
@@ -1594,6 +1644,8 @@ class ExitBlockEdit(bpy.types.Operator, tool.Ifc.Operator):
                 self.report({"ERROR"}, str(error))
                 return {"FINISHED"}
             summary.report(self)
+            if rooms := _rename_rooms_alike(anchor, members):
+                self.report({"INFO"}, f"{rooms} room(s) in the other copies got the new name too.")
         else:
             self.report({"INFO"}, f"Finished editing block '{block_name}'. The other copies were not updated.")
 

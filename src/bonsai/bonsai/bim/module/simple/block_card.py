@@ -30,7 +30,16 @@ from . import build_here, modes
 LARGEST = 3000  # objects that are selected: what comes above that is not looked at
 _seen: tuple = (None, 0.0, None)
 
-ONE = ("BLOCK_EDIT", "BLOCK_MIRROR", "BLOCK_TURN", "BLOCK_ANOTHER", "BLOCK_UNIQUE", "BLOCK_ORIGIN", "BLOCK_DISSOLVE")
+ONE = (
+    "BLOCK_EDIT",
+    "BLOCK_MIRROR",
+    "BLOCK_TURN",
+    "BLOCK_ANOTHER",
+    "BLOCK_ALIKE",
+    "BLOCK_UNIQUE",
+    "BLOCK_ORIGIN",
+    "BLOCK_DISSOLVE",
+)
 LOOK = ("PIECE_RENEW", "ANOTHER", "READ", "HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # of an element in a copy
 
 

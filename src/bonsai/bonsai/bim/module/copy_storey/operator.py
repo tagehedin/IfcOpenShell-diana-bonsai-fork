@@ -83,6 +83,13 @@ class CopyToStoreys(bpy.types.Operator, tool.Ifc.Operator):
     what: bpy.props.EnumProperty(name="Copy", items=_whats, options={"SKIP_SAVE"})
     storeys: bpy.props.CollectionProperty(type=CopyStoreyRow, options={"SKIP_SAVE"})
     kinds: bpy.props.CollectionProperty(type=CopyStoreyRow, options={"SKIP_SAVE"})
+    link_apartments: bpy.props.BoolProperty(
+        name="Apartments Stay Linked",
+        description="Every apartment becomes a block before it is copied: change one of the copies, and all change. "
+        "Apartments that are the same already, also mirrored, become copies of one block",
+        default=True,
+        options={"SKIP_SAVE"},
+    )
 
     @classmethod
     def poll(cls, context):
@@ -96,7 +103,7 @@ class CopyToStoreys(bpy.types.Operator, tool.Ifc.Operator):
         if here is None and not chosen:
             self.report({"ERROR"}, "Click the storey to copy from first, or select things")
             return {"CANCELLED"}
-        _items = []
+        _items, self.has_apartments = [], False
         if chosen and not chosen.refusal:
             _items.append(
                 ("SELECTED", "1 Selected Thing" if len(chosen) == 1 else f"{len(chosen)} Selected Things", "")
@@ -105,6 +112,9 @@ class CopyToStoreys(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"WARNING"}, chosen.refusal)
         if here is not None:
             _items.append(("STOREY", f"Everything on {here.Name}", ""))
+            from bonsai.bim.module.link_alike import storeys as linking
+
+            self.has_apartments = bool(linking.apartments_on(here))
             everything = copier.on_storey(here)
             count = collections.Counter(
                 copier.kind_of(e)
@@ -142,10 +152,14 @@ class CopyToStoreys(bpy.types.Operator, tool.Ifc.Operator):
             grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
             for row in self.kinds:
                 grid.prop(row, "use", text=f"{row.name}  {row.count}")
+            if self.has_apartments:
+                layout.prop(self, "link_apartments")
         old = logic.storey_number(source.Name)
         new = next((n for r in self.storeys if r.use and (n := logic.storey_number(r.name))), "")
         column = layout.column(align=True)
         column.label(text="What stands there already is left out.")
+        if self.what == "STOREY" and self.has_apartments and self.link_apartments:
+            column.label(text="Apartments go whole, with all that stands in them.")
         if old and new and old != new:
             column.label(text=f"Rooms and apartments: {old}01 becomes {new}01.")
         if self.what == "STOREY" and sum(r.count for r in self.kinds if r.use) > MANY:
@@ -168,6 +182,8 @@ class CopyToStoreys(bpy.types.Operator, tool.Ifc.Operator):
         said, kept = [], 0
         context.window.cursor_set("WAIT")
         try:
+            if self.what == "STOREY" and self.has_apartments and self.link_apartments:
+                things = self._with_linked_apartments(context, source, things, said)
             for target in targets:
                 result = copier.copy(context, things, target, kinds)
                 kept += result.numbers_kept
@@ -176,6 +192,8 @@ class CopyToStoreys(bpy.types.Operator, tool.Ifc.Operator):
                     words += f", {result.there} were there already"
                 if result.failed:
                     words += f", {result.failed} are locked and were not copied"
+                if result.changed:
+                    words += f", {' and '.join(result.changed)} there but not the same: Link Alike tells what differs"
                 said.append(words)
         finally:
             context.window.cursor_set("DEFAULT")
@@ -183,3 +201,28 @@ class CopyToStoreys(bpy.types.Operator, tool.Ifc.Operator):
             said.append(f"{kept} rooms kept their number: it does not begin with that of the storey")
         self.report({"WARNING"} if kept else {"INFO"}, ". ".join(said))
         return {"FINISHED"}
+
+    def _with_linked_apartments(self, context, source, things, said: list[str]):
+        """Make blocks of the apartments first. What is to be copied after that."""
+        from bonsai.bim.module.block import guard
+        from bonsai.bim.module.block import operator as block_operator
+        from bonsai.bim.module.link_alike import storeys as linking
+
+        if guard.edited_anchor() is not None:
+            said.append("A block is being edited, so the apartments were not linked")
+            return things
+        block_operator._repair_block_identities(self)
+        wanted = bool(things.blocks) or not any(r.key == BLOCKS for r in self.kinds)
+        linked = linking.link_apartments(context, source)
+        if linked.made:
+            count, same = len(linked.made) + linked.alike, linked.alike
+            words = f"{count} apartment{' is a block' if count == 1 else 's are blocks'} now: {', '.join(linked.made)}"
+            if same:
+                words += f" ({same} {'is' if same == 1 else 'are'} the same as another)"
+            said.append(words)
+        said += linked.not_done
+        things = copier.on_storey(source)
+        things.apartments = linked.blocks
+        if not wanted:  # other blocks were not to be copied
+            things.blocks = list(linked.blocks)
+        return things

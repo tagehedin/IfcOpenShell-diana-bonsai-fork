@@ -51,6 +51,7 @@ class Things:
     loose: list[bpy.types.Object] = field(default_factory=list)
     blocks: list[bpy.types.Object] = field(default_factory=list)
     refusal: str = ""
+    apartments: list[bpy.types.Object] = field(default_factory=list)  # those of the blocks that are whole apartments
 
     def __len__(self) -> int:
         return len(self.loose) + len(self.blocks)
@@ -62,6 +63,7 @@ class Result:
     there: int = 0  # stood there already
     failed: int = 0
     numbers_kept: int = 0  # rooms whose number does not begin with that of the storey
+    changed: list[str] = field(default_factory=list)  # apartments that stand there already, but are not the same
 
 
 def kind_of(element) -> str:
@@ -208,6 +210,8 @@ def _copy(context, things: Things, target, kinds: set[str] | None) -> Result:
 
     # Every copy of a block gets its origin first, with the copies in it
     goes_to: dict[bpy.types.Object, tuple] = {}
+    # (what stands there already, what it is the same as, the copy it becomes part of, whether it is a copy of a block)
+    joins: list[tuple] = []
 
     def take(one, into) -> None:
         new = block_copies.new_origin(context, one.get("bim_block") or "", "instance", up @ one.matrix_world)
@@ -221,24 +225,42 @@ def _copy(context, things: Things, target, kinds: set[str] | None) -> Result:
             new.matrix_parent_inverse = Matrix.Identity(4)
             new.matrix_basis = outer.matrix_world.inverted() @ one.matrix_world
             nested.lock_origin(new, True)
-        goes_to.update({o: (one, new) for o in tree.elements(one)})
+        for obj in tree.elements(one):
+            if obj in twins:
+                joins.append((twins[obj], obj, new, False))
+            else:
+                goes_to[obj] = (one, new)
         for other in tree.inner(one):
-            take(other, (one, new))
+            if other in twins:
+                joins.append((twins[other], other, new, True))
+            else:
+                take(other, (one, new))
 
     for anchor in things.blocks:
         if there.twin_block(anchor, up) is not None:
             result.there += 1
-        else:
-            take(anchor, None)
-            count += 1
-    if not loose and not goes_to:
+            continue
+        if anchor in things.apartments:  # some of it can stand there, copied before apartments were blocks
+            own = _what_is_there(there, tree, anchor, up)
+            number = len(tree.elements(anchor)) + len(tree.inner(anchor))
+            if number > len(own) >= 0.5 * number:
+                result.changed.append(anchor.get("bim_block") or "")
+                continue
+            twins.update(own)
+            if len(own) == number:
+                result.there += 1
+                count -= 1
+        take(anchor, None)
+        count += 1
+    if not loose and not goes_to and not joins:
         return result
 
     copies, skipped = block_members.duplicate([*goes_to, *loose])
     result.failed, result.copied = len(skipped), count - sum(1 for o in skipped if o not in goes_to)
     _put_in_place(context, copies, goes_to, up)
+    _join(joins)
     _give_storeys(copies, goes_to, target, up.translation.z)
-    origins = {into for _own, into in goes_to.values()}
+    origins = {into for _own, into in goes_to.values()} | {anchor for _obj, _source, anchor, _is_block in joins}
     for origin in origins | {o.parent for o in origins if o.parent is not None}:
         guard.take_home(origin)
     context.view_layer.update()
@@ -246,9 +268,30 @@ def _copy(context, things: Things, target, kinds: set[str] | None) -> Result:
     _fill_walls_that_are_there(copies, twins)
     _point_at_copies(copies)
     result.numbers_kept = _number(copies, source, target)
-    if goes_to:
+    if goes_to or joins:
         ifc_store.write_blocks()
     return result
+
+
+def _what_is_there(there: There, tree, anchor, up: Matrix) -> dict:
+    """The free things on the other storey that stand where a copy of the block would have its own."""
+    found = {o: one for o in tree.elements(anchor) if (one := there.twin(o, up)) is not None}
+    found.update({o: one for o in tree.inner(anchor) if (one := there.twin_block(o, up)) is not None})
+    return found
+
+
+def _join(joins: list[tuple]) -> None:
+    """What stood there already becomes part of the copy, where it stands."""
+    from bonsai.bim.module.block import operator as block_operator
+
+    if joins:
+        bpy.context.view_layer.update()
+    for obj, source, anchor, is_block in joins:
+        if is_block:
+            nested.put_in(obj, anchor, nested.key_of(source))
+        else:
+            block_copies.tag(obj, anchor, block_operator._source_key(source))
+            block_copies.hang(obj, anchor, anchor.matrix_world.inverted() @ obj.matrix_world)
 
 
 def _put_in_place(context, copies: dict, goes_to: dict, up: Matrix) -> None:

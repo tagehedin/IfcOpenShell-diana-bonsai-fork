@@ -114,6 +114,7 @@ modules = {
     "sheet_view": None,  # fork: open a sheet in the 3D view and place its views (bim/module/sheet_view)
     "sheet_series": None,  # fork: Planark i serie (bim/module/sheet_series)
     "readable": None,  # fork: texts that never stand on each other
+    "link_alike": None,  # fork: what is alike becomes copies of one block (bim/module/link_alike)
     "copy_storey": None,  # fork: copy things or a whole storey to other storeys (bim/module/copy_storey)
     "view_like": None,  # fork: make other views like the open one (bim/module/view_like)
     "auto_dimension": None,  # fork: dimensions all rooms of a plan by themselves (bim/module/auto_dimension)

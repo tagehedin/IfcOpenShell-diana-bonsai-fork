@@ -98,6 +98,22 @@ PROJECT = (
         "duplicate paste aligned level floor kopiera våning plan klistra in",
     ),
     Entry(
+        "Apartment as Block",
+        "The apartment of the selected room",
+        _call("fork_apartment_as_block"),
+        "",
+        "",
+        "lägenhet block flat group länka",
+    ),
+    Entry(
+        "Link Alike",
+        "What is the same as the selected block",
+        _call("fork_link_alike"),
+        "MODEL",
+        "",
+        "same equal flats copies lika länka lägenheter block",
+    ),
+    Entry(
         "Make Others Like This",
         "The open view's scale, look, notes and tags",
         _call("fork_views_like_this"),

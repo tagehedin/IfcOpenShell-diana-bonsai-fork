@@ -323,7 +323,10 @@ def _watch():
 
 @bpy.app.handlers.persistent
 def undone(*_args) -> None:
-    """Ctrl+Z may go back to before Spaces was entered, when the rooms were hidden."""
+    """Ctrl+Z may go back to before Spaces was entered, when the rooms were hidden. The card
+    that was read last is of objects that are gone."""
+    card.forget_seen()
+    card.block_card.forget()
     if _here[1] and not bpy.app.timers.is_registered(_show_again):
         bpy.app.timers.register(_show_again, first_interval=0.05)
 
@@ -640,6 +643,7 @@ ITEMS = {
     "ROOM_FINISH": card.Item("Finishes", card.BUTTON, None, lambda: bpy.ops.bim.fork_room_finish("INVOKE_DEFAULT", True), "Paint, tiles, flooring or a ceiling in the selected rooms"),
     "ROOM_LGH": card.Item("Apartment", card.CHOICE, _apartment, lambda: bpy.ops.bim.apartment_write_number("INVOKE_DEFAULT", True), "The apartment it belongs to. Type its number, or let Apartments, Number give all of them one"),
     "ROOM_APARTMENT": card.Item("New Apartment", card.BUTTON, lambda o, e: None if _apartment(o, e) else True, lambda: bpy.ops.bim.apartment_new("INVOKE_DEFAULT", True), "The selected rooms are an apartment"),
+    "ROOM_BLOCK": card.Item("Apartment as Block", card.BUTTON, lambda o, e: True if _apartment(o, e) else None, lambda: bpy.ops.bim.fork_apartment_as_block("INVOKE_DEFAULT", True), "One block of the whole apartment. Then the same flats on other storeys can be linked: change one, and all change"),
     "ROOM_FOLLOWS": card.Item("Follow Walls", card.BUTTON, lambda o, e: None if rc.follows_walls(e) else True, _follow, "Update gives it the shape of the walls round it again"),
     "ROOM_KEEPS": card.Item("Keep Shape", card.BUTTON, lambda o, e: True if rc.follows_walls(e) else None, _follow, "Update leaves it as it is, also when the walls move"),
     "ROOM_LOCK": card.Item("Lock Number", card.BUTTON, lambda o, e: None if rc.is_number_locked(e) else True, _lock, "Number leaves it as it is"),
