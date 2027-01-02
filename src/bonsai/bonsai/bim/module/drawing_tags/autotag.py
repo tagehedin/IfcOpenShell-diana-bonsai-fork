@@ -56,7 +56,8 @@ from mathutils import Matrix, Vector
 
 import bonsai.core.geometry
 import bonsai.tool as tool
-from bonsai.bim.module.drawing_tags import dot_leader, spots
+from bonsai.bim.module.apartment import core as apartment_core
+from bonsai.bim.module.drawing_tags import dot_leader, spots, words
 from bonsai.bim.module.littera.instances import is_own_mark
 
 PSET = "EPset_AutoTag"
@@ -367,9 +368,10 @@ def fire_literal(product: ifcopenshell.entity_instance) -> Optional[str]:
     if not pset:
         return None
     value = ifcopenshell.util.element.get_pset(product, pset, "FireRating")
+    drive = "{{fork.drive}}" if product.is_a("IfcDoor") else ""
     if value is None or not str(value).strip():
-        return None
-    return "{{" + pset + ".FireRating}}"
+        return drive if words.has_drive(product) else None
+    return drive + "{{" + pset + ".FireRating}}"
 
 
 def room_area_quantity(space: ifcopenshell.entity_instance) -> Optional[str]:
@@ -456,6 +458,8 @@ def opening_spot_plan(
     step: int = 0,
     large: bool = False,
     rooms: Iterable = (),
+    homes: Iterable = frozenset(),
+    lines: int = 1,
 ):
     """Door/window in a plan: just beyond the wall face on the element's local +Y side (the side
     Martin's A-40 tags sit on: 59 of 59 doors and 8 of 8 windows), centred on the opening, text
@@ -481,15 +485,29 @@ def opening_spot_plan(
         import shapely
 
         way = outward.normalized() * 0.3
-        if any(r.contains(shapely.Point(face + way)) for r in rooms) and not any(
-            r.contains(shapely.Point(inner - way)) for r in rooms
-        ):
+        there, here = (
+            [i for i, r in enumerate(rooms) if r.contains(shapely.Point(at))] for at in (face + way, inner - way)
+        )
+        if there and here:  # rooms on both sides: out of the apartment, or else the side that our own windows look to
+            lived_in, other = (bool(homes.intersection(side)) for side in (there, here))
+            own = ifcopenshell.util.element.get_pset(element, "BBIM_Window") or ifcopenshell.util.element.get_pset(
+                ifcopenshell.util.element.get_type(element) or element, "BBIM_Window"
+            )
+            turn = lived_in if lived_in != other else bool(own)
+        else:
+            turn = bool(there)
+        if turn:
             face, outward = inner, -outward
     if outward.length > 1e-9:
         y_dir = outward.normalized()  # follows mirrored elements too
     gap, apart = GAP_MM, 1.4
     if large:  # fork: outside the casing of a door in a thin wall, and room between two lines
         gap, apart = 3.75 if element.is_a("IfcDoor") and thickness < 0.15 else 1.5, 1.95
+        angle = readable_angle(x_dir)
+        if (
+            y_dir.x * -math.sin(angle) + y_dir.y * math.cos(angle) > 0
+        ):  # above the wall: the mark is read first there too
+            step = lines - 1 - step
     distance = frame.paper(gap) + half_height + step * 2 * half_height * apart
     p = face + y_dir * distance
     return (p.x, p.y), readable_angle(x_dir)
@@ -907,7 +925,7 @@ def collect_targets(
     walls, short_runs = wall_run_representatives(frame, walls, objs) if walls else ([], 0)
 
     spaces = []
-    rooms_polygons = []
+    rooms_polygons, homes = [], set()  # homes: which of them belong to an apartment; a walkway outside does not
     if options.rooms or (options.walls and walls):
         space_objs = {}
         for s in tool.Drawing.get_drawing_spaces(drawing):
@@ -930,11 +948,16 @@ def collect_targets(
         point, polygon = room_label_point(frame, tool.Ifc.get_object(s))
         room_points[s] = point
         if polygon is not None:
+            if apartment_core.apartment_of(s) is not None:
+                homes.add(len(rooms_polygons))
             rooms_polygons.append(polygon)
 
     def opening_spot(e, cat, step):
         if is_plan:
-            return opening_spot_plan(frame, e, objs[e], half[cat], step, options.large, rooms_polygons)
+            lines = (
+                2 if options.littera and options.fire and fire_literal(e) and littera_literal(e, options, report) else 1
+            )
+            return opening_spot_plan(frame, e, objs[e], half[cat], step, options.large, rooms_polygons, homes, lines)
         return above_spot(frame, objs[e], half[cat], step)
 
     if options.littera:

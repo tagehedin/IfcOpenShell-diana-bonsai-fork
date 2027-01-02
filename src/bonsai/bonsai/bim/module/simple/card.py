@@ -1278,13 +1278,14 @@ class Card(NamedTuple):
 def shown(context) -> Card | None:
     """The card for what is selected now. In Analysis and Cost Estimation it begins with what was worked out for it."""
     now = _shown(context)
-    if now is None or len(now.objects) != 1 or modes.mode_of(context.workspace) not in ("ANALYSIS", "COSTS"):
+    if now is None or (mode := modes.mode_of(context.workspace)) not in ("ANALYSIS", "COSTS"):
         return now
     from . import answers
 
-    if (element := tool.Ifc.get_entity(now.objects[0])) is None:
+    elements = [tool.Ifc.get_entity(obj) for obj in now.objects]
+    if not elements or None in elements:
         return now
-    found = answers.on_card(modes.mode_of(context.workspace), element)
+    found = answers.on_card(mode, elements[0]) if len(elements) == 1 else answers.on_card_of_several(mode, elements)
     return now._replace(items=[(k, ITEMS[k], text) for k, text in found] + now.items) if found else now
 
 

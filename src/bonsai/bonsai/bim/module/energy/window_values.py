@@ -83,6 +83,9 @@ class WindowValues(bpy.types.Operator, tool.Ifc.Operator):
     u: bpy.props.FloatProperty(name="U, Heat (W/m²K)", description="Of the whole window with its frame, from the manufacturer. 0: not known", default=0.0, min=0.0, max=7.0, precision=2, step=5)  # fmt: skip
     g: bpy.props.FloatProperty(name="g, Sun's Heat", description="The part of the sun's heat that comes through the glass. 0: not known", default=0.0, min=0.0, max=1.0, precision=2, step=1)  # fmt: skip
     lt: bpy.props.FloatProperty(name="LT, Light", description="The part of the light that comes through the glass. 0: not known", default=0.0, min=0.0, max=1.0, precision=2, step=1)  # fmt: skip
+    differs: bpy.props.StringProperty(
+        options={"HIDDEN", "SKIP_SAVE"}
+    )  # which of the three are not alike in what is selected
     every: bpy.props.BoolProperty(name="All Windows in This File", description="Every type of window and glass wall gets the same values. Doors keep theirs", default=False)  # fmt: skip
 
     @classmethod
@@ -93,9 +96,11 @@ class WindowValues(bpy.types.Operator, tool.Ifc.Operator):
         return True
 
     def invoke(self, context, event):
-        _target, element = _targets(context)[0]
         self.kind, self.every = "OWN", False
-        self.u, self.g, self.lt = (v or 0.0 for v in values(element))
+        found = [values(element) for _target, element in _targets(context)]
+        alike = [len({round(v or 0.0, 3) for v in column}) == 1 for column in zip(*found)]
+        self.u, self.g, self.lt = (v or 0.0 if same else 0.0 for v, same in zip(found[0], alike))
+        self.differs = " ".join(name for name, same in zip(("U", "g", "LT"), alike) if not same)
         return context.window_manager.invoke_props_dialog(self, width=380, title="U, g and LT", confirm_text="Use")
 
     def draw(self, context):
@@ -106,6 +111,10 @@ class WindowValues(bpy.types.Operator, tool.Ifc.Operator):
         column.use_property_split = True
         for name in ("kind", "u", "g", "lt", "every"):
             column.prop(self, name)
+        if self.differs:
+            layout.label(
+                text=f"{self.differs.replace(' ', ', ')} differ now. What is left at 0 stays as it is", icon="INFO"
+            )
         for text in needs([t for t, _e in found]):
             layout.label(text=text, icon="INFO")
 
@@ -121,6 +130,11 @@ class WindowValues(bpy.types.Operator, tool.Ifc.Operator):
             kind = read.kind_of(element)
             common = read.common_pset(element, kind)
             heat, sun = {"ThermalTransmittance": round(self.u, 3) or None}, {"SolarHeatGainTransmittance": round(self.g, 3) or None, light: round(self.lt, 3) or None}  # fmt: skip
+            kept = self.differs.split()
+            heat = {k: v for k, v in heat.items() if v is not None or "U" not in kept}
+            sun = {
+                k: v for k, v in sun.items() if v is not None or ("g" if k.startswith("Solar") else "LT") not in kept
+            }
             _put(file, target, common, heat)
             _put(file, target, GLAZING, sun)
             for one in ue.get_types(target) if target.is_a("IfcTypeObject") else ():

@@ -63,6 +63,7 @@ from bonsai.bim.module.cad2 import (
     ground_line,
     layer_colours,
     layer_keys,
+    linked_joints,
     plan_floor,
     plot_styles,
     presentation,
@@ -1337,6 +1338,7 @@ def compute_drawing_lines(
     depsgraph = bpy.context.evaluated_depsgraph_get()
     per_layer: dict[str, list[np.ndarray]] = {}
     linked_walls: list[np.ndarray] = []
+    linked_cuts: list[tuple] = []
     cons: dict[str, sqlite3.Connection] = {}
     _set_phase(camera)
     n_objects = 0
@@ -1616,10 +1618,11 @@ def compute_drawing_lines(
                             whole = ground_line.outline(earth, point, axis_x)
                         line = ground_line.surface(seg[tri_elem == e], wco[tris[tri_idx[tri_elem == e]]], own, matrix)
                         add(f"{layer_keys.GROUND_STEM}{stems[e][stems[e].find(layer_keys.TAG) :]}-cut", line)
+                    elif is_link_chunk and stems[e] and stems[e].startswith("IfcWall"):
+                        linked_walls.append(seg[tri_elem == e])
+                        linked_cuts.append(((f"{stems[e]}-cut{suffix}", bool(as_silhouette)), seg[tri_elem == e]))
                     elif wall_kind is None:
                         add(f"{stems[e]}-cut", seg[tri_elem == e], sil=bool(as_silhouette))
-                        if is_link_chunk and stems[e] and stems[e].startswith("IfcWall"):
-                            linked_walls.append(seg[tri_elem == e])
                     else:
                         wall_parts["cut"].append((stems[0], seg, _cut_faces(wco, tris[tri_idx], normal), wall_kind))
                     if curves[e] is not None and curves[e] >= 0:
@@ -1703,7 +1706,15 @@ def compute_drawing_lines(
             n_elems += len(stems) + 1
         suffix = ""
         for name, parts in wall_parts.items():
-            for stem, seg in _without_joints(parts, axis_x, axis_y):
+            joined = _without_joints(parts, axis_x, axis_y)
+            if name == "cut":
+                try:
+                    joined, linked_cuts = linked_joints.trim(list(joined), linked_cuts, point, axis_x, axis_y)
+                except Exception as e:  # odd outlines must never stop a drawing
+                    print(f"Joints with linked walls: {e!r}")
+                for (key, outlined), seg in linked_cuts:
+                    add(key, seg, sil=outlined)
+            for stem, seg in joined:
                 if name == "projection":
                     seg = clip_to_depth(seg, point, normal, depth)[0] - normal * PROJECTION_LIFT
                 add(f"{stem}-{name}", seg)

@@ -35,7 +35,9 @@ from collections import Counter
 import ifcopenshell.util.element
 import numpy as np
 
+ROOM = 0.75  # m: what is wider is no wall
 CORNER = 0.45  # m: how far apart two lines may end that meet in a corner
+NEARLY = 0.03  # m
 ALONG = 0.75  # m: a wall thicker than this is one that the line runs along
 STEM = "FIRE"  # layer key stem: "FIRE60-fire"
 KIND = "fire"
@@ -157,6 +159,18 @@ def meeting(p, way, a, b, reach: float = CORNER) -> float | None:
     return at if -CORNER < at < reach and -CORNER < on < length + CORNER else None
 
 
+def solid(cuts: np.ndarray):
+    """The walls that the lines (N, 2, 2) go round. Walls that meet share parts of their sides, so the lines are first
+    split at every end; what is enclosed but too wide for a wall is a room."""
+    import shapely
+
+    lines = shapely.union_all(shapely.linestrings(cuts), grid_size=1e-4)
+    faces = np.array([shapely.make_valid(g) for g in shapely.polygonize(shapely.get_parts(lines)).geoms], dtype=object)
+    if not len(faces):
+        return shapely.Polygon()
+    return shapely.union_all(faces[shapely.is_empty(shapely.buffer(faces, -ROOM / 2))])
+
+
 def extend_through_walls(
     fire: np.ndarray,
     wall_cuts: np.ndarray,
@@ -179,12 +193,7 @@ def extend_through_walls(
         return np.column_stack((d @ axis_x, d @ axis_y))
 
     cut2 = to2d(wall_cuts.reshape(-1, 3)).reshape(-1, 2, 2)
-    lines = shapely.set_precision(shapely.linestrings(cut2), 1e-5)
-    polys = [shapely.make_valid(g) for g in shapely.polygonize(lines).geoms]
-    try:
-        walls = shapely.unary_union(polys).buffer(1e-4)
-    except shapely.errors.GEOSException:  # a bad outline must not stop the drawing: grow the pieces instead
-        walls = shapely.unary_union([g.buffer(1e-4) for g in polys])
+    walls = solid(cut2).buffer(1e-4)
     if walls.is_empty:
         return fire
     flat = [to2d(np.array(seg)) for seg in fire]
@@ -209,7 +218,11 @@ def extend_through_walls(
             if corners:  # a corner, or another boundary that it ends against
                 out[i, end] = out[i, end] + (shift := sign * d * min(corners, key=abs))[0] * axis_x + shift[1] * axis_y
                 continue
-            reach = 0.0
+            reach = began = 0.0
+            if not walls.contains(shapely.Point(p + sign * d * 0.002)):  # its studs may end just short of the facade
+                touch = shapely.LineString([p + sign * d * 0.002, p + sign * d * NEARLY]).intersection(walls)
+                if not touch.is_empty:
+                    reach = began = float(shapely.Point(p).distance(touch))
             for _ in range(4):  # at most a few walls in a row
                 probe = p + sign * d * (reach + 0.002)
                 if not walls.contains(shapely.Point(probe)):
@@ -227,7 +240,7 @@ def extend_through_walls(
                 if far <= reach + 1e-4:
                     break
                 reach = far
-            if reach > 0:
+            if reach > began:
                 if past and not walls.contains(shapely.Point(p + sign * d * (reach + 0.002))):
                     reach += past
                 shift = sign * d * reach

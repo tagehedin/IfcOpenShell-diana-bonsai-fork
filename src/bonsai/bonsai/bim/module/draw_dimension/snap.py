@@ -41,6 +41,7 @@ STOREY = 3.0  # m
 CORNER_PX, FACE_PX, AROUND_PX = 14.0, 11.0, 10.0
 SLOW_RAY = 0.003  # s: in a large project one look down at what lies below takes much longer than this
 MANY = 400  # faces: more than a wall with layers and windows has
+MEETING = 0.2  # m: how far past the end of a face the corner with another one may be
 STRAIGHT = 0.02  # sine: pieces of a face that go on in the same direction have no corner between them
 JAMB = 0.06  # m: a corner of a wall this close to a door is the door's opening, and moves with the door
 STUD = re.compile(r"regel|\bregl|\bstud", re.I)  # names of a wall's layers
@@ -68,6 +69,7 @@ class Paper:
         self.studs = False  # partitions are measured to their studs, not to the boards on them
         self._layers: dict[int, tuple | None] = {}
         self._symbols: list[tuple] | None = None
+        self._symbol_boxes = np.zeros((0, 4))
         self.middle = False  # the next place is the middle of what is pointed at
         self.slow = False  # what lies below the cut is then only looked for where the pointer rests
         self._things, self._boxes = self._cut_through(context)
@@ -122,19 +124,54 @@ class Paper:
         return things, np.array(boxes).reshape(-1, 4)
 
     def _without_faces(self, depsgraph) -> list[tuple]:
-        """Furniture and fittings drawn as lines only, which no ray can hit, as far as a storey below the cut."""
+        """Furniture and fittings drawn as lines only, which no ray can hit, as far as a storey below the cut; and the
+        lines drawn by hand in this drawing, such as a wall that may be built later."""
         out = []
+        group = tool.Drawing.get_drawing_group(tool.Ifc.get_entity(self.camera))
+        by_hand = {e for e in tool.Drawing.get_group_elements(group) if _is_line(e)} if group else set()
         for instance in depsgraph.object_instances:
             obj = instance.object
             if obj.type != "MESH" or not instance.show_self or len(obj.data.polygons) or not len(obj.data.edges):
                 continue
             element = tool.Ifc.get_entity(obj.original)
+            matrix = instance.matrix_world.copy()
+            if element in by_hand:
+                out.append((obj.original, matrix, element))
+                continue
             if element is None or any(element.is_a(c) for c in NOT_MEASURED):
                 continue
-            matrix = instance.matrix_world.copy()
             ahead = (np.array(matrix @ Vector(obj.bound_box[0])) - self.point) @ self.normal
             if -0.01 < ahead < STOREY:
                 out.append((obj.original, matrix, element))
+        return out
+
+    def _symbols_here(self, here, depsgraph) -> list[tuple]:
+        """The lines of the furniture and fittings at the pointer that are drawn as lines only."""
+        if self._symbols is None:
+            self._symbols = self._without_faces(depsgraph)
+            boxes = []
+            for obj, matrix, _element in self._symbols:
+                m = np.array(matrix)
+                flat = self.flat(np.array(obj.bound_box) @ m[:3, :3].T + m[:3, 3])
+                boxes.append((*flat.min(axis=0), *flat.max(axis=0)))
+            self._symbol_boxes = np.array(boxes).reshape(-1, 4)
+        near, (x0, y0, x1, y1) = CORNER_PX / self.px, self._symbol_boxes.T
+        inside = (x0 < here[0] + near) & (x1 > here[0] - near) & (y0 < here[1] + near) & (y1 > here[1] - near)
+        out = []
+        for i in np.flatnonzero(inside):
+            obj, matrix, element = self._symbols[i]
+            key = (obj.name_full, tuple(round(v, 5) for row in matrix for v in row))
+            if (known := self._cuts.get(key)) is None:
+                mesh = obj.data
+                co = np.empty(len(mesh.vertices) * 3, np.float32)
+                edges = np.empty(len(mesh.edges) * 2, np.int32)
+                mesh.vertices.foreach_get("co", co)
+                mesh.edges.foreach_get("vertices", edges)
+                m = np.array(matrix)
+                pieces = self.flat(co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3])[edges].reshape(-1, 2, 2)
+                pieces = pieces[np.linalg.norm(pieces[:, 1] - pieces[:, 0], axis=1) > 1e-4]
+                known = self._cuts[key] = pieces, _corners(pieces)
+            out.append((1, element, known, obj, matrix))
         return out
 
     def _storeys(self) -> list[tuple]:
@@ -249,6 +286,7 @@ class Paper:
         if self.middle:
             return self._middle(here, self._cut_here(here), context, depsgraph, mouse)
         there = [(0, e, self._to_studs(e, m, self._cut(o, m, depsgraph)), o, m) for o, m, e in self._cut_here(here)]
+        there += self._symbols_here(here, depsgraph)
         best = self._nearest(here, there)
         if best is None or not self.slow:  # what is cut is nearly always what is measured, and is found at once
             if not (moving and self.slow):
@@ -263,8 +301,7 @@ class Paper:
     def _middle(self, here, cut: list[tuple], context, depsgraph, mouse) -> Place:
         """The middle of the smallest thing under the pointer: of a window, not of the wall it is in."""
         below = [(o, m, e) for o, m, _face, e in self._hits(context, depsgraph, mouse)]
-        if self._symbols is None:
-            self._symbols = self._without_faces(depsgraph)
+        self._symbols_here(here, depsgraph)
         best, near = (np.inf, Place(tuple(here))), np.full(2, CORNER_PX / self.px)
         for obj, matrix, element in [*cut, *below, *self._symbols]:
             box = np.array(obj.bound_box)
@@ -297,7 +334,40 @@ class Paper:
                     faces.append(
                         (far[i] + behind, Place(tuple(foot[i]), tuple(way[i] / long[i] ** 0.5), element, True))
                     )
+        meeting = self._meeting(here, there)
+        if meeting is not None and meeting[0] < corner[0] - 1 / self.px:  # a corner that is built goes first
+            return meeting[1]
         return corner[1] or (min(faces, key=lambda f: f[0])[1] if faces else None)
+
+    def _meeting(self, here, there: list[tuple]) -> tuple[float, Place] | None:
+        """(how far away, the place): the corner where the faces of two things would meet, when neither has a corner
+        there: the studs of two partitions inside their boards, or a concrete wall that goes on into the facade."""
+        near = CORNER_PX / self.px
+        lines = []
+        for rank, element, (some, _points), obj, _matrix in there:
+            if rank or not len(some):
+                continue
+            way = some[:, 1] - some[:, 0]
+            long = np.linalg.norm(way, axis=1)
+            some, way, long = some[long > 0.02], way[long > 0.02], long[long > 0.02]
+            way = way / long[:, None]
+            off = here - some[:, 0]
+            along = (off * way).sum(axis=1)
+            aside = np.abs(off[:, 0] * way[:, 1] - off[:, 1] * way[:, 0])
+            for i in np.flatnonzero((aside < near) & (along > -MEETING) & (along < long + MEETING)):
+                lines.append((some[i, 0], way[i], long[i], obj, element))
+        best = None
+        for i, (p, u, _l, obj, element) in enumerate(lines):
+            for q, v, _m, other, its_element in lines[:i]:
+                cross = u[0] * v[1] - u[1] * v[0]
+                if obj == other and element == its_element or abs(cross) < 0.17:  # less than 10 degrees
+                    continue
+                r = q - p
+                at = p + u * ((r[0] * v[1] - r[1] * v[0]) / cross)
+                far = float(np.linalg.norm(at - here))
+                if far < near and (best is None or far < best[0]):
+                    best = far, Place(tuple(at), None, element if element is not None else its_element, True)
+        return best
 
     def _outermost(self, obj, matrix, element, points: np.ndarray, far: np.ndarray) -> int:
         """The nearest one, or one nearly as near on the outside: plaster is a pixel thick, and the dimension of a wall
@@ -361,6 +431,10 @@ class Paper:
                         continue
                 return fills.RelatedBuildingElement
         return element
+
+
+def _is_line(element) -> bool:
+    return element.is_a("IfcAnnotation") and element.ObjectType == "LINEWORK"
 
 
 def _corners(pieces: np.ndarray) -> np.ndarray:

@@ -66,8 +66,14 @@ def _apartment(space) -> str:
     return _zone(space, "Lägenhetsnummer") or ""
 
 
+def has_drive(door) -> bool:
+    """A door that opens by a motor (dörrautomatik), as Pset_DoorCommon says it."""
+    return door.is_a("IfcDoor") and ifcopenshell.util.element.get_pset(door, "Pset_DoorCommon", "HasDrive") is True
+
+
 WORDS = {
     "hinge": _hinge,
+    "drive": lambda door: "DA " if has_drive(door) else "",  # in front of the fire class
     "area": _area,
     "apartment": _apartment,
     "apartment_type": lambda space: (_zone(space, "Typ") or "").upper(),

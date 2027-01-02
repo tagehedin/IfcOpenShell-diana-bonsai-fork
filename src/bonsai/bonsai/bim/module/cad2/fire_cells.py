@@ -20,7 +20,7 @@
 
 An architect's walls carry their own fire class (fire_lines.py). The concrete walls between the flats stand in the
 structural engineer's linked file, which says nothing about compartments. The rooms do: where a linked wall stands
-between two flats, or between a flat and a stairwell, a boundary runs along its middle. It gets the class that the
+between two flats, or between a flat, a stairwell and a walkway, a boundary runs along its middle. It gets the class that the
 project's own boundary walls in the same drawing have; without any of those nothing is drawn."""
 
 from __future__ import annotations
@@ -46,7 +46,9 @@ def cell_of(space) -> tuple | None:
     if home := read.home_of(space):
         return "home", home.id()
     text = c.plain(" ".join(t for t in (space.Name, space.LongName) if t))
-    if c.STAIR_WORDS.search(text) or c.LIFT_WORDS.search(text) or c.ROUTE_WORDS.search(text):
+    if c.STAIR_WORDS.search(text) or c.LIFT_WORDS.search(text):
+        return ("stairwell",)
+    if c.ROUTE_WORDS.search(text):  # a walkway or corridor outside the stairwell, which is a compartment of its own
         return ("escape",)
     if c.GARAGE_WORDS.search(text):
         return ("garage",)
@@ -167,6 +169,9 @@ def _run_on(line: np.ndarray, others: list, walls, rooms: list) -> np.ndarray:
         reach = 0.0
         for a, b in others:
             at = fire_lines.meeting(p, way, a, b, RUN)
+            if at is None and max(abs((a - p) @ across), abs((b - p) @ across)) < 0.05:  # the same line, past a shaft
+                at = min((a - p) @ way, (b - p) @ way)
+                at = at if 0 < at < RUN else None
             if at is None or at < fire_lines.CORNER or at <= reach:
                 continue
             if shapely.LineString([p, p + way * at]).intersection(walls).length < 0.98 * (at - 0.2):
@@ -184,8 +189,6 @@ def _run_on(line: np.ndarray, others: list, walls, rooms: list) -> np.ndarray:
 
 def add_borders(result: dict, linked_cuts: list, point, normal) -> None:
     """Adds the boundaries in linked walls to a plan's lines: {layer key: points (N, 3)}."""
-    import shapely
-
     keys = [k for k in result if fire_lines.ei_of_key(k)]
     if not keys or not linked_cuts or normal[2] > -0.99 or tool.Ifc.get() is None:
         return
@@ -194,8 +197,7 @@ def add_borders(result: dict, linked_cuts: list, point, normal) -> None:
     z = float(result[key][0][2])
     cuts = np.concatenate(linked_cuts).reshape(-1, 2, 3)[:, :, :2]
     cuts = cuts[np.linalg.norm(cuts[:, 1] - cuts[:, 0], axis=1) > 1e-4]
-    lines = shapely.set_precision(shapely.linestrings(cuts), 1e-4)
-    walls = shapely.union_all([shapely.make_valid(g) for g in shapely.polygonize(lines).geoms])
+    walls = fire_lines.solid(cuts)
     if walls.is_empty:
         return
     there = np.concatenate([result[k].reshape(-1, 2, 3)[:, :, :2] for k in keys])
@@ -203,7 +205,8 @@ def add_borders(result: dict, linked_cuts: list, point, normal) -> None:
     lines = [line for raw in between(sides, out, cells) if (line := _in_the_wall(raw, walls)) is not None]
     new = []
     for i, line in enumerate(lines):
-        new += _without(_run_on(line, [*there, *lines[:i], *lines[i + 1 :]], walls, rooms), there)
+        line = _run_on(line, [*there, *lines[:i], *lines[i + 1 :]], walls, rooms)
+        new += _without(line, [*there, *new])  # two rooms beside each other give the same line twice
     if new:
         flat = np.concatenate(new)
         more = np.column_stack((flat, np.full(len(flat), z))).astype(np.float32)

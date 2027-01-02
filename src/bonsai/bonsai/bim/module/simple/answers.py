@@ -89,6 +89,23 @@ def on_card(mode: str, element) -> list[tuple[str, str]]:
     return found
 
 
+def on_card_of_several(mode: str, elements: list) -> list[tuple[str, str]]:
+    """Only what can be typed for all of them at once: what windows let through."""
+    global _on_card
+    what = (mode, tuple(e.id() for e in elements), IfcStore.last_transaction, id(tool.Ifc.get()))
+    if _on_card[0] == what:
+        return _on_card[1]
+    from bonsai.bim.module.energy import window_values
+
+    found = []
+    if "ENERGY" in OF_MODE.get(mode, ()):
+        texts = {window_values.words(element) for element in elements}
+        if None not in texts:
+            found = [("OUT_WINDOW", texts.pop() if len(texts) == 1 else "differs")]
+    _on_card = (what, found)
+    return found
+
+
 first: dict[str, int] = {}  # kind: the uppermost line that is shown
 _shown: dict[str, str] = {}  # mode: the kind whose window is open
 _unfolded: set[tuple[str, str]] = set()  # (kind, the part) that is open

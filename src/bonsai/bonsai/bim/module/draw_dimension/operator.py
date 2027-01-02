@@ -41,9 +41,9 @@ _job: dict = {}
 _to_studs = False  # as the tool was left
 
 
-def direction(places: list[Place], mouse) -> np.ndarray:
+def direction(places: list[Place], mouse, square: bool = False) -> np.ndarray:
     """Which way is measured. From a face: straight across it. Between corners: along the paper, and slanting only while
-    the pointer is between them."""
+    the pointer is between them. square: never slanting."""
     way = None
     for place in places:
         if place.along is not None:
@@ -61,14 +61,18 @@ def direction(places: list[Place], mouse) -> np.ndarray:
             out = np.maximum(low - mouse, mouse - high)
             if max(out) > 0:
                 way = np.array((0.0, 1.0)) if out[0] > out[1] else np.array((1.0, 0.0))
+    if square:
+        way = np.array((0.0, 1.0)) if abs(way[1]) > abs(way[0]) else np.array((1.0, 0.0))
     # read from below or from the right, as on any drawing
     return -way if way[0] < -1e-6 or (abs(way[0]) <= 1e-6 and way[1] < 0) else way
 
 
-def laid_out(places: list[Place], mouse, others=(), near: float = 0.0) -> tuple[list[Place], np.ndarray]:
+def laid_out(
+    places: list[Place], mouse, others=(), near: float = 0.0, square: bool = False
+) -> tuple[list[Place], np.ndarray]:
     """The places in order, and the points of the dimension through the pointer."""
     mouse = np.asarray(mouse, float)
-    way = direction(places, mouse)
+    way = direction(places, mouse, square)
     across = np.array((-way[1], way[0]))
     height = float(mouse @ across)
     beside = [float(p @ across) for p, w in others if abs(w[0] * way[1] - w[1] * way[0]) < SQUARE]
@@ -142,7 +146,7 @@ class DrawDimension(bpy.types.Operator):
         self.places: list[Place] = []
         self.hover: Place | None = None
         self.mouse = (event.mouse_region_x, event.mouse_region_y)
-        self.adding = False
+        self.adding = self.square = False
         self.others = self._others()
         self.handle = bpy.types.SpaceView3D.draw_handler_add(self.show, (), "WINDOW", "POST_PIXEL")
         context.window.cursor_modal_set("CROSSHAIR")
@@ -187,7 +191,15 @@ class DrawDimension(bpy.types.Operator):
             return [first, MIDDLE, studs, *(("Backspace: one back",) if self.places else ()), "Esc: done"]
         if self.adding:
             return ["Click one more place for the same line", MIDDLE]
-        return ["Click where the line goes", "Ctrl click: one more place", "Backspace: one back", "Esc: start again"]
+        slants = all(p.along is None for p in self.places)
+        straight = ("Shift: straight, also between the corners",) if slants else ()
+        return [
+            "Click where the line goes",
+            "Ctrl click: one more place",
+            *straight,
+            "Backspace: one back",
+            "Esc: start again",
+        ]
 
     def modal(self, context, event):
         try:
@@ -210,6 +222,7 @@ class DrawDimension(bpy.types.Operator):
         self.mouse = (event.mouse_region_x, event.mouse_region_y)
         inside = 0 <= self.mouse[0] < self.region.width and 0 <= self.mouse[1] < self.region.height
         self.adding = len(self.places) >= 2 and event.ctrl
+        self.square = event.shift
         if not self.paper.look():
             return {"PASS_THROUGH"}
         if event.type == "LEFTMOUSE" and event.value in {"PRESS", "DOUBLE_CLICK"}:
@@ -254,7 +267,8 @@ class DrawDimension(bpy.types.Operator):
         self.area.tag_redraw()
 
     def make(self, context) -> None:
-        places, points = laid_out(self.places, self.paper.on_paper(self.mouse), self.others, ON_LINE_PX / self.paper.px)
+        pointer = self.paper.on_paper(self.mouse)
+        places, points = laid_out(self.places, pointer, self.others, ON_LINE_PX / self.paper.px, self.square)
         self.places, self.paper.middle = [], False
         if len(points) < 2:
             self.report({"WARNING"}, "The two places are in line with each other: there is nothing to measure that way")
@@ -295,7 +309,7 @@ class DrawDimension(bpy.types.Operator):
             pointer = self.paper.on_paper(self.mouse)
             if len(self.places) == 1:  # the line is not placed yet: as it is measured, from place to place
                 pointer = np.array(shown[0].at)
-            _kept, points = laid_out(shown, pointer, self.others, ON_LINE_PX / self.paper.px)
+            _kept, points = laid_out(shown, pointer, self.others, ON_LINE_PX / self.paper.px, self.square)
             ends = [screen(p) for p in points]
             for place, end in zip(_kept, ends):
                 lines += [tuple(screen(place.at)), tuple(end)]

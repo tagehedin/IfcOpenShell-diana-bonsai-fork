@@ -143,7 +143,9 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
     )
     marks: bpy.props.CollectionProperty(type=WallMark, options={"SKIP_SAVE"})
     fire: bpy.props.BoolProperty(
-        name="Fire Class", description="At doors and windows that have one, e.g. EI60", options={"SKIP_SAVE"}
+        name="Fire Class",
+        description="At doors and windows that have one, e.g. EI60, with DA in front at a door that opens by a motor",
+        options={"SKIP_SAVE"},
     )
     fire_walls: bpy.props.BoolProperty(name="At Walls Too", default=True, options={"SKIP_SAVE"})
 
