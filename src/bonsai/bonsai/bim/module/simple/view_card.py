@@ -476,6 +476,7 @@ class LookMenu(bpy.types.Menu):
             icon = "CHECKBOX_HLT" if on else "CHECKBOX_DEHLT"
             self.layout.operator(DrawingShows.bl_idname, text=name, icon=icon).what = what
         self.layout.operator_context = "INVOKE_DEFAULT"
+        self.layout.operator("bim.fork_line_weights", text="Lines and Dimensions", icon="BLANK1")
         self.layout.operator("bim.fork_layer_colours", text="Layer Colours", icon="BLANK1")
         self.layout.operator(DrawingDepth.bl_idname, text="How Far It Sees", icon="BLANK1")
         self.layout.operator_context = "EXEC_DEFAULT"

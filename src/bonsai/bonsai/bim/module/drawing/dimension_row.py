@@ -30,9 +30,18 @@ ROW = 2.6  # mm from one row of texts to the next
 BESIDE = 1.2  # mm from a stretch's end to a text beside it: the line runs on 1 mm there
 
 
-def width(text: str) -> float:
+# figures of 2.5 mm: a text that has no room stands beside the line, underlined, with a bent line to its stretch
+DIGIT_LARGE = 1.75
+DROP = 4.9  # mm from the dimension line to the line under such a text
+STEP = 3.9  # mm between two of them
+SLANT = 0.62  # how far the bent line goes to the side for each mm it goes out
+
+
+def width(text: str, large: bool = False) -> float:
     """Of a text in mm on paper, its longest line."""
-    return DIGIT * max((len(line) for line in text.replace("\\n", "\n").split("\n")), default=0)
+    return (DIGIT_LARGE if large else DIGIT) * max(
+        (len(line) for line in text.replace("\\n", "\n").split("\n")), default=0
+    )
 
 
 def places(lengths: list[float], widths: list[float]) -> list[tuple[float, int]]:
@@ -70,4 +79,41 @@ def places(lengths: list[float], widths: list[float]) -> list[tuple[float, int]]
         while not is_free(i, middle, row):
             row += 1
         put(i, middle, row)
+    return out
+
+
+def spots(lengths: list[float], widths: list[float], large: bool = False) -> list[tuple[float, float, list | None]]:
+    """For every stretch, in mm on paper: the text's middle from the stretch's start, how far across the line, and the
+    bent line that leads to it (points from the stretch's start), if it has one."""
+    if not large:
+        return [(along, row * ROW, None) for along, row in places(lengths, widths)]
+    ends = [0.0]
+    for length in lengths:
+        ends.append(ends[-1] + length)
+    out, taken = [], []  # taken: from, to, level
+    for i, length in enumerate(lengths):
+        if widths[i] + AIR <= length:
+            middle = (ends[i] + ends[i + 1]) / 2
+            taken.append((middle - widths[i] / 2, middle + widths[i] / 2, 0))
+    for i, length in enumerate(lengths):
+        if widths[i] + AIR <= length:
+            out.append((length / 2, 0.0, None))
+            continue
+        middle, level = length / 2, 0
+        while True:
+            level += 1
+            away = DROP + (level - 1) * STEP
+            side = away * SLANT
+            # first under the line and back towards the start, then the other way, then over the line
+            for across, way in ((-away, -1), (-away, 1), (away, -1), (away, 1)):
+                near, far = middle + way * side, middle + way * (side + widths[i])
+                low, high = sorted((near + ends[i], far + ends[i]))
+                row = level if across > 0 else -level
+                if not any(r == row and low < b + AIR and high > a - AIR for a, b, r in taken):
+                    taken.append((low, high, row))
+                    out.append(((near + far) / 2, across, [(middle, 0.0), (near, across), (far, across)]))
+                    break
+            else:
+                continue
+            break
     return out

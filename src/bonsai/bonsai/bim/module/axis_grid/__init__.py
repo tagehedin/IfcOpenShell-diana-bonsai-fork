@@ -19,7 +19,7 @@
 
 import bpy
 
-from bonsai.bim.module.axis_grid import operator
+from bonsai.bim.module.axis_grid import bubbles, operator
 
 classes = (
     operator.ForkGridProperties,
@@ -28,6 +28,8 @@ classes = (
     operator.ChangeAxis,
     operator.RemoveGrid,
     operator.ColumnsOnGrid,
+    bubbles.SetBubbles,
+    bubbles.BubblesMenu,
 )
 
 

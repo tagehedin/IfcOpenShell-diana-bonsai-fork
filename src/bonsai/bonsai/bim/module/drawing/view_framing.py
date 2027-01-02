@@ -69,6 +69,15 @@ def _by_type(file, of_class: str) -> list:
         return []
 
 
+def _world(obj: bpy.types.Object):
+    """Where the object is. matrix_world says 'at the origin' for an object Blender has not shown since the file was
+    opened (in a hidden storey), and a view framed by that reached all the way to the origin."""
+    if obj.constraints:
+        return obj.matrix_world
+    own = obj.matrix_parent_inverse @ obj.matrix_basis if obj.parent else obj.matrix_basis
+    return _world(obj.parent) @ own if obj.parent else own
+
+
 def _corners(storey) -> np.ndarray | None:
     """World corners of the boxes around the storey's elements, or around the building's when storey is None."""
     points, slabs, upright = [], [], []
@@ -86,7 +95,7 @@ def _corners(storey) -> np.ndarray | None:
             or element.id() in town
         ):
             continue
-        box = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+        box = [_world(obj) @ Vector(c) for c in obj.bound_box]
         # The whole building's walls say what is ground: a roof storey may only have a low screen on a large slab.
         if any(element.is_a(c) for c in ("IfcWall", "IfcColumn", "IfcCurtainWall")):
             upright.extend(box)
@@ -343,12 +352,12 @@ class FitDrawingToModel(bpy.types.Operator, tool.Ifc.Operator):
         self.report({"INFO"}, f"{done} view{'' if done == 1 else 's'} fitted. Create the drawings again")
 
 
-BUBBLE = 0.006  # m on paper: a grid bubble's radius and a little
+BUBBLE = 0.0125  # m on paper: a grid bubble and a little (axis_grid/bubbles.py)
 MARK = 0.010  # m on paper from an elevation mark's middle to the end of its text
 
 
 def room_for_bubbles(camera: bpy.types.Object) -> tuple[float, ...]:
-    """The view's bounds for the grid lines: their bubbles sit on the ends and were cut in half by the view's border."""
+    """The view's bounds for the grid lines: their bubbles stand outside the ends and were cut in half by the view's border."""
     from bonsai.bim.module.drawing import helper
 
     x0, x1, y0, y1, *rest = helper.ortho_view_frame(camera.data)

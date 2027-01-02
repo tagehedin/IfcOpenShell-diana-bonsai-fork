@@ -287,6 +287,8 @@ class AnnotationWriter:
 
     def _walk(self, el, m: np.ndarray, kind: str, guid: str | None, in_marker: bool = False) -> None:
         tag = el.tag.replace(SVG, "") if isinstance(el.tag, str) else ""
+        if "dimension-leader" in (el.get("class") or "").split():
+            return  # fork: the DIMENSION entity places its own text
         if tag in ("defs", "style", "marker", "pattern", "clipPath", "mask", "image", "symbol", "title", "desc"):
             return
         if el.get("filter") == "url(#fill-background)":
@@ -579,6 +581,8 @@ def add_dimensions(doc, msp, scale: float, to_model=None) -> int:
     if not dims:
         return 0
     if DIMSTYLE not in doc.dimstyles:
+        from bonsai.bim.module.drawing import dimension_style
+
         style = doc.dimstyles.new(DIMSTYLE)
         for key, value in {
             "dimtxt": getattr(doc, "cad2_dimension_height", DEFAULT_TEXT_HEIGHT),
@@ -596,6 +600,7 @@ def add_dimensions(doc, msp, scale: float, to_model=None) -> int:
             "dimzin": 8,
             "dimscale": scale,
             "dimtxsty": text_style(doc),
+            **dimension_style.DXF[dimension_style.now()],
         }.items():
             style.dxf.set(key, value)
     n = 0

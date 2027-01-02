@@ -20,7 +20,7 @@ import bpy
 import ifcopenshell.util.element
 from bpy.app.handlers import persistent
 
-from . import decorator, operator, prop, ui
+from . import decorator, fork_apply_menu, operator, prop, ui
 
 classes = (
     operator.AddCurvelikeItem,
@@ -130,6 +130,7 @@ def block_scale(scene: bpy.types.Scene) -> None:
 
 def register():
     bpy.app.handlers.depsgraph_update_pre.append(block_scale)
+    fork_apply_menu.register()
 
     operator.OverrideDuplicateMoveMacro.define("BIM_OT_override_object_duplicate_move")
     operator.OverrideDuplicateMoveMacro.define("TRANSFORM_OT_translate")
@@ -233,6 +234,7 @@ def register():
 def unregister():
     decorator.ItemDecorator.uninstall()
     bpy.app.handlers.depsgraph_update_pre.remove(block_scale)
+    fork_apply_menu.unregister()
 
     bpy.types.VIEW3D_MT_object.remove(ui.object_menu)
     bpy.types.OUTLINER_MT_object.remove(ui.outliner_menu)

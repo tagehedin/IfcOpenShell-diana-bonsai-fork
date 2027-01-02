@@ -786,6 +786,7 @@ class DimensionDecorator(BaseDecorator):
         viewportDrawingScale = self.get_viewport_drawing_scale(context)
         text_offset_value = viewportDrawingScale * 3
         places = self.get_text_places(context, vertices, indices, description, dimension_data)
+        from bonsai.bim.module.drawing import dimension_style
 
         for place, (i0, i1) in zip(places, indices):
             v0 = Vector(vertices[i0])
@@ -804,14 +805,15 @@ class DimensionDecorator(BaseDecorator):
                 "context": context,
                 "multiline": True,
                 "text_dir": text_dir,
-                "font_size_mm": 1.8,  # diana-bonsai-fork: as printed (default.css text.DIMENSION, 1.8 mm)
+                "font_size_mm": dimension_style.TEXT_MM[dimension_style.now()],  # fork: as printed
             }
             base_pos = p0 + text_dir * 0.5
             if place:  # fork: as on paper
-                along, row = place
-                base_pos = p0 + (
-                    text_dir.normalized() * along + perpendicular * row * dimension_row.ROW
-                ) * self._mm_to_px(context)
+                mm, right = self._mm_to_px(context), text_dir.normalized()
+                base_pos = p0 + (right * place[0] + perpendicular * place[1]) * mm
+                if place[2]:
+                    bent = [(p0 + (right * a + perpendicular * b) * mm).to_3d() for a, b in place[2]]
+                    self.draw_lines(context, obj, bent, [(0, 1), (1, 2)])
 
             if not show_description_only:
                 length = (v1 - v0).length
@@ -844,6 +846,9 @@ class DimensionDecorator(BaseDecorator):
 
     def get_text_places(self, context, vertices, indices, description, dimension_data) -> list:
         """fork: where the texts of a chain go, the same rule as on paper (dimension_row.py)."""
+        from bonsai.bim.module.drawing import dimension_style
+
+        large = dimension_style.now() == dimension_style.LARGE
         nowhere = [None] * len(indices)
         mm_to_px = self._mm_to_px(context)
         if isinstance(self, DiameterDecorator) or not mm_to_px:
@@ -865,8 +870,8 @@ class DimensionDecorator(BaseDecorator):
                 )
                 text += "\n" + dimension_data["text_prefix"] + value + dimension_data["text_suffix"]
             lengths.append((p1 - p0).length / mm_to_px)
-            widths.append(dimension_row.width(text))
-        return dimension_row.places(lengths, widths)
+            widths.append(dimension_row.width(text, large))
+        return dimension_row.spots(lengths, widths, large)
 
 
 class AngleDecorator(BaseDecorator):
@@ -1545,41 +1550,30 @@ class GridDecorator(BaseDecorator):
             "output_edges": output_edges,
         }
 
-        # process edges
-        for edge in edges_original:
-            v0, v1 = winspace_verts[edge[0]], winspace_verts[edge[1]]
-            start_i = len(output_verts)
-            circle_head = get_circle_head(circle_size)
-            edge_dir = (v1 - v0).normalized()
-            gap = edge_dir * circle_size
+        # fork: as on paper: the bubbles stand outside the ends, at those that were chosen (axis_grid/bubbles.py)
+        from bonsai.bim.module.axis_grid import bubbles
 
-            # circle head on first vert
-            start_i = add_verts_sequence(add_offsets(v0, circle_head), start_i, **out_kwargs, closed=True)
-            start_i = add_verts_sequence(add_offsets(v1, circle_head), start_i, **out_kwargs, closed=True)
-
-            # stem with gaps for circles
-            add_verts_sequence([v0 + gap, v1 - gap], start_i, **out_kwargs)
+        v0, v1 = winspace_verts[0], winspace_verts[1]
+        circle_head = get_circle_head(circle_size)
+        gap = (v1 - v0).normalized() * circle_size
+        element = tool.Ifc.get_entity(obj)
+        shown = bubbles.has_bubbles(bubbles.ends_of(element) if element else "BOTH", v1.x - v0.x, v0.y - v1.y)
+        start_i, middles = 0, (v0 - gap, v1 + gap)
+        for middle, is_shown in zip(middles, shown):
+            if is_shown:
+                start_i = add_verts_sequence(add_offsets(middle, circle_head), start_i, **out_kwargs, closed=True)
+        add_verts_sequence([v0, v1], start_i, **out_kwargs)
 
         color = [i for i in tool.Blender.get_addon_preferences().decorations_colour]
         color[3] = 0.5
         self.draw_lines(context, obj, output_verts, output_edges, color)
-        self.draw_labels(context, obj, verts)
+        self.draw_labels(context, obj, [m for m, is_shown in zip(middles, shown) if is_shown])
 
-    def draw_labels(self, context, obj, vertices):
-        region = context.region
-        region3d = context.region_data
-        v0 = Vector(vertices[0])
-        v1 = Vector(vertices[1])
-        p0 = location_3d_to_region_2d(region, region3d, v0)
-        p1 = location_3d_to_region_2d(region, region3d, v1)
-        dir = Vector((1, 0))
+    def draw_labels(self, context, obj, middles):
         from bonsai.bim.module.axis_grid.builder import shown_tag
 
-        text = shown_tag(obj.name)
-        if p0:
-            self.draw_label(context, text, p0, dir, vcenter=True, gap=0)
-        if p1:
-            self.draw_label(context, text, p1, dir, vcenter=True, gap=0)
+        for middle in middles:
+            self.draw_label(context, shown_tag(obj.name), middle.xy, Vector((1, 0)), vcenter=True, gap=0)
 
 
 class ElevationDecorator(BaseDecorator):

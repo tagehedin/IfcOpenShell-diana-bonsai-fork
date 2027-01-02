@@ -3354,6 +3354,7 @@ class Drawing(bonsai.core.tool.Drawing):
                 return
             layer = doc.layers.add(name)
             aci = plot_styles.ANNOTATION_ACI.get(name.rsplit("-", 1)[-1], plot_styles.ANNOTATION_LINE_ACI)
+            aci = own.dxf_color if (own := layer_styles.get(name)) else aci  # fork: as chosen in Line Weights
             layer.dxf.color = aci
             weight = plot_styles.resolve(aci, 0.25)[1]
             if weight > 0:

@@ -451,6 +451,16 @@ def _leads_to_view(obj, element) -> bool | None:
     return bool(_shown_view(element)) or None
 
 
+def _bubbles(obj, element) -> str | None:
+    from bonsai.bim.module.axis_grid import bubbles
+
+    return bubbles.ENDS[bubbles.ends_of(element)] if element.ObjectType == "GRID" else None
+
+
+def _choose_bubbles() -> None:
+    bpy.ops.wm.call_menu(name="BIM_MT_fork_grid_bubbles")
+
+
 def _is_text(obj, element) -> bool | None:
     return element.ObjectType in ("TEXT", "TEXT_LEADER") or None
 
@@ -923,6 +933,7 @@ ITEMS = {
     "PATTERN_AT": Item("Move Pattern", BUTTON, _has_pattern, _run("fork_surface_pattern_place"), "Click where a tile's corner shall be, then the way the courses run"),
     "UP_TO": Item("Walls Up to It", BUTTON, None, _run("extend_walls_to_underside"), "Let the walls end against the underside"),
     "OPEN_VIEW": Item("Open View", BUTTON, _leads_to_view, _open_view, "Go to the drawing this mark stands for"),
+    "BUBBLES": Item("Bubbles", CHOICE, _bubbles, _choose_bubbles, "The round mark with its name: at which end"),
     "TEXT": Item("Edit Text", BUTTON, _is_text, _run("edit_text_popup")),
     "READ": Item("Info", BUTTON, None, _read, "Show what the project says about it, bottom left. Again: away"),
     "HIDE": Item("Hide", BUTTON, None, _hide, SEEN),
@@ -1054,7 +1065,7 @@ CARDS = (
         ("CABINET", *PIECE, "LETTER", "TYPE", "STOREY", *OWN, "CABINET_ROW", "TURN", "PIECE_MIRROR", "COPY"),
     ),
     ("IfcGridAxis", "Grid Axis", AXIS),
-    ("IfcAnnotation", "Note", ("OPEN_VIEW", "TEXT", "COPY")),
+    ("IfcAnnotation", "Note", ("OPEN_VIEW", "BUBBLES", "TEXT", "COPY")),
 )
 # With Explore in hand: the numbers and texts of CARDS, only to read, and these
 EXPLORING = ("MEASURE_0", "READ", "HIDE", "HIDE_CLASS", "CLIP", "ONLY", "ONLY_CLASS", *list(MEASURING)[1:])

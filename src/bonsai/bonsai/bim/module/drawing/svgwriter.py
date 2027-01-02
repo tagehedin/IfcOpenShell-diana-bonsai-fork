@@ -320,13 +320,18 @@ class SvgWriter:
             with open(path, "r") as stylesheet:
                 css.append(stylesheet.read())
         if css:
-            from bonsai.bim.module.drawing import drawing_font
+            from bonsai.bim.module.drawing import dimension_style, drawing_font
 
             # diana-bonsai-fork: the drawing font goes along inside the SVG
+            css.append(dimension_style.CSS.get(dimension_style.now(), ""))
             css.insert(0, drawing_font.font_face_css("\n".join(css)))
             self.svg.defs.add(self.svg.style("\n".join(css)))
 
     def add_markers(self):
+        from bonsai.bim.module.drawing import dimension_style
+
+        if marker := dimension_style.MARKER.get(dimension_style.now()):  # fork
+            self.svg.defs.add(External(ET.fromstring(marker)))
         path = self.resource_paths["Markers"]
         if not path:
             return
@@ -522,30 +527,22 @@ class SvgWriter:
             v1 = self.project_point_onto_camera(v1_global)
             start = Vector(((x_offset + v0.x), (y_offset - v0.y)))
             end = Vector(((x_offset + v1.x), (y_offset - v1.y)))
-            vector = end - start
-            line = self.svg.add(
-                self.svg.line(
-                    start=tuple(start * self.svg_scale), end=tuple(end * self.svg_scale), class_=" ".join(classes)
-                )
-            )
-            line["stroke-dasharray"] = "12.5, 3, 3, 3"
-            axis_tag = tool.Ifc.get_entity(obj).Name
-            text_style = SvgWriter.get_box_alignment_parameters("center")
-            self.svg.add(
-                self.svg.text(
-                    axis_tag,
-                    insert=tuple(start * self.svg_scale),
-                    class_="GRID",
-                    **text_style,
-                )
-            )
-            self.svg.add(
-                self.svg.text(
-                    axis_tag,
-                    insert=tuple(end * self.svg_scale),
-                    class_="GRID",
-                    **text_style,
-                )
+            # fork: a thin line, with its bubble at the ends that were chosen
+            from bonsai.bim.module.axis_grid import bubbles
+            from bonsai.bim.module.cad2 import line_weights
+
+            element = tool.Ifc.get_entity(obj)
+            if line_weights.is_hidden(bubbles.LAYER):
+                continue
+            bubbles.draw(
+                self.svg,
+                start * self.svg_scale,
+                end * self.svg_scale,
+                " ".join(classes),
+                element.Name or "-",
+                bubbles.ends_of(element),
+                line_weights.pen_of_layer(bubbles.LAYER, bubbles.ACI),
+                SvgWriter.get_box_alignment_parameters("center"),
             )
 
     def draw_misc_annotation(self, obj: bpy.types.Object) -> None:
@@ -1604,8 +1601,11 @@ class SvgWriter:
                     place=places[i],
                 )
 
-    def dimension_places(self, points: list[Vector], description, dimension_data) -> list[tuple[float, int]]:
+    def dimension_places(self, points: list[Vector], description, dimension_data) -> list[tuple]:
         """fork: where the texts of a chain go, see dimension_row.py."""
+        from bonsai.bim.module.drawing import dimension_style
+
+        large = dimension_style.now() == dimension_style.LARGE
         on_paper = [self.project_point_onto_camera(p).xy * self.svg_scale for p in points]
         lengths, widths = [], []
         for i, (a, b) in enumerate(zip(on_paper, on_paper[1:])):
@@ -1620,8 +1620,8 @@ class SvgWriter:
             if dimension_data["show_description_only"]:
                 text = description or ""
             lengths.append((b - a).length)
-            widths.append(max(dimension_row.width(text), dimension_row.width(description or "")))
-        return dimension_row.places(lengths, widths)
+            widths.append(max(dimension_row.width(text, large), dimension_row.width(description or "", large)))
+        return dimension_row.spots(lengths, widths, large)
 
     def draw_measureit_arch_dimension_annotations(self) -> None:
         try:
@@ -1668,9 +1668,19 @@ class SvgWriter:
         # if annotation can't fit offset text to the right of marker
         text_position = mid if sheet_dimension > 5 else (end + (3 * vector.normalized()))
         if place:  # fork: from dimension_places
-            text_position = start + vector.normalized() * place[0] + perpendicular * place[1] * dimension_row.ROW
+            along = vector.normalized()
+            text_position = start + along * place[0] + perpendicular * place[1]
+            leader = [start + along * a + perpendicular * b for a, b in place[2] or ()]
         angle = math.degrees(vector.angle_signed(Vector((1, 0))))
 
+        if place and leader:  # before the line: the DXF takes a line and the text after it for one dimension
+            self.svg.add(
+                self.svg.path(
+                    d="M" + " L".join(f"{p.x},{p.y}" for p in leader),
+                    class_=" ".join((*classes, "dimension-leader")),
+                    style="marker-start: none; marker-end: none; fill: none",
+                )
+            )
         line = self.svg.line(start=start, end=end, class_=" ".join(classes))
         self.svg.add(line)
 

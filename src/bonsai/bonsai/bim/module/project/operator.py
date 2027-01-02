@@ -1530,6 +1530,8 @@ class LoadProjectElements(bpy.types.Operator):
         tool.Project.set_default_context()
         tool.Project.set_default_modeling_dimensions()
         tool.Root.reload_grid_decorator()
+        # fork: line weights saved in the IFC came back only with a .blend; without one every drawing got the defaults
+        bpy.ops.bim.load_layer_styles_from_ifc()
         # fork: Blocks are stored in the IFC as groups; rebuild their anchors and tags.
         try:
             from bonsai.bim.module.block import ifc_store as block_ifc_store
