@@ -48,7 +48,10 @@ def now_in(drawing) -> tuple[set[str], bool]:
     kinds, own = set(), False
     group = tool.Drawing.get_drawing_group(drawing)
     for annotation in tool.Drawing.get_group_elements(group) if group else ():
-        if not annotation.is_a("IfcAnnotation") or annotation.ObjectType not in ("TEXT", "TEXT_LEADER"):
+        if not annotation.is_a("IfcAnnotation") or ifcopenshell.util.element.get_predefined_type(annotation) not in (
+            "TEXT",
+            "TEXT_LEADER",
+        ):
             continue
         if kind := autotag.tag_category(annotation):
             kinds.add(kind)

@@ -113,6 +113,7 @@ modules = {
     "callout": None,  # fork: Utsnitt, detail callouts from plans (bim/module/callout)
     "sheet_view": None,  # fork: open a sheet in the 3D view and place its views (bim/module/sheet_view)
     "sheet_series": None,  # fork: Planark i serie (bim/module/sheet_series)
+    "auto_dimension": None,  # fork: dimensions all rooms of a plan by themselves (bim/module/auto_dimension)
     "dim_chain": None,  # fork: Måttkedja, automatic dimension chains (bim/module/dim_chain)
     "draw_dimension": None,  # fork: dimensions that know what they measure (bim/module/draw_dimension)
     "room_finish": None,  # fork: Ytskikt i rum, IfcCovering per room side (bim/module/room_finish)

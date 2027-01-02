@@ -53,7 +53,7 @@ ALSO = {
     "Footing": "grund sula", "Pile": "påle", "Pipe": "rör", "Duct": "kanal", "Cable Carrier": "kabelstege",
     "Length": "measure mät längd", "Area": "measure mät yta", "Clear All": "measurements mått rensa",
     "Hide": "göm dölj", "Unhide All": "show visa", "Add Clipping Plane": "cut section snitt klipp", "Copy": "kopiera",
-    "Dimension": "måttsätt mått", "Dimension Chain": "måttkedja mått", "Text": "skriv", "New View": "drawing ritning vy",
+    "Dimension": "måttsätt mått", "Dimension Chain": "måttkedja mått", "Dimension All Rooms": "måttsätt mått rum automatiskt", "Text": "skriv", "New View": "drawing ritning vy",
     "Title Block": "namnruta stämpel", "Revision Cloud": "moln molning ändring revidering", "Cloud Around": "moln molning ändring", "New PM": "ändrings-pm ändring revidering change memo", "Drawing List": "ritningsförteckning handlingsförteckning", "Changes": "ändringar revideringar pm", "Publish": "pdf print skriv ut", "Save": "spara", "Link IFC": "länka",
     "Picture from Here": "image render perspective bild foto perspektiv", "Exploded View": "axonometry sprängskiss",
     "Daylight": "dagsljus ljus fönster df", "Energy": "energi u-värde u-value primärenergi klimatskal", "Fire": "brand utrymning brandcell",

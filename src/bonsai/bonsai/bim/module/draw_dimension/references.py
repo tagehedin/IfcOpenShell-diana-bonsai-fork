@@ -82,7 +82,7 @@ def of_drawing() -> dict[int, list]:
     out = {}
     group = tool.Drawing.get_drawing_group(tool.Ifc.get_entity(camera))
     for element in tool.Drawing.get_group_elements(group) if group else ():
-        if element.is_a("IfcAnnotation") and element.ObjectType == "DIMENSION":
+        if element.is_a("IfcAnnotation") and ifcopenshell.util.element.get_predefined_type(element) == "DIMENSION":
             if text := ifcopenshell.util.element.get_pset(element, PSET, NAME):
                 try:
                     out[element.id()] = json.loads(text)

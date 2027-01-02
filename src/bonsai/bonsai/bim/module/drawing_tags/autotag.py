@@ -1101,7 +1101,10 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
     ours: dict[tuple[int, str], list] = {}
     hand_tagged: set[int] = set()
     for annotation in tool.Drawing.get_group_elements(group):
-        if not annotation.is_a("IfcAnnotation") or annotation.ObjectType not in ("TEXT", "TEXT_LEADER"):
+        if not annotation.is_a("IfcAnnotation") or ifcopenshell.util.element.get_predefined_type(annotation) not in (
+            "TEXT",
+            "TEXT_LEADER",
+        ):
             continue
         product = tool.Drawing.get_assigned_product(annotation)
         category = tag_category(annotation)

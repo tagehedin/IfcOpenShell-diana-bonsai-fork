@@ -23,6 +23,7 @@ from __future__ import annotations
 import blf
 import bpy
 import gpu
+import ifcopenshell.util.element
 import numpy as np
 from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
@@ -161,7 +162,7 @@ class DrawDimension(bpy.types.Operator):
         out = []
         group = tool.Drawing.get_drawing_group(tool.Ifc.get_entity(self.paper.camera))
         for element in tool.Drawing.get_group_elements(group) if group else ():
-            if element.is_a("IfcAnnotation") and element.ObjectType == "DIMENSION":
+            if element.is_a("IfcAnnotation") and ifcopenshell.util.element.get_predefined_type(element) == "DIMENSION":
                 if there := references.line(element.id()):
                     ends = self.paper.flat(there[1])[[0, -1]]
                     if (long := np.linalg.norm(ends[1] - ends[0])) > 1e-6:

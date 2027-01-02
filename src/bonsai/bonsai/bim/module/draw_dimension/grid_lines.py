@@ -96,7 +96,7 @@ def own(drawing) -> list:
         e
         for e in (tool.Drawing.get_group_elements(group) if group else ())
         if e.is_a("IfcAnnotation")
-        and e.ObjectType == "DIMENSION"
+        and ifcopenshell.util.element.get_predefined_type(e) == "DIMENSION"
         and ifcopenshell.util.element.get_pset(e, PSET, NAME) == OF_THE_GRID
     ]
 

@@ -486,7 +486,7 @@ def _choose_bubbles() -> None:
 
 
 def _is_text(obj, element) -> bool | None:
-    return element.ObjectType in ("TEXT", "TEXT_LEADER") or None
+    return ifcopenshell.util.element.get_predefined_type(element) in ("TEXT", "TEXT_LEADER") or None
 
 
 def _is_cloud(obj, element) -> bool | None:

@@ -60,7 +60,7 @@ def _measured(guid: str) -> dict[int, list]:
     """{annotation: its points} of every dimension to this wall, in all drawings."""
     out = {}
     for element in tool.Ifc.get().by_type("IfcAnnotation"):
-        if element.ObjectType == "DIMENSION":
+        if ifcopenshell.util.element.get_predefined_type(element) == "DIMENSION":
             text = ifcopenshell.util.element.get_pset(element, references.PSET, references.NAME)
             if text and guid in text:
                 try:

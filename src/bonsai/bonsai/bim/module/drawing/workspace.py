@@ -332,7 +332,8 @@ class Hotkey(bpy.types.Operator, tool.Ifc.Operator):
             if related_entity and related_entity.is_a("IfcAnnotation"):
                 continue
             if related_entity and any(
-                annotation in drawing_annotations and annotation.ObjectType == object_type
+                annotation in drawing_annotations
+                and ifcopenshell.util.element.get_predefined_type(annotation) == object_type
                 for rel in getattr(related_entity, "ReferencedBy", []) or []
                 if rel.is_a("IfcRelAssignsToProduct")
                 for annotation in rel.RelatedObjects

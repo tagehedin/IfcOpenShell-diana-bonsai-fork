@@ -95,7 +95,9 @@ def of_file() -> dict[int, tuple[list, list]]:
         return _known[1]
     out = {}
     for element in tool.Ifc.get().by_type("IfcAnnotation"):
-        if element.ObjectType == "DIMENSION" and (pset := ifcopenshell.util.element.get_pset(element, references.PSET)):
+        if ifcopenshell.util.element.get_predefined_type(element) == "DIMENSION" and (
+            pset := ifcopenshell.util.element.get_pset(element, references.PSET)
+        ):
             try:
                 measured, locks = json.loads(pset.get(references.NAME) or "[]"), json.loads(pset.get(NAME) or "[]")
             except ValueError:

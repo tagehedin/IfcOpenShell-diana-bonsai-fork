@@ -3593,7 +3593,7 @@ class OverrideModeSetObject(bpy.types.Operator, tool.Ifc.Operator):
             "ELEVATION",
         }
 
-        return element.ObjectType in annotation_types_with_order
+        return ifcopenshell.util.element.get_predefined_type(element) in annotation_types_with_order
 
 
 class DirectProfileEdit(bpy.types.Operator, tool.Ifc.Operator):
@@ -4526,7 +4526,7 @@ class ImportRepresentationItems(bpy.types.Operator, tool.Ifc.Operator):
         if (
             element
             and element.is_a("IfcAnnotation")
-            and element.ObjectType
+            and ifcopenshell.util.element.get_predefined_type(element)
             in {
                 "TEXT_LEADER",
                 "DIMENSION",

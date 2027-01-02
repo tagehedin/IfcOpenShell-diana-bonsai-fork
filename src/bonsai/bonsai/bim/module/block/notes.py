@@ -122,7 +122,10 @@ class Job:
         self.tags: dict[tuple[int, str], list] = {}
         self.earlier: list[tuple] = []  # (annotation, its points)
         for annotation in tool.Drawing.get_group_elements(self.group):
-            if not annotation.is_a("IfcAnnotation") or annotation.ObjectType in KEPT_OUT:
+            if (
+                not annotation.is_a("IfcAnnotation")
+                or ifcopenshell.util.element.get_predefined_type(annotation) in KEPT_OUT
+            ):
                 continue
             obj = tool.Ifc.get_object(annotation)
             if not isinstance(obj, bpy.types.Object):
@@ -276,7 +279,11 @@ class Job:
             measures = [self._measure(one, copy, way) for one in measures]
         ends = frame.to_plane(rows[0][-1]), frame.to_plane(rows[0][0])
         along = Vector((ends[0][0] - ends[1][0], ends[0][1] - ends[1][1]))
-        if note["annotation"].ObjectType == "DIMENSION" and len(rows) == 1 and not _reads(along):
+        if (
+            ifcopenshell.util.element.get_predefined_type(note["annotation"]) == "DIMENSION"
+            and len(rows) == 1
+            and not _reads(along)
+        ):
             rows[0].reverse()
             measures = measures[::-1] if measures is not None else None
         origin = frame.to_plane(rows[0][0])
@@ -299,7 +306,7 @@ class Job:
         obj.matrix_world = matrix
         (tool.Blender.get_object_bim_props(self.camera).collection or bpy.context.scene.collection).objects.link(obj)
         source = note["annotation"]
-        made = tool.Ifc.run("root.create_entity", ifc_class="IfcAnnotation", predefined_type=source.ObjectType, name=source.Name)  # fmt: skip
+        made = tool.Ifc.run("root.create_entity", ifc_class="IfcAnnotation", predefined_type=ifcopenshell.util.element.get_predefined_type(source), name=source.Name)  # fmt: skip
         tool.Root.set_object_name(obj, made)
         tool.Ifc.link(made, obj)
         r = note["representation"]

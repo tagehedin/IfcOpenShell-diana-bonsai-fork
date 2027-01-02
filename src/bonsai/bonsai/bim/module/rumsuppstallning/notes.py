@@ -292,12 +292,15 @@ def _place_now(element) -> list[float]:
     points = [(0.0, 0.0, 0.0)]
     if obj is not None:
         m = np.array(tool.Surveyor.get_absolute_matrix(obj))
-        if element.ObjectType in ("DIMENSION", "SECTION_LEVEL") and obj.type == "CURVE":
+        if (
+            ifcopenshell.util.element.get_predefined_type(element) in ("DIMENSION", "SECTION_LEVEL")
+            and obj.type == "CURVE"
+        ):
             points = [tuple(p.co[:3]) for s in obj.data.splines for p in s.points]
     else:
         m = ifcopenshell.util.placement.get_local_placement(element.ObjectPlacement).astype(float)
         m[:3, 3] *= unit
-        if element.ObjectType in ("DIMENSION", "SECTION_LEVEL"):
+        if ifcopenshell.util.element.get_predefined_type(element) in ("DIMENSION", "SECTION_LEVEL"):
             curve = element.Representation.Representations[0].Items[0].Elements[0]
             found = (
                 curve.Points.CoordList if curve.is_a("IfcIndexedPolyCurve") else [p.Coordinates for p in curve.Points]

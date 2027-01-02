@@ -20,6 +20,7 @@
 drawing is open; Annotate on the bar takes it away and brings it back. The tools are Bonsai's own and the fork's."""
 
 import bpy
+import ifcopenshell.util.element
 
 import bonsai.tool as tool
 from bonsai.bim.module.project import hidden_list
@@ -33,6 +34,7 @@ GROUPS = (
     (
         "Dimensions",
         (
+            ("rooms", "All Rooms", "Dimension every room of this plan: length and width, doors and the ends of walls. Choose the whole plan or one apartment. Press again after changes: what you have drawn or moved yourself stays", [FRAME, [(12, 4), (12, 11)], [(6, 14), (18, 14)], [(7, 12), (7, 16)], [(17, 12), (17, 16)]]),
             ("chain", "Chain", "Dimension the selected walls: ends, openings and walls that meet them, outside the building. Only in plans", [[(3, 15), (21, 15)], [(4, 11), (4, 19)], [(10, 11), (10, 19)], [(14, 11), (14, 19)], [(20, 11), (20, 19)]]),
             ("DIMENSION", "Dimension", "Click two corners or faces, then where the line goes. M takes the middle of a thing, S measures to the studs. Select what it measures to type another distance", TICKS),
             ("grid", "Grid", "Dimension the grid of this plan, outside the building. Press again when the grid has changed", [[(7, 8), (7, 21)], [(17, 8), (17, 21)], [(3, 13), (21, 13)], ((7, 5), 3), ((17, 5), 3)]),
@@ -113,7 +115,7 @@ def start(context, key: str, operator) -> None:
         operator.report({"WARNING"}, "Open the drawing to write on first")
         return
     menus.show(drawing_menu.MODE, "")
-    names = {"chain": "fork_dimension_chain", "grid": "fork_dimension_grid", "walls": "dimension_to_walls", "tags": "fork_simple_tags", "callout": "fork_callout_frame", "copies": "fork_block_notes", "DIMENSION": "fork_draw_dimension", "least": "fork_draw_clear_space", "turning": "fork_draw_turning_circle", "possible": "fork_draw_possible_door", "REVISION_CLOUD": "fork_draw_cloud", "cloud_around": "fork_draw_cloud"}  # fmt: skip
+    names = {"rooms": "fork_auto_dimension", "chain": "fork_dimension_chain", "grid": "fork_dimension_grid", "walls": "dimension_to_walls", "tags": "fork_simple_tags", "callout": "fork_callout_frame", "copies": "fork_block_notes", "DIMENSION": "fork_draw_dimension", "least": "fork_draw_clear_space", "turning": "fork_draw_turning_circle", "possible": "fork_draw_possible_door", "REVISION_CLOUD": "fork_draw_cloud", "cloud_around": "fork_draw_cloud"}  # fmt: skip
     if key in names:
         settings = {"around": True} if key == "cloud_around" else {}
         getattr(bpy.ops.bim, names[key])("INVOKE_DEFAULT", True, **settings)
@@ -129,7 +131,7 @@ def tiles() -> list[Tile]:
     """For Do Anything."""
     return [
         Tile(
-            {"chain": "Dimension Chain", "grid": "Dimension the Grid"}.get(key, name),
+            {"rooms": "Dimension All Rooms", "chain": "Dimension Chain", "grid": "Dimension the Grid"}.get(key, name),
             lambda context, operator, key=key: start(context, key, operator),
         )
         for key, (_key, name, _about, _icon) in TOOLS.items()
@@ -208,13 +210,18 @@ def _usable(key: str) -> bool:
         from bonsai.bim.module.block import notes
 
         return notes.source(bpy.context) is not None
+    if key == "rooms":
+        return (_drawing() or ("", ""))[1] == "PLAN_VIEW"
     if key not in ("chain", "walls", "cloud_around"):
         return True
     selected = [e for obj in bpy.context.selected_objects[:200] if (e := tool.Ifc.get_entity(obj))]
     if key == "cloud_around":
         return bool(selected)
     if key == "walls":
-        return any(e.is_a("IfcAnnotation") and e.ObjectType == "DIMENSION" for e in selected)
+        return any(
+            e.is_a("IfcAnnotation") and ifcopenshell.util.element.get_predefined_type(e) == "DIMENSION"
+            for e in selected
+        )
     now = _drawing()
     return now is not None and now[1] == "PLAN_VIEW" and any(e.is_a("IfcWall") for e in selected)
 
@@ -224,7 +231,8 @@ def _draw_hints(s, element, right: float, top: float) -> None:
     from . import overlay as o
 
     u, size = s.u, 11 * s.u
-    kind = "LEVEL" if (element.ObjectType or "") in ("PLAN_LEVEL", "SECTION_LEVEL") else element.ObjectType
+    kind = ifcopenshell.util.element.get_predefined_type(element)
+    kind = "LEVEL" if kind in ("PLAN_LEVEL", "SECTION_LEVEL") else kind
     name = TOOLS[kind][1] if kind in TOOLS else "Annotation"
     lines = (("Click", "choose a point"), ("G", "move it, hold Ctrl to snap"), ("E", "one more point from it"), ("X", "take it away"))  # fmt: skip
     wide, tall = 252 * u, (30 + 19 * len(lines) + 42) * u

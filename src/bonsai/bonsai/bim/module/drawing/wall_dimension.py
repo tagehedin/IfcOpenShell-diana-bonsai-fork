@@ -30,6 +30,7 @@ and beside it is a point, as Revit/ArchiCAD dimension "entire walls". The chain 
 from __future__ import annotations
 
 import bpy
+import ifcopenshell.util.element
 import numpy as np
 import shapely
 from mathutils import Vector
@@ -255,7 +256,7 @@ class DimensionToWalls(bpy.types.Operator, tool.Ifc.Operator):
             if o.type == "CURVE"
             and (e := tool.Ifc.get_entity(o))
             and e.is_a("IfcAnnotation")
-            and e.ObjectType == "DIMENSION"
+            and ifcopenshell.util.element.get_predefined_type(e) == "DIMENSION"
         ]
         if not objs:
             self.report({"WARNING"}, "Select one or more dimensions")
@@ -272,7 +273,7 @@ class DimensionToWalls(bpy.types.Operator, tool.Ifc.Operator):
 def draw_button(self, context):
     obj = context.active_object
     e = obj and tool.Ifc.get_entity(obj)
-    if e and e.is_a("IfcAnnotation") and e.ObjectType == "DIMENSION":
+    if e and e.is_a("IfcAnnotation") and ifcopenshell.util.element.get_predefined_type(e) == "DIMENSION":
         self.layout.operator("bim.dimension_to_walls", icon="SNAP_EDGE")
 
 

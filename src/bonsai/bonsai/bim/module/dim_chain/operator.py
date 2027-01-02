@@ -66,7 +66,7 @@ def _dimensions(group) -> list:
     """The dimensions of the open drawing and their points in plan."""
     out = []
     for element in tool.Drawing.get_group_elements(group):
-        if element.is_a("IfcAnnotation") and element.ObjectType == "DIMENSION":
+        if element.is_a("IfcAnnotation") and ifcopenshell.util.element.get_predefined_type(element) == "DIMENSION":
             obj = tool.Ifc.get_object(element)
             if isinstance(obj, bpy.types.Object) and isinstance(obj.data, bpy.types.Curve):
                 points = [tuple((obj.matrix_world @ p.co.xyz).xy) for s in obj.data.splines for p in s.points]

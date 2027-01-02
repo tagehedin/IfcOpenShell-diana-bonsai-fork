@@ -1069,9 +1069,10 @@ class Geometry(bonsai.core.tool.Geometry):
         cls, element: ifcopenshell.entity_instance, representation: ifcopenshell.entity_instance
     ) -> Union[str, None]:
         if element.is_a("IfcAnnotation"):
-            if element.ObjectType == "TEXT":
+            kind = ifcopenshell.util.element.get_predefined_type(element)  # fork: in IFC4X3 TEXT is a type of its own
+            if kind == "TEXT":
                 return "IfcTextLiteral"
-            elif element.ObjectType == "TEXT_LEADER":
+            elif kind == "TEXT_LEADER":
                 return "IfcGeometricCurveSet/IfcTextLiteral"
 
         material = ifcopenshell.util.element.get_material(element)
@@ -2674,7 +2675,7 @@ class Geometry(bonsai.core.tool.Geometry):
 
         # ADD THIS AT THE END - Store initial vertex order for annotations
         if rep_obj and (element := tool.Ifc.get_entity(rep_obj)):
-            if element.is_a("IfcAnnotation") and element.ObjectType in {
+            if element.is_a("IfcAnnotation") and ifcopenshell.util.element.get_predefined_type(element) in {
                 "TEXT_LEADER",
                 "DIMENSION",
                 "RADIUS",
