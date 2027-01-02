@@ -30,6 +30,9 @@ import ifcopenshell.api.pset
 import ifcopenshell.api.root
 import ifcopenshell.util.element
 import numpy as np
+import shapely
+import shapely.ops
+from mathutils import Vector
 
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets.operator import TwoClicks
@@ -39,20 +42,21 @@ from bonsai.bim.module.model.polyline import PolylineOperator
 from . import operator as finish
 
 
-def direction(room) -> np.ndarray:
-    """Unit vector along the longest straight side of a room."""
+def direction(room, start) -> np.ndarray:
+    """Unit vector along the longest straight side of a room, of those that the area starts at if there are any: the
+    walls of a room may run in more than one direction."""
     from . import logic
 
-    a, b = max(logic.merge_collinear(logic.edges(room)), key=lambda e: float(np.linalg.norm(np.subtract(e[1], e[0]))))
+    sides, here = logic.merge_collinear(logic.edges(room)), shapely.Point(start[0], start[1])
+    beside = [s for s in sides if shapely.LineString([p[:2] for p in s]).distance(here) < 0.05]
+    a, b = max(beside or sides, key=lambda e: float(np.linalg.norm(np.subtract(e[1], e[0]))))
     d = np.subtract(b, a)[:2].astype(float)
     return d / np.linalg.norm(d)
 
 
 def area_in_room(room, a, b):
     """The box with opposite corners a and b, squared to the room and cut to it: its largest piece, or None."""
-    import shapely
-
-    u = direction(room)
+    u = direction(room, a)
     v = np.array((-u[1], u[0]))
     a, d = np.array(a[:2], float), np.subtract(b[:2], a[:2])
     du, dv = u * (d @ u), v * (d @ v)
@@ -60,6 +64,30 @@ def area_in_room(room, a, b):
         return None
     parts = finish.polygons(shapely.Polygon((a, a + du, a + du + dv, a + dv)).intersection(room))
     return max(parts, key=lambda p: p.area) if parts else None
+
+
+def corner_at(room, a, towards, across, width: float, depth: float) -> np.ndarray:
+    """The corner opposite a of a box of this size, squared to the room, on the side of a where towards lies.
+    across: the direction to the right on the screen; the width is the side that runs most along it."""
+    u = direction(room, a)
+    v = np.array((-u[1], u[0]))
+    across = np.array(across[:2], float)
+    if abs(u @ across) < abs(v @ across):
+        u, v = v, u
+    d = np.subtract(towards[:2], a[:2])
+    near = shapely.ops.nearest_points(room, shapely.Point(a[0], a[1]))[0]
+    # a corner of the wall behind the tiles was pointed out: the size counts from where the room begins
+    a = np.array(near.coords[0] if near.distance(shapely.Point(a[0], a[1])) < 0.05 else a[:2], float)[:2]
+    return a + u * width * (1 if d @ u >= 0 else -1) + v * depth * (1 if d @ v >= 0 else -1)
+
+
+def read_size(text: str) -> tuple[float, float] | None:
+    """(width, depth) in metres of "1500x550", in millimetres."""
+    try:
+        width, depth = (float(part.replace(",", ".")) / 1000 for part in text.lower().split("x"))
+    except ValueError:
+        return None
+    return (width, depth) if width >= 0.05 and depth >= 0.05 else None
 
 
 def rooms_of(storey) -> list[tuple]:
@@ -121,6 +149,8 @@ class FloorArea(bpy.types.Operator):
         choices = [item[0] for item in _floor_items(self, context)]
         if self.finish not in choices:  # nothing chosen yet, or a finish of another project
             self.finish = choices[0]
+        if laid := finish.usual_thickness():  # level with the floor it is laid in
+            self.thickness_mm = laid
         return context.window_manager.invoke_props_dialog(self, width=360, confirm_text="Draw")
 
     def draw(self, context):
@@ -141,6 +171,7 @@ class DrawFloorArea(bpy.types.Operator, TwoClicks, finish.FinishBuilder, tool.If
     bl_idname = "bim.fork_floor_area_draw"
     bl_label = "Draw Floor Area"
     bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+    more_keys = {"Or Type Its Size, as 1500x550": {"icons": True, "keys": ["EVENT_X"]}}
 
     finish: bpy.props.StringProperty(options={"HIDDEN"})
     new_name: bpy.props.StringProperty(options={"HIDDEN"})
@@ -155,6 +186,9 @@ class DrawFloorArea(bpy.types.Operator, TwoClicks, finish.FinishBuilder, tool.If
 
         self.rooms = rooms_of(current_storey(context))
         self.outline: list = []
+        self.size = ""  # as it is typed, from the x on
+        self.at = (0, 0)
+        self.writer = bpy.types.SpaceView3D.draw_handler_add(self._write_size, (), "WINDOW", "POST_PIXEL")
         self.handler = bpy.types.SpaceView3D.draw_handler_add(self._draw_outline, (), "WINDOW", "POST_VIEW")
         try:
             return super()._invoke(context, event)
@@ -162,12 +196,75 @@ class DrawFloorArea(bpy.types.Operator, TwoClicks, finish.FinishBuilder, tool.If
             self._stop_drawing()
             raise
 
+    def _opposite(self, context):
+        """The corner that the typed size leads to, or the place under the pointer."""
+        start, pointer, size = self._points()[0], self.snapping_points[0]["point"], read_size(self.size)
+        if size is None:
+            return pointer
+        towards, across = pointer, context.region_data.view_rotation @ Vector((1, 0, 0))
+        found = best(self.rooms, start, towards)
+        if found is None:  # the pointer is still on the first corner: the room that it is a corner of
+            nearby = [start + Vector((x, y, 0.0)) for x in (0.3, -0.3) for y in (0.3, -0.3)]
+            tried = [(b[2].area, p, b) for p in nearby if (b := best(self.rooms, start, p))]
+            if not tried:
+                return pointer
+            _area, towards, found = max(tried, key=lambda t: t[0])
+        room = next(room for space, room, _z in self.rooms if space == found[0])
+        return Vector((*corner_at(room, start, towards, across, *size), 0.0))
+
+    def _type_size(self, context, event):
+        """Once there is an x in what is typed, it is a size. Returns a result for modal, or None."""
+        if not self.size:
+            typed = "".join(self.number_input) if self.tool_state.is_input_on and self.input_type == "D" else ""
+            if event.value != "PRESS" or event.ascii.lower() not in ("x", "*") or not self._points():
+                return None
+            if not typed.strip().replace(",", ".").replace(".", "", 1).isdigit():
+                return None
+            self.size = typed.strip() + "x"
+            self.at = event.mouse_region_x, event.mouse_region_y
+            tool.Blender.update_viewport()
+            return {"RUNNING_MODAL"}
+        self.at = event.mouse_region_x, event.mouse_region_y
+        if event.type in {"MOUSEMOVE", "INBETWEEN_MOUSEMOVE", "MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
+            self.handle_mouse_move(context, event)
+            return {"RUNNING_MODAL"} if "MOVE" in event.type else {"PASS_THROUGH"}
+        if event.value != "PRESS":
+            return {"RUNNING_MODAL"}
+        tool.Blender.update_viewport()
+        if event.type == "BACK_SPACE":
+            self.size = self.size[:-1] if not self.size.endswith("x") else ""
+        elif event.type in {"RET", "NUMPAD_ENTER", "SPACE", "LEFTMOUSE"} and read_size(self.size):
+            start, end = self._points()[0], self._opposite(context)
+            self.tool_state.plane_method = None
+            self.cleanup(context)
+            self.stop_drawing()
+            return self.build(context, start, end)
+        elif event.type in {"ESC", "RIGHTMOUSE"}:
+            self.size = ""
+        elif event.ascii and event.ascii in "0123456789.,":
+            self.size += event.ascii
+        return {"RUNNING_MODAL"}
+
+    def _write_size(self):
+        try:
+            text, at = self.size, self.at
+        except ReferenceError:  # the operator is gone
+            return
+        if text:
+            import blf
+
+            u = bpy.context.preferences.system.ui_scale
+            blf.size(0, 16 * u)
+            blf.color(0, 0.1, 0.45, 0.95, 1.0)
+            blf.position(0, at[0] + 18 * u, at[1] + 18 * u, 0)
+            blf.draw(0, f"{text.replace('x', ' x ')} mm")
+
     def _modal(self, context, event):
         result = {"CANCELLED"}  # also when an error stops the tool
         try:
-            result = super()._modal(context, event)
-            points = self._points()
-            found = best(self.rooms, points[0], self.snapping_points[0]["point"]) if points else None
+            result = self._type_size(context, event) or super()._modal(context, event)
+            points = self._points() if "RUNNING_MODAL" in result or "PASS_THROUGH" in result else []
+            found = best(self.rooms, points[0], self._opposite(context)) if points else None
             self.outline = []
             if found and "RUNNING_MODAL" in result:
                 _, z, shape = found
@@ -180,9 +277,10 @@ class DrawFloorArea(bpy.types.Operator, TwoClicks, finish.FinishBuilder, tool.If
         return result
 
     def _stop_drawing(self):
-        if self.handler is not None:
-            bpy.types.SpaceView3D.draw_handler_remove(self.handler, "WINDOW")
-            self.handler = None
+        for kept in ("handler", "writer"):
+            if getattr(self, kept, None) is not None:
+                bpy.types.SpaceView3D.draw_handler_remove(getattr(self, kept), "WINDOW")
+                setattr(self, kept, None)
 
     def _draw_outline(self):
         try:

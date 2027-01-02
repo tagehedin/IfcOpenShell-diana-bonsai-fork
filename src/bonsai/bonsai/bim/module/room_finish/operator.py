@@ -199,6 +199,15 @@ def thickness_of(covering_type) -> float:
     return 0.0
 
 
+def usual_thickness() -> float:
+    """mm: as the floor that was laid last; 0 when there is none yet."""
+    kind = ifcopenshell.util.element.get_predefined_type
+    floors = [c for c in tool.Ifc.get().by_type("IfcCovering") if kind(c) == "FLOORING"]
+    last = max(floors, key=lambda c: c.id(), default=None)
+    covering_type = ifcopenshell.util.element.get_type(last) if last is not None else None
+    return thickness_of(covering_type) if covering_type is not None else 0.0
+
+
 def take_thickness(self, context) -> None:
     """The chosen finish is laid as thick as it is elsewhere."""
     if self.finish.isdigit() and (thick := thickness_of(tool.Ifc.get().by_id(int(self.finish)))):

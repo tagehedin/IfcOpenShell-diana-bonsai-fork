@@ -731,6 +731,12 @@ def _set_axis_distance(metres: float) -> None:
     bpy.ops.bim.fork_grid_change("EXEC_DEFAULT", True, what="DISTANCE", value=metres * 1000)
 
 
+def _has_pattern(obj, element) -> bool | None:
+    from bonsai.bim.module.surface_pattern import core
+
+    return True if any(core.sides(element)) else None
+
+
 def _read_grid() -> None:
     """An axis is no object of its own in IFC: what is known is known about its grid."""
     from bonsai.bim.module.axis_grid import builder
@@ -906,6 +912,8 @@ ITEMS = {
     "PANE_HINGES": Item("Swap Hinges", BUTTON, None, _pane("fork_curtain_wall_flip", what="HAND"), "The hinges go to the other post"),
     "PANE_DONE": Item("Done", BUTTON, None, _leave_panes, "Out of the wall again (Esc)"),
     "FLOOR_WITHIN": Item("Fill Between", BUTTON, None, _hotkey("S_A"), "Make one of the chosen type inside these walls"),
+    "PATTERN": Item("Tiles or Boards", BUTTON, None, _run("fork_surface_pattern"), "The size of the tiles or boards. Every surface of this material shows them, also in drawings"),
+    "PATTERN_AT": Item("Move Pattern", BUTTON, _has_pattern, _run("fork_surface_pattern_place"), "Click where a tile's corner shall be, then the way the courses run"),
     "UP_TO": Item("Walls Up to It", BUTTON, None, _run("extend_walls_to_underside"), "Let the walls end against the underside"),
     "OPEN_VIEW": Item("Open View", BUTTON, _leads_to_view, _open_view, "Go to the drawing this mark stands for"),
     "TEXT": Item("Edit Text", BUTTON, _is_text, _run("edit_text_popup")),
@@ -987,7 +995,11 @@ CARDS = (
             "COPY",
         ),
     ),
-    ("IfcCovering", "Covering", ("TYPE", "STOREY", "ABOVE", "THICKNESS", "OUTLINE", "HOLE", "FILL_HOLE", "COPY")),
+    (
+        "IfcCovering",
+        "Covering",
+        ("TYPE", "STOREY", "ABOVE", "THICKNESS", "OUTLINE", "HOLE", "FILL_HOLE", "PATTERN", "PATTERN_AT", "COPY"),
+    ),
     ("IfcCurtainWall", "Curtain Wall", ("GLASS_HEIGHT", "PANELS", "EDIT_GLASS", "STOREY", "COPY")),
     (
         "IfcColumn",

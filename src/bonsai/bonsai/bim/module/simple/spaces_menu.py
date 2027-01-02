@@ -320,8 +320,27 @@ def _watch():
     return 1.0
 
 
+@bpy.app.handlers.persistent
+def undone(*_args) -> None:
+    """Ctrl+Z may go back to before Spaces was entered, when the rooms were hidden."""
+    if _here[1] and not bpy.app.timers.is_registered(_show_again):
+        bpy.app.timers.register(_show_again, first_interval=0.05)
+
+
+def _show_again():
+    from . import modes
+
+    look_again()
+    if tool.Ifc.get() is not None and _kept():
+        if any(modes.mode_of(w.workspace) in FROM_ABOVE for w in bpy.context.window_manager.windows):
+            _show_it()
+    return None
+
+
 def stop() -> None:
     ForkRaycast.view_planes = []
+    if bpy.app.timers.is_registered(_show_again):
+        bpy.app.timers.unregister(_show_again)
     if bpy.app.timers.is_registered(_watch):
         bpy.app.timers.unregister(_watch)
 

@@ -184,12 +184,17 @@ def register():
     log.register()
     look.register()
     bpy.app.handlers.load_post.append(modes.opened)
+    bpy.app.handlers.undo_post.append(spaces_menu.undone)
+    bpy.app.handlers.redo_post.append(spaces_menu.undone)
     visibility_why.register_checker("spaces", spaces_menu.why_not_seen)
 
 
 def unregister():
     look.unregister()
     log.unregister()
+    for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if spaces_menu.undone in handlers:
+            handlers.remove(spaces_menu.undone)
     if modes.opened in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(modes.opened)
     keys.unregister()

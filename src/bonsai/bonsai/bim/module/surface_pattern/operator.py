@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 import bpy
 import ifcopenshell.api.material
@@ -158,6 +159,8 @@ class SetSurfacePattern(bpy.types.Operator, tool.Ifc.Operator):
             self.kind = "TILES" if now.height else "BOARDS"
             self.bond = min(("0", "0.5", "0.3333"), key=lambda b: abs(float(b) - now.shift))
             break
+        else:
+            self._size_from_name(selected(context)[0])
         return context.window_manager.invoke_props_dialog(self, width=320)
 
     def draw(self, context):
@@ -174,6 +177,14 @@ class SetSurfacePattern(bpy.types.Operator, tool.Ifc.Operator):
         if self.kind == "TILES":
             layout.prop(self, "bond")
         layout.row().prop(self, "across", expand=True)
+
+    def _size_from_name(self, element) -> None:
+        """Most tiles are called what they measure: Klinker 300x300."""
+        element_type = ifcopenshell.util.element.get_type(element)
+        for name in (getattr(element_type, "Name", None), element.Name):
+            if found := re.search(r"(\d{2,4})\s*[x×]\s*(\d{2,4})", name or ""):
+                self.kind, self.width, self.height = "TILES", float(found[1]), float(found[2])
+                return
 
     def _execute(self, context):
         file, elements = tool.Ifc.get(), selected(context)
