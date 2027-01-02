@@ -2741,28 +2741,12 @@ class EditLink(bpy.types.Operator, tool.Ifc.Operator):
         with open(filepath.with_suffix(".ifc.cache.json"), "r") as f:
             metadata = json.load(f)
 
-        rot = ifcopenshell.util.shape_builder.np_rotation_matrix(
-            radians(-float(metadata["model_project_north"])), 4, "Z"
-        )
-        global_matrix = rot @ np.eye(4)
-        global_matrix[:, 3][:3] = [float(o) for o in metadata["model_origin_si"].split(",")]
+        # fork 2027-01-02: in one place with tool.Project.calculate_link_matrix
+        from bonsai.bim.module.project import link_place
 
-        gprops = tool.Georeference.get_georeference_props()
-        rot = ifcopenshell.util.shape_builder.np_rotation_matrix(radians(-float(gprops.model_project_north)), 4, "Z")
-        local_matrix = rot @ np.eye(4)
-        local_matrix[:, 3][:3] = [float(o) for o in gprops.model_origin_si.split(",")]
-
-        # obj_matrix is typically calculated as:
-        # obj_matrix = np.linalg.inv(local_matrix) @ transformation @ global_matrix
-        identity_blender_matrix = np.linalg.inv(local_matrix) @ global_matrix
-        if np.allclose(np.array(new_obj_matrix), identity_blender_matrix, atol=1e-5):
-            link.has_transformation = False
-            transformation = ",".join(map(str, np.eye(4).reshape(-1)))
-        else:
-            transformed_global_matrix = local_matrix @ np.array(new_obj_matrix)
-            transformation = transformed_global_matrix @ np.linalg.inv(global_matrix)
-            link.has_transformation = True
-            transformation = ",".join(map(str, transformation.reshape(-1)))
+        moved = link_place.moved_by(link_place.ours(), metadata, np.array(new_obj_matrix, float))
+        link.has_transformation = moved is not None
+        transformation = ",".join(map(str, (np.eye(4) if moved is None else moved).reshape(-1)))
 
         if tool.Ifc.get() and (reference := tool.Project.get_link_reference(link)) is not None:  # fork: stale id
             reference[1] = transformation

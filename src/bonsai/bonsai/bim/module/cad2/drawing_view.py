@@ -58,6 +58,7 @@ from mathutils import Vector
 import bonsai.tool as tool
 from bonsai.bim.module.cad2 import (
     above_cut,
+    crop,
     cut_joints,
     fire_cells,
     fire_lines,
@@ -1302,6 +1303,14 @@ def _without_joints(parts: list, axis_x: np.ndarray, axis_y: np.ndarray):
         yield parts[i][0], seg[of == i]
 
 
+def _is_glass(mesh) -> np.ndarray:
+    """Of each face."""
+    clear = [m is not None and m.diffuse_color[3] < 0.95 for m in mesh.materials] or [False]
+    index = np.zeros(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("material_index", index)
+    return np.array(clear)[np.minimum(index, len(clear) - 1)]
+
+
 def compute_drawing_lines(
     camera: bpy.types.Object,
     triangles_out: list | None = None,
@@ -1371,6 +1380,7 @@ def compute_drawing_lines(
     if fills_out is not None:
         fills_out.append(fills)
     cut = cut_joints.Cut(fills)  # fork 2027-01-02: walls, floors and columns, put together by their materials
+    cut.is_plain = crop.is_plain(drawing)
 
     def add(name: str, seg: np.ndarray, sil: bool = False) -> None:
         name += suffix
@@ -1668,6 +1678,8 @@ def compute_drawing_lines(
                             fire_lines.centre_line(seg, matrix, curved_wall.arc_of(entity)) - normal * PROJECTION_LIFT,
                         )
             world_tris = wco[tris].astype(np.float32)
+            if not is_link_chunk and abs(normal[2]) < 0.01 and furniture_symbols.is_see_through(entity):
+                world_tris = world_tris[~_is_glass(mesh)[poly]]  # fork: a shower is seen through its glass
             all_triangles.append(world_tris)
             if triangles_out is not None:
                 triangles_out.append(world_tris)
@@ -1846,7 +1858,10 @@ def compute_drawing_lines(
     except Exception as e:  # nor may these
         print(f"Borders between rooms: {e!r}")
     fire_keys = [k for k in result if fire_lines.ei_of_key(k)]
-    if fire_keys:
+    if cut.is_plain:
+        for k in [k for k in result if k in fire_keys or k == room_lines.KEY]:
+            del result[k]
+    elif fire_keys:
         try:
             fire_cells.add_borders(result, linked_walls, point, normal)
         except Exception as e:  # a boundary must never stop a drawing
@@ -1861,6 +1876,8 @@ def compute_drawing_lines(
                 seg = result[k].reshape(-1, 2, 3)
                 seg = fire_lines.extend_through_walls(seg, cuts, point, normal, axis_x, axis_y, past, bodies)
                 result[k] = seg.reshape(-1, 3).astype(np.float32)
+    if (edge := crop.of(drawing)) is not None:
+        result = crop.apply(edge, origin, axis_x, axis_y, result, blocks_out, letters_out, fills)
     n_cut = sum(len(a) for k, a in result.items() if split_layer_key(k)[0].endswith("-cut")) // 2
     n_proj = sum(len(a) for k, a in result.items() if split_layer_key(k)[0].endswith("-projection")) // 2
     stats = (

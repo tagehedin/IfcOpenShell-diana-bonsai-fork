@@ -15,6 +15,19 @@
     <g id="number-tag">
         <circle r="2.2" fill="white" stroke="black" style="stroke-width: 0.18;" />
     </g>
+    <g id="view-mark">
+        <path style="fill: none; stroke: black; stroke-width: 0.13;" d="M 0,-10.2 L 10.2,0 L 0,10.2 L -10.2,0 Z" />
+        <path style="fill: white; stroke: black; stroke-width: 0.13;" d="M -5.1,-5.1 L 5.1,-5.1 L 5.1,5.1 L -5.1,5.1 Z" />
+        <text y="-6.4" text-anchor="middle" dominant-baseline="middle" data-type="text-template"></text>
+        <text x="6.8" text-anchor="middle" dominant-baseline="middle" data-type="text-template"></text>
+        <text y="6.6" text-anchor="middle" dominant-baseline="middle" data-type="text-template"></text>
+        <text x="-6.8" text-anchor="middle" dominant-baseline="middle" data-type="text-template"></text>
+        <text text-anchor="middle" dominant-baseline="middle" data-type="text-template"></text>
+    </g>
+    <g id="letter-ring">
+        <circle r="3.5" fill="white" stroke="black" style="stroke-width: 0.13;" />
+        <text text-anchor="middle" dominant-baseline="middle" data-type="text-template"></text>
+    </g>
     <g id="circle-tag">
         <circle r="5" fill="white" stroke="black" style="stroke-width: 0.25;" />
     </g>

@@ -130,6 +130,27 @@ def move_in_layout(path: str, centres: dict[int, tuple[float, float]]) -> int:
     return moved
 
 
+def move_titles(path: str, places: dict[int, tuple[float, float]]) -> None:
+    """The titles of these views to another place, in mm from the upper left corner of the view."""
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    tree = ET.parse(path)
+    moved = False
+    for group in tree.getroot().findall(f"{SVG}g"):
+        ref = group.get("data-id") or ""
+        main, title = _images(group)
+        if main is None or title is None or not ref.isdigit() or int(ref) not in places:
+            continue
+        for name, off in zip(("x", "y"), places[int(ref)]):
+            wanted = to_mm(main.get(name)) + off
+            if abs(wanted - to_mm(title.get(name))) > 0.005:
+                title.set(name, f"{wanted:.3f}")
+                moved = True
+    if moved:
+        tree.write(f"{path}.part", encoding="utf-8")
+        os.replace(f"{path}.part", path)
+
+
 VIEWS = ("DRAWING", "SCHEDULE", "REFERENCE")
 moved_since_save: set[int] = set()  # sheets whose layout file has to follow when the project is saved
 _taken_off: dict[tuple[str, int], str] = {}  # (layout file, reference id) -> the view as it lay in the file

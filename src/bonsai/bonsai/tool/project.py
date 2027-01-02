@@ -23,7 +23,6 @@ import os
 import shutil
 from collections import defaultdict
 from collections.abc import Iterator
-from math import radians
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -42,7 +41,6 @@ import ifcopenshell.api.document
 import ifcopenshell.guid
 import ifcopenshell.util.element
 import ifcopenshell.util.representation
-import ifcopenshell.util.shape_builder
 import ifcpatch
 import numpy as np
 import numpy.typing as npt
@@ -150,28 +148,19 @@ class Project(bonsai.core.tool.Project):
         with open(filepath.with_suffix(".ifc.cache.json"), "r") as f:
             metadata = json.load(f)
 
-        rot = ifcopenshell.util.shape_builder.np_rotation_matrix(
-            radians(-float(metadata["model_project_north"])), 4, "Z"
-        )
-        global_matrix = rot @ np.eye(4)
-        global_matrix[:, 3][:3] = [float(o) for o in metadata["model_origin_si"].split(",")]
-
         if tool.Ifc.get():
             reference = cls.get_link_reference(link)  # fork 2026-12-18: tolerate a stale id
             transformation = reference[1] if reference is not None else link.transformation  # Identification
         else:
             transformation = link.transformation
 
+        moved = None
         if transformation:
-            transformation = np.fromstring(transformation, sep=",", dtype=np.float64).reshape(4, 4)
-            if not np.allclose(transformation, np.eye(4)):
-                global_matrix = transformation @ global_matrix
+            moved = np.fromstring(transformation, sep=",", dtype=np.float64).reshape(4, 4)
+        # fork 2027-01-02: link_place.py, for when only one of the two models has map coordinates
+        from bonsai.bim.module.project import link_place
 
-        gprops = tool.Georeference.get_georeference_props()
-        rot = ifcopenshell.util.shape_builder.np_rotation_matrix(radians(-float(gprops.model_project_north)), 4, "Z")
-        local_matrix = rot @ np.eye(4)
-        local_matrix[:, 3][:3] = [float(o) for o in gprops.model_origin_si.split(",")]
-        return Matrix(np.linalg.inv(local_matrix) @ global_matrix)
+        return Matrix(link_place.matrix(link_place.ours(), metadata, moved))
 
     @classmethod
     def get_link_ifc_path(cls, link_filepath: str) -> Path:

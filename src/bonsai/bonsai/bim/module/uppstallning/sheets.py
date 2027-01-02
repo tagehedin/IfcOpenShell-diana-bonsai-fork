@@ -59,6 +59,10 @@ TITLE_BLOCKS = {
     "WALLS": ("Väggar",),
     "FLOORS": ("Golv", "Bjälklag"),
     "CEILINGS": ("Undertak",),
+    "VÅTRUM": ("Våtrum", "Badrum"),
+    "KÖK/PENTRY": ("Kök",),
+    "TVÄTTSTUGOR": ("Tvättstugor", "Tvättstuga"),
+    "RUM": ("Rum", "Rumsuppställningar", "Fast inredning"),
 }
 # BIP 3.0, BSABe building part 41 and 42 for codes that do not start with Y
 ROOF = {"TF", "TL", "LUR", "LURT", "LUT"}

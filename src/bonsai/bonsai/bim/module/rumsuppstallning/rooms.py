@@ -132,7 +132,7 @@ def measure(room: Room) -> dict | None:
     if poly.geom_type == "MultiPolygon":
         poly = max(poly.geoms, key=lambda p: p.area)
     floor = shape["bottom_z"]
-    pts, letters, sides = logic.lettered(logic.corners(poly))
+    turn = logic.turn_of(logic.corners(poly))
     # the storey the room stands on: its own, else the one in the open file that is closest under its floor
     own = own_storeys()
     storey = room.storey if room.to_view is None else None
@@ -153,12 +153,11 @@ def measure(room: Room) -> dict | None:
         "storey": storey.id() if storey is not None else None,
         "storey_z": next((z for z, s in own if s == storey), floor),
         "poly": poly,
-        "pts": pts,
-        "letters": letters,
-        "sides": sides,
+        "frame": logic.Frame(poly, turn),
         "bottom": bottom,
         "top": top,
         "floor": floor,
+        "ceiling": shape["top_z"],
     }
 
 

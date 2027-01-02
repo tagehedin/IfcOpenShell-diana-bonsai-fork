@@ -91,8 +91,12 @@ class RoomSheetProperties(bpy.types.PropertyGroup):
     )
     with_list: bpy.props.BoolProperty(
         name="Equipment List",
-        default=True,
-        description="A list of what stands in the room beside its plan, with the same numbers in the plan",
+        default=False,
+        description="A list of what stands in the room under its views, with the same letters",
+    )
+    all_walls: bpy.props.BoolProperty(
+        name="All Four Walls of Kitchens",
+        description="Without it a kitchen gets a view of the walls where something is built in",
     )
     loose: bpy.props.BoolProperty(
         name="Loose Furniture", description="Chairs, tables, beds, sofas, rugs and plants in the list too"
@@ -100,7 +104,14 @@ class RoomSheetProperties(bpy.types.PropertyGroup):
     lights: bpy.props.BoolProperty(name="Lighting", description="Light fixtures in the list too")
 
 
-CHOICES = {"skala": "scale", "lankar": "with_links", "lista": "with_list", "losa": "loose", "ljus": "lights"}
+CHOICES = {
+    "skala": "scale",
+    "lankar": "with_links",
+    "allavaggar": "all_walls",
+    "lista": "with_list",
+    "losa": "loose",
+    "ljus": "lights",
+}
 
 
 def _choices(context) -> dict:
@@ -205,8 +216,8 @@ class MakeRoomSheets(bpy.types.Operator):
     bl_idname = "bim.fork_rumsuppstallning"
     bl_label = "Make Room Sheets"
     bl_description = (
-        "A plan with a letter in every corner, a view of each wall (VY A-B ...) and an equipment list for every ticked "
-        "room, on sheets. Press again to update: what you moved, drew or wrote on the views and sheets stays"
+        "A plan and four views (A up, B right, C down, D left) with dimensions and letters for every ticked room, on "
+        "sheets. Press again to update: what you moved, drew or wrote on the views and sheets stays"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -437,6 +448,8 @@ class BIM_PT_room_sheets(bpy.types.Panel):
             row.prop(item, "group", text="")
             row.prop(item, "own_sheet")
         layout.prop(p, "scale")
+        if any(item.ticked and item.group == "KÖK/PENTRY" for item in p.rows):
+            layout.prop(p, "all_walls")
         layout.prop(p, "with_list")
         if p.with_list:
             box = layout.box().column()

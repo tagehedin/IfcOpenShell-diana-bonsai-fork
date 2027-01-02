@@ -21,16 +21,15 @@ Martin 2026-12-23: every tool works with linked models, there is no central file
 
 from __future__ import annotations
 
+import json
 import mmap
 import os
 import re
 from collections import Counter
 from dataclasses import dataclass
-from math import radians
 
 import ifcopenshell
 import ifcopenshell.util.geolocation as geolocation
-import ifcopenshell.util.shape_builder
 import ifcopenshell.util.unit
 import numpy as np
 
@@ -94,21 +93,27 @@ def open_file(path: str, classes: str):
     return file
 
 
-def _origin(e: float, n: float, h: float, north: float) -> np.ndarray:
-    m = np.array(ifcopenshell.util.shape_builder.np_rotation_matrix(radians(-north), 4, "Z"), float)
-    m[:3, 3] = e, n, h
-    return m
-
-
 def to_view(place: Placement, file) -> np.ndarray:
     """The file's own coordinates (metres) -> the 3D view. As tool.Project.calculate_link_matrix, for coordinates
     straight from the IFC instead of from the link's cache."""
+    from bonsai.bim.module.project import link_place
+
+    project, cache = link_place.ours(), _cache(place.path)
     scale = ifcopenshell.util.unit.calculate_unit_scale(file)
     zero = [c * scale for c in geolocation.auto_xyz2enh(file, 0, 0, 0, should_return_in_map_units=False)]
-    its = _origin(*zero, geolocation.get_grid_north(file))
-    props = tool.Georeference.get_georeference_props()
-    ours = [float(c) for c in (props.model_origin_si or "0,0,0").split(",")]
-    return np.linalg.inv(_origin(*ours, float(props.model_project_north or 0.0))) @ place.moved @ its
+    by_map = link_place.on_map(project), link_place.origin(*zero, geolocation.get_grid_north(file))
+    if cache is not None and not np.allclose(link_place.bases(project, cache, place.moved)[0], by_map[0]):
+        return np.linalg.inv(link_place.on_axes(project)) @ place.moved
+    return np.linalg.inv(by_map[0]) @ place.moved @ by_map[1]
+
+
+def _cache(path: str) -> dict | None:
+    """What the link's cache says about where the model is, None when it has never been loaded."""
+    try:
+        with open(f"{path}.cache.json", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def forget() -> None:

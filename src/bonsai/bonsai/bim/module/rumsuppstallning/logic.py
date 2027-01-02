@@ -15,20 +15,18 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
-"""Rumsuppställning: per room a 1:50 plan with a letter in every corner and one view per wall side (fork, larger
-items, proposal 29, 2026-12-22; after the office's pyRevit tool, BIM/pyRevit/docs/rumsuppstallning.md). No bpy.
+"""Rumsuppställning: per room a plan and four views, A up, B to the right, C down and D to the left on the paper (fork,
+2026-12-22; since 2027-01-02 as the office's own sheets A-46-4-401 and 402 have it, no longer one view for each piece of
+wall). No bpy.
 
-Corners: the room outline, clockwise. Pieces in line are one side, jogs shorter than 150 mm and corners cut by less
-than 1200 mm do not count. A is the corner nearest the room's upper left, then clockwise. Sides shorter than 300 mm get
-no view, and a corner with only short sides gets no letter. Views are seen from inside the room with the side's first
-letter on the left (VY A-B: A left), from 100 mm below the floor to 100 mm below the storey above (or the room's
-top + 100 when it reaches higher or there is no storey above), side +- 100 mm wide, cut 900 mm from the wall and seen to
-100 mm behind it.
+A room that stands at an angle is laid straight on the paper. A view shows the room from wall to wall and from floor to
+ceiling, seen from as far back as possible without cutting through what stands in the room.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 import numpy as np
 import shapely
@@ -39,20 +37,21 @@ CHAMFER = 1.2
 MIN_OFFSET = 0.01
 MIN_SIDE = 0.3
 MARGIN = 0.1
-CUT = 0.9  # the section's distance from the wall
-# millimetres on paper
-LETTER = 3.5
-LETTER_GAP = 1.5
-VIEW_GAP, ROW_GAP = 30.0, 27.0
+EDGE = (
+    0.006  # metres outside the room's faces that a view shows: the line of the wall and the floor, not what is in them
+)
+
 TITLE = 15.0
-TITLE_WIDTH = 50.0  # a narrow view must not get its title under the next one
-TABLE_GAP = 12.0
-BLOCK_GAP = (25.0, 12.0)
+TITLE_UNDER = 8.5  # from the floor to the picture of the title, whose letters begin 0.5 further down
+TITLE_WIDTH = 40.0  # a narrow view must not get its title under the next one
+VIEW_GAP, PLAN_GAP, ROW_GAP = 6.3, 22.0, 9.0
+BLOCK_GAP = (20.0, 10.0)
+AROUND = 0.25  # metres of a plan outside the room's walls
 
 KITCHEN = {"KÖK", "PENTRY", "PANTRY", "KOK", "TEKÖK", "KOKVRÅ"}
 WET = set("WC BAD BADRUM DUSCH DU TOA VÅTRUM HWC RWC WCD DUSCHRUM KLK KLÄDVÅRD BASTU STÄD STÄDRUM RWCD".split())
 OTHER = "RUMSUPPSTÄLLNING"
-SERIES = {OTHER: 1, "VÅTRUM": 2, "KÖK/PENTRY": 3, "TVÄTTSTUGOR": 4}  # the hundreds of the sheet number
+SERIES = {OTHER: 1, "KÖK/PENTRY": 2, "TVÄTTSTUGOR": 3, "VÅTRUM": 4}  # the hundreds of the sheet number
 
 
 def group_of(name: str) -> str:
@@ -156,38 +155,143 @@ def corners(poly: Polygon) -> list[np.ndarray]:
     return pts
 
 
-def lettered(pts: list[np.ndarray]) -> tuple[list[np.ndarray], dict, list[tuple]]:
-    """(corners starting at the upper left, {corner index: letter}, [(i, j, 'A-B') per side with a view])."""
-    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-    top_left = np.array([min(xs), max(ys)])
-    start = min(range(len(pts)), key=lambda i: np.linalg.norm(pts[i] - top_left))
-    pts = pts[start:] + pts[:start]
-    n = len(pts)
-    long = [np.linalg.norm(pts[(i + 1) % n] - pts[i]) >= MIN_SIDE for i in range(n)]
-    letters = {}
-    for i in range(n):
-        if long[i] or long[i - 1]:
-            letters[i] = chr(ord("A") + len(letters)) if len(letters) < 26 else f"A{len(letters) - 25}"
-    sides = [(i, (i + 1) % n, f"{letters[i]}-{letters[(i + 1) % n]}") for i in range(n) if long[i]]
-    return pts, letters, sides
+def turn_of(pts: list[np.ndarray]) -> float:
+    """How far the room is turned from the axes of the model, in radians from -45 to 45 degrees, by its longest walls."""
+    sums: dict[int, list[float]] = {}
+    for a, b in zip(pts, [*pts[1:], pts[0]]):
+        long = float(np.linalg.norm(b - a))
+        angle = np.degrees(np.arctan2(b[1] - a[1], b[0] - a[0])) % 90.0
+        angle -= 90.0 if angle > 45.0 else 0.0
+        found = sums.setdefault(round(angle), [0.0, 0.0])
+        found[0] += long
+        found[1] += long * angle
+    long, total = max(sums.values())
+    return 0.0 if abs(total / long) < 0.05 else float(np.radians(total / long))
 
 
-def outward(a, b) -> np.ndarray:
-    """Outward normal of side a->b of a clockwise outline (the inside is on the right of the direction of travel)."""
-    d = (b - a) / np.linalg.norm(b - a)
-    return np.array([-d[1], d[0]])
+OUT = {
+    "A": (0.0, 1.0),
+    "B": (1.0, 0.0),
+    "C": (0.0, -1.0),
+    "D": (-1.0, 0.0),
+}  # on the plan's paper: up, right, down, left
+RIGHT = {"A": (1.0, 0.0), "B": (0.0, -1.0), "C": (-1.0, 0.0), "D": (0.0, 1.0)}  # what is to the right in each view
 
 
-def letter_reach(scale: float) -> float:
-    """From the wall's face to a letter's middle, metres in the model."""
-    return MARGIN + (LETTER / 2 + LETTER_GAP) * scale / 1000
+class Frame:
+    """The room laid straight on the paper. u is to the right, v is up."""
+
+    def __init__(self, poly: Polygon, turn: float):
+        c, s = np.cos(turn), np.sin(turn)
+        self.turn = turn
+        self.axes = np.array(((c, s), (-s, c)))  # u and v in the model
+        uv = np.array([p[:2] for p in poly.exterior.coords], float) @ self.axes.T
+        self.low, self.high = uv.min(0), uv.max(0)
+        self.outline = uv
+
+    def uv(self, points) -> np.ndarray:
+        return np.asarray(points, float)[..., :2] @ self.axes.T
+
+    def world(self, uv) -> np.ndarray:
+        return np.asarray(uv, float) @ self.axes
+
+    def seen(self, points, name: str) -> np.ndarray:
+        """(..., 2): (to the right from the room's left side in this view, from the wall looked at towards the viewer)"""
+        uv, out, right = self.uv(points), np.array(OUT[name]), np.array(RIGHT[name])
+        left = min(self.low @ right, self.high @ right, key=float)
+        wall = max(self.low @ out, self.high @ out, key=float)
+        return np.stack((uv @ right - left, wall - uv @ out), axis=-1)
+
+    def wall_behind(self, uv, name: str) -> float:
+        """How far it is from a place in the room to the nearest wall in the direction of a view. In a room with an
+        L-shape that need not be the wall farthest away."""
+        out, right = np.array(OUT[name]), np.array(RIGHT[name])
+        a, b = self.outline[:-1] - uv, self.outline[1:] - uv
+        side, other, ahead, beyond = a @ right, b @ right, a @ out, b @ out
+        meets = (side > 0) != (other > 0)
+        if not meets.any():
+            return np.inf
+        t = side[meets] / (side[meets] - other[meets])
+        far = ahead[meets] + (beyond[meets] - ahead[meets]) * t
+        return float(far[far > 0].min(initial=np.inf))
+
+    def size(self, name: str) -> tuple[float, float]:
+        """(width, depth) of the room in this view"""
+        w, h = self.high - self.low
+        return (float(w), float(h)) if name in "AC" else (float(h), float(w))
+
+    def side(self, name: str) -> tuple[np.ndarray, np.ndarray]:
+        """The wall looked at, from left to right, in the model."""
+        out, right = np.array(OUT[name]), np.array(RIGHT[name])
+        middle, half = (self.low + self.high) / 2, (self.high - self.low) / 2
+        wall = middle + out * (half @ np.abs(out))
+        along = right * (half @ np.abs(right))
+        return self.world(wall - along), self.world(wall + along)
 
 
-def letter_position(pts, i, scale: float) -> np.ndarray:
-    """Outside the corner, as far from both its sides."""
-    a, b, c = pts[i - 1], pts[i], pts[(i + 1) % len(pts)]
-    n1, n2 = outward(a, b), outward(b, c)
-    return b + (n1 + n2) * letter_reach(scale) / max(1.0 + float(n1 @ n2), 0.3)
+# ---------------------------------------------------------------- where the viewer stands
+
+
+@dataclass
+class Body:
+    """Something in the room as one view sees it, metres. far and near: from the wall looked at."""
+
+    far: float
+    near: float
+    profile: dict[int, tuple[float, float]]  # {step to the right: (lowest, highest)}
+    at_wall: bool = False  # it stands against the wall looked at
+    loose: bool = False
+
+
+STEP = 0.025  # metres, of a profile
+
+
+def profile(points: np.ndarray, faces: np.ndarray) -> dict[int, tuple[float, float]]:
+    """points (n, 2): to the right and up. What a body covers, step by step."""
+    edges = np.concatenate((faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]))
+    a, b = points[edges[:, 0]], points[edges[:, 1]]
+    n = int(np.ceil(np.abs(b[:, 0] - a[:, 0]).max(initial=0.0) / STEP)) + 1
+    t = np.linspace(0.0, 1.0, n + 1)[:, None, None]
+    every = (a + (b - a) * t).reshape(-1, 2)
+    steps = np.floor(every[:, 0] / STEP).astype(int)
+    first = steps.min()
+    low, high = np.full(np.ptp(steps) + 1, np.inf), np.full(np.ptp(steps) + 1, -np.inf)
+    np.minimum.at(low, steps - first, every[:, 1])
+    np.maximum.at(high, steps - first, every[:, 1])
+    return {int(first + i): (float(l), float(h)) for i, (l, h) in enumerate(zip(low, high)) if h >= l}
+
+
+def _covered(one: Body, other: Body) -> float:
+    """How much of one that other hides, 0 to 1."""
+    whole = sum(h - l for l, h in one.profile.values())
+    hidden = sum(
+        max(0.0, min(h, other.profile[i][1]) - max(l, other.profile[i][0]))
+        for i, (l, h) in one.profile.items()
+        if i in other.profile
+    )
+    return hidden / whole if whole > 1e-9 else 0.0
+
+
+def stand(depth: float, bodies: list[Body]) -> float:
+    """How far from the wall the viewer stands: as far back as possible without cutting through anything, and without
+    something in between that hides what stands at the wall."""
+    last = depth - 0.02
+    least = min(0.6, depth / 2)
+    places = {last, *(b.near + 0.01 for b in bodies), *(b.far - 0.01 for b in bodies)}
+    best = None
+    for d in sorted((d for d in places if least <= d <= last), reverse=True):
+        cut = [b for b in bodies if b.far < d < b.near]
+        seen = [b for b in bodies if b.near <= d + 1e-6]
+        hidden = sum(
+            1
+            for one in seen
+            if one.at_wall
+            and any(o.far > one.far + 0.05 and o.near > one.near and _covered(one, o) > 0.5 for o in seen)
+        )
+        cost = sum(1 for b in cut if not b.loose), hidden + sum(1 for b in cut if b.loose)
+        if best is None or cost < best[0]:
+            best = cost, d
+    return best[1] if best else last
 
 
 def heights(floor_z: float, room_top: float, storey_above_z: float | None) -> tuple[float, float]:
@@ -197,27 +301,17 @@ def heights(floor_z: float, room_top: float, storey_above_z: float | None) -> tu
     return bottom, room_top + MARGIN
 
 
-def section_camera(a, b, poly: Polygon, bottom: float, top: float) -> tuple[np.ndarray, float, float, float]:
-    """(4x4 world matrix of a camera looking at side a->b from inside, width, height, depth)."""
-    n = outward(a, b)
-    mid = (a + b) / 2
-    room = float(max(np.dot(a - np.array(p[:2]), n) for p in poly.exterior.coords))
-    reach = CUT if room > CUT else room / 2
-    eye = mid - n * reach
-    z_axis = np.array([-n[0], -n[1], 0.0])  # a camera looks along its -Z
-    y_axis = np.array([0.0, 0.0, 1.0])
-    x_axis = np.cross(y_axis, z_axis)
+def wall_camera(frame: Frame, name: str, reach: float, box: tuple) -> np.ndarray:
+    """4x4 world matrix of a camera that looks at a wall from reach metres away. box: (x0, z0, x1, z1) that it shows, x
+    from the room's left side, z in the model."""
+    a, b = frame.side(name)
+    right = (b - a) / np.linalg.norm(b - a)
+    out = np.array((-right[1], right[0]))
+    eye = a + right * (box[0] + box[2]) / 2 - out * reach
     m = np.eye(4)
-    m[:3, 0], m[:3, 1], m[:3, 2] = x_axis, y_axis, z_axis
-    m[:3, 3] = (eye[0], eye[1], (bottom + top) / 2)
-    return m, float(np.linalg.norm(b - a)) + 2 * MARGIN, top - bottom, reach + MARGIN
-
-
-def plan_box(poly: Polygon, scale: float) -> tuple[float, float, float, float]:
-    """(centre x, centre y, width, height) of the room with its letters."""
-    x0, y0, x1, y1 = poly.bounds
-    out = letter_reach(scale) + (LETTER / 2 + 1.0) * scale / 1000
-    return (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0 + 2 * out, y1 - y0 + 2 * out
+    m[:3, 0], m[:3, 1], m[:3, 2] = (*right, 0.0), (0.0, 0.0, 1.0), (*-out, 0.0)
+    m[:3, 3] = (*eye, (box[1] + box[3]) / 2)
+    return m
 
 
 def match_sides(old: dict[str, tuple], new: dict[str, tuple]) -> dict[str, str]:
@@ -242,36 +336,74 @@ def match_sides(old: dict[str, tuple], new: dict[str, tuple]) -> dict[str, str]:
 # ---------------------------------------------------------------- on paper, millimetres, y downwards
 
 
-def block(sides: list[tuple[float, float]], plan: tuple[float, float], table: tuple | None, width: float) -> tuple:
-    """([(x, y) of each side, the plan and the table], (width, height)): the views in rows, the plan under them and
-    the table beside the plan, or under it when it is too wide."""
-    at, x, y, row, right = [], 0.0, 0.0, 0.0, 0.0
-    for w, h in sides:
-        if x and x + max(w, TITLE_WIDTH) > width:
-            x, y, row = 0.0, y + row + ROW_GAP, 0.0
-        at.append((x, y))
-        right, row = max(right, x + max(w, TITLE_WIDTH)), max(row, h)
-        x += max(w + VIEW_GAP, TITLE_WIDTH + 5.0)
-    y += row + TITLE + 4.0 if sides else 0.0
-    at.append((0.0, y))
-    right, bottom = max(right, plan[0], TITLE_WIDTH), y + plan[1] + TITLE
+@dataclass
+class Picture:
+    """A view on paper, mm: the room itself and how far the picture goes outside it."""
+
+    width: float
+    height: float
+    left: float = 0.0
+    top: float = 0.0
+    right: float = 0.0
+    bottom: float = 0.0
+
+
+def title_under(pictures: list[Picture]) -> float:
+    """From the floor to the titles of a room's pictures, which stand in line: under everything that is drawn."""
+    return max(TITLE_UNDER, max((p.bottom for p in pictures), default=0.0) + 0.5)
+
+
+def block(plan: Picture, views: list[Picture], table: tuple | None, width: float) -> tuple:
+    """([(x, y) of the upper left corner of the plan's, the views' and the table's pictures], (width, height)). The plan
+    and the views stand in a row on the same floor line. When they don't fit, the views stand under the plan."""
+    whole = plan.left + plan.width + max(plan.right, PLAN_GAP)
+    gaps = [max(VIEW_GAP, a.right + b.left + 1.5) for a, b in zip(views, views[1:])]
+    row = (
+        (views[0].left if views else 0.0)
+        + sum(v.width for v in views)
+        + sum(gaps)
+        + (views[-1].right if views else 0.0)
+    )
+    rows, at = [[plan]], []
+    if whole + row <= width:
+        rows[0] += views
+    else:
+        for v in views:
+            used = sum(o.width + o.left + o.right + VIEW_GAP for o in rows[-1]) if len(rows) > 1 else width
+            if used + v.left + v.width + v.right > width:
+                rows.append([])
+            rows[-1].append(v)
+    y = right = 0.0
+    for pictures in rows:
+        over = max(p.top + p.height for p in pictures)
+        under = title_under([plan, *views]) + TITLE - TITLE_UNDER
+        x, before = pictures[0].left, None
+        for p in pictures:
+            if before is plan:
+                x = max(x, plan.left + plan.width + max(plan.right, PLAN_GAP) + p.left)
+            elif before is not None:
+                x += max(VIEW_GAP, before.right + p.left + 1.5)
+            at.append((x - p.left, y + over - p.height - p.top))
+            right = max(right, x + max(p.width + p.right, TITLE_WIDTH if p is plan else 10.0))
+            x += p.width
+            before = p
+        y += over + under + ROW_GAP
+    bottom = y - ROW_GAP
     if table:
-        beside = plan[0] + TABLE_GAP + table[0] <= width
-        at.append((plan[0] + TABLE_GAP, y) if beside else (0.0, bottom))
-        right = max(right, at[-1][0] + table[0])
-        bottom = max(bottom, at[-1][1] + table[1])
+        at.append((0.0, bottom + ROW_GAP))
+        right, bottom = max(right, table[0]), bottom + ROW_GAP + table[1]
     return at, (right, bottom)
 
 
 def free_spot(size: tuple[float, float], taken: list[tuple], area: tuple) -> tuple[float, float] | None:
-    """The first place, row by row, where a block fits without touching anything. taken: (x, y, w, h);
+    """The first place, column by column, where a block fits without touching anything. taken: (x, y, w, h);
     area: (x, y, w, h) of the sheet."""
     ax, ay, aw, ah = area
     gx, gy = BLOCK_GAP
     xs = sorted({ax, *(x + w + gx for x, _y, w, _h in taken)})
     ys = sorted({ay, *(y + h + gy for _x, y, _w, h in taken)})
-    for y in ys:
-        for x in xs:
+    for x in xs:  # down the sheet first, as the office's sheets are
+        for y in ys:
             if x < ax or y < ay or x + size[0] > ax + aw + 0.01 or y + size[1] > ay + ah + 0.01:
                 continue
             if all(

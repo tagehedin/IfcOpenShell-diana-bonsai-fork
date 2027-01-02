@@ -147,6 +147,7 @@ class Cut:
         self._waiting: list[tuple] = []  # linked elements whose material is not known yet: (part, database, guid)
         self._materials: dict[int, tuple] = {}
         self._solid = None
+        self.is_plain = False  # one white body: what it is made of is left out
         file = tool.Ifc.get()
         self.unit = ifcopenshell.util.unit.calculate_unit_scale(file) if file else 1.0
 
@@ -167,13 +168,21 @@ class Cut:
             self._materials[id_] = (name, strength.of(material), self.fills.colours.get(id_))
         return self._materials[id_]
 
+    def _as_one(self, part: Part) -> list[tuple]:
+        kind = kinds([(("plain", part.status), strength.UNKNOWN, None)])[0]
+        return [(p, kind) for p in _areas(part.area)]
+
     def add(self, entity, key: str, thin: str, status: str, segments: np.ndarray, matrix: np.ndarray) -> bool:
         """One of the project's own elements. False: it is to be drawn as it was cut."""
         if not self.takes(entity.is_a()) or (area := area_of(self._flat(segments))) is None:
             return False
+        part = Part(area, key, thin, False, False, status)
+        if self.is_plain:
+            part.pieces = self._as_one(part)
+            self.parts.append(part)
+            return True
         axis, layers = layer_colours.layers_of(entity, self.unit)
         layers = [l for l in layers if l[1] - l[0] > 1e-6]
-        part = Part(area, key, thin, False, False, status)
         if layers:
             found = [(self._material(m) if m else (f"?{entity.id()}", strength.UNKNOWN, None)) for *_, m in layers]
         else:
@@ -234,7 +243,10 @@ class Cut:
         if not self.takes(ifc_class) or (area := area_of(self._flat(segments))) is None:
             return False
         part = Part(area, key, key, True, outlined, status)
-        self._waiting.append((part, database, guid, ifc_class))
+        if self.is_plain:
+            part.pieces = self._as_one(part)
+        else:
+            self._waiting.append((part, database, guid, ifc_class))
         self.parts.append(part)
         return True
 

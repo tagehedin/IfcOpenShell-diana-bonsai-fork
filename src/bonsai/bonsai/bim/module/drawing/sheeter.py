@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
+import hashlib
 import ntpath
 import os
 import re
@@ -37,6 +38,21 @@ DRAWING_PADDING = 10
 DEFAULT_POSITION = Vector((30, 30))
 SVG = "{http://www.w3.org/2000/svg}"
 XLINK = "{http://www.w3.org/1999/xlink}"
+
+
+OLD_TITLE = "9548e3f67b59c97a165589864f79de53"  # the ring with a number, the name and the scale
+
+
+def bring_title_up_to_date(path: str) -> None:
+    """fork 2027-01-02: only the name, in 5 mm, as on the office's sheets. In projects that follow the standard look, and
+    only where nobody has changed the title."""
+    from bonsai.bim.module.cad2 import drawing_standard
+
+    with open(path, "rb") as f:
+        if hashlib.md5(f.read().replace(b"\r\n", b"\n")).hexdigest() != OLD_TITLE:
+            return
+    if drawing_standard.is_on(tool.Ifc.get()):
+        shutil.copy(tool.Blender.get_data_dir_path(Path("assets") / "view-title.svg"), path)
 
 
 class SheetBuilder:
@@ -282,6 +298,8 @@ class SheetBuilder:
         if not os.path.exists(title_path):
             ootb_title = tool.Blender.get_data_dir_path(Path("assets") / "view-title.svg")
             shutil.copy(ootb_title, title_path)
+        else:
+            bring_title_up_to_date(title_path)
 
         title_tree = ET.parse(title_path)
         title_root = title_tree.getroot()
@@ -292,6 +310,14 @@ class SheetBuilder:
         title.attrib["y"] = str(y)
         title.attrib["width"] = str(self.convert_to_mm(title_root.attrib["width"]))
         title.attrib["height"] = str(self.convert_to_mm(title_root.attrib["height"]))
+
+    def size_of_title(self, title: ET.Element) -> None:
+        """fork: the layout has the size from when the view was added, and the title may have been changed since."""
+        path = os.path.join(self.layout_dir, self.get_href(title))
+        bring_title_up_to_date(path)
+        root = ET.parse(path).getroot()
+        for name in ("width", "height"):
+            title.attrib[name] = str(self.convert_to_mm(root.attrib[name]))
 
     def build(self, sheet: ifcopenshell.entity_instance) -> dict[str, str]:
         from bonsai.bim.module.sheet_view import placement  # fork: views sit where the IFC metadata says
@@ -482,6 +508,7 @@ class SheetBuilder:
 
                 if not is_perspective:
                     data["Scale"] = tool.Drawing.get_drawing_human_scale(drawing)
+                self.size_of_title(view_title)
                 view.append(self.parse_embedded_svg(view_title, data))
 
             for image in images:
