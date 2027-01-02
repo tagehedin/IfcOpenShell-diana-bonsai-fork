@@ -477,6 +477,9 @@ def run(context, settings: Settings, progress: Progress = print) -> Result:
             result.files.append(target)
 
     if settings.dxf:
+        from bonsai.bim.module.revision import clouds
+
+        clouds.failed.clear()
         dxf_folder = folder / "DXF"
         for i, drawing in enumerate(drawings, 1):
             svg = drawing_svg(drawing)
@@ -489,6 +492,7 @@ def run(context, settings: Settings, progress: Progress = print) -> Result:
             except Exception as e:
                 traceback.print_exc()
                 result.errors.append(f"No DXF for drawing '{drawing.Name}': {type(e).__name__}: {e}.")
+        result.errors.extend(clouds.failed)
 
     if settings.dxf_sheets:
         from . import dxf_sheet
@@ -497,7 +501,8 @@ def run(context, settings: Settings, progress: Progress = print) -> Result:
             target = folder / "DXF ark" / f"{info.svg.stem}.dxf"
             progress(f"Sheet DXF {i} of {len(infos)}: {target.name}")
             try:
-                notes = dxf_sheet.write(info.svg, placement.layout_path(info.sheet), target, info.identification)
+                layout = placement.layout_path(info.sheet)
+                notes = dxf_sheet.write(info.svg, layout, target, info.identification, info.sheet)
                 result.files.append(target)
                 if notes:
                     what = ", ".join(f"{n} {note}" for note, n in notes.items())

@@ -67,7 +67,7 @@ class MemoData:
                     "clouds": index.count(number),
                     "sheets": len(core.sheets_of(ifc_file, memo)),
                     "made": bool(pages.made(pages.MEMO, number)),
-                    "last": not cls.data["memos"],
+                    "last": memo == core.last(ifc_file),
                 }
             )
 

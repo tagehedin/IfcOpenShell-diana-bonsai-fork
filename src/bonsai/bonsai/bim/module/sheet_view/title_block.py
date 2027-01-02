@@ -101,7 +101,8 @@ def suggested(sheet) -> dict[str, str]:
     """For a sheet that has nothing filled in yet: what sheets share, from the one filled in last. Never who approved
     it, that has to be done for each sheet."""
     records = [v.get("fields") for v in placement._all(sheet.file, PROPERTY).values()]
-    last = next((f for f in reversed(records) if isinstance(f, dict) and f), {})
+    records = [f for f in reversed(records) if isinstance(f, dict) and f]
+    last = next((f for f in records if f.get("Status") or f.get("Datum")), records[0] if records else {})
     return {k: str(last[k]) for k in ("Status", "Handling", "Datum", "SkapadAv") if last.get(k)}
 
 

@@ -262,6 +262,15 @@ def _is_ground(element) -> bool:
     return element.is_a() in ("IfcGeographicElement", "IfcBuildingElementProxy") and bool(builder.data_of(element))
 
 
+def _cloud_of(element) -> str | None:
+    """The change memo of a revision cloud, "" when it has none. None: it is something else."""
+    from bonsai.bim.module.revision import clouds, core
+
+    if not clouds.is_ours(element):
+        return None
+    return core.label(memo) if (memo := clouds.memo_of(element)) else ""
+
+
 def _plain_name(element) -> str:
     """What the user calls it, for objects that have no card of their own."""
     from bonsai.bim.module.furniture import logic
@@ -1255,6 +1264,8 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
         elif title == "Railing" and railings.is_part(element):  # these look like the railing: they have no type
             title = "Gate" if railings.gate_width(element) else "Handrail"
             keys = [k for k in keys if k != "TYPE"]
+        elif title == "Note" and (memo := _cloud_of(element)) is not None:
+            title = f"Revision Cloud {memo}".strip()
         elif title == "Covering" and build.is_ceiling(element):
             title = "Ceiling"
         elif title == "Floor" and _pool_data(element):

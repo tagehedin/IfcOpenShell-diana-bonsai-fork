@@ -2803,7 +2803,8 @@ class OpenDrawing(bpy.types.Operator):
         from bonsai.bim.module.revision import clouds
 
         for drawing_uri in drawing_uris:
-            clouds.freshen_at(drawing_uri)  # fork: the clouds of the last change memo
+            if trouble := clouds.freshen_at(drawing_uri):  # fork: the clouds of the last change memo
+                self.report({"WARNING"}, trouble)
             tool.Drawing.open_with_user_command(tool.Blender.get_addon_preferences().svg_command, drawing_uri)
         return {"FINISHED"}
 

@@ -65,7 +65,7 @@ class BIM_PT_revisions(bpy.types.Panel):
                 text=f"{memo['label']}  {memo['title']}".strip(), icon="GREASEPENCIL" if memo["open"] else "FILE_TICK"
             )
             row.operator("bim.revision_edit_memo", text="", icon="PREFERENCES").memo_id = memo["id"]
-            eye = "HIDE_OFF" if clouds.looked_at == memo["number"] else "HIDE_ON"
+            eye = "HIDE_OFF" if clouds.looking() == memo["number"] else "HIDE_ON"
             row.operator("bim.revision_show_clouds", text="", icon=eye).number = memo["number"]
             make = row.operator("bim.revision_make_pages", text="", icon="FILE_REFRESH")
             make.kind, make.number = pages.MEMO, memo["number"]
@@ -74,7 +74,7 @@ class BIM_PT_revisions(bpy.types.Panel):
             elif n == 0:
                 row.operator("bim.revision_take_back", text="", icon="LOOP_BACK").memo_id = memo["id"]
             box.label(text=about(memo))
-        if clouds.looked_at:
+        if clouds.looking():
             layout.label(text="The clouds on the screen are not those that are printed", icon="INFO")
 
 

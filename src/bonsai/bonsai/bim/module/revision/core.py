@@ -94,11 +94,11 @@ def letter(n: int) -> str:
 
 
 def _letter_index(text) -> int:
+    """Of "C", "AB" and also "Rev C"; -1 for anything else."""
+    found = re.search(r"(?:^|[\s.:-])([A-Z]{1,2})$", (text or "").strip().upper())
     n = 0
-    for ch in text or "":
-        if not ch.isalpha():
-            return -1
-        n = n * 26 + (ord(ch.upper()) - 64)
+    for ch in found[1] if found else "":
+        n = n * 26 + (ord(ch) - 64)
     return n - 1
 
 
@@ -130,6 +130,12 @@ def is_open(issue) -> bool:
 def open_memo(ifc_file):
     """The one being worked on, or None."""
     return next((i for i in reversed(issues(ifc_file)) if is_open(i)), None) if supported(ifc_file) else None
+
+
+def last(ifc_file):
+    """The memo that was started last, whatever number it was given. There is only one open at a time, so the others were
+    issued in this order too."""
+    return max(issues(ifc_file), key=lambda d: d.id(), default=None)
 
 
 def by_number(ifc_file, number: int):
@@ -176,7 +182,7 @@ def _check_number(ifc_file, number: int, memo=None) -> None:
 def edit_memo(ifc_file, memo, number: int, title: str, date: str, status: str, approved: str, _new=False) -> None:
     """Change what is said about a memo; on the sheets it has been issued to as well."""
     _check_number(ifc_file, number, memo)
-    before = None if _new else memo.Identification
+    before, was = (None, {}) if _new else (memo.Identification, _said(memo))
     attributes = {
         "Identification": str(number),
         "Name": title.strip() or pm_name(number),
@@ -186,14 +192,33 @@ def edit_memo(ifc_file, memo, number: int, title: str, date: str, status: str, a
         "Description": f"{APPROVED}{approved.strip()}" if approved.strip() else None,
     }
     ifcopenshell.api.document.edit_information(ifc_file, information=memo, attributes=attributes)
+    changed = {k: (was[k], v) for k, v in _said(memo).items() if before and was[k] != v}
     for sheet in sheets(ifc_file) if before else ():
-        for record in records(sheet):
-            if record.Purpose == before:
-                said = {"Purpose": str(number), "Name": memo.Name, "CreationTime": memo.CreationTime}
-                ifcopenshell.api.document.edit_information(ifc_file, information=record, attributes=said)
-                if record == records(sheet)[-1]:
-                    _stamp(sheet, memo)
-                    update_sheet(ifc_file, sheet)
+        recs = records(sheet)
+        for i, record in enumerate(recs):
+            if record.Purpose != before:
+                continue
+            said = {"Purpose": str(number), "Name": memo.Name, "CreationTime": memo.CreationTime}
+            ifcopenshell.api.document.edit_information(ifc_file, information=record, attributes=said)
+            if i == len(recs) - 1:
+                update_sheet(ifc_file, sheet)
+            if _before(record) is not None:  # else its title block was never filled in by a memo
+                _follow(ifc_file, sheet, recs[i + 1] if i < len(recs) - 1 else None, changed)
+
+
+def _follow(ifc_file, sheet, later, changed: dict) -> None:
+    """What a memo wrote in the title block follows the memo, but not what somebody has typed there since. later: the
+    record that came after it, which keeps what stood there then."""
+    from bonsai.bim.module.sheet_view import title_block
+
+    now = title_block.sheet_values(sheet) if later is None else _before(later)
+    new = {k: v for k, (was, v) in changed.items() if now is not None and (now.get(k) or "") == was}
+    if not new:
+        return
+    if later is None:
+        title_block.store(sheet, {}, {**now, **new})
+    else:
+        _keep(ifc_file, later, {**now, **new})
 
 
 def issue_memo(ifc_file, memo, chosen_sheets: list) -> None:
@@ -227,7 +252,7 @@ def letter_of(sheet) -> str:
 def next_letter(sheet) -> str:
     """After the last letter, also when that was given in another program or typed."""
     given = [r.Identification for r in records(sheet)] + [sheet.Revision, letter_of(sheet)]
-    return letter(max([_letter_index(text) for text in given if text and len(text) < 3] + [-1]) + 1)
+    return letter(max(_letter_index(text) for text in given) + 1)
 
 
 def add_issue(ifc_file, text: str, date: str, chosen_sheets: list) -> ifcopenshell.entity_instance:
@@ -255,25 +280,26 @@ def _add_record(ifc_file, issue, sheet, stamp: bool = False) -> None:
     }
     if not existing and sheet.Revision:
         attributes["Revision"] = sheet.Revision  # fork review 12-22: the value before the first issue
-    if stamp:
-        attributes["Description"] = json.dumps({"before": _stamp(sheet, issue)}, ensure_ascii=False, sort_keys=True)
+    date = None if existing else sheet.LastRevisionTime  # from another program
     record = ifcopenshell.api.document.add_information(ifc_file, parent=sheet)
     ifcopenshell.api.document.edit_information(ifc_file, information=record, attributes=attributes)
+    if stamp:
+        _keep(ifc_file, record, _fill_in(sheet, _said(issue)), date)
     update_sheet(ifc_file, sheet)
 
 
-def _stamp(sheet, memo) -> dict:
-    """Write the memo in the sheet's title block. Returns what stood there, None where there was nothing."""
-    said = {
+def _said(memo) -> dict[str, str]:
+    """What stands in the title blocks. Nobody has approved it: nor does the sheet say so."""
+    return {
         "AndringsPM": label(memo),
         "Datum": date_of(memo),
-        "Status": memo.IntendedUse,
+        "Status": memo.IntendedUse or "",
         "GodkandAv": approved_by(memo),
     }
-    return _fill_in(sheet, {k: v or "" for k, v in said.items()})  # nobody has approved: nor does the sheet say so
 
 
 def _fill_in(sheet, values: dict) -> dict:
+    """Write in the sheet's title block. Returns what stood there, None where there was nothing."""
     from bonsai.bim.module.sheet_view import title_block
 
     now = title_block.sheet_values(sheet)
@@ -284,17 +310,30 @@ def _fill_in(sheet, values: dict) -> dict:
     return before
 
 
-def _before(record) -> dict:
+def _kept(record) -> dict:
     try:
-        kept = json.loads(record.Description or "{}").get("before")
-    except (ValueError, AttributeError):
+        kept = json.loads(record.Description or "{}")
+    except ValueError:
         return {}
     return kept if isinstance(kept, dict) else {}
 
 
-def update_sheet(ifc_file, sheet, before: Optional[str] = None) -> None:
-    """The sheet's Revision / LastRevisionTime = its newest record (without records: `before`, the value from before
-    the first issue)."""
+def _before(record) -> Optional[dict]:
+    """What stood in the title block before this record. None: it has never been filled in, as with the issues from
+    before there were memos."""
+    found = _kept(record).get("before")
+    return found if isinstance(found, dict) else None
+
+
+def _keep(ifc_file, record, before: dict, date: Optional[str] = None) -> None:
+    kept = {**_kept(record), "before": before, **({"date": date} if date else {})}
+    text = json.dumps(kept, ensure_ascii=False, sort_keys=True)
+    ifcopenshell.api.document.edit_information(ifc_file, information=record, attributes={"Description": text})
+
+
+def update_sheet(ifc_file, sheet, before: Optional[str] = None, date: Optional[str] = None) -> None:
+    """The sheet's Revision / LastRevisionTime = its newest record (without records: `before` and `date`, the values
+    from before the first issue)."""
     recs = records(sheet)
     newest = recs[-1] if recs else None
     ifcopenshell.api.document.edit_information(
@@ -302,7 +341,7 @@ def update_sheet(ifc_file, sheet, before: Optional[str] = None) -> None:
         information=sheet,
         attributes={
             "Revision": newest.Identification if newest else before,
-            "LastRevisionTime": newest.CreationTime if newest else None,
+            "LastRevisionTime": newest.CreationTime if newest else date,
         },
     )
 
@@ -331,29 +370,27 @@ def _remove_records(ifc_file, issue) -> int:
     touched = {}
     for sheet in sheets(ifc_file):
         recs = records(sheet)
-        before = recs[0].Revision if recs else None
+        before, date = (recs[0].Revision, _kept(recs[0]).get("date")) if recs else (None, None)
         for i, record in enumerate(recs):
             if record.Purpose != issue.Identification:
                 continue
             kept = _before(record)
-            if i == len(recs) - 1:
+            if kept is None:
+                pass
+            elif i == len(recs) - 1:
                 _fill_in(sheet, {k: v or "" for k, v in kept.items()})
-            elif kept:  # what stood there before this one is now what the next one came after
-                later = recs[i + 1]
-                text = json.dumps({"before": {**_before(later), **kept}}, ensure_ascii=False, sort_keys=True)
-                ifcopenshell.api.document.edit_information(
-                    ifc_file, information=later, attributes={"Description": text}
-                )
+            elif (later := _before(recs[i + 1])) is not None:  # what stood there before this one is now what the
+                _keep(ifc_file, recs[i + 1], {**later, **kept})  # next one came after
             _remove_record(ifc_file, record)
-            touched[sheet] = before
-    for sheet, before in touched.items():
+            touched[sheet] = before, date
+    for sheet, (before, date) in touched.items():
         # fork review 12-22: the pre-issue Revision moves to the new oldest record, or back onto the sheet
         remaining = records(sheet)
         if remaining and before and not remaining[0].Revision:
             ifcopenshell.api.document.edit_information(
                 ifc_file, information=remaining[0], attributes={"Revision": before}
             )
-        update_sheet(ifc_file, sheet, before)
+        update_sheet(ifc_file, sheet, before, date)
     return len(touched)
 
 

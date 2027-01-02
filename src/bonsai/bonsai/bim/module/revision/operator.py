@@ -23,7 +23,7 @@ import datetime
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.revision import clouds, core, pages
+from bonsai.bim.module.revision import cloud, clouds, core, pages
 
 LACKS = (
     "This project is IFC2X3, which has no dates for documents: change memos need IFC4. Clouds can be drawn all the same"
@@ -56,13 +56,19 @@ def _redraw() -> None:
             area.tag_redraw()
 
 
+def _date(text: str) -> str:
+    """Empty: today. Also 20270201, but it is always written with the lines."""
+    text = text.strip()
+    return (datetime.date.fromisoformat(text) if text else datetime.date.today()).isoformat()
+
+
 class MemoFields:
     """What is said about a change memo."""
 
     __annotations__ = {
         "number": bpy.props.IntProperty(name="Number", min=1),
         "title": bpy.props.StringProperty(
-            name="Title", description="In a few words, for instance Nya dörrar i källaren"
+            name="Title", description="In a few words, for instance Nya dörrar i källaren", maxlen=120
         ),
         "date": bpy.props.StringProperty(name="Date", description="YYYY-MM-DD; empty: today"),
         "status": bpy.props.EnumProperty(name="Status", items=[(s, s, "") for s in core.STATUSES]),
@@ -90,9 +96,9 @@ class MemoFields:
         layout.prop(self, "approved")
 
     def checked(self) -> bool:
-        self.date = self.date.strip() or datetime.date.today().isoformat()
+        self.title, self.approved = cloud.clean(self.title), cloud.clean(self.approved)
         try:
-            datetime.date.fromisoformat(self.date)
+            self.date = _date(self.date)
         except ValueError:
             self.report({"ERROR"}, "The date must be YYYY-MM-DD. Nothing was changed")
             return False
@@ -156,7 +162,7 @@ class EditMemo(MemoFields, bpy.types.Operator, tool.Ifc.Operator):
         ifc_file = tool.Ifc.get()
         memo = ifc_file.by_id(self.memo_id)
         _open_sheet_is_stored()
-        before, made = core.number_of(memo), pages.made(pages.MEMO, core.number_of(memo))
+        before = core.number_of(memo)
         try:
             core.edit_memo(ifc_file, memo, self.number, self.title, self.date, self.status, self.approved)
         except ValueError as error:
@@ -164,10 +170,8 @@ class EditMemo(MemoFields, bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
         if self.number != before:
             clouds.renumber(ifc_file, before, self.number)
-            for sheet in made.values():
-                pages.remove(sheet)
-            if made:
-                pages.make(pages.MEMO, self.number)
+            pages.renumber(before, self.number)
+            tool.Drawing.import_sheets()
         _redraw()
 
 
@@ -178,7 +182,7 @@ class IssueMemo(MemoFields, bpy.types.Operator, tool.Ifc.Operator):
         "The sheets with clouds of this change memo get their next letter, and its number, date and status in their "
         "title blocks. Other sheets can be ticked too"
     )
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"UNDO"}  # no panel afterwards: it would issue again, with the ticks from before
 
     shown: bpy.props.BoolProperty(options={"HIDDEN", "SKIP_SAVE"})  # the window has been filled in
     make_memo: bpy.props.BoolProperty(
@@ -191,6 +195,9 @@ class IssueMemo(MemoFields, bpy.types.Operator, tool.Ifc.Operator):
             return False
         if core.open_memo(tool.Ifc.get()) is None:
             cls.poll_message_set("There is no open PM. New PM starts one, and so does the first cloud")
+            return False
+        if not tool.Ifc.get_path():
+            cls.poll_message_set("Save the project first: the PM becomes a sheet, and sheets are files beside it")
             return False
         return True
 
@@ -217,6 +224,11 @@ class IssueMemo(MemoFields, bpy.types.Operator, tool.Ifc.Operator):
         row.operator("bim.revision_choose_all", text="None").chosen = False
         rows = min(max(len(props.choices), 3), 14)
         layout.template_list("BIM_UL_revision_sheets", "", props, "choices", props, "active_choice", rows=rows)
+        if left := sum(bool(c.clouds) and not c.chosen for c in props.choices):
+            text = "1 sheet with clouds is" if left == 1 else f"{left} sheets with clouds are"
+            layout.label(text=f"{text} not ticked: those clouds are not printed, and not in the PM", icon="ERROR")
+        else:
+            layout.label(text="")  # so that the window does not move under the pointer when one is unticked
         if props.without_words:
             one = props.without_words == 1
             text = "1 cloud has no words" if one else f"{props.without_words} clouds have no words"
@@ -244,6 +256,7 @@ class IssueMemo(MemoFields, bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
         if self.number != before:
             clouds.renumber(ifc_file, before, self.number)
+            pages.renumber(before, self.number)
         clouds.adopt(ifc_file, memo)
         core.issue_memo(ifc_file, memo, chosen)
         clouds.forget()
@@ -303,7 +316,7 @@ class TakeBackMemo(bpy.types.Operator, tool.Ifc.Operator):
     def _execute(self, context):
         ifc_file = tool.Ifc.get()
         memo = ifc_file.by_id(self.memo_id)
-        if memo != max((i for i in core.issues(ifc_file)), key=core.number_of):
+        if memo != core.last(ifc_file):
             self.report({"ERROR"}, "Only the last PM can be taken back. Nothing was changed")
             return {"CANCELLED"}
         try:
@@ -331,6 +344,8 @@ class DeleteMemo(bpy.types.Operator, tool.Ifc.Operator):
         memo = tool.Ifc.get().by_id(self.memo_id)
         n = clouds.index().count(core.number_of(memo))
         what = {0: "It has no clouds.", 1: "Its cloud goes too."}.get(n, f"Its {n} clouds go too.")
+        if pages.made(pages.MEMO, core.number_of(memo)):
+            what += " And the sheet with the PM."
         return context.window_manager.invoke_confirm(
             self, event, title=f"Delete {core.label(memo)}?", message=what, confirm_text="Delete"
         )
@@ -343,13 +358,16 @@ class DeleteMemo(bpy.types.Operator, tool.Ifc.Operator):
             return {"CANCELLED"}
         _open_sheet_is_stored()
         number, name = core.number_of(memo), core.label(memo)
-        for sheet in pages.made(pages.MEMO, number).values():
-            pages.remove(sheet)
+        kept = [s for s in pages.made(pages.MEMO, number).values() if not pages.remove(s)]
         n = clouds.delete(ifc_file, number)
         core.remove_issue(ifc_file, memo)
         tool.Drawing.import_sheets()
         _redraw()
-        self.report({"INFO"}, f"{name} is deleted" + (f", with {n} clouds" if n else ""))
+        text = f"{name} is deleted" + (f", with {n} clouds" if n else "")
+        if kept:
+            names = ", ".join(tool.Drawing.get_sheet_identification(s) or "" for s in kept)
+            text += f". The sheet {names} is left, as there are views on it"
+        self.report({"INFO"}, text)
 
 
 class ShowClouds(bpy.types.Operator):
@@ -361,7 +379,7 @@ class ShowClouds(bpy.types.Operator):
     number: bpy.props.IntProperty()
 
     def execute(self, context):
-        clouds.look_at(0 if clouds.looked_at == self.number else self.number)
+        clouds.look_at(0 if clouds.looking() == self.number else self.number)
         for area in context.screen.areas if context.screen else ():
             area.tag_redraw()
         return {"FINISHED"}
@@ -460,11 +478,11 @@ class NewIssue(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"ERROR"}, "Write what the issue is, e.g. Bygghandling.")
             return {"CANCELLED"}
         try:
-            datetime.date.fromisoformat(props.new_date.strip() or datetime.date.today().isoformat())
+            date = _date(props.new_date)
         except ValueError:
             self.report({"ERROR"}, "The date must be YYYY-MM-DD.")
             return {"CANCELLED"}
-        core.add_issue(ifc_file, props.new_text.strip(), props.new_date.strip(), chosen)
+        core.add_issue(ifc_file, props.new_text.strip(), date, chosen)
         tool.Drawing.import_sheets()
         self.report({"INFO"}, f"{len(chosen)} sheets issued: {props.new_text.strip()}.")
 

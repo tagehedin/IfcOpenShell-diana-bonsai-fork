@@ -329,7 +329,6 @@ class SheetBuilder:
         from bonsai.bim.module.revision import clouds, pages  # fork: only the clouds of the last change memo
 
         clouds.forget()
-        clouds.freshen_views(sheet)
         pages.freshen(sheet)
 
         sheet_path = tool.Ifc.resolve_uri(tool.Drawing.get_default_sheet_path(sheet[0], sheet.Name))
@@ -489,7 +488,9 @@ class SheetBuilder:
                     view_title = image
 
             if foreground is not None:
-                svg = self.parse_embedded_svg(foreground, {})
+                from bonsai.bim.module.revision import clouds  # fork: a view may have others on another sheet
+
+                svg = self.parse_embedded_svg(foreground, {}, lambda text: clouds.for_sheet(text, drawing, sheet))
                 svg = self.ensure_drawing_unique_styles(svg, drawing_id)
                 view.append(svg)
 
@@ -543,7 +544,12 @@ class SheetBuilder:
                     view_title = image
 
             if table is not None:
-                view.append(self.parse_embedded_svg(table, {}))
+                from bonsai.bim.module.revision import (
+                    pages,
+                )  # fork: the change memo and the drawing list as they are now
+
+                svg = self.parse_embedded_svg(table, {}, lambda text: pages.now(reference, sheet) or text)
+                view.append(svg)
 
             if view_title is not None:
                 path = self.get_href(table)
@@ -559,7 +565,8 @@ class SheetBuilder:
     def get_href(self, element: ET.Element) -> str:
         return urllib.parse.unquote(element.attrib[f"{XLINK}href"]).replace("\\", "/")
 
-    def parse_embedded_svg(self, image: ET.Element, data: dict) -> ET.Element:
+    def parse_embedded_svg(self, image: ET.Element, data: dict, change=None) -> ET.Element:
+        """change: fork, a function that gives the text another look before it is read."""
         group = ET.Element("g")
         x, y = self.convert_to_mm(image.attrib["x"]), self.convert_to_mm(image.attrib["y"])
         group.attrib["transform"] = f"translate({x},{y})"
@@ -578,8 +585,9 @@ class SheetBuilder:
         self.defs.append(clip_path)
 
         svg_path = self.get_href(image)
-        with open(os.path.join(self.layout_dir, svg_path), "r") as template:
-            embedded = ET.fromstring(pystache.render(template.read(), data))
+        with open(os.path.join(self.layout_dir, svg_path), "r", encoding="utf-8") as template:
+            text = pystache.render(template.read(), data)
+            embedded = ET.fromstring(change(text) if change else text)
             # viewBox should not be nested
             embedded.attrib["viewBox"] = ""
             # TODO: This should not be in this function

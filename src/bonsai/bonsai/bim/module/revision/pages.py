@@ -20,10 +20,12 @@
 
 What stands on them is worked out from the sheets, their title blocks and the clouds, every time such a sheet is shown
 or printed (freshen). So they are right also after a new number or Ctrl+Z; only when there are to be more or fewer pages
-must they be made again. A page is recognised by its table, so its number, name and title block can be changed."""
+must they be made again. A page says itself what it is (Purpose: "CHANGE MEMO 7, page 1", "DRAWING LIST, page 1"), so its
+number, name and title block can be changed, and a table that somebody puts on another sheet does not make that a page."""
 
 from __future__ import annotations
 
+import datetime
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -38,8 +40,8 @@ import bonsai.tool as tool
 from . import clouds, core
 
 LIST, MEMO = "LIST", "MEMO"
-_LIST = re.compile(r"references/ritningsforteckning_(\d+)\.svg$")
-_MEMO = re.compile(r"references/andrings_pm_(\d+)_(\d+)\.svg$")
+_PAGE = re.compile(r"(?:DRAWING LIST|CHANGE MEMO (\d+)), page (\d+)$")
+_TABLE = re.compile(r"references/(ritningsforteckning|andrings_pm)_[\d_]+\.svg$")
 BLOCKS = {LIST: "Drawing List A4", MEMO: "Change Memo A4"}
 LIST_NAME = "HANDLINGSFÖRTECKNING"
 PER_PAGE = 30
@@ -75,21 +77,40 @@ class Page(NamedTuple):
     page: int
 
 
-def uri(page: Page) -> str:
-    if page.kind == LIST:
-        return f"references/ritningsforteckning_{page.page}.svg"
-    return f"references/andrings_pm_{page.number}_{page.page}.svg"
+def _free_uri(page: Page) -> str:
+    """For a new table. Another memo may have had this number, and its file is still there."""
+    from bonsai.bim.module.type_legend.operator import _reference_document
+
+    name = "ritningsforteckning" if page.kind == LIST else f"andrings_pm_{page.number}"
+    found, n = f"references/{name}_{page.page}.svg", 1
+    while _reference_document(tool.Ifc.get(), found) is not None:
+        n += 1
+        found = f"references/{name}_{page.page}_{n}.svg"
+    return found
+
+
+def _says(page: Page) -> str:
+    return f"{'DRAWING LIST' if page.kind == LIST else f'CHANGE MEMO {page.number}'}, page {page.page}"
+
+
+def _table_of(sheet):
+    """The reference to the table on one of these sheets."""
+    for reference in tool.Drawing.get_document_references(sheet):
+        if _TABLE.search((reference.Location or "").replace("\\", "/")):
+            return reference
+    return None
 
 
 def page_of(sheet) -> Page | None:
     """Is this sheet one of ours?"""
-    for reference in tool.Drawing.get_document_references(sheet):
-        location = (reference.Location or "").replace("\\", "/")
-        if found := _LIST.search(location):
-            return Page(LIST, 0, int(found[1]))
-        if found := _MEMO.search(location):
-            return Page(MEMO, int(found[1]), int(found[2]))
-    return None
+    if not (found := _PAGE.match(sheet.Purpose or "")) or _table_of(sheet) is None:
+        return None
+    return Page(MEMO if found[1] else LIST, int(found[1] or 0), int(found[2]))
+
+
+def _mark(sheet, page: Page | None) -> None:
+    attributes = {"Purpose": _says(page) if page else None}
+    ifcopenshell.api.document.edit_information(tool.Ifc.get(), information=sheet, attributes=attributes)
 
 
 def made(kind: str, number: int = 0) -> dict[int, object]:
@@ -281,19 +302,29 @@ def picture(page: Page) -> str:
     return _table(MEMO_COLUMNS, MEMO_WIDE, ROW * (MEMO_ROWS + 1), rows)
 
 
-def freshen(sheet) -> None:
-    """Before one of these sheets is shown or printed. Never stops it."""
+def now(reference, sheet) -> str:
+    """The table as it is to be on the sheet that is being built, whatever its file says. "" for anything else."""
+    page = page_of(sheet)
+    return picture(page) if page and _table_of(sheet) == reference else ""
+
+
+def freshen(sheet) -> str:
+    """Before one of these sheets is shown. Never stops it, but says what went wrong."""
     if (page := page_of(sheet)) is None:
-        return
+        return ""
+    path = tool.Ifc.resolve_uri(_table_of(sheet).Location)
     try:
-        path, text = tool.Ifc.resolve_uri(uri(page)), picture(page)
+        text = picture(page)
         if os.path.exists(path):
             with open(path, encoding="utf-8") as file:
                 if file.read() == text:
-                    return
+                    return ""
         _write(path, text)
     except OSError as e:
-        print(f"Change memos: could not write {uri(page)}: {e!r}")
+        why = f"{os.path.basename(path)} could not be written, so this table may be old ({e.__class__.__name__})"
+        print("Change memos:", why)
+        return why
+    return ""
 
 
 def _write(path: str, text: str) -> None:
@@ -312,8 +343,10 @@ def _title_block(kind: str) -> str:
         folder = pset.get("TitleblocksDir") or tool.Blender.get_addon_preferences().doc.titleblocks_dir
         folder = tool.Ifc.resolve_uri(folder)
         for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+            found = name[:-4]
             if name.lower().endswith(".svg") and "förteckning" in name.lower():
-                return name[:-4]
+                if tool.Drawing.sanitise_filename(found) == found:  # Bonsai can't find one with brackets in its name
+                    return found
     return BLOCKS[kind]
 
 
@@ -343,22 +376,31 @@ def _new_sheet(page: Page, first):
     values = title_block.sheet_values(first) if first else title_block.suggested(sheet)
     values = {k: v for k, v in values.items() if k in ("Status", "Handling", "Datum")}
     if page.kind == LIST:
+        if first is None:  # it says how the sheets stand now
+            memo = next((i for i in reversed(core.issues(tool.Ifc.get())) if not core.is_open(i)), None)
+            values["Datum"] = core.date_of(memo) if memo else datetime.date.today().isoformat()
+            if memo and memo.IntendedUse:
+                values["Status"] = memo.IntendedUse
         title_block.store(sheet, {}, {**values, "Ritningskategori": "FÖRTECKNING", "Specifikation": LIST_NAME})
     else:
         title_block.store(sheet, {}, {k: v for k, v in values.items() if k == "Handling"})
     return sheet
 
 
-def _put_table(sheet, page: Page) -> None:
+def _table_name(page: Page) -> str:
+    return "Handlingsförteckning" if page.kind == LIST else f"Ändrings-PM {page.number}"
+
+
+def _put_table(sheet, page: Page, location: str) -> None:
     from bonsai.bim.module.drawing import sheeter
     from bonsai.bim.module.sheet_view import placement
     from bonsai.bim.module.type_legend.operator import _reference_document
 
-    ifc_file, location = tool.Ifc.get(), uri(page)
+    ifc_file = tool.Ifc.get()
     if (info := _reference_document(ifc_file, location)) is None:
         bonsai.core.drawing.add_document(tool.Ifc, tool.Drawing, "REFERENCE", uri=location)
         info = _reference_document(ifc_file, location)
-        info.Name = "Handlingsförteckning" if page.kind == LIST else f"Ändrings-PM {page.number}"
+        info.Name = _table_name(page)
     reference = ifcopenshell.api.document.add_reference(ifc_file, information=sheet)
     attributes = tool.Drawing.generate_reference_attributes(
         reference, Identification="1", Location=location, Description="REFERENCE"
@@ -382,12 +424,11 @@ def make(kind: str, number: int = 0) -> tuple[list, int]:
     clouds.forget()
     while len(now := made(kind, number)) < (count := page_count(kind, number)):
         page = Page(kind, number, next(n for n in range(1, count + 1) if n not in now))
-        _write(
-            tool.Ifc.resolve_uri(uri(page)), _table(LIST_COLUMNS, LIST_WIDE, ROW, []) if kind == LIST else picture(page)
-        )
+        location = _free_uri(page)
+        _write(tool.Ifc.resolve_uri(location), picture(page))
         sheet = _new_sheet(page, now.get(1))
-        _write(tool.Ifc.resolve_uri(uri(page)), picture(page))
-        _put_table(sheet, page)
+        _put_table(sheet, page, location)
+        _mark(sheet, page)
         clouds.forget()
         new += 1
     count = page_count(kind, number)
@@ -402,16 +443,55 @@ def make(kind: str, number: int = 0) -> tuple[list, int]:
     return list(found.values()), new
 
 
-def remove(sheet) -> None:
-    """Out of the project. Its files are left, so that Ctrl+Z can bring it back."""
+def remove(sheet) -> bool:
+    """Out of the project. Its files are left, so that Ctrl+Z can bring it back. False when somebody has put views on it:
+    then the sheet stays, without the table."""
     from bonsai.bim.module.sheet_view import session
+    from bonsai.bim.module.type_legend.operator import _reference_document
 
+    ifc_file, table = tool.Ifc.get(), _table_of(sheet)
+    location = table.Location if table else ""
+    views = [
+        r
+        for r in tool.Drawing.get_document_references(sheet)
+        if r != table and tool.Drawing.get_reference_description(r) in ("DRAWING", "SCHEDULE", "REFERENCE")
+    ]
     if session.sheet() == sheet:
         session.close()
-    ifc_file = tool.Ifc.get()
-    tool.Drawing.with_sheet_records(
-        sheet, lambda: ifcopenshell.api.document.remove_information(ifc_file, information=sheet)
+    if views:
+        _mark(sheet, None)
+        if table:
+            tool.Drawing.remove_drawing_from_sheet(table)
+    else:
+        tool.Drawing.with_sheet_records(
+            sheet, lambda: ifcopenshell.api.document.remove_information(ifc_file, information=sheet)
+        )
+    used = any(
+        (r.Location or "") == location for s in core.sheets(ifc_file) for r in tool.Drawing.get_document_references(s)
     )
+    if location and not used and (info := _reference_document(ifc_file, location)) is not None:
+        ifcopenshell.api.document.remove_information(ifc_file, information=info)
+    return not views
+
+
+def renumber(before: int, number: int) -> None:
+    """The memo has got another number: its sheets keep everything else."""
+    from bonsai.bim.module.type_legend.operator import _reference_document
+
+    for n, sheet in made(MEMO, before).items():
+        page = Page(MEMO, number, n)
+        _mark(sheet, page)
+        mine, name = tool.Drawing.get_sheet_identification(sheet) or "", sheet.Name or ""
+        new_mine, new_name = _number_for(page, None)
+        if not mine.startswith(core.pm_name(before)):  # somebody has given it a number of their own
+            new_mine = mine
+        if name != f"ÄNDRINGS-PM {before}":
+            new_name = name
+        if (new_mine, new_name) != (mine, name):
+            bonsai.core.drawing.rename_sheet(tool.Ifc, tool.Drawing, sheet, new_mine, new_name)
+        if (info := _reference_document(tool.Ifc.get(), _table_of(sheet).Location)) is not None:
+            info.Name = _table_name(page)
+    clouds.forget()
 
 
 def missing_pages() -> int:

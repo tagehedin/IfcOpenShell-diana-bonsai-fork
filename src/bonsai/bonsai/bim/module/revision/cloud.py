@@ -57,6 +57,11 @@ class Figure(NamedTuple):
     words: Words | None
 
 
+def clean(text: str) -> str:
+    """On one line, and without signs that can't be printed: pasted ones would make the SVG unreadable."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+
+
 def clockwise(points: list[Point]) -> list[Point]:
     """As seen on the paper, whichever way they were clicked. Two points on the same place count once."""
     out: list[Point] = []
@@ -176,7 +181,7 @@ def figure(
     lines.append(([at(0), at(TRIANGLE, HALF_BASE), at(TRIANGLE, -HALF_BASE)], True))
     half = HALF_BASE * TIP / TRIANGLE
     filled = [[at(0), at(TIP, half), at(TIP, -half)]]
-    text = " ".join(text.split())
+    text = clean(text)
     if not text:
         return Figure(lines, filled, None)
     turn = math.degrees(math.atan2(y, x))

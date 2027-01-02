@@ -3026,6 +3026,7 @@ class Geometry(bonsai.core.tool.Geometry):
         # Recreate decompositions
         tool.Duplicate.recreate_decompositions(decomposition_relationships, old_to_new)
         tool.Duplicate.recreate_coverings(old_to_new)
+        cls.loosen_revision_clouds(old_to_new)
         cls.remove_linked_aggregate_data(old_to_new)
 
         # In-loop regenerate_wall runs before recreate_connections, so any new
@@ -3037,6 +3038,13 @@ class Geometry(bonsai.core.tool.Geometry):
         bonsai.bim.handler.refresh_ui_data()
         tool.Root.reload_grid_decorator()
         return old_to_new, new_active_obj or active_object
+
+    @classmethod
+    def loosen_revision_clouds(cls, old_to_new: dict) -> None:
+        """fork: a copied cloud is a new change, not one of the change memo that was issued"""
+        from bonsai.bim.module.revision import clouds
+
+        clouds.copied(old_to_new)
 
     @classmethod
     def duplicate_ifc_object_n_times(
@@ -3090,6 +3098,7 @@ class Geometry(bonsai.core.tool.Geometry):
         tool.Duplicate.recreate_port_connections(port_connection_snapshot, old_to_new)
         tool.Duplicate.recreate_decompositions(decomposition_relationships, old_to_new)
         tool.Duplicate.recreate_coverings(old_to_new)
+        cls.loosen_revision_clouds(old_to_new)
         cls.remove_linked_aggregate_data(old_to_new)
         cls._recalculate_walls_with_new_connections(old_to_new)
         bonsai.bim.handler.refresh_ui_data()

@@ -52,6 +52,16 @@ def _call(name: str, **settings):
     return do
 
 
+def _make(kind: str, number: int = 0):
+    """Make or update it, and show it."""
+
+    def do(context, operator):
+        _call("revision_make_pages", kind=kind, number=number)(context, operator)
+        _open_first(kind, number)(context, operator)
+
+    return do
+
+
 def _show(key: str):
     def do(context, operator):
         from . import menus, sheet_menu
@@ -78,7 +88,7 @@ def _list_tile(data: dict) -> list[Tile]:
     note = (
         "not made yet" if not made else "is missing a page" if missing else "1 page" if made == 1 else f"{made} pages"
     )
-    make = _call("revision_make_pages", kind=pages.LIST)
+    make = _make(pages.LIST)
     return [
         Tile("Drawing List", make if missing or not made else _open_first(pages.LIST), note, bool(made and missing))
     ]
@@ -112,7 +122,7 @@ def _why_not(context, operator) -> None:
 def _of_memo(memo: dict | None) -> list[Tile]:
     if memo is None:
         return [Tile("All PM", _show(KEY))]
-    number, looked_at = memo["number"], clouds.looked_at == memo["number"]
+    number, looked_at = memo["number"], clouds.looking() == memo["number"]
     out = [Tile(memo["label"], _run("revision_edit_memo", memo_id=memo["id"]), "number, title, date, status")]
     if memo["open"]:
         out.append(Tile("Issue", _run("revision_issue_memo"), about(memo).removeprefix("Open, ")))
@@ -121,7 +131,7 @@ def _of_memo(memo: dict | None) -> list[Tile]:
             Tile("Show Its Clouds", _run("revision_show_clouds", number=number), "only on the screen", looked_at)
         )
     name = "Update the PM" if memo["made"] else "Make the PM"
-    out.append(Tile(name, _call("revision_make_pages", kind=pages.MEMO, number=number), "as a sheet, A4"))
+    out.append(Tile(name, _make(pages.MEMO, number), "as a sheet, A4"))
     if memo["made"]:
         out.append(Tile("Open the PM", _open_first(pages.MEMO, number)))
     if memo["open"]:
@@ -133,7 +143,7 @@ def _of_memo(memo: dict | None) -> list[Tile]:
 
 def strip() -> list[Tile]:
     """In the line above the bar, in Drawings and in Sheets, while other clouds are shown than those that are printed."""
-    if not clouds.looked_at:
+    if not clouds.looking():
         return []
     about_it = "These clouds are not the ones that are printed. Press to see those again"
     return [Tile(f"Clouds of {core.pm_name(clouds.looked_at)}", _run("revision_show_clouds", number=0), about_it, True)]

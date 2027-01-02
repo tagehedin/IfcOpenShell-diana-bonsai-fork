@@ -164,7 +164,7 @@ class Steps:
         elif key == "BACK_SPACE":
             self.words = self.words[:-1]
         elif key == "V" and ctrl:
-            self.words += " ".join(paste.split())
+            self.words += cloud.clean(paste)
         elif letter and letter.isprintable() and not (ctrl and letter.isascii()):
             self.words += letter
         return ""
@@ -392,7 +392,20 @@ class DrawCloud(OnPaper, bpy.types.Operator):
             lines = [seen(self.steps.points[0]), np.array(self.mouse, float)]
         if figure.words:
             write(figure.words, seen(figure.words.at), self.paper.px / self.scale)
-        return lines, ORANGE, None, self.steps.say()[0]
+        what = self.steps.say()[0]
+        if self.steps.stage != "OUTLINE" and self._is_outside(figure.words):
+            what += ". Outside the drawing it is not printed"
+        return lines, ORANGE, None, what
+
+    def _is_outside(self, words: cloud.Words | None) -> bool:
+        """Do the words end outside the frame of the drawing?"""
+        props = tool.Drawing.get_camera_props(references.active_camera())
+        ends = [self.steps.tip or self.pointer()]
+        if words:
+            long = len(words.text) * words.height * (-0.7 if words.anchor == "end" else 0.7)
+            turn = math.radians(words.turn)
+            ends.append((words.at[0] + math.cos(turn) * long, words.at[1] + math.sin(turn) * long))
+        return any(abs(x) > props.width * self.scale / 2 or abs(y) > props.height * self.scale / 2 for x, y in ends)
 
 
 def write(words: cloud.Words, at, px: float) -> None:
@@ -513,6 +526,9 @@ class CloudWords(bpy.types.Operator, tool.Ifc.Operator):
         if chosen_cloud(context) is None:
             cls.poll_message_set("Select a revision cloud first")
             return False
+        if context.mode != "OBJECT":
+            cls.poll_message_set("Leave Edit Mode first (Tab)")
+            return False
         return True
 
     def invoke(self, context, event):
@@ -526,7 +542,7 @@ class CloudWords(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         obj, _now = chosen_cloud(context)
-        words = " ".join(self.words.split())
+        words = cloud.clean(self.words)
         if obj.get(marks.KIND) == "cloud":
             obj[marks.TEXT] = words
             _without_line_gets_one(obj, words)

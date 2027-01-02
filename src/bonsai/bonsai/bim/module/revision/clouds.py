@@ -27,7 +27,8 @@ and has the memo's number.
 Only the newest matters on paper: a sheet shows the clouds of the last memo that touched it, the open one included.
 
 Clouds are the last group in a drawing's SVG and are worked out from the IFC alone. So when a memo is issued or taken
-back, that group is written anew without the whole drawing having to be made again."""
+back, that group is written anew without the whole drawing having to be made again. A view may be on two sheets that were
+not changed by the same memo: so a sheet puts in its own clouds when it is shown or built, and the file is left alone."""
 
 from __future__ import annotations
 
@@ -50,7 +51,8 @@ from . import cloud, core
 
 TYPE, CLASS = "REVISION_CLOUD", "pm-cloud"
 IN_DRAWING, ON_SHEET = 3.0, 2.5  # mm, the height of the words
-_GROUP = re.compile(r'<g data-type="revision-clouds"[^>]*>.*?</g>\n?', re.S)
+_GROUP = re.compile(r'<g\s(?:[^>]*\s)?data-type="revision-clouds"[^>]*>.*?</g>\n?', re.S)  # also as Inkscape saves it
+failed: list[str] = []  # files that could not be written, for who wants to tell
 looked_at = 0  # the memo whose clouds are looked at on the screen, 0: those that are printed
 
 
@@ -78,6 +80,22 @@ def give(ifc_file, element, memo) -> None:
     ifcopenshell.api.document.assign_document(ifc_file, products=[element], document=memo)
 
 
+def copied(old_to_new: dict) -> None:
+    """A copy is a new change: it is not in a memo that has been issued already."""
+    new = [e for found in old_to_new.values() for e in found if is_ours(e)]
+    if not new:
+        return
+    ifc_file = tool.Ifc.get()
+    open_memo = core.open_memo(ifc_file)
+    for element in new:
+        if (memo := memo_of(element)) is None or memo == open_memo:
+            continue
+        ifcopenshell.api.document.unassign_document(ifc_file, products=[element], document=memo)
+        if open_memo is not None:
+            give(ifc_file, element, open_memo)
+    forget()
+
+
 # --- what belongs together -------------------------------------------------------------------------------------
 
 
@@ -88,6 +106,8 @@ class Index:
         self.file = ifc_file
         memo = core.open_memo(ifc_file)
         self.open = core.number_of(memo) if memo else 0
+        memos = sorted(core.issues(ifc_file), key=lambda d: d.id()) if core.supported(ifc_file) else []
+        self.order = {core.number_of(m): i for i, m in enumerate(memos, 1)}  # as they were made, see core.last
         self.clouds: dict[int, list] = {}  # by drawing
         self.numbers: dict[int, int] = {}  # of each cloud's memo; 0: none, always shown
         annotations = ifc_file.by_type("IfcAnnotation")
@@ -117,7 +137,7 @@ class Index:
                         found.append(drawing)
                         self.on.setdefault(drawing.id(), []).append(sheet)
             self.drawings[sheet.id()] = found
-        self.marks = {sheet.id(): _marks_of(sheet) for sheet in self.sheets}
+        self.marks = _marks_of(ifc_file, self.sheets)
 
     def drawing_at(self, path: str):
         """The drawing that has this SVG."""
@@ -148,32 +168,34 @@ class Index:
 
     def newest(self, sheet) -> int:
         """The last memo that touched this sheet, 0 when none has."""
-        numbers = [core._num(r.Purpose) for r in core.records(sheet)] if core.supported(self.file) else []
         if self.open and self.of_sheet(sheet, self.open):
-            numbers.append(self.open)
-        return max(numbers, default=0)
+            return self.open
+        records = core.records(sheet) if core.supported(self.file) else []
+        return core._num(records[-1].Purpose) if records else 0
 
-    def printed(self, drawing) -> list:
-        """The clouds that are to be seen in a drawing."""
+    def printed(self, drawing, sheet=None) -> list:
+        """The clouds that are to be seen in a drawing: on this sheet, or else in the drawing by itself."""
         clouds = self.clouds.get(drawing.id(), [])
         if not clouds:
             return []
-        if sheets := self.on.get(drawing.id()):
-            newest = max(self.newest(sheet) for sheet in sheets)
+        if sheet is not None:
+            numbers = [self.newest(sheet)]
         else:
-            newest = max(self.numbers[c.id()] for c in clouds)
+            sheets = self.on.get(drawing.id())
+            numbers = [self.newest(s) for s in sheets] if sheets else [self.numbers[c.id()] for c in clouds]
+        newest = max(numbers, key=lambda n: self.order.get(n, 0))
         return [c for c in clouds if self.numbers[c.id()] in (0, newest)]
 
-    def on_screen(self, drawing) -> list:
-        if looked_at:
-            return [c for c in self.clouds.get(drawing.id(), ()) if self.numbers[c.id()] == looked_at]
-        return self.printed(drawing)
+    def on_screen(self, drawing, sheet=None) -> list:
+        if number := looking():
+            return [c for c in self.clouds.get(drawing.id(), ()) if self.numbers[c.id()] == number]
+        return self.printed(drawing, sheet)
 
     def mark_is_printed(self, sheet, mark: dict) -> bool:
         return self.number(mark) in (0, self.newest(sheet))
 
     def mark_is_on_screen(self, sheet, mark: dict) -> bool:
-        return self.number(mark) == looked_at if looked_at else self.mark_is_printed(sheet, mark)
+        return self.number(mark) == number if (number := looking()) else self.mark_is_printed(sheet, mark)
 
     def count(self, number: int) -> int:
         return sum(n == number for n in self.numbers.values()) + sum(
@@ -181,12 +203,15 @@ class Index:
         )
 
 
-def _marks_of(sheet) -> list[dict]:
-    """The clouds drawn on the sheet itself; of the open sheet as they are now."""
-    from bonsai.bim.module.sheet_view import marks, session
+def _marks_of(ifc_file, sheets: list) -> dict[int, list[dict]]:
+    """The clouds drawn on the sheets themselves; of the open sheet as they are now."""
+    from bonsai.bim.module.sheet_view import marks, placement, session
 
-    found = marks.placed() if session.sheet() == sheet else marks.stored(sheet)
-    return [d for d in found if "cloud" in d]
+    data, now = placement._all(ifc_file, marks.PROPERTY), session.sheet()
+    out = {s.id(): marks.stored(s, data, "cloud") for s in sheets} if data else {}
+    if now is not None:
+        out[now.id()] = [d for d in marks.placed("cloud") if "cloud" in d]
+    return out
 
 
 _index: tuple | None = None
@@ -198,7 +223,7 @@ def index() -> Index:
     from bonsai.bim.module.sheet_view import marks
 
     ifc_file = tool.Ifc.get()
-    drawn = tuple((o.name, o.get(marks.MEMO), o.get(marks.TEXT)) for o in marks.objects() if o[marks.KIND] == "cloud")
+    drawn = tuple((o.name, marks.memo_of(o), o.get(marks.TEXT)) for o in marks.objects() if o[marks.KIND] == "cloud")
     if _index is None or _index[0] is not ifc_file or _index[1] != drawn:
         _index = (ifc_file, drawn, Index(ifc_file))
     return _index[2]
@@ -207,6 +232,11 @@ def index() -> Index:
 def forget() -> None:
     global _index
     _index = None
+
+
+def looking() -> int:
+    """The memo whose clouds are looked at, 0 when it is gone (after Ctrl+Z)."""
+    return looked_at if looked_at and looked_at in index().order else 0
 
 
 def words_of(element) -> str:
@@ -257,11 +287,11 @@ def _marks(ifc_file, number: int, change) -> None:
             marks.store(sheet, [m for m in after if m is not None])
     if session.sheet() is not None:
         for obj in marks.objects():
-            if obj[marks.KIND] == "cloud" and (str(obj.get(marks.MEMO, "")) or "0") == str(number):
+            if obj[marks.KIND] == "cloud" and (marks.memo_of(obj) or "0") == str(number):
                 if (data := change({})) is None:
                     bpy.data.objects.remove(obj, do_unlink=True)
                 else:
-                    obj[marks.MEMO] = data["pm"]
+                    obj[marks.MEMO], obj[marks.OWN] = data["pm"], obj.name
 
 
 # --- where a cloud lies in its drawing -------------------------------------------------------------------------
@@ -371,8 +401,9 @@ def _group(drawing, clouds: list, width: float, height: float, scale: float) -> 
     return f'<g data-type="revision-clouds" data-clouds="{zlib.crc32(body.encode()):08x}">\n{body}\n</g>\n'
 
 
-def _size(text: str) -> tuple[float, float, float] | None:
-    """(width, height, mm for a metre) of a drawing, from the beginning of its SVG."""
+def _size(text: str, drawing) -> tuple[float, float, float] | None:
+    """(width, height, mm for a metre) of a drawing, from the beginning of its SVG. That says no scale when it is not to
+    be measured in (NTS): then as the IFC has it."""
     root = re.search(r"<svg\b[^>]*>", text)
     box = (
         re.search(r'viewBox="\s*[\d.e+-]+[\s,]+[\d.e+-]+[\s,]+([\d.e+-]+)[\s,]+([\d.e+-]+)', root.group(0))
@@ -380,9 +411,35 @@ def _size(text: str) -> tuple[float, float, float] | None:
         else None
     )
     scale = re.search(r'data-scale="\s*([\d.]+)\s*:\s*([\d.]+)', root.group(0)) if root else None
-    if box is None or scale is None:
+    if box is None:
         return None
-    return float(box.group(1)), float(box.group(2)), 1000 * float(scale.group(1)) / float(scale.group(2))
+    if scale is not None:
+        ratio = float(scale.group(1)) / float(scale.group(2))
+    else:
+        try:
+            ratio = tool.Drawing.get_scale_ratio(ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Scale"))
+        except (AttributeError, ValueError, ZeroDivisionError):
+            return None
+    return float(box.group(1)), float(box.group(2)), 1000 * ratio
+
+
+def _with(text: str, drawing, wanted: list) -> str:
+    """The SVG of a drawing with these clouds and no others. As it was when it can't be done."""
+    if not wanted and not _GROUP.search(text):
+        return text
+    size, end = _size(text, drawing), text.rfind("</svg>")
+    if (
+        size is None
+        or end < 0
+        or ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "HasAnnotation") is False
+    ):
+        return text
+    new, now = _group(drawing, wanted, *size), _GROUP.findall(text)
+    if now == [new] or not now and not new:
+        return text
+    text = _GROUP.sub("", text)
+    end = text.rfind("</svg>")
+    return text[:end] + new + text[end:]
 
 
 def freshen(drawing, path: str = "") -> bool:
@@ -393,53 +450,44 @@ def freshen(drawing, path: str = "") -> bool:
         return False
     with open(path, encoding="utf-8") as file:
         text = file.read()
-    now = _GROUP.search(text)
-    wanted = index().printed(drawing)
-    if not now and not wanted:
-        return False
-    size = _size(text)
-    if size is None or ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "HasAnnotation") is False:
-        return False
-    new = _group(drawing, wanted, *size)
-    if (now.group(0) if now else "") == new:
-        return False
-    text = _GROUP.sub("", text)
-    end = text.rfind("</svg>")
-    if end < 0:
+    if (new := _with(text, drawing, index().printed(drawing))) == text:
         return False
     with open(path, "w", encoding="utf-8") as file:
-        file.write(text[:end] + new + text[end:])
+        file.write(new)
     return True
 
 
-def instead(text: str, drawing) -> str:
-    """The SVG of a drawing with the clouds that are looked at, in place of those that are printed."""
-    if (size := _size(text)) is None:
-        return text
-    text = _GROUP.sub("", text)
-    end = text.rfind("</svg>")
-    return text[:end] + _group(drawing, index().on_screen(drawing), *size) + text[end:]
+def for_sheet(text: str, drawing, sheet) -> str:
+    """The SVG of a drawing as it is printed on this sheet."""
+    return _with(text, drawing, index().printed(drawing, sheet))
 
 
-def freshen_views(sheet) -> None:
-    """Before a sheet is shown or put together. Never stops it."""
-    for drawing in index().drawings.get(sheet.id(), ()):
-        try:
-            freshen(drawing)
-        except (OSError, UnicodeDecodeError) as e:
-            print(f"Revision clouds: could not write them in {drawing.Name}: {e!r}")
+def instead(text: str, drawing, sheet=None) -> str:
+    """The SVG of a drawing as it is to be seen on the screen: with the clouds that are looked at."""
+    return _with(text, drawing, index().on_screen(drawing, sheet))
 
 
-def freshen_at(path) -> None:
-    """Before the SVG of a drawing is opened, or made a PDF or DXF of. Any other file is left alone. Never stops it."""
+def signature(drawing, sheet) -> int:
+    """Changes when other clouds are to be seen in this view of the sheet."""
+    return zlib.crc32(_group(drawing, index().on_screen(drawing, sheet), 1000.0, 1000.0, 10.0).encode())
+
+
+def freshen_at(path) -> str:
+    """Before the SVG of a drawing is opened, or made a PDF or DXF of. Any other file is left alone. Never stops it, but
+    says what went wrong, which is kept in failed too."""
     if tool.Ifc.get() is None:
-        return
+        return ""
     forget()
     try:
         if (drawing := index().drawing_at(str(path))) is not None:
             freshen(drawing, str(path))
     except (OSError, UnicodeDecodeError) as e:
-        print(f"Revision clouds: could not write them in {path}: {e!r}")
+        why = f"{os.path.basename(str(path))} could not be written, so it may have old revision clouds ({e.__class__.__name__}). Is it open in another program?"
+        print("Revision clouds:", why)
+        if why not in failed:
+            failed.append(why)
+        return why
+    return ""
 
 
 def follow() -> None:
@@ -447,8 +495,7 @@ def follow() -> None:
     they are used, so that a cloud costs nothing in a large project."""
     global looked_at
     forget()
-    if looked_at and core.by_number(tool.Ifc.get(), looked_at) is None:
-        looked_at = 0
+    looked_at = looking()
     show_right_ones()
 
 

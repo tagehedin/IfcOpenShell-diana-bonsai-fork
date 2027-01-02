@@ -262,8 +262,22 @@ def _bring_in(doc, source, matrix, linetype_scale: float) -> None:
                 entity.dxf.ltscale = entity.dxf.get("ltscale", 1.0) * linetype_scale
 
 
-def write(sheet_svg: Path, layout_svg: str, target: Path, name: str) -> dict[str, int]:
-    """Returns what could not be shown faithfully, like the PDF writer. Raises on failure."""
+def _with_clouds(svg: Path, sheet, copy: Path) -> Path:
+    from bonsai.bim.module.revision import clouds
+
+    drawing = clouds.index().drawing_at(str(svg)) if sheet is not None else None
+    if drawing is None:
+        return svg
+    text = svg.read_text(encoding="utf-8")
+    if (new := clouds.for_sheet(text, drawing, sheet)) == text:
+        return svg
+    copy.write_text(new, encoding="utf-8")
+    return copy
+
+
+def write(sheet_svg: Path, layout_svg: str, target: Path, name: str, sheet=None) -> dict[str, int]:
+    """Returns what could not be shown faithfully, like the PDF writer. Raises on failure. sheet: its revision clouds are
+    the ones in its views."""
     import tempfile
 
     import ezdxf
@@ -307,7 +321,7 @@ def write(sheet_svg: Path, layout_svg: str, target: Path, name: str) -> dict[str
     with tempfile.TemporaryDirectory() as folder:
         for i, (entry, k, turn, ex, ey) in enumerate(views):
             part = Path(folder) / f"{i}.dxf"
-            tool.Drawing.convert_svg_to_dxf(Path(entry.path), part)
+            tool.Drawing.convert_svg_to_dxf(_with_clouds(Path(entry.path), sheet, Path(folder) / f"{i}.svg"), part)
             # Model -> upright on the sheet's model space, the drawing's lower left corner at (x, 0).
             matrix = Matrix44.translate(-ex, -ey, 0) @ Matrix44.z_rotate(-turn)
             matrix = matrix @ Matrix44.translate(x, entry.height * k, 0)

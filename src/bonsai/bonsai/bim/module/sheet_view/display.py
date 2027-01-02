@@ -56,6 +56,7 @@ _stamps: dict[str, tuple] = {}
 _fonts: dict[str, svg_scene.Font | None] = {}
 _entries: dict[int, placement.Entry] = {}
 _titleblock = ""
+_layout = ""  # the layout file of the sheet that was loaded last
 problems: list[str] = []
 _last_centres: dict[int, tuple[float, float]] = {}  # to put back a view that was deleted
 put_back = ""
@@ -265,12 +266,18 @@ def _stamp(path: str) -> tuple | None:
     return info.st_mtime_ns, info.st_size
 
 
-def _picture(key: str, path: str, data: dict | None = None, drawing=None) -> None:
-    """Read an SVG again only when the file or the texts put into it have changed."""
+def _picture(key: str, path: str, data: dict | None = None, drawing=None, sheet=None) -> None:
+    """Read an SVG again only when the file, the texts put into it or the revision clouds of the view have changed."""
     from bonsai.bim.module.revision import clouds
 
-    earlier = clouds.looked_at if drawing is not None else 0  # the clouds of a change memo that is not printed any more
-    stamp = (path, _stamp(path), repr(sorted(data.items(), key=str)) if data else earlier or None)
+    put_in = (
+        repr(sorted(data.items(), key=str))
+        if data
+        else clouds.signature(drawing, sheet)
+        if drawing is not None
+        else None
+    )
+    stamp = (path, _stamp(path), put_in)
     if _stamps.get(key) == stamp:
         return
     _pictures.pop(key, None)
@@ -285,8 +292,8 @@ def _picture(key: str, path: str, data: dict | None = None, drawing=None) -> Non
         text = pystache.render(text, data)
     if key == "titleblock":
         text = _turn_north(text)
-    if earlier:
-        text = clouds.instead(text, drawing)
+    if drawing is not None:
+        text = clouds.instead(text, drawing, sheet)
     _pictures[key] = Picture(svg_scene.read_svg(text, os.path.dirname(path), font_for, _tessellate))
     _stamps[key] = stamp
 
@@ -338,12 +345,28 @@ def _mark(d: dict) -> tuple[Picture, float, float]:
     return _pictures[key], x0, y0
 
 
+_clouds: dict[str, tuple] = {}  # by object: (what it was worked out from, what _mark gave)
+
+
+def _look_of(obj) -> list[tuple[Picture, float, float]]:
+    """A cloud takes some milliseconds to work out: only when it has changed."""
+    if obj[marks.KIND] != "cloud" or obj.mode == "EDIT":
+        return [_mark(d) for d in marks.as_data(obj)]
+    corners, ends = np.empty(len(obj.data.vertices) * 3, np.float32), np.empty(len(obj.data.edges) * 2, np.int32)
+    obj.data.vertices.foreach_get("co", corners)
+    obj.data.edges.foreach_get("vertices", ends)
+    where = tuple(v for row in obj.matrix_world for v in row)
+    stamp = corners.tobytes(), ends.tobytes(), where, obj.get(marks.TEXT), obj.get(marks.HEIGHT)
+    if (kept := _clouds.get(obj.name)) is None or kept[0] != stamp:
+        kept = _clouds[obj.name] = stamp, [_mark(d) for d in marks.as_data(obj)]
+    return kept[1]
+
+
 def _draw_marks(space, viewport, px_per_mm: float, weights: bool) -> None:
     for obj in marks.objects():
         if not obj.visible_get(viewport=space):
             continue
-        for d in marks.as_data(obj):
-            picture, x, y = _mark(d)
+        for picture, x, y in _look_of(obj):
             picture.draw(Matrix.Translation(session.to_world(x, y)), viewport, px_per_mm, weights)
         if obj.mode == "EDIT" or obj.select_get():
             if obj[marks.KIND] == "text":
@@ -409,7 +432,7 @@ def _title_data(the_sheet, entry: placement.Entry, name: str) -> dict:
 
 def load() -> None:
     """Bring what is shown in line with the files. Cheap when nothing has changed."""
-    global _titleblock
+    global _titleblock, _layout
     from bonsai.bim.module.drawing import titleblock_data
 
     the_sheet = session.sheet()
@@ -417,7 +440,7 @@ def load() -> None:
     if the_sheet is None:
         forget()
         return
-    path = placement.layout_path(the_sheet)
+    _layout = path = placement.layout_path(the_sheet)
     if not os.path.exists(path):
         problems.append(f"The layout file is missing: {path}")
         return
@@ -425,9 +448,10 @@ def load() -> None:
     from bonsai.bim.module.revision import pages as revision_pages
 
     clouds.forget()
-    clouds.freshen_views(the_sheet)
     clouds.hide_marks(the_sheet)
-    revision_pages.freshen(the_sheet)
+    _clouds.clear()
+    if trouble := revision_pages.freshen(the_sheet):
+        problems.append(trouble)
     _w, _h, _titleblock, entries = placement.read_layout(path)
     _stamps["layout"] = (path, _stamp(path))
     _picture("titleblock", _titleblock, titleblock_data.collect(the_sheet))
@@ -442,9 +466,7 @@ def load() -> None:
         except RuntimeError:
             continue
         _entries[entry.ref] = entry
-        _picture(
-            f"view{entry.ref}", entry.path, drawing=clouds.index().drawing_at(entry.path) if clouds.looked_at else None
-        )
+        _picture(f"view{entry.ref}", entry.path, drawing=clouds.index().drawing_at(entry.path), sheet=the_sheet)
         if f"view{entry.ref}" not in _pictures:
             problems.append(f"{name}: not created yet")
         if entry.title_path:
@@ -484,6 +506,7 @@ def forget() -> None:
     put_back = ""
     _last_centres.clear()
     _pictures.clear()
+    _clouds.clear()
     _stamps.clear()
     _entries.clear()
     _smooth.clear()
@@ -520,11 +543,18 @@ def _outline(points, paint, width, viewport) -> None:
     batch_for_shader(shader, "LINES", {"pos": points}).draw(shader)
 
 
-def _half(size: tuple[int, int], texture) -> gpu.types.GPUOffScreen:
+def _target(size: tuple[int, int]) -> tuple[gpu.types.GPUFrameBuffer, gpu.types.GPUTexture]:
+    """To draw a picture on. Not a GPUOffScreen: making one while the view is drawn takes the view's own target away, and
+    the rest of that frame, Blender's buttons too, was lost (fork 2027-01-02)."""
+    texture = gpu.types.GPUTexture(size, format="RGBA8")
+    return gpu.types.GPUFrameBuffer(color_slots=[texture]), texture
+
+
+def _half(size: tuple[int, int], texture) -> gpu.types.GPUTexture:
     """The picture at half its size: every pixel the mean of four."""
-    small = gpu.types.GPUOffScreen(*size)
-    with small.bind():
-        gpu.state.active_framebuffer_get().clear(color=(0, 0, 0, 0))
+    target, small = _target(size)
+    with target.bind():
+        target.clear(color=(0, 0, 0, 0))
         _over_everything(texture, "NONE")
     return small
 
@@ -571,15 +601,15 @@ def _draw_texts(region, r3d) -> None:
     same = len(before) == len(batches) and all(a is b for a, b in zip(before, batches))
     if not same or _smooth["look"] != look or _smooth["size"] != size:
         try:
-            large = gpu.types.GPUOffScreen(size[0] * finer, size[1] * finer)
-            with large.bind(), gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
-                gpu.state.active_framebuffer_get().clear(color=(0, 0, 0, 0))
+            target, large = _target((size[0] * finer, size[1] * finer))
+            with target.bind(), gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+                target.clear(color=(0, 0, 0, 0))
                 gpu.matrix.load_matrix(r3d.view_matrix)
                 gpu.matrix.load_projection_matrix(r3d.window_matrix)
                 gpu.state.blend_set("ALPHA")
                 _plain_texts()
             if finer == 4:
-                large = _half((size[0] * 2, size[1] * 2), large.texture_color)
+                large = _half((size[0] * 2, size[1] * 2), large)
         except Exception as e:  # too little memory on the graphics card: ragged letters are better than none
             print(f"Sheet View: texts are shown without smooth edges: {e!r}")
             _smooth.clear()
@@ -588,7 +618,7 @@ def _draw_texts(region, r3d) -> None:
             return
         _smooth.update(look=look, size=size, batches=batches, picture=large)
     for _ in range(2):  # once leaves thin black letters pale grey
-        _over_everything(_smooth["picture"].texture_color, "ALPHA_PREMULT")
+        _over_everything(_smooth["picture"], "ALPHA_PREMULT")
 
 
 def draw() -> None:
@@ -765,8 +795,13 @@ def _follow_undo() -> None:
     """Ctrl+Z took back a view that was added or removed: the layout file, which it can't reach, follows."""
     if (the_sheet := session.sheet()) is None:
         return
+    before = _layout
     placement.reconcile(the_sheet)
     load()
+    if _layout != before:  # it is another sheet, and may be larger or smaller
+        for _window, _area, region, space in session._views():
+            if session.is_shown(space):
+                session.frame(space, region)
     redraw()
 
 

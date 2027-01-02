@@ -45,6 +45,7 @@ PEN, DASH, ARROW = "sheet_view_pen", "sheet_view_dash", "sheet_view_arrow"
 TEXT, HEIGHT = "sheet_view_text", "sheet_view_text_height"
 WIDTH = "sheet_view_text_width"  # of its column, mm; 0: lines are as long as they were typed
 MEMO = "sheet_view_memo"  # the number of the change memo a cloud belongs to, see revision/clouds.py
+OWN = "sheet_view_own"  # the name of a cloud when it was made: a copy still has that of the first one
 PENS = (0.13, 0.18, 0.25, 0.35, 0.5, 0.7)
 DASHES = {"SOLID": "", "DASHED": "3 1.5", "DASHDOT": "8 1.5 0.5 1.5"}
 FONT = "Arial, Liberation Sans, sans-serif"
@@ -106,10 +107,16 @@ def add_cloud(points, tip=None, note: str = "", memo: str = "", height: float = 
     mesh = bpy.data.meshes.new("Revision Cloud")
     mesh.from_pydata([p - world[0] for p in world], edges, [])
     obj = _new("Revision Cloud", mesh, "cloud")
-    obj[TEXT], obj[HEIGHT], obj[MEMO] = note, height, memo
+    obj[TEXT], obj[HEIGHT], obj[MEMO], obj[OWN] = note, height, memo, obj.name
     obj.location = world[0] + Vector((0, 0, ABOVE))
     obj.matrix_world = Matrix.Translation(obj.location)
     return obj
+
+
+def memo_of(obj) -> str:
+    """The number of the change memo a cloud belongs to. A copy is a new change: it belongs to none yet."""
+    first = bpy.data.objects.get(own) if (own := str(obj.get(OWN, ""))) and own != obj.name else None
+    return "" if first is not None and first.get(OWN) == own else str(obj.get(MEMO, "")).strip()
 
 
 def _long(row: str, height: float) -> float:
@@ -221,9 +228,7 @@ def as_data(obj) -> list[dict]:
         out = {"cloud": [[round(v, 3) for v in p] for p in place.outline], "h": round(float(obj.get(HEIGHT, 2.5)), 3)}
         if place.tip:
             out["start"], out["tip"] = ([round(v, 3) for v in p] for p in (place.start, place.tip))
-        for key, prop in (("note", TEXT), ("pm", MEMO)):
-            if text := str(obj.get(prop, "")).strip():
-                out[key] = text
+        out.update({k: text for k, text in (("note", str(obj.get(TEXT, "")).strip()), ("pm", memo_of(obj))) if text})
         return [out] if place.outline else []
     out = []
     for points, closed in lines_of(obj):
@@ -238,8 +243,8 @@ def as_data(obj) -> list[dict]:
     return out
 
 
-def placed() -> list[dict]:
-    return [data for obj in objects() for data in as_data(obj)]
+def placed(kind: str = "") -> list[dict]:
+    return [data for obj in objects() if kind in ("", obj[KIND]) for data in as_data(obj)]
 
 
 def build(the_sheet) -> None:
@@ -280,9 +285,11 @@ def _checked(d: dict) -> dict | None:
         return None
 
 
-def stored(the_sheet) -> list[dict]:
-    _key, record = placement._record(placement._all(the_sheet.file, PROPERTY), the_sheet)
-    return [ok for d in (record or {}).get("marks", ()) if isinstance(d, dict) and (ok := _checked(d))]
+def stored(the_sheet, data: dict | None = None, kind: str = "") -> list[dict]:
+    """data: what the project has for all its sheets, for who asks about many. kind: only those with this key."""
+    _key, record = placement._record(data or placement._all(the_sheet.file, PROPERTY), the_sheet)
+    found = [d for d in (record or {}).get("marks", ()) if isinstance(d, dict) and (not kind or kind in d)]
+    return [ok for d in found if (ok := _checked(d))]
 
 
 def _sorted(marks: list[dict]) -> list[str]:
