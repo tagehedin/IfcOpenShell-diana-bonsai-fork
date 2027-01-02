@@ -178,9 +178,34 @@ def upper_steps(verts: np.ndarray, tris: np.ndarray, cut_z: float, seen_below=No
     ]
 
 
-def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
-    """Add the symbols of every cut flight to the plan SVG. Plans only (the camera looks down)."""
+def _write_whole(g, run, paper) -> None:
+    """The walking line of a flight that is drawn whole: a ring at the first riser, an open arrow at the last one."""
+    from bonsai.bim.module.cad2 import whole_stairs
+
+    walk = paper(run.path)
+    ahead, last = walk[1] - walk[0], walk[-1] - walk[-2]
+    if min(np.linalg.norm(ahead), np.linalg.norm(last)) < whole_stairs.RING * 2:
+        return
+    ahead, last = ahead / np.linalg.norm(ahead), last / np.linalg.norm(last)
+    style = "fill: none; stroke: #000; stroke-width: 0.13; marker-start: none; marker-end: none"
+    ring = etree.SubElement(g, f"{{{SVG_NS}}}circle")
+    ring.set("cx", f"{walk[0, 0]:.3f}")
+    ring.set("cy", f"{walk[0, 1]:.3f}")
+    ring.set("r", f"{whole_stairs.RING:.2f}")
+    ring.set("style", style)
+    side, back = np.array((-last[1], last[0])), walk[-1] - last * whole_stairs.ARROW
+    head = [back + side * whole_stairs.ARROW, walk[-1], back - side * whole_stairs.ARROW]
+    for line in ([walk[0] + ahead * whole_stairs.RING, *walk[1:]], head):
+        el = etree.SubElement(g, f"{{{SVG_NS}}}polyline")
+        el.set("points", " ".join(f"{x:.3f},{y:.3f}" for x, y in line))
+        el.set("style", style)
+
+
+def write(drawing_operator, root, group, to_paper, svg_scale: float, image=None) -> int:
+    """Add the symbols of every cut flight to the plan SVG, or of every flight that is seen where the drawing shows
+    stairs whole (image: what is seen, cad2/whole_stairs.py). Plans only (the camera looks down)."""
     import bonsai.tool as tool
+    from bonsai.bim.module.cad2 import stair_runs, whole_stairs
     from bonsai.bim.module.room_finish.operator import _world_mesh
 
     camera = drawing_operator.camera
@@ -207,6 +232,9 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
             if obj is not None and obj.type == "MESH" and (shape := _world_mesh(obj)) is not None:
                 meshes[flight] = shape
     depth = drawing_operator.camera.data.clip_end
+    drawing = tool.Ifc.get_entity(camera)
+    pressed = whole_stairs.Pressed(camera, drawing) if image is not None and whole_stairs.is_on(drawing) else None
+    levels = whole_stairs.arrivals() if pressed else ()
     for flight in flights:
         obj = tool.Ifc.get_object(flight)
         if obj is None or obj.type != "MESH" or obj.hide_get():
@@ -215,7 +243,9 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
             np.array([tuple(c) for c in obj.bound_box]) @ np.array(obj.matrix_world)[:3, :3].T
             + np.array(obj.matrix_world)[:3, 3]
         )
-        if not (bb[:, 2].min() < cut_z < bb[:, 2].max()):
+        crossed = bb[:, 2].min() < cut_z < bb[:, 2].max()
+        seen = pressed and cut_z - depth < bb[:, 2].max() and (flight.id() in pressed.flights or bb[:, 2].max() < cut_z)
+        if not crossed and not seen:
             continue
         local = bb @ inv[:3, :3].T + inv[:3, 3]
         if (
@@ -227,6 +257,13 @@ def write(drawing_operator, root, group, to_paper, svg_scale: float) -> int:
             continue
         shape = _world_mesh(obj)
         if shape is None:
+            continue
+        if pressed and (flight.id() in pressed.flights or not crossed):
+            run = stair_runs.read(shape["verts"], shape["faces"], levels)
+            if run is None or not whole_stairs.is_seen(run, image, pressed.matrices.get(obj.name)):
+                continue
+            _write_whole(g, run, lambda pts: to_paper(np.column_stack((pts, np.full(len(pts), cut_z)))))
+            n += 1
             continue
         sym = flight_symbol(shape["verts"], shape["faces"], cut_z)
         if sym is None:

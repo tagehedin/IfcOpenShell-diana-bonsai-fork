@@ -19,7 +19,7 @@
 """The standard look of our drawings (fork, 2027-01-02).
 
 Everything that decides how a working drawing looks on paper, in one place: the pens, the letters (Liberation Sans, see
-drawing/drawing_font.py), the dimensions with figures of 2.5 mm, the fire boundaries, the dashed line between open rooms, the colours of studs, insulation and plywood, and how
+drawing/drawing_font.py), the dimensions with figures of 2.5 mm, the fire boundaries, the dashed line between open rooms, stairs drawn whole, the colours of studs, insulation and plywood, and how
 doors, windows, rooms and walls are marked. A project gets it with its first drawing, written into its file, so that it
 looks the same on every computer. A project that already has drawings keeps its look until somebody chooses "Standard
 Look" in the drawing's look menu; whatever is changed afterwards, in the windows for lines, colours and tags, holds."""
@@ -33,7 +33,7 @@ import bpy
 import ifcopenshell.util.element
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import fire_lines, plot_styles, room_lines
+from bonsai.bim.module.cad2 import fire_lines, plot_styles, room_lines, whole_stairs
 from bonsai.bim.module.drawing import dimension_style, drawing_font
 
 PROP = "Standard"  # in EPset_DrawingLayerStyles on the project
@@ -111,6 +111,7 @@ def is_as_said(file) -> bool:
         and dimension_style.now() == dimension_style.LARGE
         and fire_lines.looks() == (FIRE, FIRE_PAST)
         and room_lines.shown()
+        and whole_stairs.shown()
     )
 
 
@@ -130,6 +131,7 @@ def apply(file) -> None:
             fire_lines.WEIGHT_PROP: FIRE,
             fire_lines.PAST_PROP: FIRE_PAST,
             room_lines.PROP: True,
+            whole_stairs.PROP: True,
         }
     )
     dimension_style.set_style(dimension_style.LARGE)

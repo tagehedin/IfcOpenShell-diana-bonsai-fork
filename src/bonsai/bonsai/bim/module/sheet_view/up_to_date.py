@@ -39,7 +39,7 @@ import ifcopenshell.util.unit
 import numpy as np
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import above_cut
+from bonsai.bim.module.cad2 import above_cut, whole_stairs
 
 ATTRIBUTE = "data-drawn-from"
 SETTINGS = ("TargetView", "Scale", "HumanScale", "Width", "Height", "Depth", "Include", "Exclude")
@@ -225,6 +225,8 @@ def _has_two_looks(element) -> bool:
 
 
 def _shown_above(element) -> bool:
+    if element.is_a("IfcRailing"):  # the handrail of a stair that is drawn whole
+        return whole_stairs.shown()
     return above_cut.is_drawn_above(element) or any(element.is_a(c) for c in ("IfcSlab", "IfcRoof", "IfcStair"))
 
 

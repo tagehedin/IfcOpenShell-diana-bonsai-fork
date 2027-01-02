@@ -70,6 +70,7 @@ from bonsai.bim.module.cad2 import (
     presentation,
     room_lines,
     wall_joints,
+    whole_stairs,
 )
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 from bonsai.bim.module.furniture import symbols as furniture_symbols
@@ -140,27 +141,30 @@ def _is_clearance_zone(entity) -> bool:
 
 class _HiddenInstance:
     """An object the drawing hid (Bonsai's drawing activation hides what lies above the camera), offered to the
-    above-the-cut pass only."""
+    above-the-cut pass only, or as any other object."""
 
     is_instance = False
     instance_object = None
-    only_above = True
 
-    def __init__(self, obj):
-        self.object = obj
+    def __init__(self, obj, only_above=True):
+        self.object, self.only_above = obj, only_above
         self.matrix_world = obj.matrix_world
 
 
-def _hidden_above_candidates(depsgraph):
+def _hidden_above_candidates(depsgraph, pressed=()):
     """diana-bonsai-fork 2026-12-11: wall cabinets and upper stair flights lie above the plan camera, so Bonsai's
     drawing activation hides them and they are not in the depsgraph. They are still drawn dash-dotted above the
     cut (as the Revit plans do), so look at hidden IFC objects of those classes too. Objects hidden in the
-    viewport (monitor icon) or excluded collections stay out: only the eye toggle is ignored here."""
+    viewport (monitor icon) or excluded collections stay out: only the eye toggle is ignored here.
+    pressed: names of objects that are brought down under the cut (whole_stairs.py), such as an upper handrail."""
     from bonsai.bim.module.frame import builder as frames
 
     view_layer = depsgraph.view_layer
     for obj in view_layer.objects:
         if obj.type != "MESH" or not obj.hide_get(view_layer=view_layer) or obj.hide_viewport:
+            continue
+        if obj.name in pressed:
+            yield _HiddenInstance(obj, only_above=False)
             continue
         entity = tool.Ifc.get_entity(obj)
         if entity is not None and above_cut.is_drawn_above(entity) and not frames.is_part(entity):
@@ -1381,6 +1385,15 @@ def compute_drawing_lines(
         fills_out.append(fills)
     cut = cut_joints.Cut(fills)  # fork 2027-01-02: walls, floors and columns, put together by their materials
     cut.is_plain = crop.is_plain(drawing)
+    pressed: dict[str, np.ndarray] = {}
+    marks_gap = 0.0  # fork 2027-01-02: metres between the lines on contrast marks, in plans
+    if normal[2] < -0.99:
+        try:
+            pressed = whole_stairs.Pressed(camera, drawing).matrices
+        except Exception as e:  # nor may an odd stair
+            print(f"Whole stairs: {e!r}")
+        if scale := tool.Drawing.get_diagram_scale(camera):
+            marks_gap = whole_stairs.HATCH / 1000 / (tool.Drawing.get_scale_ratio(scale["Scale"]) or 1.0)
 
     def add(name: str, seg: np.ndarray, sil: bool = False) -> None:
         name += suffix
@@ -1441,11 +1454,13 @@ def compute_drawing_lines(
             letters_out.extend((*letter, above) for letter in letters)
 
     try:
-        for inst in itertools.chain(depsgraph.object_instances, _hidden_above_candidates(depsgraph)):
+        for inst in itertools.chain(depsgraph.object_instances, _hidden_above_candidates(depsgraph, pressed)):
             obj = inst.object
             if obj.type != "MESH" or obj == camera:
                 continue
             matrix = np.array(inst.matrix_world, np.float64)
+            if pressed and not inst.is_instance and (press := pressed.get(obj.name)) is not None:
+                matrix = press @ matrix
             box = _box_mid_half(obj)  # perf round 2: bound box read once for the three axis tests
             lo, hi = _box_interval_of(box, matrix, normal, point)
             own_symbol = None
@@ -1612,6 +1627,9 @@ def compute_drawing_lines(
                 n_boxed += len(np.unique(elem[is_boxed[elem]]))
                 wco, tris, elem = replace_with_boxes(wco, tris, elem, is_boxed, normal, axis_x, axis_y)
                 co, matrix = wco, np.eye(4)  # the boxes are built in world space
+            if marks_gap and not is_link_chunk and whole_stairs.is_contrast(entity):
+                seg, _ = clip_to_depth(whole_stairs.hatch(wco, tris, marks_gap), point, normal, depth)
+                add(surface_patterns.KEY, seg - normal * PROJECTION_LIFT)
             # fork: ground and water have no corners to draw: height curves in plans, their outline in other views
             curves = _link_terrain(list(obj["guids"]), obj["db"], cons) if is_link_chunk else [terrain_curves(entity)]
             wall_kind = wall_joints.signature(entity) if not is_link_chunk and entity.is_a("IfcWall") else None

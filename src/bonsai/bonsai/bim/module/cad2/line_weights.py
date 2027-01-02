@@ -31,7 +31,7 @@ from typing import Optional
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import fire_lines, plot_styles, room_lines
+from bonsai.bim.module.cad2 import fire_lines, plot_styles, room_lines, whole_stairs
 from bonsai.bim.module.drawing import dimension_style
 
 CUT, SEEN, ABOVE = "-cut", "-projection", "-above"
@@ -193,6 +193,12 @@ class LineWeights(bpy.types.Operator, tool.Ifc.Operator):
         description="Where one room goes over into the next without a wall, as between an open kitchen and a hall",
         options={"SKIP_SAVE"},
     )
+    stairs: bpy.props.BoolProperty(
+        name="Whole in Plans",
+        description="Both flights with an arrow on each, from the floor to the next one. Otherwise the stair ends in a "
+        "break line where the plan cuts it, and what is above is dash-dotted",
+        options={"SKIP_SAVE"},
+    )
     any_above: bpy.props.BoolProperty(options={"SKIP_SAVE", "HIDDEN"})
 
     @classmethod
@@ -242,6 +248,7 @@ class LineWeights(bpy.types.Operator, tool.Ifc.Operator):
         self.grid = str(grid.dxf_color if grid and grid.dxf_color in PENS else bubbles.ACI)
         self.dimensions = dimension_style.now()
         self.rooms = room_lines.shown()
+        self.stairs = whole_stairs.shown()
         weight, self.fire_past = fire_lines.looks()
         self.fire = f"{min(fire_lines.WEIGHTS, key=lambda w: abs(w - weight)):.2f}"
         self.any_above = any(ABOVE in row.has for row in self.rows)
@@ -273,6 +280,9 @@ class LineWeights(bpy.types.Operator, tool.Ifc.Operator):
         split = layout.split(factor=0.4)
         split.label(text="Between Open Rooms")
         split.prop(self, "rooms")
+        split = layout.split(factor=0.4)
+        split.label(text="Stairs")
+        split.prop(self, "stairs")
 
     def _execute(self, context):
         from bonsai.bim.module.axis_grid import bubbles
@@ -312,6 +322,9 @@ class LineWeights(bpy.types.Operator, tool.Ifc.Operator):
                 changed += 1
         if given("rooms") and self.rooms != room_lines.shown():
             room_lines.set_shown(self.rooms)
+            changed += 1
+        if given("stairs") and self.stairs != whole_stairs.shown():
+            whole_stairs.set_shown(self.stairs)
             changed += 1
         if not changed:
             return {"FINISHED"}
