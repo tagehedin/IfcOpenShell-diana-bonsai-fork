@@ -30,7 +30,9 @@ The copy being edited is stored in BIMBlockProperties.editing_instance_id: a pla
 
 from __future__ import annotations
 
+import collections
 import json
+from collections.abc import Iterable
 from typing import Optional
 
 import bpy
@@ -114,10 +116,23 @@ def children_elements(anchor: bpy.types.Object) -> list[bpy.types.Object]:
 def take_home(anchor: bpy.types.Object) -> None:
     """An origin lies in the storey of what it holds, so that it is there when that is seen. A copy that was made on
     another storey left its origin behind: with that storey hidden it had no card and could not be opened."""
-    home = next(
-        (c for o in anchor.children_recursive if o.get("bim_block_role") in ELEMENT_ROLES for c in o.users_collection),
-        None,
-    )
+    _move_home(anchor, anchor.children_recursive)
+
+
+def take_all_home(anchors: Iterable[bpy.types.Object], objects: Iterable[bpy.types.Object]) -> None:
+    """The same for many origins at once. objects: all that may lie in them"""
+    inside = collections.defaultdict(list)
+    for obj in objects:
+        up = obj.parent
+        while up is not None:
+            inside[up].append(obj)
+            up = up.parent
+    for anchor in anchors:
+        _move_home(anchor, inside.get(anchor, ()))
+
+
+def _move_home(anchor: bpy.types.Object, held: Iterable[bpy.types.Object]) -> None:
+    home = next((c for o in held if o.get("bim_block_role") in ELEMENT_ROLES for c in o.users_collection), None)
     if home is None or anchor.name in home.objects:
         return
     for collection in list(anchor.users_collection):

@@ -701,6 +701,7 @@ def rebuild_from_ifc() -> dict[str, int]:
             _lock_obj(obj, not editing)
             stats["objects"] += 1
     _nest_origins(ifc, anchors_by_group)
+    guard.take_all_home(anchors_by_group.values(), local_objects())
     return stats
 
 
