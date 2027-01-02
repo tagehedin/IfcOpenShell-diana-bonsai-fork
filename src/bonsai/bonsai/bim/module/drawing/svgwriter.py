@@ -1671,7 +1671,7 @@ class SvgWriter:
                 text = description or ""
             lengths.append((b - a).length)
             widths.append(max(dimension_row.width(text, large), dimension_row.width(description or "", large)))
-        return dimension_row.spots(lengths, widths, large)
+        return dimension_row.spots(lengths, widths, large, dimension_data.get("figures"))
 
     def draw_measureit_arch_dimension_annotations(self) -> None:
         try:

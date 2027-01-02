@@ -889,7 +889,7 @@ class DimensionDecorator(BaseDecorator):
                 text += "\n" + dimension_data["text_prefix"] + value + dimension_data["text_suffix"]
             lengths.append((p1 - p0).length / mm_to_px)
             widths.append(dimension_row.width(text, large))
-        return dimension_row.spots(lengths, widths, large)
+        return dimension_row.spots(lengths, widths, large, dimension_data.get("figures"))
 
 
 class AngleDecorator(BaseDecorator):

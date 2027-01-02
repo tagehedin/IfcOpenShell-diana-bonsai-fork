@@ -32,19 +32,23 @@ from lxml import etree
 
 CELL = 0.5  # mm
 TEXT, NOTE, LINE, LIGHT = 8.0, 3.0, 1.0, 0.25  # how bad it is to cover it, per cell
+CABINET = 0.25  # m from the letter of a cabinet or a machine to its edge: another text there is read as its own
 SVG = "{http://www.w3.org/2000/svg}"
 
 
 class Paper:
-    def __init__(self, width: float, height: float):
+    def __init__(self, width: float, height: float, cabinet: float = 0.0):
+        """cabinet: mm from the letter of one to its edge"""
+        self.cabinet = cabinet
         self.shape = (int(height / CELL) + 2, int(width / CELL) + 2)
         self.ink = np.zeros(self.shape, np.float32)
         self.texts = np.zeros(self.shape, bool)
+        self.boxes: list[tuple] = []  # the texts: middle, width, height, angle
 
     @classmethod
-    def of(cls, path: str, width: float, height: float, skip: Iterable[str] = ()) -> Paper:
+    def of(cls, path: str, width: float, height: float, skip: Iterable[str] = (), cabinet: float = 0.0) -> Paper:
         """skip: GlobalIds of notes that are to get a new place."""
-        paper = cls(width, height)
+        paper = cls(width, height, cabinet)
         if path and os.path.isfile(path):
             paper._read(etree.parse(path, etree.XMLParser(huge_tree=True)).getroot(), set(skip))
         return paper
@@ -53,6 +57,12 @@ class Paper:
         from bonsai.bim.module.cad2.dxf_annotations import parse_path, parse_transform
 
         ids = {e.get("id"): e for e in root.iter() if isinstance(e.tag, str) and e.get("id")}
+
+        found: dict[float, list] = {}  # the lines by how bad it is to cover them: all at once is much faster
+
+        def line(points, weight: float) -> None:
+            if len(points) > 1:
+                found.setdefault(weight, []).append(np.asarray(points, float))
 
         def walk(el, m, weight: float, in_text: bool = False) -> None:
             if not isinstance(el.tag, str):
@@ -88,24 +98,26 @@ class Paper:
                     for child in ref if ref.tag in (f"{SVG}symbol", f"{SVG}g") else [ref]:
                         walk(child, m @ at, weight)
             elif tag == "line":
-                self.line(_moved(m, [(number("x1"), number("y1")), (number("x2"), number("y2"))]), weight)
+                line(_moved(m, [(number("x1"), number("y1")), (number("x2"), number("y2"))]), weight)
             elif tag == "path":
                 for points, closed in parse_path(el.get("d", "")):
-                    self.line(_moved(m, [*points, points[0]] if closed and points else points), weight)
+                    line(_moved(m, [*points, points[0]] if closed and points else points), weight)
             elif tag in ("polyline", "polygon"):
                 v = [float(n) for n in el.get("points", "").replace(",", " ").split()]
                 points = list(zip(v[0::2], v[1::2]))
-                self.line(_moved(m, [*points, points[0]] if tag == "polygon" and points else points), weight)
+                line(_moved(m, [*points, points[0]] if tag == "polygon" and points else points), weight)
             elif tag == "circle":
                 turn = np.linspace(0, 2 * math.pi, 13)
                 ring = [(number("cx") + number("r") * math.cos(a), number("cy") + number("r") * math.sin(a)) for a in turn]  # fmt: skip
-                self.line(_moved(m, ring), weight)
+                line(_moved(m, ring), weight)
             elif tag == "text":
-                self._read_text(el, m)
+                self._read_text(el, m, {"IfcAnnotation", "DIMENSION"}.isdisjoint(words))
 
         walk(root, np.eye(3), LINE)
+        for weight, lines in found.items():
+            self._lines(np.concatenate([p[:-1] for p in lines]), np.concatenate([p[1:] for p in lines]), weight)
 
-    def _read_text(self, el, m) -> None:
+    def _read_text(self, el, m, is_letter: bool = False) -> None:
         spans = el.findall(f"{SVG}tspan") or [el]
         x, y = float(el.get("x", 0) or 0), float(el.get("y", 0) or 0)
         style = dict(part.split(":", 1) for part in (el.get("style") or "").replace(" ", "").split(";") if ":" in part)
@@ -122,16 +134,26 @@ class Paper:
             dx = {"middle": 0.0, "end": -w / 2}.get(anchor, w / 2)
             dy = {"middle": 0.0, "central": 0.0, "hanging": size / 2}.get(baseline, -size / 2) + i * size * 1.65
             (cx, cy) = _moved(m, [(x + dx, y + dy)])[0]
+            if is_letter and self.cabinet and len(words) < 4:
+                row, column, _outside = self._cells(cx, cy, 2 * self.cabinet, 2 * self.cabinet, turn)
+                self.ink[row, column] = np.maximum(self.ink[row, column], 2 * LIGHT)
             self.take(cx, cy, w, size, turn)
 
     def line(self, points, weight: float) -> None:
-        for (x0, y0), (x1, y1) in zip(points, points[1:]):
-            n = max(2, int(math.hypot(x1 - x0, y1 - y0) / (CELL * 0.8)) + 1)
-            t = np.linspace(0.0, 1.0, n)
-            row, column = ((y0 + (y1 - y0) * t) / CELL).astype(int), ((x0 + (x1 - x0) * t) / CELL).astype(int)
+        p = np.asarray(points, float).reshape(-1, 2)
+        if len(p) > 1:
+            self._lines(p[:-1], p[1:], weight)
+
+    def _lines(self, a: np.ndarray, b: np.ndarray, weight: float) -> None:
+        """Strokes from a to b, (n, 2) each."""
+        n = np.maximum(2, (np.hypot(*(b - a).T) / (CELL * 0.8)).astype(int) + 1)
+        for part in np.array_split(np.arange(len(a)), max(1, int(n.sum() // 2_000_000))):
+            which = np.repeat(part, n[part])
+            first = np.repeat(np.cumsum(n[part]) - n[part], n[part])
+            t = ((np.arange(len(which)) - first) / (n[which] - 1))[:, None]
+            column, row = ((a[which] + (b[which] - a[which]) * t) / CELL).astype(int).T
             ok = (row >= 0) & (column >= 0) & (row < self.shape[0]) & (column < self.shape[1])
-            cells = self.ink[row[ok], column[ok]]
-            self.ink[row[ok], column[ok]] = np.maximum(cells, weight)
+            np.maximum.at(self.ink, (row[ok], column[ok]), np.float32(weight))
 
     def _cells(self, cx: float, cy: float, w: float, h: float, angle: float):
         u, v = np.meshgrid(np.arange(-w / 2, w / 2 + CELL / 2, CELL), np.arange(-h / 2, h / 2 + CELL / 2, CELL))
@@ -142,6 +164,7 @@ class Paper:
 
     def take(self, cx: float, cy: float, w: float, h: float, angle: float = 0.0) -> None:
         """A text stands there now."""
+        self.boxes.append((cx, cy, w, h, angle))
         row, column, _outside = self._cells(cx, cy, w, h, angle)
         self.ink[row, column] = TEXT
         self.texts[row, column] = True

@@ -163,10 +163,14 @@ class Dimension(bpy.types.Operator, tool.Ifc.Operator):
         if self.lengths or self.doors:
             made, astray = make(context, drawing, camera, found, drawn, self.lengths, self.doors, self.studs)
         references.forget()
+        from bonsai.bim.module.readable import operator as readable
+
+        tidied = readable.arrange(drawing) if made or gone else ""
         if made:
             told = f"{made} dimensions" + (f", {gone} earlier ones taken away" if gone else "")
         else:
             told = f"{gone} dimensions taken away" if gone else "Nothing to dimension that isn't dimensioned already"
+        told += f". {tidied}" if tidied else ""
         if astray:
             names = ", ".join(f"{e.Name or ''} {e.LongName or ''}".strip() for e in astray[:3])
             more = f" and {len(astray) - 3} more" if len(astray) > 3 else ""

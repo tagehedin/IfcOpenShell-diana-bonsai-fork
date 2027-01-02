@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import time
+import traceback
 from math import radians
 from pathlib import Path
 from timeit import default_timer as timer
@@ -534,6 +535,7 @@ class CreateDrawing(bpy.types.Operator):
 
                 with profile("Generate annotation"):
                     if tool.Drawing.is_camera_orthographic():
+                        self.make_texts_readable(linework_svg)
                         annotation_svg = self.generate_annotation(context)
 
                 with profile("Combine SVG layers"):
@@ -2228,6 +2230,18 @@ class CreateDrawing(bpy.types.Operator):
             for element in elements_to_move:
                 element.getparent().remove(element)
                 group.append(element)
+
+    def make_texts_readable(self, linework_svg: Optional[str]) -> None:  # fork
+        from bonsai.bim.module.readable import operator as readable
+
+        if self.props.should_use_annotation_cache:
+            return
+        if not ifcopenshell.util.element.get_pset(self.drawing, "EPset_Drawing", "HasAnnotation"):
+            return
+        try:
+            readable.before_printing(self.drawing, linework_svg)
+        except Exception:  # a drawing with a text on another is better than no drawing
+            traceback.print_exc()
 
     def generate_annotation(self, context: bpy.types.Context) -> Union[str, None]:
         if not ifcopenshell.util.element.get_pset(self.drawing, "EPset_Drawing", "HasAnnotation"):

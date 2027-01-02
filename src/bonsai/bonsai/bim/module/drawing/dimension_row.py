@@ -24,6 +24,8 @@ of a stretch under 5 mm was written after it, on top of the next one.
 
 from __future__ import annotations
 
+import json
+
 DIGIT = 1.3  # mm: a figure of the 1.8 mm text, with its space, in the old narrow font
 SPACE = 0.2  # mm round a text, in the font of today
 AIR = 0.4  # mm between a text and the next, or the ends of its stretch
@@ -94,7 +96,31 @@ def places(lengths: list[float], widths: list[float]) -> list[tuple[float, int]]
     return out
 
 
-def spots(lengths: list[float], widths: list[float], large: bool = False) -> list[tuple[float, float, list | None]]:
+def moved(name: list, length: float, width_: float) -> tuple[float, float, list | None] | None:
+    """A figure that has got another place, so that it stands on nothing (readable/): [mm from the middle of its
+    stretch], or [mm across the line, mm to where the text begins]. None when that is no place any more."""
+    middle = length / 2
+    if len(name) == 1:
+        slack = (length - width_) / 2
+        return (middle + max(-slack, min(slack, name[0])), 0.0, None) if _fits(width_, length) and slack >= 0 else None
+    across, side = name
+    near, far = middle + side, middle + side + (width_ if side > 0 else -width_)
+    return (near + far) / 2, across, [(middle, 0.0), (near, across), (far, across)]
+
+
+def spots(
+    lengths: list[float], widths: list[float], large: bool = False, names: list | None = None
+) -> list[tuple[float, float, list | None]]:
+    """For every stretch where its text goes. names: of those that have another place than the usual, see moved()."""
+    out = _usual(lengths, widths, large)
+    if names and len(names) == len(out):
+        for i, name in enumerate(names):
+            if name and (place := moved(name, lengths[i], widths[i])):
+                out[i] = place
+    return out
+
+
+def _usual(lengths: list[float], widths: list[float], large: bool) -> list[tuple[float, float, list | None]]:
     """For every stretch, in mm on paper: the text's middle from the stretch's start, how far across the line, and the
     bent line that leads to it (points from the stretch's start), if it has one."""
     if not large:
@@ -129,3 +155,14 @@ def spots(lengths: list[float], widths: list[float], large: bool = False) -> lis
                 continue
             break
     return out
+
+
+NAMES = "Figures"  # in BBIM_Dimension: the places of its figures, null where it is the usual one
+
+
+def names_in(pset: dict) -> list | None:
+    try:
+        names = json.loads(pset.get(NAMES) or "null")
+        return names if isinstance(names, list) and all(n is None or len(n) in (1, 2) for n in names) else None
+    except (ValueError, TypeError):
+        return None

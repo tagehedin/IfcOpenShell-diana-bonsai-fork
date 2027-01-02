@@ -62,5 +62,7 @@ class TagDrawing(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"WARNING"}, "Nothing to tag: tick at least one kind of tag.")
             return {"CANCELLED"}
         report = autotag.tag_drawing(drawing, options)
-        self.report({"INFO"}, report.message())
+        from bonsai.bim.module.readable import operator as readable
+
+        self.report({"INFO"}, f"{report.message()} {readable.arrange(drawing)}".strip())
         return {"FINISHED"}

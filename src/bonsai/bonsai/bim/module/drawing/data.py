@@ -29,6 +29,7 @@ import ifcopenshell.util.unit
 from natsort import natsorted
 
 import bonsai.tool as tool
+from bonsai.bim.module.drawing import dimension_row  # fork
 
 
 def refresh():
@@ -828,6 +829,7 @@ class DecoratorData:
             "text_suffix": text_suffix,
             "fill_bg": fill_bg,
             "custom_unit": custom_unit,
+            "figures": dimension_row.names_in(pset_data),  # fork: figures that stood on other texts
         }
 
     @classmethod

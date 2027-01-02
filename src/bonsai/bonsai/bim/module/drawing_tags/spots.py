@@ -35,6 +35,7 @@ from . import dot_leader, white
 LINE = 4.13  # mm from line to line in a text of 2.5 mm
 AIR = 0.5  # mm around a text
 NEAR, FAR = 3.0, 17.0  # mm from the wall to the text
+FAR_IN_ROOM = 150.0  # mm from where the name of a room is wished to where it is looked for a place
 MIDDLE, LEFT = "center", "middle-left"
 
 
@@ -68,7 +69,9 @@ class Sheet:
         path = tool.Drawing.get_document_uri(document) if document else None
         if path and os.path.isfile(path):
             skip = {*skip, *self.gone(path)}
-        self.paper = white.Paper.of(path, (right - self.left) * self.mm, (self.top - low) * self.mm, skip)
+        self.paper = white.Paper.of(
+            path, (right - self.left) * self.mm, (self.top - low) * self.mm, skip, white.CABINET * self.mm
+        )
 
     @staticmethod
     def gone(path: str) -> set[str]:
@@ -114,12 +117,29 @@ def settle(frame, drawing, targets: list, ours: dict, options) -> set:
     return stays
 
 
+def points_into(frame, target, annotation) -> bool:
+    """Whether a room's name that stands outside it still has its line to the room."""
+    from . import autotag
+
+    obj, about = tool.Ifc.get_object(annotation), tool.Ifc.get_object(target.product)
+    if obj is None or about is None or annotation.ObjectType != "TEXT_LEADER":
+        return False
+    place, outline = dot_leader.points(obj), autotag.room_polygon(frame, about)
+    if len(place) < 2 or outline is None:
+        return False
+    import shapely
+
+    return outline.buffer(0.05).contains(shapely.Point(frame.to_plane(place[-1])))
+
+
 def _stands(frame, target, annotation) -> bool:
     """Whether a tag that is there already stands well: where somebody put it, or still at what it is about."""
     from . import autotag
 
     obj = tool.Ifc.get_object(annotation)
     about = tool.Ifc.get_object(target.product)
+    if target.category in (autotag.ROOM, autotag.APARTMENT) and points_into(frame, target, annotation):
+        return True
     if obj is None or about is None or bool(target.line) != (annotation.ObjectType == "TEXT_LEADER"):
         return False
     if target.line:
@@ -154,6 +174,9 @@ def _in_room(frame, sheet: Sheet, target) -> None:
 
         x0, y1 = sheet.on(*outline.bounds[:2])
         x1, y0 = sheet.on(*outline.bounds[2:])
+        # in a large room only round where it would stand: a walkway round a courtyard has a million places
+        x0, x1 = max(x0, min(x, x1) - FAR_IN_ROOM), min(x1, max(x, x0) + FAR_IN_ROOM)
+        y0, y1 = max(y0, min(y, y1) - FAR_IN_ROOM), min(y1, max(y, y0) + FAR_IN_ROOM)
         across = np.arange(x0 + width / 2, max(x1 - width / 2, x0 + width / 2) + 0.01, 1.0)
         down = np.arange(y0 + height / 2, max(y1 - height / 2, y0 + height / 2) + 0.01, 1.0)
         cx, cy = (v.ravel() for v in np.meshgrid(across, down))
@@ -161,7 +184,10 @@ def _in_room(frame, sheet: Sheet, target) -> None:
         px, py = sheet.back(cx, cy)
         half_w, half_h = width / 2 / sheet.mm, height / 2 / sheet.mm
         boxes = shapely.box(px - half_w, py - half_h, px + half_w, py + half_h)
-        outside = shapely.area(boxes) - shapely.area(shapely.intersection(boxes, outline))
+        shapely.prepare(outline)
+        over = ~shapely.covers(outline, boxes)
+        outside = np.zeros(len(boxes))
+        outside[over] = shapely.area(boxes[over]) - shapely.area(shapely.intersection(boxes[over], outline))
         ink = ink + outside * sheet.mm**2 * white.TEXT + 0.5 * np.hypot(cx - x, cy - y)
         best = int(np.argmin(ink))
         x, y = float(cx[best]), float(cy[best])

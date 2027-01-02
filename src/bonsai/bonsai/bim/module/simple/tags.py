@@ -265,5 +265,7 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
                 properties={CHOICES: ifc_file.create_entity("IfcText", json.dumps(choices, ensure_ascii=False))},
             )
         report = autotag.tag_drawing(drawing, options)
-        self.report({"INFO"}, report.message())
+        from bonsai.bim.module.readable import operator as readable
+
+        self.report({"INFO"}, f"{report.message()} {readable.arrange(drawing)}".strip())
         return {"FINISHED"}

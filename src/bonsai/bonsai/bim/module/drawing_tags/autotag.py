@@ -75,6 +75,7 @@ STYLES = {
     APARTMENT: ("Tagg lägenhet", "regular", None),
 }
 # fork 2027-01-02: a category can be written in more than one way. The way is kept on the annotation type.
+CLEARED = "Cleared"  # where we had put it before it was moved because it stood on another text (module readable)
 LOOK, LARGE, LINES = "Look", "LARGE", "LINES"  # as the drawings of old; 2.5 mm; a line to a dot, not a box
 
 # Paper sizes in mm (drawing/data.py FONT_SIZES; rectangle-tag is 12 x 5 mm in symbols.svg).
@@ -210,6 +211,7 @@ class Frame:
         if self.scale <= 0:
             self.scale = 0.01
         self.unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+        self.outlines: dict = {}  # of rooms, by the name of the object
 
     def paper(self, mm: float) -> float:
         """Paper millimetres -> model metres at the drawing's scale."""
@@ -266,6 +268,12 @@ def local_bbox(obj: bpy.types.Object) -> tuple[Vector, Vector]:
 
 def room_polygon(frame: Frame, obj: bpy.types.Object):
     """The room's outline in the drawing plane (union of its faces that face the camera)."""
+    if obj.name not in frame.outlines:
+        frame.outlines[obj.name] = _room_polygon(frame, obj)
+    return frame.outlines[obj.name]
+
+
+def _room_polygon(frame: Frame, obj: bpy.types.Object):
     import shapely
     import shapely.ops
 
@@ -274,14 +282,16 @@ def room_polygon(frame: Frame, obj: bpy.types.Object):
     m = frame.inverse @ obj.matrix_world
     normal_m = m.to_3x3().inverted().transposed()
     verts = [m @ v.co for v in obj.data.vertices]
-    polys = []
+    polys, seen = [], set()
     for poly in obj.data.polygons:
         n = normal_m @ poly.normal
         if n.length == 0 or abs(n.normalized().z) < 0.9:
             continue
         pts = [(verts[i].x, verts[i].y) for i in poly.vertices]
-        if len(pts) < 3:
+        same = frozenset((round(x, 4), round(y, 4)) for x, y in pts)
+        if len(pts) < 3 or same in seen:  # the floor of the room says the same as its top
             continue
+        seen.add(same)
         p = shapely.Polygon(pts)
         if not p.is_valid:
             p = shapely.make_valid(p)
@@ -720,11 +730,13 @@ def tag_category(annotation: ifcopenshell.entity_instance) -> Optional[str]:
     return category if category in CATEGORIES else None
 
 
-def stored_placement(annotation: ifcopenshell.entity_instance, frame: Frame) -> Optional[Matrix]:
+def stored_placement(
+    annotation: ifcopenshell.entity_instance, frame: Frame, name: str = "Placement"
+) -> Optional[Matrix]:
     """Where the tool last put the tag, as a world matrix. Stored in world coordinates ("x y z ax ay az": origin
     and text direction), so re-framing the drawing (moving or turning its camera) does not make every tag look
     hand-moved. An older record in drawing-plane coordinates ("x y angle") is read in the current frame."""
-    value = ifcopenshell.util.element.get_pset(annotation, PSET, "Placement", should_inherit=False)
+    value = ifcopenshell.util.element.get_pset(annotation, PSET, name, should_inherit=False)
     if not value:
         return None
     try:
@@ -749,10 +761,13 @@ def pset_of(element: ifcopenshell.entity_instance) -> ifcopenshell.entity_instan
     return tool.Ifc.get().by_id(found["id"]) if found else tool.Ifc.run("pset.add_pset", product=element, name=PSET)
 
 
-def write_placement(annotation: ifcopenshell.entity_instance, matrix: Matrix) -> None:
-    o, x = matrix.translation, matrix.to_3x3().col[0].normalized()
-    value = f"{o.x:.4f} {o.y:.4f} {o.z:.4f} {x.x:.6f} {x.y:.6f} {x.z:.6f}"
-    tool.Ifc.run("pset.edit_pset", pset=pset_of(annotation), properties={"Placement": value})
+def write_placement(annotation: ifcopenshell.entity_instance, matrix: Matrix, **others) -> None:
+    """others: further places to remember, by name."""
+    values = {}
+    for name, m in {"Placement": matrix, **others}.items():
+        o, x = m.translation, m.to_3x3().col[0].normalized()
+        values[name] = f"{o.x:.4f} {o.y:.4f} {o.z:.4f} {x.x:.6f} {x.y:.6f} {x.z:.6f}"
+    tool.Ifc.run("pset.edit_pset", pset=pset_of(annotation), properties=values)
 
 
 def placements_differ(frame: Frame, a: Matrix, b: Matrix) -> bool:
@@ -779,6 +794,12 @@ def current_literals(annotation: ifcopenshell.entity_instance) -> list[str]:
     if not rep:
         return []
     return [i.Literal for i in rep.Items if i.is_a("IfcTextLiteral")]
+
+
+def current_alignment(annotation: ifcopenshell.entity_instance) -> str:
+    rep = tool.Drawing.get_annotation_representation(annotation)
+    items = [i for i in rep.Items if i.is_a("IfcTextLiteralWithExtent")] if rep else []
+    return items[0].BoxAlignment if items else "center"
 
 
 def remove_tag(annotation: ifcopenshell.entity_instance) -> None:
@@ -1082,6 +1103,25 @@ def measure_apartments(rooms: list) -> None:
     core.measure_living_areas(ifc_file, zones, {k: rooms_core.footprint(v)[0] for k, v in shapes.items()})
 
 
+def _is_cleared(frame: Frame, target: Target, annotation: ifcopenshell.entity_instance) -> bool:
+    """Whether a tag has been moved because it stood on another, from where it would be put now too."""
+    if target.category in (ROOM, APARTMENT):
+        from . import spots
+
+        return spots.points_into(frame, target, annotation)
+    if target.category not in (LITTERA, FIRE):
+        return False
+    before = stored_placement(annotation, frame, CLEARED)
+    return before is not None and not placements_differ(frame, before, frame.tag_matrix(target.xy, target.angle))
+
+
+def look_of(annotation: ifcopenshell.entity_instance, look: str) -> str:
+    """The look of its kind, with a line when this one has a line."""
+    words = [w for w in look.split() if w != LINES]
+    is_leader = ifcopenshell.util.element.get_predefined_type(annotation) == "TEXT_LEADER"
+    return " ".join(words + [LINES] * is_leader)
+
+
 def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Report:
     report = Report()
     camera = tool.Ifc.get_object(drawing)
@@ -1135,6 +1175,21 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
                         report.removed += 1
                     else:
                         report.taken_away += 1
+            continue
+        if _is_cleared(frame, target, annotations[0]):  # it stood on another text and has got a better place
+            obj = tool.Ifc.get_object(annotations[0])
+            if current_literals(annotations[0]) != target.literals:
+                set_tag_literals(obj, target.literals, current_alignment(annotations[0]))
+                refresh_text_display(obj)
+                report.updated_text += 1
+            for annotation in annotations[1:]:
+                remove_tag(annotation)
+                report.removed += 1
+            style = get_style_type(key[1], True, look_of(annotations[0], options.look(key[1])))
+            if ifcopenshell.util.element.get_type(annotations[0]) != style:
+                tool.Ifc.run("type.assign_type", related_objects=[annotations[0]], relating_type=style)
+                refresh_text_display(obj)
+            del by_key[key]
             continue
         if target.line and annotations[0].ObjectType != "TEXT_LEADER" or not target.line and annotations[0].ObjectType == "TEXT_LEADER":  # fmt: skip
             for annotation in annotations:  # from a box to a line, or back
