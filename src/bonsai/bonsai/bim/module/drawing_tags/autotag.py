@@ -204,6 +204,9 @@ class Report:
 # --------------------------------------------------------------------------------------------
 
 
+LOW_WALL = 0.2  # m: lower than this above the floor it is a kerb, not a wall
+
+
 class Frame:
     """The drawing's camera frame: camera-local x/y is the paper plane, -z is the view direction."""
 
@@ -223,6 +226,12 @@ class Frame:
             self.scale = 0.01
         self.unit_scale = ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
         self.outlines: dict = {}  # of rooms, by the name of the object
+        from bonsai.bim.module.drawing import titleblock_data
+
+        storey = titleblock_data.storey_of_view(drawing) if self.target_view == "PLAN_VIEW" else None
+        level = tool.Misc.get_storey_elevation_in_si(storey) if storey is not None else None
+        # from the camera; without a storey nothing counts as standing on it
+        self.floor = level - self.matrix.translation.z if level is not None else 0.0
 
     def paper(self, mm: float) -> float:
         """Paper millimetres -> model metres at the drawing's scale."""
@@ -236,6 +245,11 @@ class Frame:
         zs = [c.z for c in self.corners(obj)]
         cut = -self.clip_start
         return min(zs) < cut < max(zs)
+
+    def seen_from_above(self, obj: bpy.types.Object) -> bool:
+        """It stands on this storey and is lower than the cut: a parapet, the low wall under a roof."""
+        top = max(c.z for c in self.corners(obj))
+        return self.floor + LOW_WALL < top <= -self.clip_start
 
     def direction(self, obj: bpy.types.Object, axis: int) -> Optional[Vector]:
         d = self.rotation_inverse @ obj.matrix_world.to_3x3().col[axis]
@@ -946,7 +960,7 @@ def collect_targets(
     walls = [e for e in objs if e.is_a("IfcWall")]
     if is_plan:
         doors_windows = [e for e in doors_windows if filling_crosses_plan_cut(frame, e, objs[e])]
-        walls = [e for e in walls if cut(e)]
+        walls = [e for e in walls if cut(e) or frame.seen_from_above(objs[e])]
     elif is_section:
         doors_windows = [e for e in doors_windows if cut(e)]
     elif is_elevation:

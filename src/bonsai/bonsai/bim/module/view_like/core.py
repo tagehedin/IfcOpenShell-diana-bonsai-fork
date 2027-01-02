@@ -49,17 +49,6 @@ OWN = ("AssociatedLevel", "TargetView", "Width", "Height", "Depth", "Scale", "Hu
 SAME = 0.002  # m
 
 
-def storey_of(drawing):
-    level = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "AssociatedLevel")
-    try:
-        storey = tool.Ifc.get().by_guid(level) if level else None
-    except RuntimeError:
-        storey = None
-    if storey is not None and storey.is_a("IfcBuildingStorey"):
-        return storey
-    return titleblock_data._storey_below_plan_camera(drawing)
-
-
 def is_plan(drawing) -> bool:
     return tool.Drawing.get_drawing_target_view(drawing) in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW")
 
@@ -97,7 +86,7 @@ def frame_as(source, drawing) -> None:
         view_framing.set_scale(drawing, f"{said['HumanScale']}|{said['Scale']}")
     if plans:
         like = tool.Ifc.get_object(source)
-        here, there = storey_of(source), storey_of(drawing)
+        here, there = titleblock_data.storey_of_view(source), titleblock_data.storey_of_view(drawing)
         if here is not None and there is not None:
             above = tool.Misc.get_storey_elevation_in_si(there) - tool.Misc.get_storey_elevation_in_si(here)
             camera.matrix_world.translation.z = like.matrix_world.translation.z + above
@@ -207,7 +196,7 @@ class _Twins:
     """What stands on the storey of one view at the same place as on that of another."""
 
     def __init__(self, source, drawing):
-        here, there = storey_of(source), storey_of(drawing)
+        here, there = titleblock_data.storey_of_view(source), titleblock_data.storey_of_view(drawing)
         self.same = here == there
         self.up, self.found = Matrix.Identity(4), defaultdict(list)
         self.known: dict[str, str | None] = {}
@@ -286,7 +275,9 @@ def copy_notes(source, drawing) -> tuple[int, int, int, int]:
     twins = _Twins(source, drawing)
     drawn = notes(source)
     lines = [n for n in drawn if ifcopenshell.util.element.get_predefined_type(n) != "DIMENSION"]  # see measured.py
-    strange = same_rooms.elsewhere(lines, storey_of(source), storey_of(drawing))
+    strange = same_rooms.elsewhere(
+        lines, titleblock_data.storey_of_view(source), titleblock_data.storey_of_view(drawing)
+    )
     ours = {n: likeness(n) for n in drawn if n not in strange}
     there, copies = set(), defaultdict(list)
     for element in notes(drawing):

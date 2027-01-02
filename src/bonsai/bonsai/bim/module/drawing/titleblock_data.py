@@ -116,6 +116,18 @@ def _of_drawing(drawing: ifcopenshell.entity_instance) -> dict:
     return data
 
 
+def storey_of_view(drawing):
+    """The storey a plan belongs to: the one it was made for, otherwise the one it is cut in."""
+    level = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "AssociatedLevel")
+    try:
+        storey = tool.Ifc.get().by_guid(level) if level else None
+    except RuntimeError:
+        storey = None
+    if storey is not None and storey.is_a("IfcBuildingStorey"):
+        return storey
+    return _storey_below_plan_camera(drawing)
+
+
 def _storey_below_plan_camera(drawing: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance | None:
     if tool.Drawing.get_drawing_target_view(drawing) not in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW"):
         return None
