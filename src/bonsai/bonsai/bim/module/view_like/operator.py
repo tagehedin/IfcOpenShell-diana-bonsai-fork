@@ -152,10 +152,12 @@ class MakeOthersLikeThis(bpy.types.Operator, tool.Ifc.Operator):
                     core.look_as(source, drawing)
                 words = []
                 if self.notes and core.same_kind(source, drawing):
-                    copied, kept, out = core.copy_notes(source, drawing)
+                    copied, kept, out, strange = core.copy_notes(source, drawing)
                     left += out
                     if copied or kept:
                         words.append(f"{copied} notes copied" + (f", {kept} were there already" if kept else ""))
+                    if strange:
+                        words.append(f"{strange} left out that stand in rooms which are others here")
                 said.append(words)
             for drawing, words in zip(targets, said):
                 bpy.ops.bim.activate_drawing(drawing=drawing.id(), should_view_from_camera=False)

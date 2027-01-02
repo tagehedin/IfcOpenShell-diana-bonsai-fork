@@ -277,11 +277,17 @@ def _point_at(note, twins: _Twins) -> None:
             ifcopenshell.api.pset.edit_pset(ifc_file, pset=pset, properties=changes, should_purge=True)
 
 
-def copy_notes(source, drawing) -> tuple[int, int, int]:
-    """To the same place in another plan. (copied, were there already, left out: what they tell of isn't there)"""
+def copy_notes(source, drawing) -> tuple[int, int, int, int]:
+    """To the same place in another plan. (copied, were there already, left out: what they tell of isn't there, left
+    out: they stand in rooms that are others there)"""
+    from . import same_rooms
+
     ifc_file = tool.Ifc.get()
     twins = _Twins(source, drawing)
-    ours = {n: likeness(n) for n in notes(source)}
+    drawn = notes(source)
+    lines = [n for n in drawn if ifcopenshell.util.element.get_predefined_type(n) != "DIMENSION"]  # see measured.py
+    strange = same_rooms.elsewhere(lines, storey_of(source), storey_of(drawing))
+    ours = {n: likeness(n) for n in drawn if n not in strange}
     there, copies = set(), defaultdict(list)
     for element in notes(drawing):
         text = likeness(element)
@@ -304,7 +310,7 @@ def copy_notes(source, drawing) -> tuple[int, int, int]:
     left = [n for n in wanted if (p := tool.Drawing.get_assigned_product(n)) and not twins.of(p.GlobalId)]
     wanted = [n for n in wanted if n not in left and tool.Ifc.get_object(n) is not None]
     if not wanted:
-        return 0, kept, len(left)
+        return 0, kept, len(left), len(strange)
 
     camera = tool.Ifc.get_object(drawing) or tool.Drawing.import_drawing(drawing)
     rise = camera.matrix_world.translation.z - tool.Ifc.get_object(source).matrix_world.translation.z
@@ -337,4 +343,4 @@ def copy_notes(source, drawing) -> tuple[int, int, int]:
         run(ifc_file, products=new, group=group)
     references.forget()
     locks.read_again()
-    return len(new), kept, len(left)
+    return len(new), kept, len(left), len(strange)

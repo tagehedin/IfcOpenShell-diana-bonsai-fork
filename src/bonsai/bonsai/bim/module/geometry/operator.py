@@ -1135,6 +1135,11 @@ class OverrideDelete(bpy.types.Operator):
 
         objects_to_remove = anchor_delete.before_delete(self, objects_to_remove)
 
+        # fork: a wall takes the doors and windows that stand in it along.
+        from bonsai.bim.module.geometry import delete_fillings
+
+        objects_to_remove = delete_fillings.with_fillings(self, objects_to_remove)
+
         # fork: a curtain wall takes its doors and windows along; one of those deleted alone leaves glass, not a hole.
         from bonsai.bim.module.curtain_wall import builder as curtain_wall
 
@@ -1149,7 +1154,7 @@ class OverrideDelete(bpy.types.Operator):
             blocked_objects = {tool.Ifc.get_object(c) for c in blocked}
             objects_to_remove = [o for o in objects_to_remove if o not in blocked_objects]
 
-        self.process_arrays(context)
+        self.process_arrays(context, objects_to_remove)
 
         # Track aggregates before deleting their parts
         aggregates_to_check = self.track_aggregates(objects_to_remove)
@@ -1301,11 +1306,11 @@ class OverrideDelete(bpy.types.Operator):
                 aggregate_list = ", ".join(f"'{name}'" for name in deleted_aggregates)
                 self.report({"INFO"}, f"Aggregates {aggregate_list} were deleted because they had no remaining parts")
 
-    def process_arrays(self, context: bpy.types.Context) -> None:
+    def process_arrays(self, context: bpy.types.Context, objects: list[bpy.types.Object] | None = None) -> None:
         ifc_file = tool.Ifc.get()
-        selected_objects = set(context.selected_objects)
+        selected_objects = set(objects or context.selected_objects)  # fork: with the doors a wall takes along
         array_parents: set[ifcopenshell.entity_instance] = set()
-        for obj in context.selected_objects:
+        for obj in selected_objects:
             element = tool.Ifc.get_entity(obj)
             if not element:
                 continue
