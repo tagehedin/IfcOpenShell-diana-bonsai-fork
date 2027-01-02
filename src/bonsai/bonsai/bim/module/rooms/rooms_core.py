@@ -416,6 +416,11 @@ def wall_regions(
                 over = 0.05 / max(line.length, 1e-6)
                 dx, dy = (x1 - x0) * over, (y1 - y0) * over
                 lines.append(shapely.LineString([(x0 - dx, y0 - dy), (x1 + dx, y1 + dy)]))
+                # (fork) two lines in one straight row lie beside each other by a thousandth of a millimetre and never
+                # cross: a short bar across each end ties them together
+                tx, ty = -dy * 0.02, dx * 0.02
+                for x, y in ((x0 - dx, y0 - dy), (x1 + dx, y1 + dy)):
+                    lines.append(shapely.LineString([(x - tx, y - ty), (x + tx, y + ty)]))
                 continue
         at = low.get(element_id, cut_z) if low else cut_z
         rough = _cut(data, at, extend=0.05, precision=3)
