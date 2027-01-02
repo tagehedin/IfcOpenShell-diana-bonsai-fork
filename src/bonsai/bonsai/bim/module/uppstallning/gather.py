@@ -254,7 +254,7 @@ def _members(file, source: str, kind: str, side: str) -> list[Member]:
         hand = door_core.door_hand if is_door(t) else window_leaves.hand
         hands = Counter(h for o in occurrences if (h := hand(o, side)))
         sill = _most([_sill(o, scale) for o in occurrences])
-        if is_door(t) and sill < LEAST_SILL:
+        if is_door(t) and sill < LEAST_SILL or layout.group_of(littera_logic.littera_of(t)) in looks.ROOF:
             sill = 0.0
         common = ue.get_pset(t, "Pset_DoorCommon" if is_door(t) else "Pset_WindowCommon") or {}
         classes = tuple(text_of(common.get(k)) for k in ("FireRating", "AcousticRating", "SecurityRating"))
@@ -440,6 +440,68 @@ def fire_of(m: Member) -> str:
     return next((t for n in looks.FIRE for p in psets if (t := text_of(p.get(n)))), "")
 
 
+def _said(m: Member, names: tuple):
+    """The first of these properties that has a value, on the type."""
+    psets = ue.get_psets(m.type).values()
+    return next((p[n] for n in names for p in psets if p.get(n) not in (None, "")), None)
+
+
+def _numbers(value) -> list[float]:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [float(value)]
+    return [float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?", str(value))]
+
+
+def gap_of(m: Member) -> tuple[float, float]:
+    """(at each side, over the frame) in mm: the room for fitting it in the opening. 0 when nobody has said."""
+    found = [n for n in _numbers(_said(m, looks.GAP)) if n < 100.0]
+    return (found[0], found[-1]) if found else (0.0, 0.0)
+
+
+def cover_of(m: Member) -> float:
+    """The metal plate over the frame of one of our own doors, mm. It is part of the shape but not of the opening."""
+    data = (ue.get_pset(m.type, "BBIM_Door") or {}).get("Data")
+    try:
+        return float(json.loads(data).get("cover_above") or 0.0) if data else 0.0
+    except ValueError:
+        return 0.0
+
+
+def opening_height(m: Member) -> float:
+    """mm, without the plate over the frame."""
+    cover = cover_of(m)
+    return m.height - cover + gap_of(m)[1] if cover else m.height
+
+
+def hung_of(m: Member) -> str:
+    """BOTTOM or TOP for a hatch that is said to have its hinges there, else "" """
+    text = str(_said(m, looks.HUNG) or "").lower()
+    return "BOTTOM" if "underkant" in text else "TOP" if "överkant" in text else ""
+
+
+KICK_HEIGHT = 250.0  # mm over the floor, when it only says that there is one
+_NO_KICK = re.compile(r"\b(ej|inte|icke|utan|ingen)\s+sparkplåt", re.IGNORECASE)
+
+
+def kick_plate_of(m: Member) -> float:
+    """The upper edge of the kick plate over the floor in mm, 0 without one: what the type says, else what its remarks
+    say."""
+    said = _said(m, looks.KICK)
+    if said is not None:
+        if isinstance(said, bool) or str(said).strip().lower() in ("ja", "nej", "yes", "no"):
+            return KICK_HEIGHT if said is True or str(said).strip().lower() in ("ja", "yes") else 0.0
+        found = _numbers(said)
+        return found[0] if found else KICK_HEIGHT
+    remarks = str(_said(m, looks.REMARK) or "")
+    return KICK_HEIGHT if "sparkplåt" in _NO_KICK.sub("", remarks).lower() else 0.0
+
+
+def lock_of(m: Member) -> str:
+    """CYLINDER (over the handle), TURN (a toilet's, under it) or "" when nothing is said."""
+    text = str(_said(m, looks.LOCK) or "").lower()
+    return "CYLINDER" if "cylinder" in text else "TURN" if re.search(r"\bwc\b|vred", text) else ""
+
+
 def description_of(item: Item) -> str:
     """What stands in italics under a door, and in the table: the type's own words, else its name."""
     psets = ue.get_psets(item.shown.type).values()
@@ -463,7 +525,7 @@ def values(item: Item, table: str) -> list[str]:
     m = item.shown
     psets = ue.get_psets(m.type)
     lining = _settings(psets)
-    hands = item.hands
+    hands = Counter() if hung_of(m) else item.hands
     by_hand = f"{hands[door_core.RIGHT]}H/{hands[door_core.LEFT]}V" if hands else ""
     known = {
         "Type": item.name,
@@ -473,8 +535,8 @@ def values(item: Item, table: str) -> list[str]:
         "Antal": str(item.count),
         "Antal H/V": by_hand if sum(hands.values()) == item.count else str(item.count),
         "Bredd": f"{m.width:.0f}",
-        "Höjd": f"{m.height:.0f}",
-        "Bröstning": f"{m.sill:.0f}",
+        "Höjd": f"{opening_height(m):.0f}",
+        "Bröstning": "" if layout.group_of(item.littera) in looks.ROOF else f"{m.sill:.0f}",
         "H/V": by_hand,
         "Kulör": (paint := paint_of(m)),
         "Utvändig kulör": paint,

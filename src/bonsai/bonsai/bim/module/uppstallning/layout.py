@@ -108,9 +108,12 @@ def cell_width(kind: Kind, widths: list[float]) -> float:
     return max(5.0 * -(-(max(widths, default=0.0) + 20.0) // 5.0), 40.0)
 
 
-def split_rows(kind: Kind, widths: list[float], families: list[tuple[str, int]] = ()) -> list[list[tuple]]:
+def split_rows(
+    kind: Kind, widths: list[float], families: list[tuple[str, int]] = (), codes: list[str] = ()
+) -> list[list[tuple]]:
     """[[(figure, left edge, width of its cells)] per row]. A figure wider than its cell takes two, three ...
-    families: (the type a figure is a variant of, how many variants the figure stands for)"""
+    families: (the type a figure is a variant of, how many variants the figure stands for)
+    codes: each BIP code begins a row of its own, where several share a sheet"""
     room = 4.0 if kind.left is None else kind.left + 10.0
     variants: dict[str, int] = {}
     for name, n in families:
@@ -122,6 +125,7 @@ def split_rows(kind: Kind, widths: list[float], families: list[tuple[str, int]] 
         need = min(columns, max(1, int(-(-(width + room) // cell))))
         before, here = (families[i - 1][0], families[i][0]) if i and kind.families and families else ("", "")
         apart = before != here and max(variants.get(before, 1), variants.get(here, 1)) > 1
+        apart = apart or bool(i and codes and codes[i - 1] != codes[i])
         if rows[-1] and (apart or used + need > columns or len(rows[-1]) >= kind.per_row):
             rows.append([])
             used = 0
@@ -135,7 +139,7 @@ def arrange(kind: Kind, figures: list, table_height) -> list[list[Row]]:
     outside face). table_height(figures) -> mm."""
     sheets = [[]]
     families = [(f.family, len(f.items)) for f in figures] if kind.families else []
-    for cells in split_rows(kind, [f.width for f in figures], families):
+    for cells in split_rows(kind, [f.width for f in figures], families, [getattr(f, "code", "") for f in figures]):
         mine = [figures[i] for i, _x, _w in cells]
         littera = max(kind.littera, max(f.top for f in mine) + kind.over)
         plan = kind.plan_top + max(f.plan_up for f in mine)

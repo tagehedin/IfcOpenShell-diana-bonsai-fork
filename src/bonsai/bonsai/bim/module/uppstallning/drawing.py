@@ -24,7 +24,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from bonsai.bim.module.drawing import drawing_font
-from bonsai.bim.module.uppstallning import gather, layout, looks
+from bonsai.bim.module.uppstallning import figure, gather, layout, looks
 
 BOLD = 1.08  # wider than the same text in regular
 THIN, MEDIUM, THICK = 0.13, 0.18, 0.5
@@ -85,6 +85,13 @@ class Page:
     def fill(self, rings, x: float, y: float, colour: str) -> None:
         d = "".join("M" + "L".join(f"{x + p[0]:.2f},{y - p[1]:.2f}" for p in ring[:-1]) + "Z" for ring in rings)
         ET.SubElement(self.at, "path", d=d, style=f"fill:{colour};fill-rule:evenodd;stroke:none")
+
+    def circle(self, x: float, y: float, radius: float, colour: str, width: float) -> None:
+        """Drawn as a polygon: the view, the PDF and the DXF read it the same."""
+        way = np.linspace(0.0, 2 * np.pi, 25)
+        ring = np.column_stack([np.cos(way), np.sin(way)]) * radius
+        self.fill([ring], x, y, colour)
+        self.lines(list(zip(ring, ring[1:])), x, y, width)
 
     def text(
         self,
@@ -197,10 +204,19 @@ def _rails(f) -> list[float]:
     return sorted(found)
 
 
+def _beside(page: Page, stops: list[float], edge: float, size: str, what: str = "") -> None:
+    """A short height to the right of the figure, its text along the line however short that is."""
+    at = edge + 7.3
+    page.dimension(stops, at, [""], True, [edge] * 2)
+    page.text(size, at - 0.9, -sum(stops) / 2, turn=True)
+    if what:
+        page.text(what, at + 2.6, -sum(stops) / 2 + layout.TEXT / 2, "start")
+
+
 def _sizes(page: Page, f, x: float, floor: float, outside: bool) -> None:
     """The opening's size, and the frame's where it is smaller. A window has them closer than a door."""
     m = f.item.shown
-    half, top = f.opening / 2, f.sill + f.height
+    half, top = f.opening / 2, f.sill + f.clear
     left = min(-half, float(f.front[:, :, 0].min()) if len(f.front) else 0.0)
     over, aside = (8.0, 12.0) if outside else (10.5, 10.5)
     at = f.top + over - floor
@@ -214,10 +230,17 @@ def _sizes(page: Page, f, x: float, floor: float, outside: bool) -> None:
             page.dimension([x + x0, x + x1], f.top + 3.5 - floor, [size], False, [f.top - floor] * 2)
             size = f"{(y1 - y0) * layout.SCALE:.0f}"
             page.dimension([y0 - floor, y1 - floor], x + left - 6.4, [size], True, [x + left] * 2)
-    stops, texts = [f.sill, top], [f"{m.height:.0f}"]
+    stops, texts = [f.sill, top], [f"{f.clear * layout.SCALE:.0f}"]
     if m.sill >= 1.0:
         stops, texts = [0.0, *stops], [f"{m.sill:.0f}", *texts]
     page.dimension([s - floor for s in stops], x + left - aside, texts, True, [x + left] * len(stops))
+    if f.kicks:
+        upper = max(k[3] for k in f.kicks)
+        size = f"{(upper - f.sill) * layout.SCALE:.0f}"
+        _beside(page, [f.sill - floor, upper - floor], x + half, size)
+    if f.cover:
+        edge = f.sill + f.height
+        _beside(page, [edge - f.cover - floor, edge - floor], x + half, f"{f.cover * layout.SCALE:.0f}", "Täckplåt")
     if outside:
         bottom = f.frame[2] if f.frame else f.sill
         for rail in _rails(f):
@@ -228,11 +251,17 @@ def _sizes(page: Page, f, x: float, floor: float, outside: bool) -> None:
 def _figure(page: Page, f, x: float, row: layout.Row, room: float) -> None:
     look, floor = f.look, row.floor
     pen = MEDIUM if look.outside else THIN
-    half, top = f.opening / 2, f.sill + f.height
+    half, top = f.opening / 2, f.sill + f.clear
     page.group("figure")
     for colour, rings in f.fills:
         page.fill(rings, x, floor, colour)
     page.lines(f.front, x, floor, pen)
+    for x0, y0, x1, y1 in f.kicks:
+        ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+        page.fill([ring], x, floor, figure.KICK)
+        page.lines(list(zip(ring, ring[1:])), x, floor, THIN)
+    for lock_x, lock_y, radius in f.locks:
+        page.circle(x + lock_x, floor - lock_y, radius, figure.METAL, THIN)
     if f.frame:
         corners = [(-half, f.sill), (half, f.sill), (half, top), (-half, top)]
         edges = zip(corners, [*corners[1:], corners[0]])

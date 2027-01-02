@@ -252,6 +252,20 @@ class PlaceStairSheets(sheets_of_rooms.PlaceOnSheets):
     def _letters(self, sheet_ids) -> None:
         pass  # nothing here has letters
 
+    def _execute(self, context):
+        self.before = {d.id() for d in tool.Ifc.get().by_type("IfcDocumentInformation") if d.Scope == "SHEET"}
+        super()._execute(context)
+
+    def _find_place(self, series, series_key, room, size, prefer) -> tuple:
+        """Stairs that are made together may share a sheet. One that was there before gets nothing new, except the
+        views of its own stairs: it may have been sent out."""
+        ids = series.get(series_key, [])
+        finished = [i for i in ids if i in self.before and i not in prefer]
+        series[series_key] = [i for i in ids if i not in finished]
+        found = super()._find_place(series, series_key, room, size, prefer)
+        series[series_key] = finished + series[series_key]
+        return found
+
     def _paper(self, room) -> str:
         from bonsai.bim.module.uppstallning import sheets
 

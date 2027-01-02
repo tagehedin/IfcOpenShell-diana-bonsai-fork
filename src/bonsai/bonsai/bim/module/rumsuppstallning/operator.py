@@ -33,7 +33,7 @@ import bonsai.bim.module.drawing.sheeter as sheeter
 import bonsai.core.drawing as drawing_core
 import bonsai.core.geometry
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import crop, layer_colours
+from bonsai.bim.module.cad2 import crop, layer_colours, void_symbols
 from bonsai.bim.module.rumsuppstallning import equipment, logic, notes, rooms
 
 PSET = rooms.PSET
@@ -198,6 +198,7 @@ class BuildViews(bpy.types.Operator, tool.Ifc.Operator):
                 else:
                     plan = _new_drawing(ifc_file, "PLAN_VIEW", room["storey"] or 0)
                 _edit_pset(ifc_file, plan, PSET, {"Rum": key, "Vy": "PLAN"})
+                void_symbols.set_shown(plan, False)  # crosses over holes in the floors hide a small room
             _rename(plan, _safe(f"RUMSUPPSTÄLLNING {label} PLAN"))
             # a room of a linked model, or half a storey up: cut as high over its own floor
             step = room["floor"] - room["storey_z"]
@@ -436,7 +437,12 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
                 continue
             x, y, aw, _ah = self._area(sheet)
             left = x + aw + 11.0
-            middle = left + w / 2, self._free_in_column(sheet, left, y, w, h) + h / 2
+            top = self._free_in_column(sheet, left, y, w, h)
+            if top is None:  # the column is full: among the views, else over the column's texts for the user to move
+                views = [(vx, vy, vw, vh + logic.TITLE) for vx, vy, vw, vh in self._boxes(sheet)]  # with their names
+                spot = logic.free_spot((w, h), views + self._own_texts(sheet), self._area(sheet))
+                left, top = spot or (left, y)
+            middle = left + w / 2, top + h / 2
             sheets.put_on(sheet, sheets._document(self.ifc_file, uri, "Inredning, littera"), uri, middle)
             listed[str(i)] = uri
         rooms.store("Listor", listed)
@@ -481,7 +487,7 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
                 boxes.append((float(x0), float(y0), float(x1 - x0), float(y1 - y0)))
         return boxes
 
-    def _free_in_column(self, sheet, x: float, y: float, w: float, h: float) -> float:
+    def _free_in_column(self, sheet, x: float, y: float, w: float, h: float) -> float | None:
         """Where the list stands: the first place in the column of texts where the title block leaves room for it."""
         from bonsai.bim.module.sheet_view import display, svg_scene
 
@@ -502,7 +508,7 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
             if low - 10.0 > at + h:
                 break
             at = max(at, high + 10.0) if high + 10.0 > at else at
-        return at if at + h < scene.height - 20.0 else y
+        return at if at + h < scene.height - 20.0 else None
 
     def _as_in_ifc(self, ids) -> None:
         """Ctrl+Z takes back the IFC but not the layout files: views that are gone would take up room."""
@@ -631,9 +637,12 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         return room["group"]
 
     def _paper(self, room) -> str:
-        """The project's own title block for such rooms, else the one it has for rooms of any kind."""
+        """The project's own title block with the sheet's name, else its one for such rooms or for rooms of any kind."""
         from bonsai.bim.module.uppstallning import sheets
 
+        same = [name for name in sheets.title_blocks() if re.search(rf"\bA1 {re.escape(room['group'])}$", name, re.IGNORECASE)]  # fmt: skip
+        if same:
+            return same[0]
         words = next((g for g in (room["group"], "RUM") if sheets.title_block_for(g, "") != sheets.TITLE_BLOCK), "RUM")
         return sheets.title_block_for(words, "")
 

@@ -66,8 +66,10 @@ TITLE_BLOCKS = {
     "STAIRS": ("Trappor", "Trappa"),
     "BALCONIES": ("Balkonger", "Balkong"),
 }
+# Before those: a title block for one code, as inner wooden doors with their list of sheets somewhere else
+TITLE_BLOCKS_OF_CODE = {"D": ("Innerdörrar trä", "Innerdörrar"), "DT": ("Innerdörrar trä", "Innerdörrar"), "TL": ("Takluckor",)}  # fmt: skip
 # BIP 3.0, BSABe building part 41 and 42 for codes that do not start with Y
-ROOF = {"TF", "TL", "LUR", "LURT", "LUT"}
+ROOF = looks.ROOF
 OUTSIDE = {"F", "FD", "FF", "FL", "FO", "GF", "VG", "LU", layout.NO_LITTERA}
 # The office's own order within a building part: A-42-4-101 steel doors, 201 wooden, 301 gates, 401 windows ...
 HUNDREDS = {
@@ -100,6 +102,10 @@ SHEET_NAMES = {
     "LUI": "INSPEKTIONSLUCKOR",
     "YLU": "UTV LUCKOR",
     "GF": "VENTILATIONSGALLER",
+    "VG": "VENTILATIONSGALLER",
+    "YP": "UTV PORTAR",
+    "IL": "INV LUCKOR",
+    "TL": "TAKLUCKOR",
 }
 SVG = "{http://www.w3.org/2000/svg}"
 
@@ -221,7 +227,7 @@ def title_block_for(kind: str, group: str) -> str:
     """The project's own title block for this kind of sheet if it has one, else the one its last type sheet got."""
     there = title_blocks()
     table = looks.table_of(kind, group) if kind in ("DOORS", "WINDOWS") else kind
-    for word in TITLE_BLOCKS.get(table.replace("OUTER_", ""), ()):
+    for word in (*TITLE_BLOCKS_OF_CODE.get(group, ()), *TITLE_BLOCKS.get(table.replace("OUTER_", ""), ())):
         for name in there:
             if re.search(rf"\bA1 {word}$", name):
                 return name

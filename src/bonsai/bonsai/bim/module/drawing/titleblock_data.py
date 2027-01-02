@@ -147,6 +147,29 @@ def _storey_below_plan_camera(drawing: ifcopenshell.entity_instance) -> ifcopens
     return best
 
 
+REFERENCE_LINE = 4.895  # mm between two lines of the list, as the other texts of a title block
+# BIP: the drawing list, and the plans of the whole and of the roof
+REFERRED_TO = re.compile(r"(?:^|-)(?:40-0+-|4[01]-1-)")
+
+
+def references(sheet: ifcopenshell.entity_instance) -> list[dict[str, str]]:
+    """The project's drawing list and plans, by number, for a list of references in the title block:
+
+    {{#Hanvisningar}}<g transform="translate(0 {{HanvisningY}})"><text ...>{{HanvisningNummer}}</text>
+    <text ...>{{HanvisningNamn}}</text></g>{{/Hanvisningar}}"""
+    found = []
+    for other in tool.Ifc.get().by_type("IfcDocumentInformation"):
+        if other.Scope != "SHEET" or other == sheet:
+            continue
+        number = tool.Drawing.get_sheet_identification(other) or ""
+        if REFERRED_TO.search(number):
+            found.append((number, other.Name or ""))
+    return [
+        {"HanvisningNummer": number, "HanvisningNamn": name, "HanvisningY": f"{i * REFERENCE_LINE:.2f}"}
+        for i, (number, name) in enumerate(sorted(found))
+    ]
+
+
 def collect(sheet: ifcopenshell.entity_instance) -> dict:
     drawings = _drawings_on_sheet(sheet)
     drawing = drawings[0] if drawings else None
@@ -175,4 +198,6 @@ def collect(sheet: ifcopenshell.entity_instance) -> dict:
     from bonsai.bim.module.sheet_view import own_fields
 
     data.update(own_fields.shown(own_fields.file_of(sheet), data))
+    if "HanvisningNummer" in own_fields.tags(own_fields.file_of(sheet))[0]:
+        data["Hanvisningar"] = references(sheet)
     return data

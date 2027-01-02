@@ -38,6 +38,11 @@ HANDLE = ("Handtag/uppställningsbeslag", "Handtag")
 SHADE = ("Invändig solavskärmning / G-syst", "Solavskärmning")
 LIGHT = ("Lt-värde", "VisibleLightTransmittance", "Translucency")
 SUN = ("G-värde", "SolarHeatGainTransmittance")
+# what a figure shows besides the type's own shape, when its type says so
+GAP = ("Drevmån",)  # mm round the frame: "15", or at the sides and over it: "12,5/25"
+KICK = ("Sparkplåt",)  # its upper edge over the floor in mm, or yes
+LOCK = ("Lås",)
+HUNG = ("Hängning",)  # of a hatch: "underkant" or "överkant", when it has its hinges there
 
 _START = (("Littera", 22.4, ()), ("Sort/typ", 70.2, SORT), ("Beskrivning", 68.3, TELL))
 _SIZE = (("Bredd", 11.6, ()), ("Höjd", 10.6, ()), ("Väggtjocklek", 23.7, ("Väggtjocklek",)), ("Karmdjup", 18.2, ("Karmdjup",)))  # fmt: skip
@@ -49,27 +54,27 @@ _DRIVE = (
 )
 INNER_DOORS = (
     *_START,
-    ("Antal H/V", 17.0, ()),
+    ("Antal H/V", 18.8, ()),
     *_SIZE,
     ("Brandklass", 26.7, FIRE),
     ("Ljudreduktion", 25.1, SOUND),
-    ("Kulör", 51.0, COLOUR),
-    ("Tröskel", 47.5, ("Tröskel",)),
+    ("Kulör", 55.0, COLOUR),
+    ("Tröskel", 50.0, ("Tröskel",)),
     *_DRIVE,
-    ("Övrigt", 185.4, REMARK),
+    ("Övrigt", 177.1, REMARK),
 )
 OUTER_DOORS = (
     ("Littera", 16.0, ()),
     ("Sort/typ", 63.1, SORT),
     ("Beskrivning", 62.7, TELL),
-    ("Antal H/V", 17.1, ()),
+    ("Antal H/V", 18.8, ()),
     *_SIZE,
     ("Tröskel", 35.0, ("Tröskel",)),
     ("Ljudreduktion", 25.0, SOUND),
     ("Kulör", 59.7, COLOUR),
     ("Beslagningskod", 28.7, FITTINGS),
     *_DRIVE,
-    ("Övrigt", 204.2, REMARK),
+    ("Övrigt", 202.5, REMARK),
 )
 WINDOWS = (
     ("Littera", 20.6, ()),
@@ -190,7 +195,7 @@ LOOKS = {
     "OUTER_DOORS": Look("OUTER_DOORS", mark=0.0, floor=False),
     "WINDOWS": Look("WINDOWS", 3.5, 3.5, fills=False, outside=True, ways=True, wall=True),
     "ROOF_WINDOWS": Look("ROOF_WINDOWS", 3.5, 3.5, floor=False, fills=False, outside=True, ways=True),
-    "HATCHES": Look("HATCHES", 3.5, 3.5, ways=True, wall=True),
+    "HATCHES": Look("HATCHES", 3.5, 3.5, fills=False, ways=True, wall=True),
     "GATES": Look("GATES", 3.5, 3.5, wall=True),
     "GRILLES": Look("GRILLES", 3.5, 3.5, outside=True),
 }
@@ -200,6 +205,7 @@ _BY_CODE = {
     "GATES": {"PO", "POM", "YPO", "YPOM", "YP", "GR", "YGR"},
     "GRILLES": {"GF", "VG", "J", "YJ", "JR", "YJR"},
 }
+ROOF = {"TF", "TL", "LUR", "LURT", "LUT"}  # in a roof: they stand over no floor
 BALCONY_DOORS = {"FD"}  # a door, but on the windows' sheets and drawn as they are
 
 

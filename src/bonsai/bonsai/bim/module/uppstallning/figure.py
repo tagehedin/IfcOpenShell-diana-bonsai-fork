@@ -22,7 +22,7 @@ Drawn straight from the type's shape. Nothing is placed in the model."""
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import ifcopenshell.util.element as ue
 import numpy as np
@@ -38,7 +38,9 @@ PIXEL = 0.003  # m
 INSIDE = 0.06  # m: a frame's outside is at most this far inside the opening
 PANE = 0.1  # m: smaller pieces of glass get no mark
 SMALL = 0.3  # m: what is smaller than this on a door is a handle, a lock or a hinge
-GLASS, METAL = "#ecf0ef", "#7f7f7f"
+GLASS, METAL, KICK = "#ecf0ef", "#7f7f7f", "#cdd2d8"
+KICK_FROM = 0.01  # m over the floor
+ROSE, CYLINDER_UP, TURN_DOWN = 0.02, 0.105, 0.075  # m: radius of the lock's plate, and its place from the handle
 WHITE = 0.85  # a colour this light is white paper
 MM = 1000.0 / layout.SCALE  # metres -> mm on paper
 
@@ -106,6 +108,11 @@ class Figure:
     items: list = field(default_factory=list)  # every type this figure stands for
     headings: list = field(default_factory=list)  # the marks over it
     family: str = ""
+    kicks: list = field(default_factory=list)  # (left, bottom, right, top) of the kick plate on each leaf
+    locks: list = field(default_factory=list)  # (x, y, radius)
+    code: str = ""  # the BIP code
+    clear: float = 0.0  # the opening's height, without the plate over the frame
+    cover: float = 0.0  # that plate
 
     @property
     def opening(self) -> float:
@@ -138,7 +145,7 @@ def _frame(front: np.ndarray, half: float, sill: float, top: float) -> tuple:
         inside = inside[(inside > -0.02) & (inside <= INSIDE * 1000 / layout.SCALE)]
         return at + inwards * float(inside.min()) if len(inside) else at
 
-    wide, high = half, (top - sill) / 2
+    wide, high = 0.9 * half, 0.45 * (top - sill)  # a post may cut a line in two halves
     found = edge(0, -half, 1, high), edge(0, half, -1, high), edge(1, sill, 1, wide), edge(1, top, -1, wide)
     gaps = np.abs(np.array(found) - (-half, half, sill, top)) * layout.SCALE
     return found if gaps.max() >= 1.0 else ()
@@ -211,19 +218,79 @@ def _triangle(box, hung: str) -> list:
     return [(corner, point) for corner in corners]
 
 
+def _fitted(points: np.ndarray, member: gather.Member, all_round: bool) -> np.ndarray:
+    """The frame moved in from the opening's edges by the gap it is fitted with, when the type says how large it is and
+    the shape fills the opening. A door's leaf keeps its place: only the outside of its frame moves, and the gap is under
+    it too only where it is all_round, as for a hatch and a balcony door."""
+    side, over = (v / 1000.0 for v in gather.gap_of(member))
+    if not (side or over) or not len(points) or not (member.width and member.height):
+        return points
+    wide, high = member.width / 1000.0, member.height / 1000.0
+    x, z = points[:, 0] - member.left, points[:, 2]
+    near = 0.002
+    if x.min() > near or x.max() < wide - near or z.max() < high - near:  # it is smaller already
+        return points
+    x, z = x.copy(), z.copy()
+    if gather.is_door(member.type):
+        under = over if all_round else 0.0
+        over = 0.0 if gather.cover_of(member) else over  # the plate covers the gap
+        x = np.where(x < near, side, np.where(x > wide - near, wide - side, x))
+        z = np.where(z > high - near, high - over, np.where(z < near, under, z))
+    else:  # a window has the gap under it too
+        under = over
+        x = side + x * (wide - 2 * side) / wide
+        z = under + z * (high - over - under) / high
+    return np.column_stack([x + member.left, points[:, 1], z])
+
+
+def _without_strays(m: gather.Member) -> gather.Member:
+    """Without the pieces that lie outside the opening, as a door's handle a metre over the sill of a low hatch."""
+    points, faces = m.shape()
+    if m.pieces is None or not len(faces) or not m.height:
+        return m
+    keep, high = np.ones(len(faces), bool), m.height / 1000.0
+    for piece in np.unique(m.pieces):
+        mine = m.pieces == piece
+        z = points[faces[mine]][:, :, 2]
+        if z.min() > high + 0.02 or z.max() < -0.02:
+            keep &= ~mine
+    if keep.all():
+        return m
+    return replace(m, _shape=(points, faces[keep]), glass=m.glass[keep], colours=m.colours[keep], pieces=m.pieces[keep])
+
+
+def _leaves(boxes: np.ndarray, panes: list, high: float) -> list:
+    """(x0, z0, x1, z1) of each leaf of a door, from the left."""
+    leaves = sorted({_around(p, boxes[boxes[:, 3] - boxes[:, 1] > 0.5 * high]) for p in panes})
+    if not leaves and len(boxes):  # a solid leaf: the largest thing inside the frame
+        largest = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+        inner = [b for b in boxes if b[0] > largest[0] + 0.005 and b[2] < largest[2] - 0.005 and b[3] - b[1] > 0.5 * (largest[3] - largest[1])]  # fmt: skip
+        leaves = sorted(map(tuple, inner))[:2]
+    return leaves
+
+
+def _handle(boxes: np.ndarray, leaves: list, high: float) -> tuple | None:
+    """(x, z) of the axle of the handle: at the end of it that is nearest a leaf's edge."""
+    small = [b for b in boxes if max(b[2] - b[0], b[3] - b[1]) < SMALL and 0.3 * high < (b[1] + b[3]) / 2 < 0.7 * high]
+    edges = [x for leaf in leaves for x in (leaf[0], leaf[2])]
+    if not small or not edges:
+        return None
+    x0, x1 = min(b[0] for b in small), max(b[2] for b in small)
+    left, right = (min(abs(x - e) for e in edges) for x in (x0, x1))
+    return (x0 + ROSE if left <= right else x1 - ROSE), sum(b[1] + b[3] for b in small) / 2 / len(small)
+
+
 def _ways(member: gather.Member, points, faces, panes: list, turned: bool) -> np.ndarray:
     boxes, lines = _boxes(member, points, faces), []
     if gather.is_door(member.type):
         operation = getattr(member.type, "OperationType", None) or ""
         high = member.height / 1000.0
-        leaves = sorted({_around(p, boxes[boxes[:, 3] - boxes[:, 1] > 0.5 * high]) for p in panes})
-        if not leaves and len(boxes):  # a solid leaf: the largest thing inside the frame
-            largest = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
-            inner = [b for b in boxes if b[0] > largest[0] + 0.005 and b[2] < largest[2] - 0.005 and b[3] - b[1] > 0.5 * (largest[3] - largest[1])]  # fmt: skip
-            leaves = sorted(map(tuple, inner))[:2]
+        leaves = _leaves(boxes, panes, high)
         hung = ["LEFT", "RIGHT"] if operation.startswith("DOUBLE_DOOR") else ["RIGHT" if "RIGHT" in operation else "LEFT"]  # fmt: skip
         if turned:
             hung = [window_leaves.OTHER_SIDE[h] for h in reversed(hung)]
+        if said := gather.hung_of(member):
+            return np.array([line for leaf in leaves for line in _triangle(leaf, said)]).reshape(-1, 2, 2)
         if "SWING" in operation and len(leaves) == len(hung):
             for leaf, side in zip(leaves, hung):
                 lines += _triangle(leaf, side)
@@ -278,6 +345,30 @@ def _fills(member: gather.Member, points: np.ndarray, faces: np.ndarray) -> list
     return out if any(colour != "#ffffff" for colour, _r in out) else []
 
 
+def _closed(m: gather.Member) -> np.ndarray:
+    """A hatch in plan that doesn't open to a side: its frame and the closed leaf between, in the type's own axes."""
+    wide, deep, side = m.width / 1000.0, gather.frame_depth(m) or 0.1, 0.05
+    leaf = min(0.06, deep)
+    boxes = [(0.0, 0.0, side, deep), (wide - side, 0.0, wide, deep), (side, 0.0, wide - side, leaf)]
+    corners = [[(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)] for x0, y0, x1, y1 in boxes]
+    return np.array([line for c in corners for line in zip(c, c[1:])], float) + (m.left, 0.0)
+
+
+def _fittings(out: Figure, m: gather.Member, points: np.ndarray, faces: np.ndarray, panes: list, move) -> None:
+    """The kick plate and the lock, which the shape doesn't have."""
+    kick, lock = gather.kick_plate_of(m) / 1000.0, gather.lock_of(m)
+    if not kick and not lock:
+        return
+    boxes, high = _boxes(m, points, faces), m.height / 1000.0
+    leaves = _leaves(boxes, panes, high)
+    over = lambda b: tuple((np.array(b) - (*move, *move)) * MM)
+    if kick > KICK_FROM:
+        out.kicks = [over((x0, KICK_FROM, x1, kick)) for x0, _z0, x1, _z1 in leaves]
+    if lock and (at := _handle(boxes, leaves, high)):
+        x, z = at[0] - move[0], at[1] - move[1] + (CYLINDER_UP if lock == "CYLINDER" else -TURN_DOWN)
+        out.locks = [(x * MM, z * MM, ROSE * MM)]
+
+
 def of(item: gather.Item, kind: str) -> Figure:
     """One type, drawn as types with its BIP code are."""
     m = item.shown
@@ -288,13 +379,17 @@ def of(item: gather.Item, kind: str) -> Figure:
     # a door is seen from the side it opens towards, and a balcony door from outside
     ahead = gather.outside_ahead(m) if look.outside and gather.is_door(m.type) else None
     turned = gather.is_door(m.type) and ahead is not False
+    m = _without_strays(m)
     points, faces = m.shape()
+    points = _fitted(points, m, look.outside or look.table == "HATCHES")
     if turned and len(faces):
         points = _turned(points, m)
     front = _front(points, faces)
     move = np.array((m.left + width / 2, -sill))
     out = Figure(item, width * MM, height * MM, sill * MM, look=look, items=[item])
+    out.code = group
     out.family, _stem = looks.family(item.littera)
+    out.clear, out.cover = gather.opening_height(m) * MM / 1000.0, gather.cover_of(m) * MM / 1000.0
     if len(front):
         out.front = (front - move) * MM
         out.top = float(out.front[:, :, 1].max())
@@ -303,12 +398,16 @@ def of(item: gather.Item, kind: str) -> Figure:
         panes = _panes(m, points, faces)
         out.panes = [tuple((np.array(b) - (*move, *move)) * MM) for b in panes]
         if m.width and m.height:
-            out.frame = _frame(out.front, width * MM / 2, out.sill, out.sill + out.height)
+            out.frame = _frame(out.front, width * MM / 2, out.sill, out.sill + out.clear)
         if look.ways:
             out.ways = (_ways(m, points, faces, panes, turned) - move) * MM
         if look.fills:
             out.fills = [(colour, [(ring - move) * MM for ring in rings]) for colour, rings in _fills(m, points, faces)]
+        if gather.is_door(m.type) and not look.outside and look.fills:
+            _fittings(out, m, points, faces, panes, move)
         if m.mirrored:
+            out.kicks = [(-b[2], b[1], -b[0], b[3]) for b in out.kicks]
+            out.locks = [(-x, y, r) for x, y, r in out.locks]
             out.panes = [(-b[2], b[1], -b[0], b[3]) for b in out.panes]
             if out.frame:
                 out.frame = (-out.frame[1], -out.frame[0], *out.frame[2:])
@@ -322,6 +421,8 @@ def of(item: gather.Item, kind: str) -> Figure:
     # plan: a window's outside and the side a door opens towards downwards on the sheet
     lines = gather.wall_faces(m) if look.wall else []
     plan = np.array(legend.symbol_lines(m.file, m.type), float).reshape(-1, 2, 2)
+    if gather.is_door(m.type) and gather.hung_of(m):
+        plan = _closed(m)
     if turned:
         plan = plan * (-1.0, -1.0) + (width + 2 * m.left, 0.0)
         lines = sorted(-f for f in lines)
@@ -378,6 +479,8 @@ def _same(a: Figure, b: Figure) -> bool:
     if max(abs(a.width - b.width), abs(a.height - b.height), abs(a.sill - b.sill)) > 0.05:
         return False
     if [c for c, _r in a.fills] != [c for c, _r in b.fills]:
+        return False
+    if [k[3] for k in a.kicks] != [k[3] for k in b.kicks] or len(a.locks) != len(b.locks):
         return False
     return any(_alike(a.front, b.front * over) and _alike(a.ways, b.ways * over) for over in ((1.0, 1.0), (-1.0, 1.0)))
 

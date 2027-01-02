@@ -37,7 +37,8 @@ import bonsai.tool as tool
 TAG = re.compile(r"\{\{\{?\s*([#^/&]?)\s*([^{}\s]+)\s*\}?\}\}")
 PRINTED = "Utskriftstid"
 FROM = {"Skalstock": "Skala", "Nyckel": "Vaningsplan", "Nyckelsektion": "Vaningsplan"}  # unless something is typed
-ALWAYS = {"Filnamn", "Format", "Identification", "Name", "Description", "Revision", PRINTED}
+LISTED = {"HanvisningNummer", "HanvisningNamn", "HanvisningY"}  # of each sheet in the list of references
+ALWAYS = {"Filnamn", "Format", "Identification", "Name", "Description", "Revision", PRINTED, *LISTED}
 _read: dict[str, tuple] = {}
 
 
