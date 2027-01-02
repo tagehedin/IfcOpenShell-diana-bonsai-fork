@@ -69,7 +69,8 @@ class Room:
 def find(with_links: bool = True) -> tuple[list[Room], list[str]]:
     """(rooms, what could not be read)"""
     ifc_file = tool.Ifc.get()
-    rooms = [Room(s.GlobalId, s, ifc_file, "", None) for s in ifc_file.by_type("IfcSpace")]
+    indoors = lambda file: [s for s in file.by_type("IfcSpace") if not rooms_core.is_outdoor(s)]
+    rooms = [Room(s.GlobalId, s, ifc_file, "", None) for s in indoors(ifc_file)]
     problems = []
     for place in linked.placements() if with_links else ():
         try:
@@ -79,7 +80,7 @@ def find(with_links: bool = True) -> tuple[list[Room], list[str]]:
             continue
         if file is not None:
             to_view = linked.to_view(place, file)
-            rooms += [Room(f"{s.GlobalId}@{place.key}", s, file, place.name, to_view) for s in file.by_type("IfcSpace")]
+            rooms += [Room(f"{s.GlobalId}@{place.key}", s, file, place.name, to_view) for s in indoors(file)]
     return sorted(rooms, key=lambda r: (r.number == "", _natural(r.number), r.source, r.key)), problems
 
 

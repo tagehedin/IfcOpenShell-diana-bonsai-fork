@@ -265,8 +265,14 @@ def get_storey(element: ifcopenshell.entity_instance) -> Optional[ifcopenshell.e
     return parent
 
 
-def storey_spaces(storey: ifcopenshell.entity_instance) -> list[ifcopenshell.entity_instance]:
-    return [e for e in ifcopenshell.util.element.get_decomposition(storey) if e.is_a("IfcSpace")]
+def is_outdoor(space: ifcopenshell.entity_instance) -> bool:
+    """A balcony, a patio: has a name and an area, but no number, no walls to follow and no part in an apartment."""
+    return "EXTERNAL" in (getattr(space, "PredefinedType", None), getattr(space, "InteriorOrExteriorSpace", None))
+
+
+def storey_spaces(storey: ifcopenshell.entity_instance, outdoors: bool = False) -> list[ifcopenshell.entity_instance]:
+    spaces = [e for e in ifcopenshell.util.element.get_decomposition(storey) if e.is_a("IfcSpace")]
+    return spaces if outdoors else [s for s in spaces if not is_outdoor(s)]
 
 
 def spaces_reaching(ifc_file: ifcopenshell.file, z: float, exclude=(), shapes: Optional[dict] = None) -> dict:

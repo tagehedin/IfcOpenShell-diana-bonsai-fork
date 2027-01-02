@@ -28,6 +28,7 @@ from __future__ import annotations
 import numpy as np
 
 import bonsai.tool as tool
+from bonsai.bim.module.rooms.rooms_core import is_outdoor
 
 from . import fire_lines, room_lines
 
@@ -63,7 +64,7 @@ def _edges(point, normal) -> tuple[np.ndarray, np.ndarray, list, list]:
     sides, cells, rooms = [], [], []
     for space in tool.Ifc.get().by_type("IfcSpace"):
         obj = tool.Ifc.get_object(space)
-        if obj is None or (cell := cell_of(space)) is None:
+        if obj is None or (cell := cell_of(space)) is None or (is_outdoor(space) and cell != ("escape",)):
             continue
         for part in room_lines.outline_at(obj, point, normal):
             ring = np.asarray(shapely.geometry.polygon.orient(part.simplify(0.002)).exterior.coords)[:, :2]

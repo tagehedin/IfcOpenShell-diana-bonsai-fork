@@ -26,7 +26,7 @@ import bpy
 import bonsai.tool as tool
 from bonsai.bim.module.sheet_view import draw_on_sheet, marks, pictures, session, up_to_date, views
 
-from . import card, change_menu, menus, picture_menu, sheet_set
+from . import card, change_menu, menus, modes, picture_menu, sheet_set
 from .menus import Tile
 
 MODE = "SHEETS"
@@ -85,6 +85,17 @@ def open_sheet(sheet: int):
     return do
 
 
+def show_chosen(context) -> None:
+    """Open the sheet that was just made, for one who works with sheets: it is chosen in the list already."""
+    if modes.mode_of(context.workspace) != MODE:
+        return
+    look_again()
+    try:
+        bpy.ops.bim.fork_sheet_view_open()
+    except RuntimeError as e:
+        print(f"The new sheet was not opened: {e}")
+
+
 def _new_sheet(context, operator) -> None:
     global _known
     before = {i for i, _name in sheets()}
@@ -125,6 +136,7 @@ def tiles(context, key: str) -> list[Tile]:
             Tile("Types", _run("fork_type_sheets"), "doors, windows, walls"),
             Tile("Rooms", _run("fork_rumsuppstallning"), "every wall of a room"),
             Tile("Stairs", _run("fork_stair_sheets"), "a section and every plan"),
+            Tile("Balconies", _run("fork_balcony_sheets"), "each type and how many"),
             Tile("Paper", lambda c, o: sheet_set.next_paper(), sheet_set.paper()),
         ]
     now = session.sheet().id() if is_open() else 0

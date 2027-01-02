@@ -258,6 +258,9 @@ class MakeRoomSheets(bpy.types.Operator):
             return {"CANCELLED"}
         text = f"{count(done, 'room')} on {count(on, 'sheet')} ({new} new)"
         todo = len(last_notes)
+        from bonsai.bim.module.simple import sheet_menu
+
+        sheet_menu.show_chosen(context)
         self.report({"WARNING"} if todo else {"INFO"}, text + (f", {count(todo, 'thing')} to check" if todo else ""))
         return {"FINISHED"}
 

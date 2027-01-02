@@ -69,7 +69,8 @@ class Label:
         area = ifcopenshell.util.element.get_pset(space, rc.QTO, "NetFloorArea")
         self.area = float(area) * area_scale if area else 0.0
         self.note = f"{self.area:.1f} m²".replace(".", ",") if area else ""
-        self.lacks = not ifcopenshell.util.element.get_pset(space, rc.PSET_ROOM, "Rumsfunktion")
+        function = ifcopenshell.util.element.get_pset(space, rc.PSET_ROOM, "Rumsfunktion")
+        self.lacks = not function and not rc.is_outdoor(space)
 
 
 _labels: tuple = (None, 0.0, [])  # looked up at most once a second
@@ -86,7 +87,7 @@ def labels() -> list[Label]:
     what = (id(ifc_file), at.id() if at else 0)
     if _labels[0] != what or time.monotonic() - _labels[1] > 1:
         scale = ifcopenshell.util.unit.calculate_unit_scale(ifc_file, "AREAUNIT")
-        found = [(s, tool.Ifc.get_object(s)) for s in (rc.storey_spaces(at) if at else ())]
+        found = [(s, tool.Ifc.get_object(s)) for s in (rc.storey_spaces(at, True) if at else ())]
         _labels = (what, time.monotonic(), [Label(s, o, scale) for s, o in found if o is not None])
     return _labels[2]
 

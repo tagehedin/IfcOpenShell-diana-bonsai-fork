@@ -301,12 +301,14 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
     # what the stairs do in another way (stair_sheets/operator.py): a room is a dict with key, label, group, own_sheet,
     # rows and views
     MAIN = "PLAN"  # the picture that the other ones stand beside
+    DETAILS = ""  # the scale of views that say theirs themselves: the title block only has the others'
 
     def _title(self, room, name: str) -> str | None:
         """What is written under a view."""
         return {self.MAIN: room["label"], "LIST": None}.get(name, name)
 
-    def _arrange(self, main, sides: list, listed, area: tuple) -> tuple:
+    def _arrange(self, main, sides: list, listed, area: tuple, names: list) -> tuple:
+        """names: of the views, in the same order"""
         return logic.block(main, sides, listed, area[2])
 
     def _execute(self, context):
@@ -360,7 +362,11 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
                 if plan is not None:
                     drawn = {loc: self._picture(loc, pictures[wanted[loc][0]]) for loc in (plan, *sides)}
                     at, size = self._arrange(
-                        drawn[plan], [drawn[loc] for loc in sides], sizes[listed] if listed else None, self._area(None)
+                        drawn[plan],
+                        [drawn[loc] for loc in sides],
+                        sizes[listed] if listed else None,
+                        self._area(None),
+                        [wanted[loc][0] for loc in (plan, *sides)],
                     )
                     blocks = [([plan, *sides, *([listed] if listed else [])], at, size)]
                 else:  # one more wall, or the list
@@ -525,6 +531,11 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         data.setdefault(key, {})["titlar"] = sorted(t for t in titles if t)
         rooms.store("Rum", data)
 
+    def _list(self, room) -> tuple[str, str]:
+        """(the list's name, its picture as SVG)"""
+        text, _size = equipment.table(f"UTRUSTNING {room['label']}", _job["columns"], room["rows"])
+        return f"Utrustning {room['label']}", text
+
     def _table(self, room):
         """The list's document, its file written. None when the room has none."""
         from bonsai.bim.module.type_legend.operator import _reference_document, refresh_sheet_sizes, write_svg
@@ -532,14 +543,14 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         if not room["rows"]:
             return None
         uri = table_uri(room["key"])
-        text, _size = equipment.table(f"UTRUSTNING {room['label']}", _job["columns"], room["rows"])
+        name, text = self._list(room)
         path = tool.Ifc.resolve_uri(uri)
         write_svg(path, text)
         info = _reference_document(self.ifc_file, uri)
         if info is None:
             drawing_core.add_document(tool.Ifc, tool.Drawing, "REFERENCE", uri=uri)
             info = _reference_document(self.ifc_file, uri)
-        info.Name = f"Utrustning {room['label']}"
+        info.Name = name
         refresh_sheet_sizes(self.ifc_file, uri, path)
         return info
 
@@ -553,11 +564,15 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         whole = picture.left + picture.width + picture.right, picture.top + picture.height + picture.bottom
         return picture if abs(w - whole[0]) < 1.0 and abs(h - whole[1]) < 1.0 else logic.Picture(w, h)
 
+    def _under(self, picture: logic.Picture, under: float) -> float:
+        """From the lower edge of what a picture shows to its title. under: where those of a room stand in line"""
+        return under
+
     def _titles(self, sheet, pictures: dict, under: float) -> None:
         """Under the floor of each room's picture, from its left wall. pictures: {reference id: picture}"""
         from bonsai.bim.module.sheet_view import placement
 
-        places = {i: (p.left, p.top + p.height + under) for i, p in pictures.items()}
+        places = {i: (p.left, p.top + p.height + self._under(p, under)) for i, p in pictures.items()}
         placement.move_titles(placement.layout_path(sheet), places)
 
     def _new_sizes(self, sheet) -> None:
@@ -670,6 +685,8 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
             if d.ObjectType == "DRAWING" and (r := tool.Drawing.get_drawing_reference(d)) and r.Location in locations:
                 scales[ifcopenshell.util.element.get_pset(d, "EPset_Drawing", "HumanScale")] += 1
         values = title_block.sheet_values(sheet)
+        if len(scales) > 1:
+            scales.pop(self.DETAILS, None)
         text = ", ".join(s for s, _n in scales.most_common() if s)
         if text and re.fullmatch(r"1:\d+(, 1:\d+)*", values.get("Skala") or "1:1"):
             title_block.store(sheet, {}, {**values, "Skala": text})

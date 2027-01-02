@@ -227,7 +227,7 @@ class Building:
                 found += source.file.by_type(c)
             except RuntimeError:  # not in this version of IFC
                 pass
-        kept, gone = quantities.split_counted(source.file, found)
+        kept, gone = quantities.split_counted(source.file, [e for e in found if not _is_balcony(e)])
         self.demolished += len(gone)
         return kept
 
@@ -728,11 +728,20 @@ def is_premises(zone) -> bool:
     return bool(rooms) and all(any(compartments.plain(str(t or "")).strip().startswith(PREMISES) for t in (r.Name, r.LongName)) for r in rooms)  # fmt: skip
 
 
+def _is_balcony(element) -> bool:
+    """A room outdoors, which a door to it leads out to. An open walkway is the way out, and stays."""
+    if not element.is_a("IfcSpace") or not rc.is_outdoor(element):
+        return False
+    return not compartments.ROUTE_WORDS.search(compartments.plain(f"{element.Name or ''} {element.LongName or ''}"))
+
+
 def rooms_only(sources) -> list:
     """What is known of the rooms without working out any shape: quick enough for a dialog."""
     out = []
     for source in sources:
         for space in quantities.split_counted(source.file, source.file.by_type("IfcSpace"))[0]:
+            if _is_balcony(space):
+                continue
             name = " ".join(x for x in (space.Name, space.LongName) if x)
             out.append(compartments.Info(space, name, apartment.room_function(space), home=home_of(space)))
     return out

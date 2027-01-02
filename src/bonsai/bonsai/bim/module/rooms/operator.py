@@ -525,6 +525,12 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
         reaching = rc.spaces_reaching(ifc_file, geometry.cut_z, exclude=geometry.spaces)
         taken += [outline for outline, _ in reaching.values()]
         base_z = rc.storey_z(ifc_file, storey)
+        from bonsai.bim.module.balcony_sheets import gather
+        from bonsai.bim.module.balcony_sheets import operator as balconies
+
+        outdoors = balconies.rooms_on(storey)  # a glazed balcony is closed too, but no room with a number
+        taken += [gather.in_project(one.outline, one.floor)[0] for one in outdoors]
+        also = f"{len(outdoors)} balcon{'ies' if len(outdoors) > 1 else 'y'}" if outdoors else ""
         created = []
         self.outlines = {}
         for region in geometry.regions.rooms():
@@ -536,7 +542,9 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
             created.append(space)
             taken.append(region)
         if not created:
-            if taken:
+            if outdoors:
+                self.report({"INFO"}, f"{also} on {storey.Name}. Every other closed area already has a room")
+            elif taken:
                 self.report({"INFO"}, "Every closed area between the walls already has a room." + NOT_CLOSED_HINT)
             else:  # fork: said that every area had one, also when no area was closed
                 self.report(
@@ -562,12 +570,13 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
         # Simple's Spaces shows them by itself
         seen = tool.Spatial.get_spatial_props().is_visible or modes.mode_of(context.workspace) in ("SPACES", "ANALYSIS")
         hidden = "" if seen else " Rooms are hidden: click Show Rooms to see them."
-        self.report({"INFO"}, f"{len(created)} rooms placed on {storey.Name}.{hidden}{NOT_CLOSED_HINT}")
+        self.report(
+            {"INFO"},
+            f"{len(created)} rooms{f' and {also}' if also else ''} placed on {storey.Name}.{hidden}{NOT_CLOSED_HINT}",
+        )
 
     def create_room(self, geometry: StoreyGeometry, region: shapely.Polygon, base_z: float):
         ifc_file = geometry.ifc_file
-        scale = rc.unit_scale(ifc_file)
-        point = region.representative_point()
         # Height: to the underside of the slab or roof above (lowest of the measuring points),
         # otherwise the space height set in the Spatial tool.
         slabs = {
@@ -576,43 +585,50 @@ class PlaceRooms(bpy.types.Operator, tool.Ifc.Operator):
         triangles = rc.ceiling_triangles(ifc_file, slabs, region, base_z)
         heights = [h for h in rc.free_heights(region, base_z, triangles) if h is not None]
         height = min(heights) if heights else tool.Spatial.get_spatial_props().space_height
+        return make_room(ifc_file, geometry.storey, region, base_z, height)
 
-        obj = bpy.data.objects.new("Room", bpy.data.meshes.new("Room"))
-        # Set matrix_world, not only location: the object is not in the scene yet, so its matrix
-        # would stay at the origin and Bonsai would write that as the room's placement.
-        obj.matrix_world = Matrix.Translation(ifc_to_blender(point.x, point.y, base_z))
-        tool.Spatial.assign_ifcspace_class_to_obj(obj)
-        space = tool.Ifc.get_entity(obj)
-        # Bonsai's own placement writer (it reverses the false origin, if any).
-        bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
-        if rc.get_storey(space) != geometry.storey:
-            ifcopenshell.api.aggregate.assign_object(ifc_file, products=[space], relating_object=geometry.storey)
-        if ifc_file.schema == "IFC2X3":
-            space.InteriorOrExteriorSpace = "INTERNAL"
-        else:
-            space.PredefinedType = "INTERNAL"
 
-        placement = ifcopenshell.util.placement.get_local_placement(space.ObjectPlacement)
-        to_local = np.linalg.inv(placement)
+def make_room(ifc_file, storey, region: shapely.Polygon, base_z: float, height: float, outdoors: bool = False):
+    """A room with this outline (the project's coordinates, metres) on a storey."""
+    scale = rc.unit_scale(ifc_file)
+    point = region.representative_point()
+    obj = bpy.data.objects.new("Room", bpy.data.meshes.new("Room"))
+    # Set matrix_world, not only location: the object is not in the scene yet, so its matrix
+    # would stay at the origin and Bonsai would write that as the room's placement.
+    obj.matrix_world = Matrix.Translation(ifc_to_blender(point.x, point.y, base_z))
+    tool.Spatial.assign_ifcspace_class_to_obj(obj)
+    space = tool.Ifc.get_entity(obj)
+    # Bonsai's own placement writer (it reverses the false origin, if any).
+    bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
+    if rc.get_storey(space) != storey:
+        ifcopenshell.api.aggregate.assign_object(ifc_file, products=[space], relating_object=storey)
+    kind = "EXTERNAL" if outdoors else "INTERNAL"
+    if ifc_file.schema == "IFC2X3":
+        space.InteriorOrExteriorSpace = kind
+    else:
+        space.PredefinedType = kind
 
-        def ring(coords):
-            pts = []
-            for x, y in list(coords)[:-1]:
-                p = to_local @ np.array([x / scale, y / scale, base_z / scale, 1.0])
-                pts.append((float(p[0]), float(p[1])))
-            return pts
+    placement = ifcopenshell.util.placement.get_local_placement(space.ObjectPlacement)
+    to_local = np.linalg.inv(placement)
 
-        outline = shapely.geometry.polygon.orient(region, 1.0)
-        builder = ifcopenshell.util.shape_builder.ShapeBuilder(ifc_file)
-        outer = builder.polyline(ring(outline.exterior.coords), closed=True)
-        inner = [builder.polyline(ring(i.coords), closed=True) for i in outline.interiors]
-        profile = builder.profile(outer, inner_curves=inner)
-        local_z = float((to_local @ np.array([0, 0, base_z / scale, 1.0]))[2])
-        item = builder.extrude(profile, magnitude=height / scale, position=[0.0, 0.0, local_z])
-        context = tool.Spatial._get_or_create_body_context(ifc_file)
-        body = builder.get_representation(context, item)
-        ifcopenshell.api.geometry.assign_representation(ifc_file, product=space, representation=body)
-        return space
+    def ring(coords):
+        pts = []
+        for x, y in list(coords)[:-1]:
+            p = to_local @ np.array([x / scale, y / scale, base_z / scale, 1.0])
+            pts.append((float(p[0]), float(p[1])))
+        return pts
+
+    outline = shapely.geometry.polygon.orient(region, 1.0)
+    builder = ifcopenshell.util.shape_builder.ShapeBuilder(ifc_file)
+    outer = builder.polyline(ring(outline.exterior.coords), closed=True)
+    inner = [builder.polyline(ring(i.coords), closed=True) for i in outline.interiors]
+    profile = builder.profile(outer, inner_curves=inner)
+    local_z = float((to_local @ np.array([0, 0, base_z / scale, 1.0]))[2])
+    item = builder.extrude(profile, magnitude=height / scale, position=[0.0, 0.0, local_z])
+    context = tool.Spatial._get_or_create_body_context(ifc_file)
+    body = builder.get_representation(context, item)
+    ifcopenshell.api.geometry.assign_representation(ifc_file, product=space, representation=body)
+    return space
 
 
 def _apartment_number(space) -> str:

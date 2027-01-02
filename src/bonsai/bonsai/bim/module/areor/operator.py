@@ -31,6 +31,7 @@ import numpy as np
 
 import bonsai.tool as tool
 from bonsai.bim.module.areor import logic
+from bonsai.bim.module.rooms.rooms_core import is_outdoor
 
 PSET = "AS_Areor"
 PLAN_PSET = "AS_Areaplan"
@@ -225,6 +226,8 @@ def _measure(ifc_file) -> dict:
             if poly is None:
                 continue
             if e.is_a("IfcSpace"):
+                if is_outdoor(e):
+                    continue
                 rooms.append(poly)
                 if e.id() in apartments:
                     flats.setdefault(apartments[e.id()], []).append(poly)

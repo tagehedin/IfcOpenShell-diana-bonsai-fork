@@ -64,6 +64,7 @@ TITLE_BLOCKS = {
     "TVÄTTSTUGOR": ("Tvättstugor", "Tvättstuga"),
     "RUM": ("Rum", "Rumsuppställningar", "Fast inredning"),
     "STAIRS": ("Trappor", "Trappa"),
+    "BALCONIES": ("Balkonger", "Balkong"),
 }
 # BIP 3.0, BSABe building part 41 and 42 for codes that do not start with Y
 ROOF = {"TF", "TL", "LUR", "LURT", "LUT"}
@@ -569,6 +570,9 @@ class MakeTypeSheets(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"WARNING"}, "No types of this kind are in use" + (f": {notes[0]}" if notes else ""))
             return {"FINISHED"}
         todo = len(notes) + len(unmarked)
+        from bonsai.bim.module.simple import sheet_menu
+
+        sheet_menu.show_chosen(context)
         parts = [count(n, f"{word} sheet") for n, word in ((new, "new"), (redrawn, "updated")) if n]
         text = " and ".join(parts) + (f", {count(todo, 'thing')} to check" if todo else "")
         self.report({"WARNING"} if todo else {"INFO"}, text)

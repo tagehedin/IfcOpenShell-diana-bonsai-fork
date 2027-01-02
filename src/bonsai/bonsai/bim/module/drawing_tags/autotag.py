@@ -59,6 +59,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.apartment import core as apartment_core
 from bonsai.bim.module.drawing_tags import dot_leader, spots, words
 from bonsai.bim.module.littera.instances import is_own_mark
+from bonsai.bim.module.rooms.rooms_core import is_outdoor
 
 PSET = "EPset_AutoTag"
 
@@ -947,7 +948,7 @@ def collect_targets(
     for s in spaces:
         point, polygon = room_label_point(frame, tool.Ifc.get_object(s))
         room_points[s] = point
-        if polygon is not None:
+        if polygon is not None and not is_outdoor(s):  # a balcony is no room that a door or a wall belongs to
             if apartment_core.apartment_of(s) is not None:
                 homes.add(len(rooms_polygons))
             rooms_polygons.append(polygon)

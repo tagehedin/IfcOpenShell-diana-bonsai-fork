@@ -47,6 +47,7 @@ from bonsai.bim.module.cost_estimate.estimate import Item
 from bonsai.bim.module.dim_chain.logic import footprint_all
 from bonsai.bim.module.frame import builder as frames
 from bonsai.bim.module.littera.logic import littera_of
+from bonsai.bim.module.rooms.rooms_core import is_outdoor
 from bonsai.bim.module.status import quantities as status
 from bonsai.bim.module.uppstallning import linked
 
@@ -278,7 +279,7 @@ class _Reader:
         rest = [e for w in wanted for e in inside.get(w.id(), [w])]
         if self.alone:  # shapes take time, and these say their size themselves
             rest = [e for e in rest if not self._told(e)]
-        spaces = self.file.by_type("IfcSpace")
+        spaces = [s for s in self.file.by_type("IfcSpace") if not is_outdoor(s)]
         found = shapes(self.file, [*rest, *spaces])
         for w in wanted:
             self._measure(w, [found[e.id()] for e in inside.get(w.id(), [w]) if e.id() in found])

@@ -43,7 +43,7 @@ from bonsai.bim.module.rumsuppstallning import equipment, logic, marks, rooms
 
 PSET = rooms.PSET
 NAME = "Rumsuppställning"  # how everything that this tool has written begins
-NAMES = (NAME, "Trappuppställning")  # also by what makes other sheets with its help
+NAMES = (NAME, "Trappuppställning", "Balkonguppställning")  # also by what makes other sheets with its help
 MARK = 10.2  # mm on paper from the middle of the mark for the views to its corners
 BEHIND = 0.4  # metres into the wall looked at, for a door that is set deep in it
 DIM_MEASURES = "BBIM_Dimension"
@@ -323,7 +323,7 @@ def write(ifc_file, drawing, view: View, scale: float, in_drawing: list, name: s
     wanted = []
     for note in view.notes:
         # a height and a place along the wall may measure the same thing
-        points = note.points if note.kind in ("DIMENSION", "LEVEL") else note.points[:1]
+        points = note.points if note.kind in ("DIMENSION", "LEVEL", "LINE") else note.points[:1]
         level = len(points) > 1 and abs(points[0][1] - points[-1][1]) < abs(points[0][0] - points[-1][0])
         about = note.name or " ".join([_guid(m) for m in note.measures] or [note.text])
         text = _said(note)
@@ -373,8 +373,9 @@ STYLES = {
     "MARK": {"Classes": "regular", "Symbol": "view-mark"},
     "RING": {"Classes": "small", "Symbol": "letter-ring"},
     "HEIGHT": {"Classes": "regular", "Symbol": "height-arrow"},
+    "LINE": {"Classes": "thin"},
 }
-KINDS = {"DIMENSION": "DIMENSION", "LEADER": "TEXT_LEADER", "LEVEL": "SECTION_LEVEL"}
+KINDS = {"DIMENSION": "DIMENSION", "LEADER": "TEXT_LEADER", "LEVEL": "SECTION_LEVEL", "LINE": "LINEWORK"}
 SAYS = {"DIMENSION": "mått", "MARK": "vyer", "DOOR": "dörr", "LEVEL": "nivå", "HEIGHT": "höjd", "TEXT": "text"}
 
 
@@ -394,7 +395,7 @@ def _make(ifc_file, drawing, camera, actual, what: str, note: marks.Note, at: li
         points = [((x - x0) / unit, (y - y0) / unit) for x, y in local]
         line = ifc_file.createIfcPolyline([ifc_file.createIfcCartesianPoint(p) for p in points])
         items.append(ifc_file.createIfcGeometricCurveSet([line]))
-    if kind not in ("DIMENSION", "SECTION_LEVEL"):
+    if kind not in ("DIMENSION", "SECTION_LEVEL", "LINEWORK"):
         words = [*(n if n in note.text else " " for n in "ABCD"), "VY"] if note.kind == "MARK" else [note.text]
         if note.kind == "DOOR":
             words = [f"{note.text}{{{{fork.hinge}}}}"]

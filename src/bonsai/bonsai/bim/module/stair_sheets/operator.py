@@ -246,7 +246,7 @@ class PlaceStairSheets(sheets_of_rooms.PlaceOnSheets):
     def _title(self, room, name: str) -> str | None:
         return room["titles"].get(name)
 
-    def _arrange(self, main, sides: list, listed, area: tuple) -> tuple:
+    def _arrange(self, main, sides: list, listed, area: tuple, names: list) -> tuple:
         return logic.stack(main, sides, (area[2], area[3]))
 
     def _letters(self, sheet_ids) -> None:
@@ -311,6 +311,8 @@ class MakeStairSheets(bpy.types.Operator):
         self.layout.prop(self, "scale")
 
     def execute(self, context):
+        from bonsai.bim.module.simple import sheet_menu
+
         found, problems = find()
         if self.selected:
             picked = {e.GlobalId for o in context.selected_objects if (e := tool.Ifc.get_entity(o)) is not None}
@@ -341,6 +343,7 @@ class MakeStairSheets(bpy.types.Operator):
         for note in told:
             print(f"Stair sheets: {note}")
         text = f"{done} stair{'s' * (done > 1)} on {on} sheet{'s' * (on > 1)} ({new} new)"
+        sheet_menu.show_chosen(context)
         self.report({"WARNING"} if told else {"INFO"}, text + (f". {told[0]}" if told else ""))
         return {"FINISHED"}
 
@@ -351,6 +354,7 @@ class StoreStairChoices(bpy.types.Operator, tool.Ifc.Operator):
     bl_options = {"INTERNAL"}
 
     scale: bpy.props.StringProperty()
+    what: bpy.props.StringProperty(default="Trappor")
 
     def _execute(self, context):
-        rooms.store("Trappor", {"skala": self.scale})
+        rooms.store(self.what, {"skala": self.scale})

@@ -59,7 +59,7 @@ class Thing:
 
 @dataclass
 class Note:
-    kind: str  # DIMENSION, TEXT, LEADER, RING, in a plan MARK or DOOR, and in a section LEVEL or HEIGHT
+    kind: str  # DIMENSION, TEXT, LEADER, RING, in a plan MARK or DOOR, in a section LEVEL or HEIGHT, LINE
     points: list[tuple[float, float]]  # a text's middle, then where its line goes; or what a dimension measures
     text: str = ""
     measures: list = field(default_factory=list)  # what each point of a dimension is on, or None
@@ -79,6 +79,8 @@ class Note:
             over = (0.0, 0.5, 0.0, 7.0)
         elif self.kind == "HEIGHT":
             over = (1.5, 0.5, max(8.8, measure(self.text) - 1.0), 8.5)
+        elif self.kind == "LINE":
+            over = (0.1, 0.1, 0.1, 0.1)
         elif self.kind == "RING":
             over = (RING, RING, RING, RING)
         else:
