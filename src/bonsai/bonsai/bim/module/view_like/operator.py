@@ -26,7 +26,7 @@ from bonsai.bim.module.auto_dimension import operator as auto_dimension
 from bonsai.bim.module.drawing import view_framing
 from bonsai.bim.module.simple import tags
 
-from . import core
+from . import core, measured
 
 
 def _open():
@@ -141,8 +141,10 @@ class MakeOthersLikeThis(bpy.types.Operator, tool.Ifc.Operator):
         written = tags.choices_now(source) if self.tags else None
         measure = self.dimensions and core.has_automatic_dimensions(source)
         context.window.cursor_set("WAIT")
-        said, left = [], 0
+        said, left, told = [], 0, {}
         try:
+            if self.notes and any(core.same_kind(source, d) for d in targets):
+                told = measured.read(context, source)
             for drawing in targets:  # with this view open: its notes are only in Blender as long as it is
                 if self.frame:
                     core.frame_as(source, drawing)
@@ -162,8 +164,15 @@ class MakeOthersLikeThis(bpy.types.Operator, tool.Ifc.Operator):
                     tool.Drawing.sync_object_placement(camera)
                     bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
                     view_framing.sync_marks(drawing)
+                out, homes = 0, set()
+                if told and core.same_kind(source, drawing):
+                    out, homes = measured.settle(context, source, drawing, told)
                 if measure and core.same_kind(source, drawing):
                     words.append(f"{auto_dimension.dimension(context, drawing)[0]} dimensions")
+                elif homes:
+                    words.append(f"{auto_dimension.dimension(context, drawing, names=homes)[0]} dimensions made anew")
+                if out:
+                    words.append(f"{out} dimensions left out whose walls are not there")
                 if written:
                     tags.write(drawing, written)
                     words.append("tagged")

@@ -198,6 +198,11 @@ def _short(text: str) -> str:
     return hashlib.sha1(text.encode()).hexdigest()[:16]
 
 
+def is_untouched(copy, said: dict) -> bool:
+    """A copy that stands as it was made. said: its pset COPY"""
+    return said.get("As") == _short(likeness(copy))
+
+
 class _Twins:
     """What stands on the storey of one view at the same place as on that of another."""
 

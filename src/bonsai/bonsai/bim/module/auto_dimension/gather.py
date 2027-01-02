@@ -77,14 +77,15 @@ def homes(drawing) -> dict[str, list]:
     return dict(sorted(out.items()))
 
 
-def read(context, camera, studs: bool, wanted: dict[str, list]) -> Plan:
-    """wanted: as homes() gives it"""
+def read(context, camera, studs: bool, wanted: dict[str, list], also: np.ndarray | None = None) -> Plan:
+    """wanted: as homes() gives it; also: points in the building whose surroundings are wanted too"""
     paper = Cut(context, camera)
     paper.studs = studs
     homes_ = [Home(name, _rooms(paper, spaces)) for name, spaces in wanted.items()]
     homes_ = [h for h in homes_ if h.rooms]
     all_rooms = [r.shape for h in homes_ for r in h.rooms]
-    near = shapely.union_all(all_rooms).buffer(1.0) if all_rooms else None
+    around = [*all_rooms, *(() if also is None else (shapely.multipoints(paper.flat(also)),))]
+    near = shapely.union_all(around).buffer(1.0) if around else None
     depsgraph = context.evaluated_depsgraph_get()
     bodies, filled = [], _openings(paper)
     for (obj, matrix, element), box in zip(paper._things, paper._boxes):

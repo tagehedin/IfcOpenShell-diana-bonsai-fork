@@ -176,20 +176,28 @@ class Dimension(bpy.types.Operator, tool.Ifc.Operator):
 
 
 def dimension(
-    context, drawing, where: str = ALL, lengths: bool = True, doors: bool = True, studs: bool = True
+    context,
+    drawing,
+    where: str = ALL,
+    lengths: bool = True,
+    doors: bool = True,
+    studs: bool = True,
+    names: set[str] | None = None,
 ) -> tuple[int, int, list, str]:
-    """The open plan. (how many made, how many earlier ones taken away, rooms that don't fit their walls, what was tidied)"""
+    """The open plan; names: only these apartments, "" is what lies outside them all. (how many made, how many earlier ones taken away, rooms that don't fit their walls, what was tidied)"""
     camera = tool.Ifc.get_object(drawing)
     found = gather.homes(drawing)
     if where == OUTSIDE:
         found = {k: v for k, v in found.items() if not k}
     elif where.startswith("HOME "):
         found = {k: v for k, v in found.items() if k == where[5:]}
+    if names is not None:
+        found = {k: v for k, v in found.items() if k in names}
     gone = 0
     drawn = []
     for annotation in dimensions(drawing):
         if is_ours(annotation):
-            if where == ALL or home_of(annotation) in found:
+            if where == ALL and names is None or home_of(annotation) in found:
                 _delete(annotation)
                 gone += 1
                 continue
