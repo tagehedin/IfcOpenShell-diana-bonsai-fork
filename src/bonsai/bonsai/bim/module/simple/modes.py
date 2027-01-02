@@ -239,6 +239,10 @@ def _arrive(window, mode: str):
         yield from _prepare(window, mode)
     if not (first and window.workspace.get(spaces_menu.SEEN)):  # it has just been turned to the plan
         _look_there(window, mode)
+    if mode == "SHEETS" and tool.Ifc.get() is not None:
+        from . import sheet_menu
+
+        sheet_menu.open_made(window)
     if tool.Ifc.get() is not None and mode != "SHEETS":  # a town is larger than the 1 km that Blender shows
         from bonsai.bim.module.simple import site_view
         from bonsai.bim.module.town import reach

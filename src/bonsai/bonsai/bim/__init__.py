@@ -118,6 +118,7 @@ modules = {
     "room_finish": None,  # fork: Ytskikt i rum, IfcCovering per room side (bim/module/room_finish)
     "provision": None,  # fork: Håltagning, provisions for voids from MEP crossings (bim/module/provision)
     "uppstallning": None,  # fork: Uppställningar, door/window schedules with elevations (bim/module/uppstallning)
+    "object_sheets": None,  # fork: a plan, a view and a section of anything (bim/module/object_sheets)
     "balcony_sheets": None,  # fork: a figure of each type of balcony, and how many (bim/module/balcony_sheets)
     "stair_sheets": None,  # fork: a stairwell's section and plans on a sheet (bim/module/stair_sheets)
     "rumsuppstallning": None,  # fork: Rumsuppställning, room plan + wall views on sheets (bim/module/rumsuppstallning)

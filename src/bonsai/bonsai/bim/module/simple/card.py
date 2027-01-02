@@ -451,6 +451,16 @@ def _is_of_stair(element) -> bool:
     return whole.is_a("IfcStair") or element.is_a("IfcStairFlight")
 
 
+def _gets_a_sheet(element) -> bool:
+    """Doors, windows and stairs have sheets of their own kind, and walls and floors are drawn as types."""
+    others = ("IfcDoor", "IfcWindow", "IfcWall", "IfcSlab", "IfcCovering")
+    if element.is_a("IfcSlab") and not _is_ground(element):
+        above = ifcopenshell.util.element.get_aggregate(element)
+        small = ifcopenshell.util.element.get_type(element) is None  # a canopy, a bench of concrete
+        return small or (above is not None and above.is_a("IfcElement") and not _is_of_stair(element))
+    return not (any(element.is_a(c) for c in others) or _is_of_stair(element) or _is_ground(element))
+
+
 def _shown_view(element):
     """The drawing that a section or elevation mark stands for."""
     drawing = tool.Drawing.get_annotation_element(element)
@@ -870,6 +880,13 @@ ITEMS = {
         _run("fork_stair_sheets", selected=True),
         "A section through the whole stairwell and a plan of every storey, with measures, on a sheet",
     ),
+    "OBJECT_SHEET": Item(
+        "Object Sheet",
+        BUTTON,
+        lambda obj, element: _gets_a_sheet(element) or None,
+        _run("fork_object_sheet"),
+        "A plan, a view from the front and a section of it, with measures, on a sheet",
+    ),
     "EDIT_RAMP": Item("Edit Ramp", BUTTON, _can("fork_ramp_edit"), _run("fork_ramp_edit")),
     "EDIT_RAIL": Item("Edit Rail", BUTTON, _can("fork_bent_rail_edit"), _run("fork_bent_rail_edit")),
     "FRAME": Item("Frame", CHOICE, lambda obj, element: frames.words(element), _run("fork_frame"), "Work out what holds it up: sizes and price of a frame of timber or concrete"),
@@ -1118,7 +1135,16 @@ CARDS = (
 )
 # With Explore in hand: the numbers and texts of CARDS, only to read, and these
 EXPLORING = ("MEASURE_0", "READ", "HIDE", "HIDE_CLASS", "CLIP", "ONLY", "ONLY_CLASS", *list(MEASURING)[1:])
-LOOKING = ("ANOTHER", "ALIKE", "READ", "HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # added when no tool is in hand
+LOOKING = (
+    "ANOTHER",
+    "ALIKE",
+    "READ",
+    "HIDE",
+    "HIDE_CLASS",
+    "CLIP",
+    "OBJECT_SHEET",
+    "MEASURE",
+)  # added when no tool is in hand
 ONLY_WITH = {"DOOR": ("", "WALL", "DOOR"), "WINDOW": ("", "WALL", "WINDOW")}  # with other tools these are left out
 
 measuring: str = ""  # GlobalId of the object whose card shows the measuring tools
@@ -1246,7 +1272,7 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
     if len({e.is_a() for e in elements}) == 1:
         keys.insert(0 if not keys or keys[0] != "FLOOR_WITHIN" else 1, "TYPE")
     keys.insert(keys.index("TYPE") + 1 if "TYPE" in keys else len(keys), "STOREY")
-    keys += ["COPY", *(() if thing else ("BLOCK_MAKE", "HIDE"))]
+    keys += ["COPY", *(() if thing else ("BLOCK_MAKE", "HIDE", "OBJECT_SHEET"))]
     return title, [(k, ITEMS[k]) for k in keys]
 
 

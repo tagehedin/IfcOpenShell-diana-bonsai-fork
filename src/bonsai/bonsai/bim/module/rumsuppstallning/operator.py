@@ -623,9 +623,12 @@ class PlaceOnSheets(bpy.types.Operator, tool.Ifc.Operator):
         from bonsai.bim.module.uppstallning import sheets
 
         paper = self._paper(room)
-        sheet = sheets.new_sheet(self._number(series, room["group"]), room["group"], paper, _job["scale"])
+        sheet = sheets.new_sheet(self._number(series, room["group"]), self._sheet_name(room), paper, _job["scale"])
         ids.append(sheet.id())
         return sheet, self._area(sheet)[:2], True
+
+    def _sheet_name(self, room) -> str:
+        return room["group"]
 
     def _paper(self, room) -> str:
         """The project's own title block for such rooms, else the one it has for rooms of any kind."""
@@ -702,7 +705,7 @@ def with_symbols() -> None:
         return  # copied with the mark in it when the first drawing is made
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    for name in ("view-mark", "letter-ring", "height-arrow"):
+    for name in ("view-mark", "view-arrow", "letter-ring", "height-arrow"):
         mark = re.search(rf'[ \t]*<g id="{name}">.*?</g>\n', ours, re.DOTALL).group()
         if f'id="{name}"' not in text and "</svg>" in text:
             head, tail = text.rsplit("</svg>", 1)

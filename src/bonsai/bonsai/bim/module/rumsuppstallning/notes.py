@@ -43,7 +43,12 @@ from bonsai.bim.module.rumsuppstallning import equipment, logic, marks, rooms
 
 PSET = rooms.PSET
 NAME = "Rumsuppställning"  # how everything that this tool has written begins
-NAMES = (NAME, "Trappuppställning", "Balkonguppställning")  # also by what makes other sheets with its help
+NAMES = (
+    NAME,
+    "Trappuppställning",
+    "Balkonguppställning",
+    "Objektuppställning",
+)  # also by what makes other sheets with its help
 MARK = 10.2  # mm on paper from the middle of the mark for the views to its corners
 BEHIND = 0.4  # metres into the wall looked at, for a door that is set deep in it
 DIM_MEASURES = "BBIM_Dimension"
@@ -272,7 +277,8 @@ def _about(element) -> dict:
 
 
 def is_ours(element) -> bool:
-    return (element.Name or "").startswith(NAMES)
+    # a line of the grid is called what is written in its ring
+    return (element.Name or "").startswith(NAMES) or (element.ObjectType == "GRID" and "Vad" in _about(element))
 
 
 def _guid(what) -> str:
@@ -323,7 +329,7 @@ def write(ifc_file, drawing, view: View, scale: float, in_drawing: list, name: s
     wanted = []
     for note in view.notes:
         # a height and a place along the wall may measure the same thing
-        points = note.points if note.kind in ("DIMENSION", "LEVEL", "LINE") else note.points[:1]
+        points = note.points if note.kind in ("DIMENSION", "LEVEL", "LINE", "SECTION", "AXIS") else note.points[:1]
         level = len(points) > 1 and abs(points[0][1] - points[-1][1]) < abs(points[0][0] - points[-1][0])
         about = note.name or " ".join([_guid(m) for m in note.measures] or [note.text])
         text = _said(note)
@@ -374,9 +380,27 @@ STYLES = {
     "RING": {"Classes": "small", "Symbol": "letter-ring"},
     "HEIGHT": {"Classes": "regular", "Symbol": "height-arrow"},
     "LINE": {"Classes": "thin"},
+    "VIEW": {"Classes": "regular", "Symbol": "view-arrow"},
+    "AXIS": {"Bubbles": "FIRST"},
 }
-KINDS = {"DIMENSION": "DIMENSION", "LEADER": "TEXT_LEADER", "LEVEL": "SECTION_LEVEL", "LINE": "LINEWORK"}
-SAYS = {"DIMENSION": "mått", "MARK": "vyer", "DOOR": "dörr", "LEVEL": "nivå", "HEIGHT": "höjd", "TEXT": "text"}
+KINDS = {
+    "DIMENSION": "DIMENSION",
+    "LEADER": "TEXT_LEADER",
+    "LEVEL": "SECTION_LEVEL",
+    "LINE": "LINEWORK",
+    "SECTION": "SECTION",
+    "AXIS": "GRID",
+}
+SAYS = {
+    "DIMENSION": "mått",
+    "MARK": "vyer",
+    "DOOR": "dörr",
+    "LEVEL": "nivå",
+    "HEIGHT": "höjd",
+    "TEXT": "text",
+    "SECTION": "snitt",
+    "VIEW": "vy",
+}
 
 
 def _make(ifc_file, drawing, camera, actual, what: str, note: marks.Note, at: list, local: list, wish: list, name: str):
@@ -388,15 +412,17 @@ def _make(ifc_file, drawing, camera, actual, what: str, note: marks.Note, at: li
     context = tool.Drawing.get_annotation_context(target, kind) or tool.Drawing.create_annotation_context(target, kind)
     element = ifcopenshell.api.root.create_entity(ifc_file, ifc_class="IfcAnnotation", predefined_type=kind)
     letters = "littera" if name == NAME and note.kind == "TEXT" else SAYS.get(note.kind, "littera")
-    element.Name = f"{name} {letters}"
+    element.Name = note.text if note.kind == "AXIS" else f"{name} {letters}"
     items = []
     if kind != "TEXT":
         x0, y0 = local[0]
         points = [((x - x0) / unit, (y - y0) / unit) for x, y in local]
         line = ifc_file.createIfcPolyline([ifc_file.createIfcCartesianPoint(p) for p in points])
         items.append(ifc_file.createIfcGeometricCurveSet([line]))
-    if kind not in ("DIMENSION", "SECTION_LEVEL", "LINEWORK"):
+    if kind not in ("DIMENSION", "SECTION_LEVEL", "LINEWORK", "SECTION", "GRID"):
         words = [*(n if n in note.text else " " for n in "ABCD"), "VY"] if note.kind == "MARK" else [note.text]
+        if note.kind == "VIEW":  # "VY A": its letter stands in the triangle
+            words = note.text.split()[::-1]
         if note.kind == "DOOR":
             words = [f"{note.text}{{{{fork.hinge}}}}"]
         for word in words:
@@ -406,7 +432,7 @@ def _make(ifc_file, drawing, camera, actual, what: str, note: marks.Note, at: li
                     ifc_file.createIfcAxis2Placement3D(ifc_file.createIfcCartesianPoint((0.0, 0.0, 0.0))),
                     "RIGHT",
                     ifc_file.createIfcPlanarExtent(1000.0, 1000.0),
-                    "center",
+                    note.align,
                 )
             )
     flat = kind == "DIMENSION" and context.ContextType == "Plan"
@@ -420,7 +446,8 @@ def _make(ifc_file, drawing, camera, actual, what: str, note: marks.Note, at: li
     m[:3, 3] /= unit
     ifcopenshell.api.geometry.edit_object_placement(ifc_file, product=element, matrix=m, is_si=False)
     if note.kind in STYLES:
-        _edit(ifc_file, element, "EPset_Annotation", STYLES[note.kind])
+        pen = {"Classes": note.pen} if note.kind == "LINE" else {}
+        _edit(ifc_file, element, "EPset_Annotation", STYLES[note.kind] | pen)
     if note.kind == "DOOR":
         ifcopenshell.api.drawing.assign_product(
             ifc_file, relating_product=note.measures[0].element, related_object=element
@@ -432,6 +459,9 @@ def _make(ifc_file, drawing, camera, actual, what: str, note: marks.Note, at: li
         _edit(ifc_file, element, DIM_MEASURES, {"ShowDescriptionOnly": True})
     elif note.kind == "DIMENSION" and note.before:
         _edit(ifc_file, element, DIM_MEASURES, {"TextPrefix": note.before})
+    elif note.kind == "SECTION":  # drawing/section_mark.py writes it at both ends
+        element.Description = note.text
+        _edit(ifc_file, element, "BBIM_Section", {"HasConnectedSectionLine": False})  # only its ends
     elif note.kind == "LEVEL":
         ifcopenshell.api.drawing.assign_product(ifc_file, relating_product=note.storey, related_object=element)
     about = {"Vad": what, "Plats": _json(wish), "Lagd": _json(_place_now(element)), "Text": _said(note)}

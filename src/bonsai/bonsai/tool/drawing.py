@@ -1687,11 +1687,11 @@ class Drawing(bonsai.core.tool.Drawing):
     @classmethod
     def is_kept_mark(cls, element: ifcopenshell.entity_instance) -> bool:
         """fork 2027-01-01: a mark the user placed or changed by hand stays when nothing in the model asks for it."""
-        if not cls.get_assigned_product(element):  # placed with the tool: it is named after its kind
-            return bool(re.fullmatch(rf"{element.ObjectType}(\.\d+)?", element.Name or ""))
         psets = ifcopenshell.util.element.get_psets(element)
         if "AS_Rumsuppstallning" in psets:  # written by what makes the sheets of rooms and stairs, which keeps it right
             return True
+        if not cls.get_assigned_product(element):  # placed with the tool: it is named after its kind
+            return bool(re.fullmatch(rf"{element.ObjectType}(\.\d+)?", element.Name or ""))
         return element.ObjectType == "SECTION" and ("BBIM_Section" in psets or "EPset_Annotation" in psets)
 
     @classmethod

@@ -25,6 +25,7 @@ does not fit. A mark with its own symbol (BBIM_Section, StartArrowSymbol/EndArro
 All sizes are mm on paper, with y down.
 """
 
+import ifcopenshell.util.element
 from mathutils import Vector
 
 import bonsai.tool as tool
@@ -48,6 +49,8 @@ def applies(display_data: dict) -> bool:
 def labels(element) -> list[str]:
     """The sheet's number (when the view is on a sheet) and the view's name."""
     ifc = tool.Ifc.get()
+    if element.Description and ifcopenshell.util.element.get_pset(element, "AS_Rumsuppstallning"):
+        return [element.Description]  # on a sheet where the section itself stands beside it
     drawing = tool.Drawing.get_annotation_element(element)
     if drawing is None:
         return []

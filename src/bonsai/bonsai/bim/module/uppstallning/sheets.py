@@ -210,11 +210,16 @@ def number_of(kind: str, group: str, page: int) -> str:
 # ---------------------------------------------------------------- one sheet
 
 
-def title_block_for(kind: str, group: str) -> str:
-    """The project's own title block for this kind of sheet if it has one, else the one its last type sheet got."""
+def title_blocks() -> list[str]:
+    """The names of the project's own."""
     path = tool.Drawing.get_default_titleblock_path("x")
     folder = os.path.dirname(tool.Ifc.resolve_uri(path))
-    there = sorted(f[:-4] for f in os.listdir(folder) if f.lower().endswith(".svg")) if os.path.isdir(folder) else []
+    return sorted(f[:-4] for f in os.listdir(folder) if f.lower().endswith(".svg")) if os.path.isdir(folder) else []
+
+
+def title_block_for(kind: str, group: str) -> str:
+    """The project's own title block for this kind of sheet if it has one, else the one its last type sheet got."""
+    there = title_blocks()
     table = looks.table_of(kind, group) if kind in ("DOORS", "WINDOWS") else kind
     for word in TITLE_BLOCKS.get(table.replace("OUTER_", ""), ()):
         for name in there:

@@ -24,6 +24,11 @@
         <text x="-6.8" text-anchor="middle" dominant-baseline="middle" data-type="text-template"></text>
         <text text-anchor="middle" dominant-baseline="middle" data-type="text-template"></text>
     </g>
+    <g id="view-arrow">
+        <path style="fill: none; stroke: black; stroke-width: 0.18;" d="M -7,0 L 0,-7 L 7,0 Z" />
+        <text y="-2.2" text-anchor="middle" dominant-baseline="middle" data-type="text-template"></text>
+        <text y="2.8" text-anchor="middle" dominant-baseline="middle" data-type="text-template"></text>
+    </g>
     <g id="height-arrow">
         <path style="fill: none; stroke: black; stroke-width: 0.13;" d="M 0,0 L 0,-4.44 L 8.83,-4.44" />
         <path style="fill: none; stroke: black; stroke-width: 0.18;" d="M -1,-1 L 0,0 L 1,-1" />

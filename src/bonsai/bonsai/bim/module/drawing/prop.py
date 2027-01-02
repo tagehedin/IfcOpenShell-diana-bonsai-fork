@@ -197,6 +197,7 @@ def get_diagram_scales(self: "BIMCameraProperties", context: bpy.types.Context) 
                 ("1:1|1/1", "1:1", ""),
                 ("1:10000|1/10000", "1:10000", ""),  # last: files store the number of the choice
                 ("1:20000|1/20000", "1:20000", ""),
+                ("1:25|1/25", "1:25", ""),
             ]
     return diagram_scales_enum
 

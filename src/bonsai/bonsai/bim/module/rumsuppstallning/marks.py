@@ -59,7 +59,9 @@ class Thing:
 
 @dataclass
 class Note:
-    kind: str  # DIMENSION, TEXT, LEADER, RING, in a plan MARK or DOOR, in a section LEVEL or HEIGHT, LINE
+    # DIMENSION, TEXT, LEADER, RING, in a plan MARK or DOOR, in a section LEVEL or HEIGHT, LINE, and round an object
+    # SECTION (a line from above to below is looked at from the left), VIEW and AXIS
+    kind: str
     points: list[tuple[float, float]]  # a text's middle, then where its line goes; or what a dimension measures
     text: str = ""
     measures: list = field(default_factory=list)  # what each point of a dimension is on, or None
@@ -69,6 +71,8 @@ class Note:
     )
     before: str = ""  # of a dimension: written before its figure
     storey: object = None  # of a level
+    align: str = "center"  # of a text: what of it stands at its point
+    pen: str = "thin"  # of a LINE: a class in the style sheet
 
     def box(self, measure: Callable) -> tuple[float, float, float, float]:
         xs, ys = [p[0] for p in self.points], [p[1] for p in self.points]
@@ -81,11 +85,19 @@ class Note:
             over = (1.5, 0.5, max(8.8, measure(self.text) - 1.0), 8.5)
         elif self.kind == "LINE":
             over = (0.1, 0.1, 0.1, 0.1)
+        elif self.kind == "SECTION":  # its arrows on one side and its words on the other
+            over = (15.0, 2.0, measure(self.text) + 2.5, 4.0)
+        elif self.kind == "AXIS":  # its ring at the left or at the top
+            over = (12.5, 6.2, 0.2, 6.2) if ys[0] == ys[-1] else (6.2, 0.2, 6.2, 12.5)
+        elif self.kind == "VIEW":
+            over = (7.5, 5.0, 7.5, 7.5)
         elif self.kind == "RING":
             over = (RING, RING, RING, RING)
         else:
             half, high = measure(self.text) / 2 + 0.6, TEXT / 2 + 0.6
             over = (high, half, high, half) if abs(self.turned) > 45 else (half, high, half, high)
+            if self.align == "middle-left":
+                over = (0.1, high, 2 * half, high)
             xs, ys = xs[:1], ys[:1]
         return min(xs) - over[0], min(ys) - over[1], max(xs) + over[2], max(ys) + over[3]
 

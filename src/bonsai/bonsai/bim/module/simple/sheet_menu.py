@@ -43,6 +43,7 @@ BAR = (
 )  # fmt: skip
 ON_A_SHEET = ("VIEWS", "PICTURE", "WRITE")
 _known: tuple = (None, 0.0, [])  # looked up at most once a second
+_made = None  # the file in which a sheet was made from another tab, until one comes here
 
 
 def sheets() -> list[tuple[int, str]]:
@@ -87,13 +88,31 @@ def open_sheet(sheet: int):
 
 def show_chosen(context) -> None:
     """Open the sheet that was just made, for one who works with sheets: it is chosen in the list already."""
-    if modes.mode_of(context.workspace) != MODE:
-        return
+    global _made
     look_again()
+    if modes.mode_of(context.workspace) != MODE:
+        _made = id(tool.Ifc.get())
+        return
     try:
         bpy.ops.bim.fork_sheet_view_open()
     except RuntimeError as e:
         print(f"The new sheet was not opened: {e}")
+
+
+def open_made(window) -> None:
+    """On the way to this tab: a sheet that was made from the model is what one comes to see."""
+    global _made
+    made, _made = _made, None
+    area = modes._biggest(window.screen)
+    region = next((r for r in area.regions if r.type == "WINDOW"), None)
+    if made is None or made != id(tool.Ifc.get()) or area.type != "VIEW_3D" or region is None:
+        return
+    with bpy.context.temp_override(window=window, screen=window.screen, area=area, region=region):
+        try:
+            bpy.ops.bim.fork_sheet_view_open("EXEC_DEFAULT", True)
+            menus.show(MODE, "")
+        except RuntimeError as e:
+            print(f"The new sheet was not opened: {e}")
 
 
 def _new_sheet(context, operator) -> None:
@@ -137,6 +156,7 @@ def tiles(context, key: str) -> list[Tile]:
             Tile("Rooms", _run("fork_rumsuppstallning"), "every wall of a room"),
             Tile("Stairs", _run("fork_stair_sheets"), "a section and every plan"),
             Tile("Balconies", _run("fork_balcony_sheets"), "each type and how many"),
+            Tile("Object", _run("fork_object_sheet"), "what is selected"),
             Tile("Paper", lambda c, o: sheet_set.next_paper(), sheet_set.paper()),
         ]
     now = session.sheet().id() if is_open() else 0
