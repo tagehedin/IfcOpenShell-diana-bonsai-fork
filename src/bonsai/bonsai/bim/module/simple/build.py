@@ -42,7 +42,6 @@ THINGS = {
 }  # fmt: skip
 # what the last one shows as well, eight in a row, in the order they are used. To add a tool, add a line
 OTHERS = {
-    "INCLINE": ("Ramp", "builtin.select_box", None, "fork_ramp_draw", "BIM_PT_fork_ramp", [[(2, 20), (22, 20), (22, 9), (2, 20)], [(5, 11), (15, 5.5)], [(11, 4.5), (15, 5.5), (13.5, 9)]]),
     "GLASS": ("Curtain Wall", "builtin.select_box", None, "fork_curtain_wall_draw", "BIM_PT_fork_curtain_wall", [[(3, 4), (21, 4), (21, 20), (3, 20), (3, 4)], [(9, 4), (9, 20)], [(15, 4), (15, 20)], [(3, 12), (21, 12)]]),
     "GRID": ("Grid", "builtin.select_box", None, "fork_grid_draw", "", [[(7, 3), (7, 21)], [(16, 3), (16, 21)], [(3, 8), (21, 8)], [(3, 17), (21, 17)]]),
     "COLUMN": ("Column", "bim.column_tool", "IfcColumnType", "", "", [[(8, 3), (8, 21)], [(16, 3), (16, 21)], [(5, 3), (19, 3)], [(5, 21), (19, 21)]]),
@@ -72,6 +71,7 @@ OTHERS = {
     "BASE_POINT": ("Base Point", "builtin.select_box", None, "fork_base_point", "", [[(12, 12), (3, 12), (4, 7.5), (6, 5), (12, 12)], [(12, 3), (12, 21)], [(12, 12), (21, 12)]]),
     "BLOCK": ("Block", "builtin.select_box", None, "fork_block_draw", "", [[(3, 9), (9, 9), (9, 21), (3, 21), (3, 9)], [(15, 9), (21, 9), (21, 21), (15, 21), (15, 9)], [(12, 3), (12, 6)], [(12, 9), (12, 12)], [(12, 15), (12, 18)]]),
     "ROOF_PARTS": ("On the Roof", "builtin.select_box", None, "fork_roof_part_draw", "BIM_PT_fork_roof_parts", [[(2, 18), (14, 4), (22, 14)], [(2, 18), (2, 21)], [(8, 14), (11, 10.5), (14, 13), (11, 16.5), (8, 14)]]),
+    "INCLINE": ("Ramp", "builtin.select_box", None, "fork_ramp_draw", "BIM_PT_fork_ramp", [[(2, 20), (22, 20), (22, 9), (2, 20)], [(5, 11), (15, 5.5)], [(11, 4.5), (15, 5.5), (13.5, 9)]]),
 }  # fmt: skip
 ALL = {**THINGS, **OTHERS}
 TWO_HANDED = ("DOOR", "WINDOW")  # one type may be the mirror image of another

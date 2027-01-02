@@ -759,6 +759,8 @@ def _draw_chips(s: _Sheet, y0: float) -> None:
         chips = [(name, ("piece", thing, kind), kind == pieces.chosen(thing)) for kind, name in choices]
         if thing in pieces.FIRST and len(pieces.of(thing)) > pieces.SHOWN:
             chips.append(("All Blocks" if thing == "BLOCK" else "All Pieces", ("pieces", thing), False))
+    if thing in ("STAIR", "INCLINE"):  # two ways up, beside each other
+        chips = [(build.ALL[t][0], ("build", t, 0), t == thing) for t in ("STAIR", "INCLINE")]
     if thing == "UNDERLAY":
         pass
     elif not build.ALL[thing][2] and not build.ALL[thing][4]:  # nothing to set beforehand
