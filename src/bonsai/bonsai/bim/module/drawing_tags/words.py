@@ -30,12 +30,17 @@ WORD = re.compile(r"\{\{fork\.(\w+)\}\}")
 
 
 def _hinge(element) -> str:
-    """ ":H" or ":V" after a door's mark, by the project's rule for which side it is read from."""
+    """ ":H" or ":V" after the mark of a door, or of a window where one light opens, by the project's rule for which side
+    it is read from."""
+    from bonsai.bim.module.model import window_leaves
     from bonsai.bim.module.rooms import door_core
 
-    if not element.is_a("IfcDoor"):
+    if element.is_a("IfcWindow"):
+        hand = window_leaves.hand(element)
+    elif element.is_a("IfcDoor"):
+        hand = door_core.door_hand(element)
+    else:
         return ""
-    hand = door_core.door_hand(element)
     return f":{hand}" if hand else ""
 
 

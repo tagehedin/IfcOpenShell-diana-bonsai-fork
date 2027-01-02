@@ -30,6 +30,7 @@ from ifcopenshell.util.doc import get_entity_doc
 from natsort import natsorted
 
 import bonsai.tool as tool
+from bonsai.bim.module.model import window_leaves  # fork
 
 
 def refresh():
@@ -528,6 +529,7 @@ class WindowData:
         for prop_name in general_props:
             prop_readable_name, prop_value = get_prop_from_data(props, data, prop_name)
             general_params[prop_readable_name] = prop_value
+        general_params["Opens"] = window_leaves.words(data)  # fork
         return general_params
 
     @classmethod

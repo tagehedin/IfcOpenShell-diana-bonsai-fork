@@ -28,7 +28,7 @@ from bpy.types import Panel
 import bonsai.bim
 import bonsai.tool as tool
 from bonsai.bim.helper import prop_with_search
-from bonsai.bim.module.model import door_glass  # fork
+from bonsai.bim.module.model import door_glass, window_leaves  # fork
 from bonsai.bim.module.model.data import (
     ArrayData,
     AuthoringData,
@@ -781,6 +781,11 @@ def draw_window_properties(layout: bpy.types.UILayout, props: module_prop.BIMWin
         if prop != "arch_rise":
             layout.prop(props, prop)
     layout.prop(props, "arch_rise")  # diana-bonsai-fork: also shown when it is 0
+    for i, name in enumerate(window_leaves.light_names(props.window_type)):  # fork: what opens, seen from outside
+        layout.prop(props, f"light_{i}", text=name)
+    row = layout.row()
+    row.enabled = any(getattr(props, f"light_{i}") != "FIXED" for i in range(number_of_panels))
+    row.prop(props, "opens", expand=True)
 
     layout.label(text="Lining Properties")
     lining_props = props.get_lining_kwargs()

@@ -554,6 +554,13 @@ def _flip() -> None:
     bpy.ops.bim.flip_fill("EXEC_DEFAULT", True)
 
 
+def _has_hinges(obj, element) -> bool | None:
+    """Every door has the button, and says so when it slides; of the windows only those it does something to."""
+    from bonsai.bim.module.model import door_hinge
+
+    return element.is_a("IfcDoor") or door_hinge.has_other_side(element) or None
+
+
 def _hinges() -> None:
     bpy.ops.bim.fork_change_hinge_side("EXEC_DEFAULT", True)
 
@@ -829,7 +836,7 @@ ITEMS = {
         "Flip Side", BUTTON, _is_layered_wall, _run("fork_flip_wall"), "Turn the wall over to the other side of its line"
     ),
     "FLIP": Item("Flip Side", BUTTON, _fills, _flip, "Let it face the other side of the wall"),
-    "HINGES": Item("Hinge Side", BUTTON, None, _hinges, "Hang the door on the other side"),
+    "HINGES": Item("Hinge Side", BUTTON, _has_hinges, _hinges, "Hang it on the other side"),
     "SLIDE": Item("Slide", BUTTON, _slides, _run("slide_filling"), "Move it along the wall with the mouse, or type mm"),
     "REPEAT": Item("Repeat Every", NUMBER, _spacing, _repeat, "Type a distance from middle to middle: the wall is filled with more of it", 0.05),
     "OUTLINE": Item("Edit Outline", BUTTON, _has_outline, _run("enable_editing_extrusion_profile"), "Move, add and take away corners. Tab when done"),
@@ -992,7 +999,7 @@ CARDS = (
         ("LENGTH", "HEIGHT", "TYPE", "STOREY", "ABOVE", "FRAME", "FLIP_WALL", "DOOR", "WINDOW", "FRAME_SHOW", "COPY"),
     ),
     ("IfcDoor", "Door", ("TYPE", "SIZE", "INSET", "REPEAT", "FLIP", "HINGES", "SLIDE", "COPY")),
-    ("IfcWindow", "Window", ("TYPE", "SILL", "INSET", "SIZE", "REPEAT", "FLIP", "SLIDE", "COPY")),
+    ("IfcWindow", "Window", ("TYPE", "SILL", "INSET", "SIZE", "REPEAT", "FLIP", "HINGES", "SLIDE", "COPY")),
     (
         "IfcSlab",
         "Floor",
@@ -1181,7 +1188,7 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
         keys = ["UP_TO"]
     elif all(e.is_a("IfcDoor") or e.is_a("IfcWindow") for e in elements):
         keys = ["INSET", "FLIP"]
-        keys += ["HINGES"] if all(e.is_a("IfcDoor") for e in elements) else ["SILL"]
+        keys += [*(() if all(e.is_a("IfcDoor") for e in elements) else ("SILL",)), "HINGES"]
     kinds = {(_piece(e) or {}).get("kind") for e in elements}
     if None not in kinds:
         keys += PIECE

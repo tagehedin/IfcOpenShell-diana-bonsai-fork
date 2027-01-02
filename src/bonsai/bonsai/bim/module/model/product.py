@@ -311,9 +311,10 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
     def _read_place(self, context, event) -> bool:
         """fork: the distance to the corner, typed, and F for the other hinge side. Was the event one of these?"""
         if event.type == "F" and not (event.ctrl or event.alt or event.oskey):
-            if event.value == "PRESS" and not event.is_repeat and "Door" in self.relating_type.is_a():
+            if event.value == "PRESS" and not event.is_repeat:
                 if (twin := fork_fill_place.other_hand(self.relating_type)) is None:
-                    self.report({"INFO"}, "This door has no hinge side")
+                    what = "door" if "Door" in self.relating_type.is_a() else "window"
+                    self.report({"INFO"}, f"This {what} has no hinge side")
                 else:
                     tool.Model.get_model_props().relating_type_id = str(twin.id())
                     self.relating_type = twin
@@ -474,7 +475,8 @@ class DrawOccurrence(bpy.types.Operator, PolylineOperator, tool.Ifc.Operator):
         hints = {"Turn": {"icons": True, "keys": ["EVENT_R"]}} if turns else {}
         if self._needs_wall():
             hints = {"Type the Distance to the Corner": {"icons": False, "keys": [""]}}
-            hints |= {"Hinge Side": {"icons": True, "keys": ["EVENT_F"]}} if "Door" in self.relating_type.is_a() else {}
+            if "Door" in self.relating_type.is_a() or fork_fill_place.has_other_hand(self.relating_type):
+                hints |= {"Hinge Side": {"icons": True, "keys": ["EVENT_F"]}}
         self.handle_instructions(context, hints)
         self.handle_mouse_move(context, event)
         if self._needs_wall() and self._read_place(context, event):

@@ -26,9 +26,11 @@ import bpy
 import ifcopenshell.api.root
 import ifcopenshell.util.element
 
+import bonsai.core.type
 import bonsai.tool as tool
 from bonsai.bim.module.layered_type import logic
 from bonsai.bim.module.material import material_styles
+from bonsai.bim.module.model import window_leaves
 
 PSETS = {"DOOR": "BBIM_Door", "WINDOW": "BBIM_Window"}
 DOORS = (  # key, name, about, Bonsai's kinds: hinges or slide to the left and to the right
@@ -64,10 +66,25 @@ def _material_names(self, context, text):  # not a lambda: Blender reads these l
     return sorted({m.Name for m in tool.Ifc.get().by_type("IfcMaterial") if m.Name})
 
 
+def _follow(self, context):
+    """The lights below show what the choice means for the panes the window has."""
+    if self.opens == "OUTER" and not window_leaves.has_two_sides(self.window):
+        self.opens = "LEFT"  # one light beside no other can only hang on one of its sides; this comes back here
+    elif self.opens != "EACH":
+        for i, light in enumerate(window_leaves.preset(self.window, self.opens)):
+            setattr(self, f"light_{i}", light)
+
+
 class ForkNewOpeningProps(bpy.types.PropertyGroup):
     has_size: bpy.props.BoolProperty()  # its shape is one of Bonsai's, which can be changed here
     door: bpy.props.EnumProperty(name="Kind", items=[d[:3] for d in DOORS])
-    window: bpy.props.EnumProperty(name="Panes", items=WINDOWS)
+    window: bpy.props.EnumProperty(name="Panes", items=WINDOWS, update=_follow)
+    opens: bpy.props.EnumProperty(name="Opens", items=window_leaves.PRESETS, update=_follow)
+    way: bpy.props.EnumProperty(name="Opens", items=window_leaves.WAYS)
+    light_0: bpy.props.EnumProperty(name="First Light", items=[k[:3] for k in window_leaves.KINDS])
+    light_1: bpy.props.EnumProperty(name="Second Light", items=[k[:3] for k in window_leaves.KINDS])
+    light_2: bpy.props.EnumProperty(name="Third Light", items=[k[:3] for k in window_leaves.KINDS])
+    opening_is_known: bpy.props.BoolProperty()  # an old window that nobody has said anything about stays so
     width: bpy.props.FloatProperty(name="Width (mm)", default=900, min=100, max=20000, precision=0, step=1000)
     height: bpy.props.FloatProperty(name="Height (mm)", default=2100, min=100, max=20000, precision=0, step=1000)
     depth: bpy.props.FloatProperty(
@@ -144,10 +161,16 @@ def props() -> ForkNewOpeningProps:
     return bpy.context.window_manager.fork_new_opening
 
 
+def _opening() -> window_leaves.Opening:
+    p = props()
+    lights = tuple(getattr(p, f"light_{i}") for i in range(window_leaves.count(p.window)))
+    return window_leaves.Opening(lights, p.way == "OUT")
+
+
 def _state() -> str:
     p = props()
     sizes = [round(getattr(p, key), 2) for key in ("width", "height", "depth", "arch", "jamb", "casing", *GLASS)]
-    return repr((p.door, p.window, p.leaf, sizes, p.frame.strip()))
+    return repr((p.door, p.window, _opening(), p.leaf, sizes, p.frame.strip()))
 
 
 def _settings(thing: str, obj):
@@ -174,6 +197,7 @@ def start(thing: str, element_type, is_new: bool) -> None:
     p.width, p.height, p.depth, p.arch, p.frame = *SIZES[thing], 100.0, 0.0, ""
     p.leaf, p.jamb, p.casing = "BOARD", 50.0, 75.0
     p.glass_frame, p.glass_below, p.glass_rail, p.cover_above = 100.0, 0.0, 800.0, 0.0
+    p.opens, p.way, p.opening_is_known = "FIXED", "IN", is_new
     p.has_size = is_new
     obj = tool.Ifc.get_object(element_type) if element_type is not None else None
     if obj is not None and ifcopenshell.util.element.get_pset(element_type, PSETS[thing], "Data"):
@@ -191,6 +215,11 @@ def start(thing: str, element_type, is_new: bool) -> None:
                 p.glass_rail = now.glass_rail * 1000 or p.glass_rail
         else:
             p.window, p.arch = now.window_type, now.arch_rise * 1000
+            if opening := window_leaves.of(now):
+                p.opens, p.way = window_leaves.preset_of(p.window, opening.lights), now.opens
+                for i, light in enumerate(opening.lights):
+                    setattr(p, f"light_{i}", light)
+                p.opening_is_known = True
         if now.framing_material not in ("", "0"):
             p.frame = tool.Ifc.get().by_id(int(now.framing_material)).Name or ""
     p.was = _state()
@@ -229,6 +258,7 @@ def draw(layout, thing: str) -> None:
             part.prop(p, key)
     if thing == "WINDOW":
         box.prop(p, "arch")
+        _draw_opening(box, p)
     if tool.Ifc.get_schema() != "IFC2X3":  # has no material for each part
         row = box.row(align=True)
         row.prop(p, "frame", icon="MATERIAL", placeholder="White paint, or what the name says")
@@ -236,6 +266,25 @@ def draw(layout, thing: str) -> None:
             new = row.row()  # Enter in the list keeps what is typed, be it half a name
             new.ui_units_x = 6
             new.label(text="A new material", icon="ADD")
+
+
+def _draw_opening(box, p) -> None:
+    """How the window opens. The rows are always there, so that nothing moves under the mouse."""
+    box.label(text="Opens, seen from outside")
+    row = box.row(align=True)
+    for name, *_ in window_leaves.PRESETS:
+        part = row.row(align=True)
+        part.enabled = name != "OUTER" or window_leaves.has_two_sides(p.window)
+        part.prop_enum(p, "opens", name)
+    row = box.row(align=True)
+    row.enabled = p.opens == "EACH"
+    for i, name in enumerate(window_leaves.light_names(p.window)):
+        part = row.column(align=True)
+        part.label(text=name)
+        part.prop(p, f"light_{i}", text="")
+    row = box.row(align=True)
+    row.enabled = _opening().opens
+    row.prop(p, "way", expand=True)
 
 
 def _divide(now, width: float, height: float) -> None:
@@ -250,11 +299,26 @@ def _divide(now, width: float, height: float) -> None:
 
 
 def twin_of(thing: str, element_type):
-    """The same door hung on its other side is a type of its own in the file, but for the user it is the same door."""
+    """The same door or window hung on its other side is a type of its own in the file, but for the user it is the same
+    one."""
     from bonsai.bim.module.model import door_hinge
 
-    data = door_hinge.data_of(element_type) if thing == "DOOR" else None
-    return door_hinge.find_twin(element_type) if data and door_hinge.other_side(data["door_type"]) else None
+    return door_hinge.find_twin(element_type) if thing in PSETS else None
+
+
+def write_twin(thing: str, element_type, twin, context) -> None:
+    """What was written to the type, in a mirror. A window that is alike on both sides now, fixed or opening from both,
+    needs no twin: the twin's windows get the type itself. The Edit window has promised that they change too."""
+    if write(thing, twin, context, is_twin=True) or thing != "WINDOW":
+        return
+    active, selected = context.view_layer.objects.active, list(context.selected_objects)
+    for element in ifcopenshell.util.element.get_types(twin):
+        bonsai.core.type.assign_type(tool.Ifc, tool.Model, tool.Type, element=element, type=element_type)
+    for obj in context.selected_objects:
+        obj.select_set(False)
+    for obj in selected:
+        obj.select_set(True)
+    context.view_layer.objects.active = active
 
 
 def write(thing: str, element_type, context, is_twin: bool = False) -> bool:
@@ -284,10 +348,19 @@ def write(thing: str, element_type, context, is_twin: bool = False) -> bool:
             glass = p.leaf != "BOARD"
             now.glass_frame, now.glass_below = (p.glass_frame / 1000, p.glass_below / 1000) if glass else (0.0, 0.0)
             now.glass_rail = p.glass_rail / 1000 if p.leaf == "TWO" else 0.0
-        elif now.window_type != p.window or resized:
-            if now.window_type != p.window:
-                now.window_type = p.window
-            _divide(now, width, height)
+        else:
+            kind, opening = p.window, _opening()
+            if is_twin:
+                kind, lights = window_leaves.mirrored_lights(p.window, opening.lights)
+                if (kind, lights) == (p.window, opening.lights):  # alike on both sides now: see write_twin
+                    return False
+                opening = opening._replace(lights=lights)
+            if now.window_type != kind or resized:
+                if now.window_type != kind:
+                    now.window_type = kind
+                _divide(now, width, height)
+            if p.opening_is_known or opening.opens:
+                window_leaves.give(now, opening)
         if thing == "WINDOW":
             now.arch_rise = min(p.arch, p.width / 2, p.height) / 1000
         now.overall_width, now.overall_height, now.lining_depth = width, height, p.depth / 1000

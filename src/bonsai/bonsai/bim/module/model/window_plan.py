@@ -22,7 +22,7 @@ Martin drew how a window looks in plan: the karm as one band through the wall (a
 jambs and the mullions as rectangles across the band, and one glass line in each light. No båge: at 1:50/1:100
 the sash only makes noise. Replaces Bonsai's plan representation (lining L-shapes + frame rectangles); the 3D
 body is unchanged. Mullions are where Bonsai's 3D body puts them: FirstMullionOffset/SecondMullionOffset with
-MullionThickness on each side.
+MullionThickness on each side. A light that opens gets a dashed leaf and its swing (window_leaves, 2027-01-02).
 """
 
 from __future__ import annotations
@@ -30,12 +30,16 @@ from __future__ import annotations
 from typing import Any
 
 import ifcopenshell
+import ifcopenshell.util.unit
 from ifcopenshell.api.geometry.add_window_representation import DEFAULT_PANEL_SCHEMAS
 from ifcopenshell.util.shape_builder import ShapeBuilder
 
+from bonsai.bim.module.model import window_leaves
+
 
 def representation(file: ifcopenshell.file, context: ifcopenshell.entity_instance, data: dict[str, Any]):
-    """data: the representation_data window.py passes to add_window_representation (project units)."""
+    """data: the representation_data window.py passes to add_window_representation (project units), and as "opening" a
+    window_leaves.Opening, or None when the window was never told how it opens."""
     builder = ShapeBuilder(file)
     width = data["overall_width"]
     lining = data["lining_properties"]
@@ -44,8 +48,10 @@ def representation(file: ifcopenshell.file, context: ifcopenshell.entity_instanc
     y0 = lining.get("LiningOffset") or 0.0
     y1 = y0 + depth
     mullion = lining.get("MullionThickness") or 0.0
-    columns = len(set(DEFAULT_PANEL_SCHEMAS[data["partition_type"]][-1]))
-    centres = [lining.get("FirstMullionOffset"), lining.get("SecondMullionOffset")][: columns - 1]
+    rows = DEFAULT_PANEL_SCHEMAS[data["partition_type"]]
+    columns = len(set(rows[-1]))
+    offsets = [lining.get("FirstMullionOffset") or 0.0, lining.get("SecondMullionOffset") or 0.0]
+    centres = offsets[: columns - 1]
 
     # posts across the band: (x0, x1) of each jamb and mullion, left to right
     posts = [(0.0, jamb)] + [(c - mullion, c + mullion) for c in centres if c] + [(width - jamb, width)]
@@ -61,4 +67,11 @@ def representation(file: ifcopenshell.file, context: ifcopenshell.entity_instanc
         items.append(builder.polyline([(x1, y0), (x1, y1)]))
     for (_, a), (b, _) in zip(posts, posts[1:]):
         items.append(builder.polyline([(a, glass_y), (b, glass_y)]))
+    # the lights that open, also those above the row that is cut: a dashed line may lie above
+    dividers = [(c - mullion, c + mullion) for c in offsets[: len(rows[0]) - 1]]
+    unit = ifcopenshell.util.unit.calculate_unit_scale(file)
+    for line in window_leaves.plan_lines(
+        data.get("opening"), data["partition_type"], width, jamb, dividers, y0, y1, unit
+    ):
+        items.append(builder.polyline(line))
     return builder.get_representation(context, items)

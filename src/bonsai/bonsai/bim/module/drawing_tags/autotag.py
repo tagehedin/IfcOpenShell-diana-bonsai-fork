@@ -333,7 +333,8 @@ def is_revit_id(tag: str) -> bool:
 
 def littera_literal(product: ifcopenshell.entity_instance, options: Options, report: Report) -> Optional[str]:
     literal = _littera_literal(product, options, report)
-    return f"{literal}{{{{fork.hinge}}}}" if literal and options.hinge and product.is_a("IfcDoor") else literal
+    hung = product.is_a("IfcDoor") or product.is_a("IfcWindow")  # the word is empty where there is no hinge side
+    return f"{literal}{{{{fork.hinge}}}}" if literal and options.hinge and hung else literal
 
 
 def _littera_literal(product: ifcopenshell.entity_instance, options: Options, report: Report) -> Optional[str]:
