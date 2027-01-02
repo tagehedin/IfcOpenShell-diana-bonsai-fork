@@ -51,6 +51,17 @@ MARKER = {
 # the same in the DXF's dimension style: size of the oblique stroke, past the line across, past the last point
 DXF = {SMALL: {}, LARGE: {"dimasz": 1.77, "dimexe": 2.0, "dimdle": 2.0}}
 
+# "min 1200", the least free space there must be: open arrows, see draw_dimension/clear_space.py
+CLEAR_CSS = """
+.PredefinedType-DIMENSION.clear-space { marker-start: url(#clear-space-start); marker-end: url(#clear-space-end); }
+"""
+CLEAR_MARKERS = [
+    f'<marker id="clear-space-{end}" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="4" refY="4" '
+    f'orient="auto" overflow="visible" style="overflow: visible">{_LINE.format("M 4 2 L 4 6")}'
+    f"{_LINE.format(f'M {4 + way} 3 L 4 4 L {4 + way} 5')}</marker>"
+    for end, way in (("start", 1), ("end", -1))
+]
+
 _read: tuple = (0.0, None, SMALL)  # when, which file, what: the view asks once per dimension and redraw
 
 

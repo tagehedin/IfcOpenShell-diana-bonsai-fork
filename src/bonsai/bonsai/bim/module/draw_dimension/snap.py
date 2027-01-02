@@ -37,6 +37,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.cad2 import drawing_view, layer_colours
 from bonsai.bim.module.model import fork_outer_first
 
+STOREY = 3.0  # m
 CORNER_PX, FACE_PX, AROUND_PX = 14.0, 11.0, 10.0
 SLOW_RAY = 0.003  # s: in a large project one look down at what lies below takes much longer than this
 MANY = 400  # faces: more than a wall with layers and windows has
@@ -66,6 +67,8 @@ class Paper:
         self._cuts: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
         self.studs = False  # partitions are measured to their studs, not to the boards on them
         self._layers: dict[int, tuple | None] = {}
+        self._symbols: list[tuple] | None = None
+        self.middle = False  # the next place is the middle of what is pointed at
         self.slow = False  # what lies below the cut is then only looked for where the pointer rests
         self._things, self._boxes = self._cut_through(context)
         self._levels = self._storeys()
@@ -118,6 +121,22 @@ class Paper:
                 boxes.append((*flat.min(axis=0), *flat.max(axis=0)))
         return things, np.array(boxes).reshape(-1, 4)
 
+    def _without_faces(self, depsgraph) -> list[tuple]:
+        """Furniture and fittings drawn as lines only, which no ray can hit, as far as a storey below the cut."""
+        out = []
+        for instance in depsgraph.object_instances:
+            obj = instance.object
+            if obj.type != "MESH" or not instance.show_self or len(obj.data.polygons) or not len(obj.data.edges):
+                continue
+            element = tool.Ifc.get_entity(obj.original)
+            if element is None or any(element.is_a(c) for c in NOT_MEASURED):
+                continue
+            matrix = instance.matrix_world.copy()
+            ahead = (np.array(matrix @ Vector(obj.bound_box[0])) - self.point) @ self.normal
+            if -0.01 < ahead < STOREY:
+                out.append((obj.original, matrix, element))
+        return out
+
     def _storeys(self) -> list[tuple]:
         """In a section or elevation the storeys' levels are lines right across the paper."""
         if abs(self.matrix[2, 2]) > 0.01 or tool.Ifc.get() is None:
@@ -166,7 +185,8 @@ class Paper:
         return self._layers[key]
 
     def _to_studs(self, element, matrix, some: tuple[np.ndarray, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
-        """Of a partition only the faces of its studs, its ends and its openings."""
+        """Of a partition only the faces of its studs, its ends and its openings. Its mesh is usually one body without
+        its layers: each face of it is then moved in to the studs behind it."""
         if not self.studs or element is None or (wanted := self._stud_faces(element)) is None:
             return some
         axis, faces = wanted
@@ -177,13 +197,29 @@ class Paper:
             world = np.column_stack((flat, np.full(len(flat), self.depth), np.ones(len(flat)))) @ self.matrix.T
             return (world @ inverse).reshape(points.shape[:-1])
 
+        def moved_in(points: np.ndarray, v: np.ndarray) -> np.ndarray:
+            """points (N, ..., 2) that lie at v (N,): a copy at every face of studs on their side of the wall."""
+            if not len(points):
+                return points
+            low, high = v.min(), v.max()
+            out = []
+            for face in faces:
+                side = low if face - low < high - face else high
+                those = np.abs(v - face) < 0.0006
+                if not those.any():
+                    those = np.abs(v - side) < 0.0006
+                step = way * (face - v[those])[:, None]
+                out.append(points[those] + step.reshape(-1, *(1,) * (points.ndim - 2), 2))
+            return np.concatenate(out)
+
+        way = self.inverse[:2, :3] @ np.array(matrix)[:3, axis]
         pieces, corners = some
         if len(pieces):
             v = across(pieces)
             along = np.abs(v[:, 1] - v[:, 0]) < 0.0005
-            pieces = pieces[~along | (np.abs(v[:, :1] - faces).min(axis=1) < 0.0006)]
+            pieces = np.concatenate((pieces[~along], moved_in(pieces[along], v[along, 0])))
         if len(corners):
-            corners = corners[np.abs(across(corners)[:, None] - faces).min(axis=1) < 0.0006]
+            corners = moved_in(corners, across(corners))
         return pieces, corners
 
     def _hits(self, context, depsgraph, mouse) -> list[tuple]:
@@ -210,6 +246,8 @@ class Paper:
     def place(self, context, mouse, moving: bool = False) -> Place:
         depsgraph = context.evaluated_depsgraph_get()
         here = self.on_paper(mouse)
+        if self.middle:
+            return self._middle(here, self._cut_here(here), context, depsgraph, mouse)
         there = [(0, e, self._to_studs(e, m, self._cut(o, m, depsgraph)), o, m) for o, m, e in self._cut_here(here)]
         best = self._nearest(here, there)
         if best is None or not self.slow:  # what is cut is nearly always what is measured, and is found at once
@@ -221,6 +259,22 @@ class Paper:
         if best is None:
             return Place(tuple(here))
         return best._replace(element=self._opening(best))
+
+    def _middle(self, here, cut: list[tuple], context, depsgraph, mouse) -> Place:
+        """The middle of the smallest thing under the pointer: of a window, not of the wall it is in."""
+        below = [(o, m, e) for o, m, _face, e in self._hits(context, depsgraph, mouse)]
+        if self._symbols is None:
+            self._symbols = self._without_faces(depsgraph)
+        best, near = (np.inf, Place(tuple(here))), np.full(2, CORNER_PX / self.px)
+        for obj, matrix, element in [*cut, *below, *self._symbols]:
+            box = np.array(obj.bound_box)
+            m = np.array(matrix)
+            corners = self.flat(box @ m[:3, :3].T + m[:3, 3])
+            low, high = corners.min(axis=0), corners.max(axis=0)
+            size = float(np.prod(high - low))
+            if size < best[0] and (here > low - near).all() and (here < high + near).all():
+                best = size, Place(tuple(corners.mean(axis=0)), None, element, True)
+        return best[1]
 
     def _nearest(self, here, there: list[tuple]) -> Place | None:
         corner = (CORNER_PX / self.px, None)
@@ -251,6 +305,8 @@ class Paper:
         nearest = int(np.argmin(far))
         if obj is None or element is not None and not (element.is_a("IfcWall") or element.is_a("IfcSlab")):
             return nearest
+        if self.studs and element is not None and self._stud_faces(element) is not None:
+            return nearest  # every face of its studs is one that is measured
         close = fork_outer_first.TOO_CLOSE / self.px
         if far[nearest] > CORNER_PX / self.px:  # too far away to be chosen at all
             return nearest

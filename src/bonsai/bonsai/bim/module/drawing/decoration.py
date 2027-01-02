@@ -701,8 +701,9 @@ class DimensionDecorator(BaseDecorator):
         # diana-bonsai-fork 2026-12-11 (Martin): dimensions look in the viewport as they print. The fork's
         # default.css prints every DIMENSION with the A-Sidan tick (markers.svg "asidan-dimension-tick": 1 x 1 mm
         # oblique stroke, the line run on 1 mm, a 3 mm witness stroke), so the viewport draws that too.
-        dimension_style = "asidan"
-        if dimension_style == "asidan":
+        if dimension_style != "clear-space":
+            dimension_style = "asidan"
+        if dimension_style in ("asidan", "clear-space"):
             paper_mm = viewportDrawingScale * ASIDAN_PAPER_MM
             size = paper_mm
             angle = radians(45)
@@ -728,7 +729,17 @@ class DimensionDecorator(BaseDecorator):
             edge_dir = (v1 - v0).normalized()
             start_i = len(output_verts)
 
-            if dimension_style == "asidan":
+            if dimension_style == "clear-space":  # open arrows, as on paper
+                d3 = edge_dir.to_3d()
+                ortho = Vector((-d3.y, d3.x, 0))
+                for k, (v, way) in enumerate(((v0, d3), (v1, -d3))):
+                    i = start_i + k * 5
+                    add_verts_sequence([v - ortho * 2 * paper_mm, v + ortho * 2 * paper_mm], i, **out_kwargs)
+                    add_verts_sequence(
+                        [v + (way + ortho) * paper_mm, v, v + (way - ortho) * paper_mm], i + 2, **out_kwargs
+                    )
+                add_verts_sequence([v0, v1], start_i + 10, **out_kwargs)
+            elif dimension_style == "asidan":
                 d3 = edge_dir.to_3d() if len(edge_dir) == 2 else edge_dir
                 ortho = Vector((-d3.y, d3.x, 0))
                 for k, v in enumerate((v0, v1)):
@@ -851,7 +862,7 @@ class DimensionDecorator(BaseDecorator):
 
         large = dimension_style.now() == dimension_style.LARGE
         nowhere = [None] * len(indices)
-        mm_to_px = self._mm_to_px(context)
+        mm_to_px = self._mm_to_px(context) / 1000.0  # it gives pixels to a metre of paper
         if isinstance(self, DiameterDecorator) or not mm_to_px:
             return nowhere
         lengths, widths = [], []
@@ -1234,9 +1245,18 @@ class HiddenDecorator(BaseDecorator):
         else:
             verts, idxs = self.get_mesh_geom(obj)
         winspace_verts = worldspace_to_winspace(verts, context)
-        color = [i for i in tool.Blender.get_addon_preferences().decorations_colour]
-        color[3] = 0.5
-        self.draw_lines(context, obj, winspace_verts, idxs, color)
+        if not winspace_verts or not idxs:
+            return
+        from bonsai.bim.module.drawing import dashes  # fork: real dashes, as they will be printed
+
+        classes = ifcopenshell.util.element.get_pset(tool.Ifc.get_entity(obj), "EPset_Annotation", "Classes") or ""
+        px = self._mm_to_px(context) / 1000
+        dash, gap = (max(v * px, 1.0) for v in dashes.pattern(classes.split()))
+        flat = np.array([tuple(v)[:2] for v in winspace_verts])
+        pieces = [dashes.cut(flat[chain], dash, gap) for chain in dashes.chains([tuple(e) for e in idxs])]
+        pieces = np.concatenate(pieces) if pieces else np.zeros((0, 2, 2))
+        points = [Vector((*p, 0.0)) for p in pieces.reshape(-1, 2)]
+        self.draw_lines(context, obj, points, [(i, i + 1) for i in range(0, len(points), 2)])
 
 
 class PlanLevelDecorator(BaseDecorator):
@@ -2221,6 +2241,7 @@ class DecorationsHandler:
 
     installed = None
     handler = None
+    cut_for = 0  # fork: the drawing that what is cut is remembered for
     local_view_has_annotation = False
     was_in_local_view = False
 
@@ -2233,7 +2254,10 @@ class DecorationsHandler:
         # and drawing text in the same handler. BUT this means that we supply coordinates in WINSPACE
         # fork: with the same coordinates but one step earlier, so that gizmos (Simple's cards and bars) lie on top
         cls.installed = SpaceView3D.draw_handler_add(handler.draw_in_pixels, (context,), "WINDOW", "POST_VIEW")
-        DecoratorData.clear_cache()
+        camera = context.scene.camera
+        if camera is None or cls.cut_for != camera.as_pointer():  # fork: after each note it took seconds to cut anew
+            DecoratorData.clear_cache()
+        cls.cut_for = camera.as_pointer() if camera else 0
 
     @classmethod
     def uninstall(cls):

@@ -807,6 +807,8 @@ class DecoratorData:
             classes_split = classes.lower().split()
             if "oblique" in classes_split:
                 dimension_style = "oblique"
+            elif "clear-space" in classes_split:  # fork
+                dimension_style = "clear-space"
             elif "fill-bg" in classes_split:
                 fill_bg = True
 

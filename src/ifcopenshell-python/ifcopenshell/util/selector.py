@@ -16,6 +16,7 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with IfcOpenShell.  If not, see <http://www.gnu.org/licenses/>.
 
+import functools
 import re
 from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
@@ -426,8 +427,13 @@ def format(query: str, element: Optional[ifcopenshell.entity_instance] = None) -
 
 
 def get_element_value(element: ifcopenshell.entity_instance, query: str) -> Any:
-    keys: list[str] = GetElementTransformer().transform(get_element_grammar.parse(query))
-    return _get_element_value(element, keys)
+    return _get_element_value(element, _keys_of(query))
+
+
+@functools.lru_cache(maxsize=2048)
+def _keys_of(query: str) -> tuple:
+    """Parsing takes more than a millisecond, and a drawing asks the same few queries for hundreds of texts."""
+    return tuple(GetElementTransformer().transform(get_element_grammar.parse(query)))
 
 
 def _get_element_value(element: ifcopenshell.entity_instance, keys: list[str]) -> Any:

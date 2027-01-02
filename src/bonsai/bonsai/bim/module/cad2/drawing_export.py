@@ -44,7 +44,15 @@ from lxml import etree
 from mathutils import Matrix
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import drawing_view, fire_lines, layer_keys, plot_styles, presentation, surface_colours
+from bonsai.bim.module.cad2 import (
+    drawing_view,
+    fire_lines,
+    layer_keys,
+    plot_styles,
+    presentation,
+    room_lines,
+    surface_colours,
+)
 from bonsai.bim.module.surface_pattern import draw as surface_patterns
 
 if TYPE_CHECKING:
@@ -667,6 +675,9 @@ def write_linework_svg(operator, context: bpy.types.Context, svg_path: str) -> s
             # diana-bonsai-fork 2026-12-11: fire compartment boundaries (fire_lines.py), over everything
             kind, stem = fire_lines.KIND, name[: -len(fire_lines.KIND) - 1]
             seg = pts.reshape(-1, 2, 3)
+        elif name == room_lines.KEY:
+            kind, stem = room_lines.KIND, name[: -len(room_lines.KIND) - 1]
+            seg = image.visible_parts(pts.reshape(-1, 2, 3))
         elif name.endswith("-projection"):
             kind, stem = "projection", name[: -len("-projection")]
             n_in += len(pts) // 2
@@ -879,12 +890,20 @@ def _layer_group(group, key: str, stem: str, kind: str, link_color) -> etree._El
         g.set("data-layer-aci", str(_layer_aci(f"{stem}-{kind}")))
         g.set("data-layer-linetype", "DASHED")
     if kind == fire_lines.KIND and fixed:
-        # printed in its own colour (not the office pen of that ACI), 0.70 mm, the Revit pattern
-        g.set("data-layer-weight", f"{fire_lines.WEIGHT:.2f}")
+        # printed in its own colour (not the office pen of that ACI) and pen, the Revit pattern
+        weight = fire_lines.looks()[0]
+        g.set("data-layer-weight", f"{weight:.2f}")
         g.set(
             "style",
-            f"stroke:{plot_styles.aci_hex(fixed[1][0])};stroke-width:{fire_lines.WEIGHT:.2f};"
+            f"stroke:{plot_styles.aci_hex(fixed[1][0])};stroke-width:{weight:.2f};"
             f"stroke-dasharray:{fire_lines.SVG_DASHES.get(fixed[1][1], '')};fill:none",
+        )
+    if kind == room_lines.KIND:
+        g.set("data-layer-weight", f"{room_lines.WEIGHT:.2f}")
+        g.set(
+            "style",
+            f"stroke:{room_lines.COLOUR};stroke-width:{room_lines.WEIGHT:.2f};"
+            f"stroke-dasharray:{room_lines.DASHES};fill:none",
         )
     if stem == surface_patterns.STEM:
         # fork: joints of tiles and boards, thin and grey whatever the stylesheet has for lines without a class

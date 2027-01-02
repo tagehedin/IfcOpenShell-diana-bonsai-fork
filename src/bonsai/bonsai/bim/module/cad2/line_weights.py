@@ -31,7 +31,7 @@ from typing import Optional
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import plot_styles
+from bonsai.bim.module.cad2 import fire_lines, plot_styles, room_lines
 from bonsai.bim.module.drawing import dimension_style
 
 CUT, SEEN, ABOVE = "-cut", "-projection", "-above"
@@ -178,6 +178,21 @@ class LineWeights(bpy.types.Operator, tool.Ifc.Operator):
     dimensions: bpy.props.EnumProperty(
         name="Dimensions", items=[(k, n, "") for k, n in dimension_style.NAMES.items()], options={"SKIP_SAVE"}
     )
+    fire: bpy.props.EnumProperty(
+        name="Fire Boundaries",
+        items=[(f"{w:.2f}", f"{w:.2f} mm", "") for w in fire_lines.WEIGHTS],
+        options={"SKIP_SAVE"},
+    )
+    fire_past: bpy.props.BoolProperty(
+        name="Past the Facade",
+        description="The lines go on 10 mm on paper outside the house, so that they are seen beside the facade",
+        options={"SKIP_SAVE"},
+    )
+    rooms: bpy.props.BoolProperty(
+        name="Dashed Grey Line",
+        description="Where one room goes over into the next without a wall, as between an open kitchen and a hall",
+        options={"SKIP_SAVE"},
+    )
     any_above: bpy.props.BoolProperty(options={"SKIP_SAVE", "HIDDEN"})
 
     @classmethod
@@ -226,6 +241,9 @@ class LineWeights(bpy.types.Operator, tool.Ifc.Operator):
         grid = styles.get(bubbles.LAYER)
         self.grid = str(grid.dxf_color if grid and grid.dxf_color in PENS else bubbles.ACI)
         self.dimensions = dimension_style.now()
+        self.rooms = room_lines.shown()
+        weight, self.fire_past = fire_lines.looks()
+        self.fire = f"{min(fire_lines.WEIGHTS, key=lambda w: abs(w - weight)):.2f}"
         self.any_above = any(ABOVE in row.has for row in self.rows)
         return context.window_manager.invoke_props_dialog(self, width=520, confirm_text="Use These Lines")
 
@@ -247,6 +265,14 @@ class LineWeights(bpy.types.Operator, tool.Ifc.Operator):
         split = layout.split(factor=0.4)
         split.label(text="Dimensions")
         split.prop(self, "dimensions", text="")
+        split = layout.split(factor=0.4)
+        split.label(text="Fire Boundaries")
+        row = split.row()
+        row.prop(self, "fire", text="")
+        row.prop(self, "fire_past")
+        split = layout.split(factor=0.4)
+        split.label(text="Between Open Rooms")
+        split.prop(self, "rooms")
 
     def _execute(self, context):
         from bonsai.bim.module.axis_grid import bubbles
@@ -276,6 +302,16 @@ class LineWeights(bpy.types.Operator, tool.Ifc.Operator):
             bpy.ops.bim.save_layer_styles_to_ifc()
         if self.properties.is_property_set("dimensions") and self.dimensions != dimension_style.now():
             dimension_style.set_style(self.dimensions)
+            changed += 1
+        given = self.properties.is_property_set
+        if given("fire") or given("fire_past"):
+            was = fire_lines.looks()
+            looks = (float(self.fire) if given("fire") else was[0], self.fire_past if given("fire_past") else was[1])
+            if looks != was:
+                fire_lines.set_looks(*looks)
+                changed += 1
+        if given("rooms") and self.rooms != room_lines.shown():
+            room_lines.set_shown(self.rooms)
             changed += 1
         if not changed:
             return {"FINISHED"}

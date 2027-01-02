@@ -106,6 +106,9 @@ def add_dimension(context, camera, world, measures: list | None) -> bpy.types.Ob
     return obj
 
 
+MIDDLE = "M: the middle of what you point at"
+
+
 class MakeDimension(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_make_dimension"
     bl_label = "Dimension"
@@ -121,7 +124,7 @@ class DrawDimension(bpy.types.Operator):
     bl_label = "Dimension"
     bl_description = (
         "Click two corners or faces, then where the line goes. Ctrl click adds more places to the same line. "
-        "S: measure partitions to their studs"
+        "M: to the middle of a window, a column or a basin. S: measure partitions to their studs"
     )
 
     @classmethod
@@ -181,9 +184,9 @@ class DrawDimension(bpy.types.Operator):
         if len(self.places) < 2:
             first = "Click the first corner or face" if not self.places else "Click the second"
             studs = "S: to the finished walls" if self.paper.studs else "S: to the studs of partitions"
-            return [first, studs, *(("Backspace: one back",) if self.places else ()), "Esc: done"]
+            return [first, MIDDLE, studs, *(("Backspace: one back",) if self.places else ()), "Esc: done"]
         if self.adding:
-            return ["Click one more place for the same line"]
+            return ["Click one more place for the same line", MIDDLE]
         return ["Click where the line goes", "Ctrl click: one more place", "Backspace: one back", "Esc: start again"]
 
     def modal(self, context, event):
@@ -215,6 +218,7 @@ class DrawDimension(bpy.types.Operator):
                 return {"FINISHED", "PASS_THROUGH"}
             if len(self.places) < 2 or self.adding:
                 place = self.paper.place(context, self.mouse)
+                self.paper.middle = False
                 if not self.places or np.linalg.norm(np.array(place.at) - np.array(self.places[-1].at)) > 1e-3:
                     self.places.append(place)
             else:
@@ -227,6 +231,8 @@ class DrawDimension(bpy.types.Operator):
         elif event.value == "PRESS" and event.type == "S" and not (event.ctrl or event.alt):
             global _to_studs
             self.paper.studs = _to_studs = not self.paper.studs
+        elif event.value == "PRESS" and event.type == "M" and not (event.ctrl and not self.adding or event.alt):
+            self.paper.middle = not self.paper.middle
         elif event.value == "PRESS" and event.type == "BACK_SPACE":
             self.places = self.places[:-1]
         elif event.type == "Z" and event.ctrl and event.value == "PRESS":
@@ -249,7 +255,7 @@ class DrawDimension(bpy.types.Operator):
 
     def make(self, context) -> None:
         places, points = laid_out(self.places, self.paper.on_paper(self.mouse), self.others, ON_LINE_PX / self.paper.px)
-        self.places = []
+        self.places, self.paper.middle = [], False
         if len(points) < 2:
             self.report({"WARNING"}, "The two places are in line with each other: there is nothing to measure that way")
             return
@@ -305,7 +311,8 @@ class DrawDimension(bpy.types.Operator):
             batch_for_shader(shader, "LINES", {"pos": [(float(x), float(y), 0.0) for x, y in lines]}).draw(shader)
         for (x, y), text in labels:
             _label(x, y, text, u)
-        _label(self.mouse[0], self.mouse[1] - 34 * u, self.words()[0] + (" (studs)" if self.paper.studs else ""), u)
+        how = " (middle)" if self.paper.middle else " (studs)" if self.paper.studs else ""
+        _label(self.mouse[0], self.mouse[1] - 34 * u, self.words()[0] + how, u)
         gpu.state.blend_set("NONE")
 
 

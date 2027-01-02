@@ -163,7 +163,7 @@ def find_best_precision(fractional_inches, max_precision=256, base_tolerance=0.0
 
 # This function stolen from https://github.com/kevancress/MeasureIt_ARCH/blob/dcf607ce0896aa2284463c6b4ae9cd023fc54cbe/measureit_arch_baseclass.py
 # MeasureIt-ARCH is GPL-v3
-HALF_MM = 0.05  # fork: coordinates far from the origin are this exact; without it alike rooms got 3012 and 3013
+HALF_MM = 0.11  # fork: places are typed with one decimal; without it alike rooms got 3012 and 3013
 
 
 def format_distance(

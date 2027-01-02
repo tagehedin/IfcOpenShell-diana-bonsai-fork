@@ -34,9 +34,10 @@ GROUPS = (
         "Dimensions",
         (
             ("chain", "Chain", "Dimension the selected walls: ends, openings and walls that meet them, outside the building. Only in plans", [[(3, 15), (21, 15)], [(4, 11), (4, 19)], [(10, 11), (10, 19)], [(14, 11), (14, 19)], [(20, 11), (20, 19)]]),
-            ("DIMENSION", "Dimension", "Click two corners or faces, then where the line goes. S measures to the studs. Select what it measures to type another distance", TICKS),
+            ("DIMENSION", "Dimension", "Click two corners or faces, then where the line goes. M takes the middle of a thing, S measures to the studs. Select what it measures to type another distance", TICKS),
             ("grid", "Grid", "Dimension the grid of this plan, outside the building. Press again when the grid has changed", [[(7, 8), (7, 21)], [(17, 8), (17, 21)], [(3, 13), (21, 13)], ((7, 5), 3), ((17, 5), 3)]),
             ("walls", "Fit to Walls", "Give the selected dimensions a point at every wall, door and window beside them", [*TICKS, [(9, 4), (9, 19)], [(14, 4), (14, 19)]]),
+            ("least", "Clear Space", "The least free space there must be, as min 1200. Click where it starts, then type the measure or click where it ends. Red when there is less", [[(3, 12), (21, 12)], [(3, 6), (3, 18)], [(21, 6), (21, 18)], [(7, 8), (3, 12), (7, 16)], [(17, 8), (21, 12), (17, 16)]]),
             ("LEVEL", "Level", "The height of a floor in a plan, or of a level in a section", [[(4, 19), (20, 19)], [(8, 11), (12, 18), (16, 11), (8, 11)]]),
             ("ANGLE", "Angle", "The angle between two lines", [[(4, 19), (20, 19)], [(4, 19), (16, 6)], [(13, 19), (12, 14), (10, 12)]]),
             ("RADIUS", "Radius", "The radius of something round", [[(12, 12), (18, 6)], ((12, 12), 9)]),
@@ -57,6 +58,8 @@ GROUPS = (
         "Lines and Areas",
         (
             ("LINEWORK", "Line", "Lines that are only in this drawing", [[(4, 19), (20, 5)]]),
+            ("turning", "Turning Circle", "A dashed circle where a wheelchair can turn, 1300 or what you type. Red when a wall is in the way", [((12, 12), 9), [(12, 10), (12, 14)], [(10, 12), (14, 12)]]),
+            ("possible", "Possible Door", "A dashed door with its piece of wall, where an open room can be closed off one day", [[(3, 19), (8, 19)], [(17, 19), (21, 19)], [(8, 19), (8, 8)], [(8, 8), (13, 10), (16, 14), (17, 19)]]),
             ("FILL_AREA", "Filled Area", "An area with a pattern or a colour", [FRAME, [(4, 12), (12, 4)], [(4, 20), (20, 4)], [(12, 20), (20, 12)]]),
             ("BREAKLINE", "Break Line", "Shows that something goes on", [[(3, 12), (9, 12), (11, 5), (13, 19), (15, 12), (21, 12)]]),
             ("BATTING", "Insulation", "The wavy pattern of insulation along a line", [[(3, 17), (6, 7), (9, 17), (12, 7), (15, 17), (18, 7), (21, 17)]]),
@@ -109,7 +112,7 @@ def start(context, key: str, operator) -> None:
         operator.report({"WARNING"}, "Open the drawing to write on first")
         return
     menus.show(drawing_menu.MODE, "")
-    names = {"chain": "fork_dimension_chain", "grid": "fork_dimension_grid", "walls": "dimension_to_walls", "tags": "fork_simple_tags", "callout": "fork_callout_frame", "copies": "fork_block_notes", "DIMENSION": "fork_draw_dimension"}  # fmt: skip
+    names = {"chain": "fork_dimension_chain", "grid": "fork_dimension_grid", "walls": "dimension_to_walls", "tags": "fork_simple_tags", "callout": "fork_callout_frame", "copies": "fork_block_notes", "DIMENSION": "fork_draw_dimension", "least": "fork_draw_clear_space", "turning": "fork_draw_turning_circle", "possible": "fork_draw_possible_door"}  # fmt: skip
     if key in names:
         getattr(bpy.ops.bim, names[key])("INVOKE_DEFAULT", True)
         return

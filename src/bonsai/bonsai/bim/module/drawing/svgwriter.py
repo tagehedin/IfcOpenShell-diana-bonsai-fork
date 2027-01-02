@@ -320,18 +320,19 @@ class SvgWriter:
             with open(path, "r") as stylesheet:
                 css.append(stylesheet.read())
         if css:
-            from bonsai.bim.module.drawing import dimension_style, drawing_font
+            from bonsai.bim.module.drawing import dashes, dimension_style, drawing_font
 
             # diana-bonsai-fork: the drawing font goes along inside the SVG
-            css.append(dimension_style.CSS.get(dimension_style.now(), ""))
+            css.append(dimension_style.CSS.get(dimension_style.now(), "") + dimension_style.CLEAR_CSS + dashes.CSS)
             css.insert(0, drawing_font.font_face_css("\n".join(css)))
             self.svg.defs.add(self.svg.style("\n".join(css)))
 
     def add_markers(self):
         from bonsai.bim.module.drawing import dimension_style
 
-        if marker := dimension_style.MARKER.get(dimension_style.now()):  # fork
-            self.svg.defs.add(External(ET.fromstring(marker)))
+        for marker in (dimension_style.MARKER.get(dimension_style.now()), *dimension_style.CLEAR_MARKERS):  # fork
+            if marker:
+                self.svg.defs.add(External(ET.fromstring(marker)))
         path = self.resource_paths["Markers"]
         if not path:
             return
@@ -627,6 +628,16 @@ class SvgWriter:
         x_offset = self.raw_width / 2
         y_offset = self.raw_height / 2
         matrix_world = obj.matrix_world
+
+        if predefined_type == "LINEWORK" and "dashed" in classes:  # fork: see dashes.py
+            from bonsai.bim.module.drawing import dashes
+
+            for chain in dashes.chains([tuple(e.vertices) for e in obj.data.edges]):
+                at = [self.project_point_onto_camera(matrix_world @ obj.data.vertices[i].co) for i in chain]
+                at = [((x_offset + p.x) * self.svg_scale, (y_offset - p.y) * self.svg_scale) for p in at]
+                d = "M " + " L ".join(f"{x} {y}" for x, y in at)
+                self.svg.add(self.svg.path(d=d, class_=" ".join(classes)))
+            return
 
         def draw_simple_edge_annotation(v0, v1):
             v0_global = matrix_world @ obj.data.vertices[v0].co.xyz

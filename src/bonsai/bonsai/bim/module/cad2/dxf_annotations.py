@@ -202,7 +202,7 @@ class AnnotationWriter:
         self.count = 0
         # diana-bonsai-fork 2026-12-11: dimension segments (paper mm, DXF y up), their layer and the figure the SVG
         # shows; written as real DIMENSION entities by add_dimensions() once the DXF is scaled to model millimetres.
-        self.dims: list[tuple[tuple[float, float], tuple[float, float], str, str]] = []
+        self.dims: list[tuple[tuple[float, float], tuple[float, float], str, str, bool]] = []
 
     def _linetype(self, el, kind: str) -> str | None:
         """The DXF linetype of a dashed annotation line (a section line is dash-dotted), None for a solid one."""
@@ -280,7 +280,8 @@ class AnnotationWriter:
                 if math.dist(a, b) > 1e-6:
                     spans = nxt.findall(f"{SVG}tspan") or [nxt]
                     figure = " ".join(t for t in ("".join(sp.itertext()).strip() for sp in spans) if t)
-                    self.dims.append((a, b, self.layer_for("DIMENSION", self._guid(child, guid)), figure))
+                    arrow = "clear-space" in (child.get("class") or "").split()
+                    self.dims.append((a, b, self.layer_for("DIMENSION", self._guid(child, guid)), figure, arrow))
                     skip.add(j)
                     continue
             self._walk(child, m, kind, guid, in_marker)
@@ -606,7 +607,7 @@ def add_dimensions(doc, msp, scale: float, to_model=None) -> int:
         }.items():
             style.dxf.set(key, value)
     n = 0
-    for a, b, layer, figure in dims:
+    for a, b, layer, figure, arrow in dims:
         if to_model is not None:
             p1 = tuple(to_model.transform((a[0], a[1], 0.0)))[:2]
             p2 = tuple(to_model.transform((b[0], b[1], 0.0)))[:2]
@@ -620,6 +621,7 @@ def add_dimensions(doc, msp, scale: float, to_model=None) -> int:
                 distance=0.0,
                 text=dimension_text(figure, math.dist(p1, p2)),
                 dimstyle=DIMSTYLE,
+                override={"dimblk": "OPEN90", "dimasz": 1.4, "dimdle": 0.0} if arrow else None,
                 dxfattribs={"layer": layer},
             )
             dim.render()

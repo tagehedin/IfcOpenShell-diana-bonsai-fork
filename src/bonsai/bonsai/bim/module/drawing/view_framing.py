@@ -167,6 +167,16 @@ def frame(camera: bpy.types.Object, target_view: str, location_hint) -> bool:
 PART = "AS_View"  # property set of a view of a part, or of a whole site: Frame = [x0, y0, x1, y1, lowest, highest]
 
 
+def small_crosses(camera: bpy.types.Object | None) -> None:
+    """A text is an empty whose cross was 2 m wide in every drawing. Now as wide as a letter, so that it can be clicked."""
+    if camera is None or (home := tool.Blender.get_object_bim_props(camera).collection) is None:
+        return
+    size = 0.0025 / (_paper_ratio(camera) or 0.01)
+    for obj in home.objects:
+        if obj.type == "EMPTY" and obj.empty_display_type == "PLAIN_AXES":
+            obj.empty_display_size = size
+
+
 def remember_part(drawing, part) -> None:
     ifc_file = tool.Ifc.get()
     pset = ifcopenshell.api.pset.add_pset(ifc_file, product=drawing, name=PART)

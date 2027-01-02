@@ -3171,9 +3171,11 @@ class Drawing(bonsai.core.tool.Drawing):
                 return
             pattern = dxf_pattern(name)
             if not pattern:  # diana-bonsai-fork 2026-12-11: fire compartment boundaries (cad2/fire_lines.py)
-                from bonsai.bim.module.cad2 import fire_lines
+                from bonsai.bim.module.cad2 import fire_lines, room_lines
 
                 elements = fire_lines.PATTERNS.get(name)
+                if name == room_lines.LINETYPE:
+                    elements = room_lines.PATTERN
                 pattern = [sum(abs(x) for x in elements)] + elements if elements else None
             if pattern:
                 doc.linetypes.new(name, dxfattribs={"description": name.capitalize(), "pattern": pattern})

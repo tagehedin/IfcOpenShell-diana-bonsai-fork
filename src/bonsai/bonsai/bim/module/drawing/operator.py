@@ -3043,6 +3043,9 @@ class ActivateDrawingBase(tool.Ifc.Operator):
 
         core.activate_drawing_view(tool.Ifc, tool.Blender, tool.Drawing, drawing=drawing)
 
+        from bonsai.bim.module.drawing import view_framing  # fork
+
+        view_framing.small_crosses(context.scene.camera)
         if not self.should_view_from_camera:
             if viewport_position is None:
                 # Local camera takes priority over active scene camera,
@@ -3514,6 +3517,8 @@ class ActivateDrawingStyle(bpy.types.Operator, tool.Ifc.Operator, RequiresActive
                 )
                 warning = True
                 skip = True
+            elif path == "space.overlay.show_relationship_lines":
+                value = False  # fork: a dashed line from a block to each of its parts, right across the plan
             # @25.05.12
             elif path in ("space.overlay.backwire_opacity", "space.overlay.show_edges"):
                 print(

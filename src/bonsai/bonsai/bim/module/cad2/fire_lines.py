@@ -35,9 +35,13 @@ from collections import Counter
 import ifcopenshell.util.element
 import numpy as np
 
+CORNER = 0.45  # m: how far apart two lines may end that meet in a corner
+ALONG = 0.75  # m: a wall thicker than this is one that the line runs along
 STEM = "FIRE"  # layer key stem: "FIRE60-fire"
 KIND = "fire"
-WEIGHT = 0.70  # mm, as the Revit layers
+WEIGHTS = (0.70, 0.50)  # mm: the first is what the Revit layers have
+PAST = 10.0  # mm on paper that a boundary goes on outside the house, when the office wants that
+PSET, WEIGHT_PROP, PAST_PROP = "EPset_DrawingLayerStyles", "FireLineWeight", "FireLinesPast"  # on the project
 # EI class -> (ACI, linetype name as in Martin's Revit DXF). Other classes (EI90, EI120) are drawn as EI60.
 STYLES = {
     60: (1, "Brandcellsgräns EI60"),
@@ -55,6 +59,34 @@ SVG_DASHES = {
     "Brandcellsgräns EI30": "8.5,1,0.5,1",
     "Brandcellsgräns EI15": "8.5,1,0.5,1",
 }
+
+
+def looks() -> tuple[float, bool]:
+    """(pen in mm, whether the lines go on a little outside the facade), chosen for the whole project."""
+    import bonsai.tool as tool
+
+    projects = tool.Ifc.get().by_type("IfcProject") if tool.Ifc.get() else ()
+    pset = (ifcopenshell.util.element.get_pset(projects[0], PSET) if projects else None) or {}
+    weight = pset.get(WEIGHT_PROP)
+    return (float(weight) if weight else WEIGHTS[0]), bool(pset.get(PAST_PROP))
+
+
+def set_looks(weight: float, past: bool) -> None:
+    """Call from a tool.Ifc.Operator."""
+    edit_project({WEIGHT_PROP: float(weight), PAST_PROP: bool(past)})
+
+
+def edit_project(properties: dict) -> None:
+    """The choices for all drawings are kept on the project. Call from a tool.Ifc.Operator."""
+    import ifcopenshell.api.pset
+
+    import bonsai.tool as tool
+
+    file = tool.Ifc.get()
+    project = file.by_type("IfcProject")[0]
+    found = ifcopenshell.util.element.get_pset(project, PSET)
+    pset = file.by_id(found["id"]) if found else ifcopenshell.api.pset.add_pset(file, product=project, name=PSET)
+    ifcopenshell.api.pset.edit_pset(file, pset=pset, properties=properties)
 
 
 def rating(entity) -> int | None:
@@ -111,6 +143,20 @@ def centre_line(cut: np.ndarray, matrix: np.ndarray, arc=None) -> np.ndarray:
     return (ends @ matrix[:3, :3].T + matrix[:3, 3]).reshape(1, 2, 3)
 
 
+def meeting(p, way, a, b, reach: float = CORNER) -> float | None:
+    """How far from p along way the line meets another boundary a-b, which may itself end a wall's thickness short of
+    the corner. None: not within reach."""
+    along = b - a
+    length = np.linalg.norm(along)
+    cross = way[0] * along[1] - way[1] * along[0]
+    if length < 1e-6 or abs(cross) < 0.05 * length:
+        return None
+    r = a - p
+    at = float((r[0] * along[1] - r[1] * along[0]) / cross)
+    on = (r[0] * way[1] - r[1] * way[0]) / cross * length
+    return at if -CORNER < at < reach and -CORNER < on < length + CORNER else None
+
+
 def extend_through_walls(
     fire: np.ndarray,
     wall_cuts: np.ndarray,
@@ -118,9 +164,11 @@ def extend_through_walls(
     normal: np.ndarray,
     axis_x: np.ndarray,
     axis_y: np.ndarray,
+    past: float = 0.0,
 ) -> np.ndarray:
     """Boundary lines (N,2,3) run on through the walls they meet, to the far face: a boundary between two
-    flats ends on the facade's outside, as in the Revit drawings, not at the facade wall's inner face.
+    flats ends on the facade's outside, as in the Revit drawings, not at the facade wall's inner face. Two boundaries
+    that meet in a corner end where they meet. past: how far a line goes on when it has come out of the house (m).
     wall_cuts: every cut segment of the drawing's walls (M,2,3)."""
     if not len(fire) or not len(wall_cuts):
         return fire
@@ -140,7 +188,6 @@ def extend_through_walls(
     if walls.is_empty:
         return fire
     flat = [to2d(np.array(seg)) for seg in fire]
-    others = [shapely.LineString(f) for f in flat]
     out = fire.copy()
     # an end that another segment goes on from is no end of the boundary: the pieces of a curve, or a wall in line
     cells = [tuple(c) for c in np.round(np.concatenate(flat) / 1e-3).astype(np.int64).tolist()]
@@ -156,6 +203,12 @@ def extend_through_walls(
             p = b2 if end == 1 else a2
             if joined[2 * i + end]:
                 continue
+            corners = [
+                at for j, (c2, d2) in enumerate(flat) if j != i and (at := meeting(p, sign * d, c2, d2)) is not None
+            ]
+            if corners:  # a corner, or another boundary that it ends against
+                out[i, end] = out[i, end] + (shift := sign * d * min(corners, key=abs))[0] * axis_x + shift[1] * axis_y
+                continue
             reach = 0.0
             for _ in range(4):  # at most a few walls in a row
                 probe = p + sign * d * (reach + 0.002)
@@ -168,19 +221,15 @@ def extend_through_walls(
                     key=lambda g: g.distance(shapely.Point(probe)),
                     default=None,
                 )
-                if first is None:
+                if first is None or first.length > ALONG:  # no wall that it meets, but one that it would run along
                     break
                 far = max(np.linalg.norm(np.array(c) - p) for c in first.coords)
                 if far <= reach + 1e-4:
                     break
                 reach = far
             if reach > 0:
-                # stop where it meets another boundary line (a T junction of two boundaries)
-                ray = shapely.LineString([p + sign * d * 0.002, p + sign * d * reach])
-                for j, other in enumerate(others):
-                    if j != i and ray.intersects(other):
-                        hit = ray.intersection(other)
-                        reach = min(reach, 0.002 + shapely.Point(p + sign * d * 0.002).distance(hit))
+                if past and not walls.contains(shapely.Point(p + sign * d * (reach + 0.002))):
+                    reach += past
                 shift = sign * d * reach
                 out[i, end] = out[i, end] + shift[0] * axis_x + shift[1] * axis_y
     return out

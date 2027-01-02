@@ -142,9 +142,16 @@ def outdated() -> list[tuple]:
                 moved[i] = float((np.array(obj.matrix_world @ Vector(one[1:])) - start) @ way)
         if max(abs(a - b) for a, b in zip(places, moved)) < SAME:
             continue
+        if sum(one is not None for one in measured) == 1 and least(annotation_id):  # an arrow for a free space
+            step = next(b - a for a, b, one in zip(places, moved, measured) if one is not None)
+            moved = [a + step for a in places]
         order = sorted(range(len(moved)), key=lambda i: moved[i])  # something can have been moved past another
         out.append((annotation_id, [start + way * moved[i] for i in order], [measured[i] for i in order], order))
     return out
+
+
+def least(annotation_id: int) -> bool:
+    return bool(ifcopenshell.util.element.get_pset(tool.Ifc.get().by_id(annotation_id), PSET, "Least"))
 
 
 def follow() -> int:

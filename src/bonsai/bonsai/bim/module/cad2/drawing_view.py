@@ -58,6 +58,7 @@ from mathutils import Vector
 import bonsai.tool as tool
 from bonsai.bim.module.cad2 import (
     above_cut,
+    fire_cells,
     fire_lines,
     ground_line,
     layer_colours,
@@ -65,6 +66,7 @@ from bonsai.bim.module.cad2 import (
     plan_floor,
     plot_styles,
     presentation,
+    room_lines,
     wall_joints,
     wall_layers,
 )
@@ -371,6 +373,8 @@ def fixed_layer(key: str) -> tuple[str, tuple[int, str]] | None:
     name, _ = split_layer_key(key)
     if name == surface_patterns.KEY:
         return surface_patterns.LAYER[0], (surface_patterns.LAYER[1], "")
+    if name == room_lines.KEY:
+        return room_lines.LAYER, (room_lines.ACI, room_lines.LINETYPE)
     ei = fire_lines.ei_of_key(name)
     if ei:
         layer, aci, linetype = fire_lines.style(ei)
@@ -1332,6 +1336,7 @@ def compute_drawing_lines(
     origin = np.array(m.translation[:])
     depsgraph = bpy.context.evaluated_depsgraph_get()
     per_layer: dict[str, list[np.ndarray]] = {}
+    linked_walls: list[np.ndarray] = []
     cons: dict[str, sqlite3.Connection] = {}
     _set_phase(camera)
     n_objects = 0
@@ -1613,6 +1618,8 @@ def compute_drawing_lines(
                         add(f"{layer_keys.GROUND_STEM}{stems[e][stems[e].find(layer_keys.TAG) :]}-cut", line)
                     elif wall_kind is None:
                         add(f"{stems[e]}-cut", seg[tri_elem == e], sil=bool(as_silhouette))
+                        if is_link_chunk and stems[e] and stems[e].startswith("IfcWall"):
+                            linked_walls.append(seg[tri_elem == e])
                     else:
                         wall_parts["cut"].append((stems[0], seg, _cut_faces(wco, tris[tri_idx], normal), wall_kind))
                     if curves[e] is not None and curves[e] >= 0:
@@ -1808,13 +1815,25 @@ def compute_drawing_lines(
             stem = split_layer_key(k)[0]
             if stem.endswith(("-cut", "-projection")) and not stem.startswith(layer_keys.GROUND_STEM):
                 result[k] = ground_line.in_the_open(lines, under, point, axis_x).reshape(-1, 3)
+    try:
+        room_lines.add(result, point, normal)
+    except Exception as e:  # nor may these
+        print(f"Borders between rooms: {e!r}")
     fire_keys = [k for k in result if fire_lines.ei_of_key(k)]
     if fire_keys:
+        try:
+            fire_cells.add_borders(result, linked_walls, point, normal)
+        except Exception as e:  # a boundary must never stop a drawing
+            print(f"Fire boundaries in linked walls: {e!r}")
         wall_cuts = [a for k, a in result.items() if split_layer_key(k)[0].startswith("IfcWall") and k.endswith("-cut")]
         if wall_cuts:
             cuts = np.concatenate(wall_cuts).reshape(-1, 2, 3)
+            past = 0.0
+            if fire_lines.looks()[1] and (scale := tool.Drawing.get_diagram_scale(camera)):
+                past = fire_lines.PAST / 1000 / (tool.Drawing.get_scale_ratio(scale["Scale"]) or 1.0)
             for k in fire_keys:
-                seg = fire_lines.extend_through_walls(result[k].reshape(-1, 2, 3), cuts, point, normal, axis_x, axis_y)
+                seg = result[k].reshape(-1, 2, 3)
+                seg = fire_lines.extend_through_walls(seg, cuts, point, normal, axis_x, axis_y, past)
                 result[k] = seg.reshape(-1, 3).astype(np.float32)
     n_cut = sum(len(a) for k, a in result.items() if split_layer_key(k)[0].endswith("-cut")) // 2
     n_proj = sum(len(a) for k, a in result.items() if split_layer_key(k)[0].endswith("-projection")) // 2
