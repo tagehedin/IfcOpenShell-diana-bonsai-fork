@@ -43,6 +43,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import operator as glass
 from bonsai.bim.module.frame import operator as frames
 from bonsai.bim.module.railing import operator as railings
+from bonsai.bim.module.roof_parts import walls as roof_walls
 from bonsai.bim.module.roof_parts.builder import data_of as roof_part
 from bonsai.bim.module.roof_parts.operator import THINGS as ROOF_PARTS
 
@@ -996,6 +997,23 @@ ITEMS = {
     "FLOOR_WITHIN": Item("Fill Between", BUTTON, None, _hotkey("S_A"), "Make one of the chosen type inside these walls"),
     "PATTERN": Item("Tiles or Boards", BUTTON, None, _run("fork_surface_pattern"), "The size of the tiles or boards. Every surface of this material shows them, also in drawings"),
     "PATTERN_AT": Item("Move Pattern", BUTTON, _has_pattern, _run("fork_surface_pattern_place"), "Click where a tile's corner shall be, then the way the courses run"),
+    "CUT_BY": Item(
+        "Walls Cut by It",
+        BUTTON,
+        None,
+        _run("fork_walls_cut_by_roof"),
+        "Take away what goes up through the slope. The walls keep their height where there is room for it",
+    ),
+    "STAND_ON": Item(
+        "Walls Stand on It",
+        BUTTON,
+        None,
+        _run("fork_walls_on_roof"),
+        "Let the walls end down against the slope, such as the sides of a dormer. Each finds the slope beside it",
+    ),
+    "OFF_ROOF": Item(
+        "Let Go of the Roof", BUTTON, None, _run("fork_walls_off_roof"), "The wall has its own base and top again"
+    ),
     "UP_TO": Item("Walls Up to It", BUTTON, None, _run("extend_walls_to_underside"), "Let the walls end against the underside"),
     "OPEN_VIEW": Item("Open View", BUTTON, _leads_to_view, _open_view, "Go to the drawing this mark stands for"),
     "BUBBLES": Item("Bubbles", CHOICE, _bubbles, _choose_bubbles, "The round mark with its name: at which end"),
@@ -1265,8 +1283,9 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
     if len(walls) == len(found):
         keys = ["FLOOR_WITHIN"] if thing in ("FLOOR", "CEILING") and len(found) > 2 else []
         keys += ["HEIGHT", *(("JOIN", "MERGE") if len(found) == 2 else ()), "FLIP_WALL", "UNJOIN"]
+        keys += ["OFF_ROOF"] if any(roof_walls.stands_on(e) for e in walls) else []
     elif walls and thing in ("", "WALL", "FLOOR", "CEILING"):
-        keys = ["UP_TO"]
+        keys = ["UP_TO", *(["CUT_BY", "STAND_ON"] if any(_is_roof_slab(e) for e in elements) else [])]
     elif all(e.is_a("IfcDoor") or e.is_a("IfcWindow") for e in elements):
         keys = ["INSET", "FLIP"]
         keys += [*(() if all(e.is_a("IfcDoor") for e in elements) else ("SILL",)), "HINGES"]
@@ -1334,6 +1353,8 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
             title, keys = "Pool", [k for k in keys if k != "TYPE"]
         elif _is_roof_slab(element):
             title = "Roof"
+        elif title == "Wall" and roof_walls.stands_on(element):
+            keys = [*keys, "OFF_ROOF"]
         chosen = choices(keys, thing, element)
     found = []
     for key, item in chosen:

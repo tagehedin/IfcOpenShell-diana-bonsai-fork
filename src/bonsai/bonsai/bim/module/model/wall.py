@@ -838,7 +838,7 @@ class ChangeExtrusionDepth(bpy.types.Operator, tool.Ifc.Operator):
             extrusion.Depth = self.depth / si_conversion * (1 / cos(x_angle))
             if tool.Model.get_usage_type(element) == "LAYER2":
                 for rel in element.ConnectedFrom:
-                    if rel.is_a() == "IfcRelConnectsElements":
+                    if rel.is_a() == "IfcRelConnectsElements" and rel.Description not in ("BOTTOM", "CUT"):  # fork
                         ifcopenshell.api.geometry.disconnect_element(
                             ifc_file,
                             relating_element=rel.RelatingElement,

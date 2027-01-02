@@ -2935,6 +2935,8 @@ class Model(bonsai.core.tool.Model):
                 body_repr = ifcopenshell.util.representation.get_representation(wall, "Model", "Body", "MODEL_VIEW")
                 booleans = ifcopenshell.api.geometry.add_boolean(ifc_file, first_item=extrusion, second_items=operands)
                 tool.Model.mark_manual_booleans(wall, booleans)
+                if body_repr and (kind := ifcopenshell.util.representation.guess_type(body_repr.Items)):
+                    body_repr.RepresentationType = kind  # fork: a cut wall is no longer a SweptSolid
 
     @classmethod
     def connect_wall_to_slab(cls, wall: ifcopenshell.entity_instance, slab: ifcopenshell.entity_instance) -> None:

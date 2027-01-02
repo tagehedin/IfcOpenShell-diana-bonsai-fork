@@ -25,7 +25,7 @@ height and the slope of the roof under it by itself, also of a roof in a linked 
 import bpy
 
 import bonsai.tool as tool
-from bonsai.bim.module.roof_parts import operator
+from bonsai.bim.module.roof_parts import operator, walls
 
 
 class BIM_PT_fork_roof_parts(bpy.types.Panel):
@@ -49,6 +49,8 @@ class BIM_PT_fork_roof_parts(bpy.types.Panel):
         col = layout.column(align=True)
         if props.what == "SLOPE":
             col.operator("bim.fork_roof_meet")
+            col.operator("bim.fork_walls_cut_by_roof")
+            col.operator("bim.fork_walls_on_roof")
         else:
             col.operator("bim.fork_roof_part_take")
             if props.what in operator.builder.ON_LINE:
@@ -61,6 +63,9 @@ classes = (
     operator.MeetInHip,
     operator.ApplyToSelected,
     operator.TakeFromSelected,
+    walls.WallsStandOnRoof,
+    walls.WallsCutByRoof,
+    walls.WallsLetGoOfRoof,
     BIM_PT_fork_roof_parts,
 )
 

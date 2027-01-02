@@ -555,6 +555,10 @@ class Geometry(bonsai.core.tool.Geometry):
         # element is about to vanish, so re-extruding it would be wasted work.
         # skip_partner_recreate fires only when the partner is also queued in the
         # same OverrideDelete batch.
+        if element.is_a("IfcSlab") or element.is_a("IfcRoof") or element.is_a("IfcCovering"):  # fork
+            from bonsai.bim.module.roof_parts import walls as roof_walls
+
+            roof_walls.roof_deleted(element, batch_being_deleted_ids or set())
         if element.is_a("IfcRoot"):
             skip_ids = batch_being_deleted_ids or set()
             for subject, kind, partner in tool.Connection.find_rels_for_element(element):
