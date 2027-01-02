@@ -16,14 +16,20 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
+import bpy
 import ifcopenshell.api
 from bpy.app.handlers import persistent
 
+import bonsai.tool as tool
 from bonsai.bim.module.model import opening, product, profile, task
 
 
 @persistent
 def load_post(*args):
+    # fork: a depth in the wall that was typed when the file was saved is not for the doors of another day
+    if bpy.context.scene:
+        tool.Model.get_model_props().own_inset = False
+
     # TODO: the goal is to slowly remove these API listeners. In hindsight it
     # isn't a good idea because it leads to domino events being triggered. It's
     # less buggy to explicitly code the logic in core.
