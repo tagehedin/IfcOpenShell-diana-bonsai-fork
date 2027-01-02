@@ -133,6 +133,7 @@ modules = {
     "ramp": None,  # fork: ramps with landing and guards as IfcRamp (bim/module/ramp)
     "railing": None,  # fork: railings of any kind, by type, along floors and stairs (bim/module/railing)
     "frame": None,  # fork: frames of timber or concrete, worked out and priced; after railing (bim/module/frame)
+    "roof_parts": None,  # fork: slopes, roof windows, gutters, guards and walkways of a roof (bim/module/roof_parts)
     "analysis": None,  # fork: what a calculation tells, for the tabs Analysis and Cost Estimation (bim/module/analysis)
     "cost_estimate": None,  # fork: what the house costs, early: building parts, mark-ups, per m2; after frame (bim/module/cost_estimate)
     "fire_check": None,  # fork: compartments, ways out and escape windows against BFS 2024:7 (bim/module/fire_check)

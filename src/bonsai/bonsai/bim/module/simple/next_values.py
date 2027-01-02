@@ -291,6 +291,56 @@ VAULTS = {
 }
 
 
+def _roof(prop: str, label: str, least: float, about: str, **more) -> Next:
+    return Next(label, prop, least, about, of="fork_roof_parts", **more)
+
+
+_BARS = (
+    _roof("bars", "Bars", 0.001, "How many, above each other"),
+    _roof("first", "First", 0.01, "From the roof to the middle of the first bar"),
+    _roof("spacing", "Between", 0.01, "From bar to bar"),
+)
+ROOF_PARTS = {
+    "SLOPE": (
+        _roof("slope", "Slope", 0, "Of the next one, in degrees. 0 for a flat roof", degrees=True),
+        _roof("level", "Eave", -1000, "Top of the roof at its first side, from zero of the project"),
+    ),
+    "WINDOW": (
+        _roof("window_width", "Width", 0.2, "Of the frame and the hole, along the eave"),
+        _roof("window_height", "Height", 0.2, "Of the frame and the hole, up the slope"),
+    ),
+    "HATCH": (
+        _roof("hatch_width", "Width", 0.2, "Free width"),
+        _roof("hatch_height", "Length", 0.2, "Free length, up the slope"),
+    ),
+    "GUTTER": (
+        _roof("width", "Width", 0.03, "Of the next gutter"),
+        _roof("form", "", 0, "The next gutter is half round or square", choices=(("ROUND", "Half Round"), ("SQUARE", "Square"))),
+    ),
+    "PIPE": (
+        _roof("diameter", "Diameter", 0.02, "Of the next pipe"),
+        _roof("pipe_bottom", "Foot", -1000, "Of the next pipe, above the storey"),
+    ),
+    "GUARD": _BARS,
+    "RAIL": _BARS,
+    "WALKWAY": (
+        _roof("walk_width", "Width", 0.1, "Of the next walkway"),
+        _roof("walk_above", "Above Roof", 0, "To its underside, in the middle"),
+    ),
+    "LADDER": (
+        _roof("ladder_form", "", 0, "The next ladder is upright or lies on the roof", choices=(("UPRIGHT", "Upright"), ("ROOF", "On the Roof"))),
+        _roof("ladder_width", "Width", 0.2, "Of the next ladder"),
+        _roof("ladder_height", "Height", 0.3, "Of an upright one"),
+    ),
+    "VENT": (
+        _roof("vent_form", "", 0, "What the next one looks like", choices=(("PIPE", "Pipe"), ("OVAL", "Oval Hood"), ("BOX", "Square Hood"))),
+        _roof("vent_width", "Width", 0.03, "Of a hood, or the pipe's diameter"),
+        _roof("vent_height", "Height", 0.05, "Above the roof"),
+    ),
+    "ANCHOR": (_roof("anchor_height", "Height", 0.1, "Of the next one"),),
+}  # fmt: skip
+
+
 def of_thing(thing: str) -> tuple:
     """The values of the next one. Those of a town depend on what is drawn of it."""
     if thing == "BLOCK" and not pieces.of(thing):
@@ -300,6 +350,8 @@ def of_thing(thing: str) -> tuple:
     if thing == "CABINETS":
         run = bpy.context.window_manager.fork_cabinets.run
         return (*VALUES[thing], *{"BASE": (WORKTOP,), "WALL": (UNDERSIDE,)}.get(run, ()))
+    if thing == "ROOF_PARTS":
+        return ROOF_PARTS.get(pieces.chosen(thing), ())
     if thing == "VAULTS":
         return VAULTS.get(pieces.chosen(thing), ())
     if thing in ("FURNITURE", "PLANTS"):

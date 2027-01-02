@@ -25,6 +25,7 @@ import bonsai.tool as tool
 from bonsai.bim.module.block import draw_tool as blocks
 from bonsai.bim.module.cabinets import logic as cabinets
 from bonsai.bim.module.furniture import foliage, logic
+from bonsai.bim.module.roof_parts.operator import THINGS as ROOF_PARTS
 from bonsai.bim.module.terrain import builder as terrain
 from bonsai.bim.module.town.operator import THINGS as TOWN
 from bonsai.bim.module.underlag import picture
@@ -39,7 +40,10 @@ GROUPS = {
         ("Seating", ("CHAIR", "SOFA", "L_SOFA", "ARMCHAIR", "LOUNGE_CHAIR", "OTTOMAN", "STOOL", "BENCH")),
         ("Tables", ("TABLE", "ROUND_TABLE", "FIVE_TABLE", "DESK", "COFFEE_TABLE")),
         ("Living Room", ("TV", "TV_STAND", "TV_BENCH")),
-        ("Beds and Storage", ("BED", "SHELF", "SIDEBOARD", "WALL_SHELF", "COAT_SHELF", "HOOKS")),
+        (
+            "Beds and Storage",
+            ("BED", "SHELF", "SIDEBOARD", "WALL_SHELF", "COAT_SHELF", "HOOKS", "SLIDING_WARDROBE", "SLIDING_DOORS"),
+        ),
         ("Kitchen and Laundry", ("HOB", "WASHING_MACHINE", "DRYER")),
         (
             "Bathroom",
@@ -60,6 +64,12 @@ GROUPS = {
         (about[0], tuple(k if k != about[4] else run for k, kind in cabinets.KINDS.items() if kind[0] == run))
         for run, about in cabinets.RUNS.items()
     ),
+    "ROOF_PARTS": (
+        ("The Roof Itself", ("SLOPE", "WINDOW", "HATCH")),
+        ("Water", ("GUTTER", "PIPE")),
+        ("Safety", ("GUARD", "RAIL", "WALKWAY", "LADDER", "ANCHOR")),
+        ("Air", ("VENT",)),
+    ),
 }
 # a run of ordinary cabinets has the name of the run itself; its list has the others
 CABINETS = {"BASE": "kök bänkskåp", "WALL": "kök väggskåp", "TALL": "kök högskåp", "WARDROBE": "garderob"}
@@ -70,6 +80,7 @@ FIRST = {
     "PLANTS": ("TREE", "BUSH", "PLANT", "CONIFER", "PERSON"),
     "BLOCK": (),
     "CABINETS": ("BASE", "WALL", "TALL", "WARDROBE", "FRIDGE_FREEZER"),
+    "ROOF_PARTS": ("SLOPE", "WINDOW", "GUTTER", "PIPE", "GUARD"),
 }
 GROUND = {"LINE": "Height Line", "AREA": "Level Ground", "STREAM": "Stream", "GROUND": "New Ground"}
 _ground = "LINE"  # what is drawn on the ground
@@ -90,6 +101,9 @@ def of(thing: str) -> list[tuple[str, str]]:
         return [(k, about[0]) for k, about in TOWN.items()]
     if thing == "VAULTS":
         return [(k, about[0]) for k, about in VAULTS.items() if k != "NEW" or vaults.roofs()]
+    if thing == "ROOF_PARTS":  # the usual ones first
+        usual = {k: ROOF_PARTS[k] for k in FIRST[thing]}
+        return [(k, about[0]) for k, about in {**usual, **ROOF_PARTS}.items()]
     if thing == "UNDERLAY":
         return [(k, name) for k, name in UNDERLAY.items() if k in ("PICTURE", "DXF") or picture.pictures()]
     if thing == "CABINETS":
@@ -127,6 +141,8 @@ def chosen(thing: str) -> str:
     if thing == "CABINETS":
         kind = bpy.context.window_manager.fork_cabinets.kind
         return next((run for run, about in cabinets.RUNS.items() if about[4] == kind), kind)
+    if thing == "ROOF_PARTS":
+        return bpy.context.window_manager.fork_roof_parts.what
     if thing == "UNDERLAY":
         return _underlay if picture.pictures() else "PICTURE"  # a picture goes on with its scale
     return props().kind if props().kind in [k for k, _name in of(thing)] else ""
@@ -171,6 +187,11 @@ def choose(thing: str, kind: str = "") -> None:
         return
     if thing == "VAULTS":
         _vaults = kind
+        return
+    if thing == "ROOF_PARTS":
+        if bpy.context.window_manager.fork_roof_parts.what != kind:
+            bpy.context.window_manager.fork_roof_parts.what = kind
+        remember(thing, kind)
         return
     if thing == "CABINETS":
         wanted = cabinets.RUNS[kind][4] if kind in cabinets.RUNS else kind

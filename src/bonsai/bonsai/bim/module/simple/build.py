@@ -67,6 +67,7 @@ OTHERS = {
     "TOWN": ("Town", "builtin.select_box", None, "fork_town_draw", "BIM_PT_fork_town", [[(3, 3), (10, 3), (10, 10), (3, 10), (3, 3)], [(14, 3), (21, 3), (21, 10), (14, 10), (14, 3)], [(3, 14), (10, 14), (10, 21), (3, 21), (3, 14)], [(14, 21), (21, 21), (21, 14), (14, 21)]]),
     "BASE_POINT": ("Base Point", "builtin.select_box", None, "fork_base_point", "", [[(12, 12), (3, 12), (4, 7.5), (6, 5), (12, 12)], [(12, 3), (12, 21)], [(12, 12), (21, 12)]]),
     "BLOCK": ("Block", "builtin.select_box", None, "fork_block_draw", "", [[(3, 9), (9, 9), (9, 21), (3, 21), (3, 9)], [(15, 9), (21, 9), (21, 21), (15, 21), (15, 9)], [(12, 3), (12, 6)], [(12, 9), (12, 12)], [(12, 15), (12, 18)]]),
+    "ROOF_PARTS": ("On the Roof", "builtin.select_box", None, "fork_roof_part_draw", "BIM_PT_fork_roof_parts", [[(2, 18), (14, 4), (22, 14)], [(2, 18), (2, 21)], [(8, 14), (11, 10.5), (14, 13), (11, 16.5), (8, 14)]]),
 }  # fmt: skip
 ALL = {**THINGS, **OTHERS}
 TWO_HANDED = ("DOOR", "WINDOW")  # one type may be the mirror image of another

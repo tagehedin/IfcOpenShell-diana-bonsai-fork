@@ -139,6 +139,9 @@ def read(event) -> str:
     if event.ascii and (event.ascii.isdigit() or (event.ascii in ".," and typed and not {".", ","} & set(typed))):
         typed += event.ascii
         return "TYPED"
+    if event.ascii == "-" and not typed:  # so far past the corner, into what makes it
+        typed = "-"
+        return "TYPED"
     return ""
 
 

@@ -43,6 +43,8 @@ import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import operator as glass
 from bonsai.bim.module.frame import operator as frames
 from bonsai.bim.module.railing import operator as railings
+from bonsai.bim.module.roof_parts.builder import data_of as roof_part
+from bonsai.bim.module.roof_parts.operator import THINGS as ROOF_PARTS
 
 from . import block_card, build, build_here, cabinet_card, explore_menu, modes
 
@@ -446,6 +448,10 @@ def _can(name: str) -> Callable:
     return lambda obj, element: getattr(bpy.ops.bim, name).poll() or None
 
 
+def _is_roof_slab(element) -> bool:
+    return element.is_a("IfcSlab") and ifcopenshell.util.element.get_predefined_type(element) == "ROOF"
+
+
 def _is_of_stair(element) -> bool:
     whole = ifcopenshell.util.element.get_aggregate(element) or element
     return whole.is_a("IfcStair") or element.is_a("IfcStairFlight")
@@ -558,6 +564,11 @@ def _set_inset(metres: float) -> None:
 def _run(name: str, **settings) -> Callable:
     """A command of Bonsai that asks for what it needs."""
     return lambda: getattr(bpy.ops.bim, name)("INVOKE_DEFAULT", True, **settings)
+
+
+def _roof_sizes() -> None:
+    bpy.ops.bim.fork_roof_part_take("EXEC_DEFAULT", True)
+    bpy.ops.bim.fork_simple_settings("INVOKE_DEFAULT", thing="ROOF_PARTS")
 
 
 def _hotkey(key: str) -> Callable:
@@ -871,6 +882,8 @@ ITEMS = {
     "REPEAT": Item("Repeat Every", NUMBER, _spacing, _repeat, "Type a distance from middle to middle: the wall is filled with more of it", 0.05),
     "OUTLINE": Item("Edit Outline", BUTTON, _has_outline, _run("enable_editing_extrusion_profile"), "Move, add and take away corners. Tab when done"),
     "ROOF": Item("Slope Into Roof", BUTTON, _can("fork_slope_into_roof"), _run("fork_slope_into_roof")),
+    "ROOF_MEET": Item("Meet in a Hip", BUTTON, _can("fork_roof_meet"), _run("fork_roof_meet"), "Move the nearest side of each to the line where both have the same height: a hip, a valley or a ridge"),
+    "ROOF_PART": Item("Sizes", BUTTON, _can("fork_roof_part_take"), _roof_sizes, "Take its tool and its sizes, and show them. Change them there, for it and for the next ones"),
     "EDIT_STAIR": Item("Edit Stair", BUTTON, _can("fork_turning_stair_edit"), _run("fork_turning_stair_edit")),
     "TURN_STAIR": Item("Turn Other Way", BUTTON, _can("fork_turning_stair_flip"), _run("fork_turning_stair_flip")),
     "STAIR_SHEET": Item(
@@ -1257,6 +1270,8 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
     elif all(e.is_a("IfcDoor") or e.is_a("IfcWindow") for e in elements):
         keys = ["INSET", "FLIP"]
         keys += [*(() if all(e.is_a("IfcDoor") for e in elements) else ("SILL",)), "HINGES"]
+    elif len(elements) == 2 and all(_is_roof_slab(e) for e in elements):
+        title, keys = "2 Roofs", ["ROOF_MEET"]
     kinds = {(_piece(e) or {}).get("kind") for e in elements}
     if None not in kinds:
         keys += PIECE
@@ -1305,11 +1320,19 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
             keys = [k for k in keys if k != "TYPE"]
         elif title == "Note" and (memo := _cloud_of(element)) is not None:
             title = f"Revision Cloud {memo}".strip()
+        elif part := roof_part(element):
+            title = ROOF_PARTS[part["what"]][0]
+            keys = [
+                "ROOF_PART",
+                *(("TYPE",) if part["what"] in ("WINDOW", "HATCH", "VENT", "ANCHOR") else ()),
+                "STOREY",
+                "COPY",
+            ]
         elif title == "Covering" and build.is_ceiling(element):
             title = "Ceiling"
         elif title == "Floor" and _pool_data(element):
             title, keys = "Pool", [k for k in keys if k != "TYPE"]
-        elif title == "Floor" and ifcopenshell.util.element.get_predefined_type(element) == "ROOF":
+        elif _is_roof_slab(element):
             title = "Roof"
         chosen = choices(keys, thing, element)
     found = []

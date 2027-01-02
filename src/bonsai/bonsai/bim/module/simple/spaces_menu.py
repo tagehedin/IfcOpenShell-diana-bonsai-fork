@@ -552,6 +552,7 @@ class DivideRoom(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
     )
     asks = "Click a Point of the Line"
     least = 2
+    mends = True  # a line, not an outline: it may go this way and that
     snaps_from_the_start = True
     bl_options = {"REGISTER", "UNDO"}
 

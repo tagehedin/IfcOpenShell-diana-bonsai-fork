@@ -70,6 +70,22 @@ KINDS = {
     ),
     "HOOKS": ("Row of Hooks", "Kroklist", FURNITURE, "HOOKS", (255, 25, 45), {"main": STEEL}),
     "WALL_SHELF": ("Wall Shelf", "Vägghylla", FURNITURE, "SHELF", (1000, 250, 22), {"main": "Ek"}),
+    "SLIDING_WARDROBE": (
+        "Wardrobe with Sliding Doors",
+        "Skjutdörrsgarderob",
+        FURNITURE,
+        "CABINET",
+        (1800, 650, 2400),
+        {"main": "Vit lucka", "legs": STEEL},
+    ),
+    "SLIDING_DOORS": (
+        "Sliding Doors for a Niche",
+        "Skjutdörrar",
+        FURNITURE,
+        "CABINET",
+        (1800, 90, 2400),
+        {"main": "Vit lucka", "legs": STEEL},
+    ),
     "TV": ("TV on the Wall", "TV vägg", AUDIOVISUAL, "DISPLAY", (1262, 58, 725), {"main": "Svart glas", "legs": BLACK}),
     "TV_STAND": (
         "TV on Feet",
@@ -135,6 +151,8 @@ LEAST = {  # width, depth, height; the others as furniture
     "COAT_SHELF": (200, 150, 60),
     "HOOKS": (60, 15, 20),
     "WALL_SHELF": (100, 50, 10),
+    "SLIDING_WARDROBE": (800, 350, 1200),
+    "SLIDING_DOORS": (700, 70, 1200),
     "TV": (300, 20, 200),
     "TV_STAND": (300, 120, 250),
     "CONSUMER_UNIT": (150, 40, 150),
@@ -147,7 +165,9 @@ LEAST = {  # width, depth, height; the others as furniture
 LETTERS = {"WASHING_MACHINE": "TM", "DRYER": "TT", "CONSUMER_UNIT": "ELC", "LIFT_BUTTON": "HK", "ELBOW_SWITCH": "AK"}
 SEE_THROUGH = ("SHOWER_CORNER", "SHOWER_MIXER")  # the tiles of the floor are seen under them
 UNDER_A_TOP = ("WASHING_MACHINE", "DRYER")  # dashed where a worktop lies over them
-BUILT_IN = ("MIRROR_CABINET", "TOWEL_RAIL", "PAPER_HOLDER", "COAT_SHELF", "HOOKS", "WALL_SHELF")  # furniture that stays
+SLIDING = ("SLIDING_WARDROBE", "SLIDING_DOORS")
+# furniture that stays
+BUILT_IN = ("MIRROR_CABINET", "TOWEL_RAIL", "PAPER_HOLDER", "COAT_SHELF", "HOOKS", "WALL_SHELF", *SLIDING)
 GLASS = 8.0  # thickness of a shower screen
 SIGN = 300.0  # width of the sign of a shower
 
@@ -187,8 +207,28 @@ def _box(part, x0, y0, z0, x1, y1, z1) -> tuple:
     return part, _rect(x0, y0, x1, y1), z0, z1, None
 
 
+def sliding_doors(kind: str, w: float, d: float) -> list[tuple[float, float, float]]:
+    """(from, to, front face) of the doors, seen from above: about 700 each, every other one in the track behind."""
+    n, lap = max(2, round(w / 700)), 30.0
+    a, b = (-w / 2 + 18, w / 2 - 18) if kind == "SLIDING_WARDROBE" else (-w / 2, w / 2)
+    wide = (b - a + (n - 1) * lap) / n
+    return [(a + i * (wide - lap), a + i * (wide - lap) + wide, -d + 5 + (i % 2) * 35) for i in range(n)]
+
+
 def solids(kind: str, w: float, d: float, h: float) -> list[tuple]:
     x, m = w / 2, "main"
+    if kind in SLIDING:
+        t, rail, deep = 18.0, 40.0, -d + 70  # side, height of the upper rail, how far back the tracks reach
+        doors = [_box(m, a, y, 14, b, y + 20, h - rail + 10) for a, b, y in sliding_doors(kind, w, d)]
+        if kind == "SLIDING_DOORS":  # only the rails and the doors
+            return [_box("legs", -x, -d, 0, x, 0, 10), _box("legs", -x, -d, h - rail + 14, x, 0, h), *doors]
+        out = [_box(m, a, -d, 0, a + t, 0, h) for a in (-x, x - t)]
+        out += [_box("legs", -x + t, -d, 0, x - t, deep, 10), _box("legs", -x + t, -d, h - rail + 14, x - t, deep, h)]
+        top = min(h - rail - 300, 2000.0)  # the hat shelf, and the rail under it
+        out.append(_box(m, -x + t, deep + 20, top, x - t, 0, top + t))
+        bar = (deep + 20) / 2
+        out.append(("legs", [(bar + a, top - 50 + b) for a, b in _round(0, 0, 12.5, 12)], -x + t, x - t, SIDE))
+        return [*out, *doors]
     if kind == "SHOWER_CORNER":  # walls at the back and to the left; the right half of the front is the door
         g, post = GLASS, 20.0
         out = [
@@ -379,6 +419,9 @@ def plan(kind: str, w: float, d: float, h: float) -> list[Line]:
         (x0, y0, x1, y1), (a, c, b, _) = parts.pop("car"), parts.pop("mouth")
         car = [(a, c + 50), (a, y0), (x0, y0), (x0, y1), (x1, y1), (x1, y0), (b, y0), (b, c)]
         return [car, *(_closed(_rect(*part)) for part in parts.values())]
+    if kind in SLIDING:
+        sides = [_closed(_rect(a, -d, a + 18, 0)) for a in (-x, x - 18)] if kind == "SLIDING_WARDROBE" else []
+        return [*sides, *([(a, y), (b, y)] for a, b, y in sliding_doors(kind, w, d))]
     box = _closed(_rect(-x, -d, x, 0))
     if kind == "MIRROR_CABINET":
         return [box, *([[(0.0, -d), (0.0, -d + 20)]] if w >= 450 else [])]
