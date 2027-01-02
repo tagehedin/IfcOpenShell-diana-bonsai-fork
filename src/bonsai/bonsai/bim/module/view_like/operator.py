@@ -23,6 +23,7 @@ import ifcopenshell.util.element
 
 import bonsai.tool as tool
 from bonsai.bim.module.auto_dimension import operator as auto_dimension
+from bonsai.bim.module.axis_grid import bubbles
 from bonsai.bim.module.drawing import view_framing
 from bonsai.bim.module.simple import tags
 
@@ -178,6 +179,8 @@ class MakeOthersLikeThis(bpy.types.Operator, tool.Ifc.Operator):
                 if written:
                     tags.write(drawing, written)
                     words.append("tagged")
+                if self.look and core.same_kind(source, drawing):  # now that the new view has its grid lines
+                    bubbles.as_in(source, drawing)
                 view_card._again(context, self, drawing)
             bpy.ops.bim.activate_drawing(drawing=source.id(), should_view_from_camera=True)
         finally:

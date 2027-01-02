@@ -30,6 +30,7 @@ import math
 import re
 
 import bpy
+import ifcopenshell
 import ifcopenshell.util.element
 
 import bonsai.tool as tool
@@ -50,6 +51,34 @@ ENDS = {
 def ends_of(element) -> str:
     wanted = ifcopenshell.util.element.get_pset(element, PSET, PROP)
     return wanted if wanted in ENDS else "BOTH"
+
+
+def put(element, ends: str) -> bool:
+    """Whether anything changed."""
+    import ifcopenshell.api.pset
+
+    if ends_of(element) == ends:
+        return False
+    file, found = tool.Ifc.get(), ifcopenshell.util.element.get_pset(element, PSET)
+    pset = file.by_id(found["id"]) if found else ifcopenshell.api.pset.add_pset(file, product=element, name=PSET)
+    ifcopenshell.api.pset.edit_pset(file, pset=pset, properties={PROP: ends})
+    return True
+
+
+def lines_of(drawing) -> dict[tuple, ifcopenshell.entity_instance]:
+    """{(the grid, the name of the axis): its line in the drawing}"""
+    group, out = tool.Drawing.get_drawing_group(drawing), {}
+    for element in (tool.Drawing.get_group_elements(group) if group else None) or ():
+        if element.is_a("IfcAnnotation") and element.ObjectType == "GRID":
+            grid = tool.Drawing.get_assigned_product(element)
+            out[grid.id() if grid else 0, element.Name] = element
+    return out
+
+
+def as_in(source, drawing) -> int:
+    """The bubbles of another plan stand at the same ends. How many lines changed."""
+    theirs = lines_of(drawing)
+    return sum(put(theirs[key], ends_of(line)) for key, line in lines_of(source).items() if key in theirs)
 
 
 def has_bubbles(ends: str, across: float, down: float) -> tuple[bool, bool]:
@@ -132,16 +161,9 @@ class SetBubbles(bpy.types.Operator, tool.Ifc.Operator):
         return bool(element and element.is_a("IfcAnnotation") and element.ObjectType == "GRID")
 
     def _execute(self, context):
-        import ifcopenshell.api.pset
-
-        file, element = tool.Ifc.get(), tool.Ifc.get_entity(context.active_object)
-        lines = family(element) if self.beside else [element]
-        for line in lines:
-            if ends_of(line) == self.ends:
-                continue
-            found = ifcopenshell.util.element.get_pset(line, PSET)
-            pset = file.by_id(found["id"]) if found else ifcopenshell.api.pset.add_pset(file, product=line, name=PSET)
-            ifcopenshell.api.pset.edit_pset(file, pset=pset, properties={PROP: self.ends})
+        element = tool.Ifc.get_entity(context.active_object)
+        for line in family(element) if self.beside else [element]:
+            put(line, self.ends)
         for area in context.screen.areas if context.screen else ():
             area.tag_redraw()
         return {"FINISHED"}
