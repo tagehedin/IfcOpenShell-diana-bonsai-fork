@@ -541,6 +541,11 @@ class CreateDrawing(bpy.types.Operator):
                     from bonsai.bim.module.sheet_view import up_to_date  # fork: sheets tell when a view is old
 
                     up_to_date.sign(self.drawing, svg_path)
+                    from bonsai.bim.module.revision import clouds  # fork: last, and without making the drawing again
+
+                    if tool.Drawing.is_camera_orthographic():
+                        clouds.forget()
+                        clouds.freshen(self.drawing, svg_path)
 
             if self.open_viewer:
                 drawing_uri = tool.Drawing.get_document_uri(tool.Drawing.get_drawing_document(self.drawing))
@@ -2795,7 +2800,10 @@ class OpenDrawing(bpy.types.Operator):
             self.report({"ERROR"}, msg)
             return {"CANCELLED"}
 
+        from bonsai.bim.module.revision import clouds
+
         for drawing_uri in drawing_uris:
+            clouds.freshen_at(drawing_uri)  # fork: the clouds of the last change memo
             tool.Drawing.open_with_user_command(tool.Blender.get_addon_preferences().svg_command, drawing_uri)
         return {"FINISHED"}
 

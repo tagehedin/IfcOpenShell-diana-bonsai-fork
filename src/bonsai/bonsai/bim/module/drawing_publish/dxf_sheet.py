@@ -37,7 +37,13 @@ from bonsai.bim.module.sheet_view import placement, svg_scene
 from bonsai.bim.module.sheet_view.svg_scene import SVG, XLINK, number
 
 FRAME, TEXT, PICTURES, VIEWPORTS = "ARK-RAM", "ARK-TEXT", "ARK-BILDER", "ARK-VYPORTAR"
-WINDOWS_FONTS = {"arial": "arial.ttf", "helvetica": "arial.ttf", "sans-serif": "arial.ttf", "verdana": "verdana.ttf"}
+WINDOWS_FONTS = {
+    "arial": "arial.ttf",
+    "arial bold": "arialbd.ttf",
+    "helvetica": "arial.ttf",
+    "sans-serif": "arial.ttf",
+    "verdana": "verdana.ttf",
+}
 ARIAL_CAP = 0.716  # of the size. Linux shows a stand-in with lower capitals, the DXF names the real Arial
 PICTURE_FOLDER = "Bilder"
 
@@ -142,7 +148,7 @@ class SheetReader(svg_scene.Reader):
         return name
 
     def _cap_height(self, font) -> float:
-        if WINDOWS_FONTS.get(self._families.get(id(font), "").lower()) == "arial.ttf":
+        if WINDOWS_FONTS.get(self._families.get(id(font), "").lower()) in ("arial.ttf", "arialbd.ttf"):
             return ARIAL_CAP
         if font.path not in self._caps:
             from fontTools.pens.boundsPen import BoundsPen

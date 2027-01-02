@@ -421,6 +421,7 @@ class TestDuplicateDrawing:
         ifc.run("group.assign_group", group="new_group", products=["new_drawing"]).should_be_called()
         ifc.run("group.assign_group", group="drawings_parent_group", products=["new_group"]).should_be_called()
         drawing.get_group_elements("group").should_be_called().will_return(["drawing", "annotation"])
+        drawing.is_cloud_of_a_memo("annotation").should_be_called().will_return(False)
         ifc.get_object("annotation").should_be_called().will_return("annotation_obj")
         geometry.duplicate_ifc_objects(["annotation_obj"]).should_be_called().will_return(
             ({"annotation": ["new_annotation"]}, None)

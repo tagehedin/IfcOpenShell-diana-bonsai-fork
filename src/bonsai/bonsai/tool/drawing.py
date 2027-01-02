@@ -2606,6 +2606,13 @@ class Drawing(bonsai.core.tool.Drawing):
         return tool.Blender.get_view3d_area() is not None
 
     @classmethod
+    def is_cloud_of_a_memo(cls, element: ifcopenshell.entity_instance) -> bool:
+        """fork: a revision cloud that belongs to a change memo (bim/module/revision)"""
+        from bonsai.bim.module.revision import clouds
+
+        return clouds.is_ours(element)
+
+    @classmethod
     def is_camera_orthographic(cls) -> bool:
         camera = bpy.context.scene.camera
         return True if (camera and camera.data.type == "ORTHO") else False
@@ -2799,6 +2806,9 @@ class Drawing(bonsai.core.tool.Drawing):
             obj.hide_set(was_hidden)
 
         cls.import_camera_props(drawing, camera.data)
+        from bonsai.bim.module.revision import clouds  # fork: not those of earlier change memos
+
+        clouds.hide_earlier(drawing)
 
     @classmethod
     def get_elements_in_camera_view(
@@ -3104,6 +3114,10 @@ class Drawing(bonsai.core.tool.Drawing):
 
         import ezdxf
 
+        from bonsai.bim.module.revision import clouds
+
+        clouds.freshen_at(svg_filepath)  # fork: the clouds of the last change memo
+
         SVG = "{http://www.w3.org/2000/svg}"
         IFC = "{http://www.ifcopenshell.org/ns}"
 
@@ -3380,6 +3394,9 @@ class Drawing(bonsai.core.tool.Drawing):
         import shutil
         import subprocess
 
+        from bonsai.bim.module.revision import clouds
+
+        clouds.freshen_at(svg_filepath)  # fork: the clouds of the last change memo
         # Each entry is the command prefix; the executable to check is the first token.
         candidates = [
             ["inkscape"],

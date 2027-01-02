@@ -390,7 +390,11 @@ def duplicate_drawing(
     ifc.run("group.assign_group", group=drawings_parent_group, products=[new_group])
     if should_duplicate_annotations:
         new_annotations: list[ifcopenshell.entity_instance] = []
-        annotation_objs = [ifc.get_object(a) for a in drawing_tool.get_group_elements(group) if a != drawing]
+        annotation_objs = [
+            ifc.get_object(a)
+            for a in drawing_tool.get_group_elements(group)
+            if a != drawing and not drawing_tool.is_cloud_of_a_memo(a)  # fork: what changed there is no change here
+        ]
         old_to_new, _ = geometry.duplicate_ifc_objects(annotation_objs)
         for new_elements in old_to_new.values():
             # Remove the Blender object, since we haven't actually activated the duplicated drawing

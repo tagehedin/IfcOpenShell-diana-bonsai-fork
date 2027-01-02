@@ -54,7 +54,7 @@ ALSO = {
     "Length": "measure mät längd", "Area": "measure mät yta", "Clear All": "measurements mått rensa",
     "Hide": "göm dölj", "Unhide All": "show visa", "Add Clipping Plane": "cut section snitt klipp", "Copy": "kopiera",
     "Dimension": "måttsätt mått", "Dimension Chain": "måttkedja mått", "Text": "skriv", "New View": "drawing ritning vy",
-    "Title Block": "namnruta stämpel", "Publish": "pdf print skriv ut", "Save": "spara", "Link IFC": "länka",
+    "Title Block": "namnruta stämpel", "Revision Cloud": "moln molning ändring revidering", "Cloud Around": "moln molning ändring", "New PM": "ändrings-pm ändring revidering change memo", "Drawing List": "ritningsförteckning handlingsförteckning", "Changes": "ändringar revideringar pm", "Publish": "pdf print skriv ut", "Save": "spara", "Link IFC": "länka",
     "Picture from Here": "image render perspective bild foto perspektiv", "Exploded View": "axonometry sprängskiss",
     "Daylight": "dagsljus ljus fönster df", "Energy": "energi u-värde u-value primärenergi klimatskal", "Fire": "brand utrymning brandcell",
     "Frame": "stomme trä betong dimensionering timber", "Work Out": "kostnad kalkyl pris cost", "Price List": "prislista",
@@ -94,7 +94,7 @@ PROJECT = (
 # the keys of the bars that open a row; what is in the row is offered instead
 WITH_ROWS = {
     "DRAWINGS": ("PLANS", "SECTIONS", "ELEVATIONS", "OTHERS", "ANNOTATE", "UPDATE", "NEW"),
-    "SHEETS": ("SHEETS", "WRITE", "NEW"),
+    "SHEETS": ("SHEETS", "WRITE", "NEW", "CHANGES"),
     "LINKS": (),
     "CLASHES": ("SETS", "ISSUES"),
     "ANALYSIS": (),

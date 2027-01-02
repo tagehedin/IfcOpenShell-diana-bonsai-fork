@@ -393,6 +393,8 @@ class AnnotationWriter:
         default_height = self.heights.get("", DEFAULT_TEXT_HEIGHT)
 
         def height_of(span) -> float:
+            if own := span.get("data-height-mm") or el.get("data-height-mm"):  # fork: it says so itself
+                return float(own)
             classes = (span.get("class", "") + " " + el.get("class", "")).split()
             return next((self.heights[c] for c in classes if c in self.heights), None) or default_height
 

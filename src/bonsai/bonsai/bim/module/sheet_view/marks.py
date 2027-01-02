@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Lines and texts drawn on the sheet itself: a frame around a note, a revision line, a heading over the views.
+"""Lines and texts drawn on the sheet itself: a frame around a note, a heading over the views, a revision cloud.
 
 Each is an object on the open sheet, so G, R, X, Shift+D, Ctrl+Z and Tab (the points of a line) work as usual. What
 belongs to the building goes into the drawing instead. Like the pictures they are kept as metadata on the IFC project,
@@ -34,17 +34,21 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
+from bonsai.bim.module.revision import cloud
+
 from . import placement, session
 from .svg_scene import SVG
 
 PROPERTY = "Linjer"
-KIND = "sheet_view_mark"  # on an object: "line" or "text"
+KIND = "sheet_view_mark"  # on an object: "line", "text" or "cloud"
 PEN, DASH, ARROW = "sheet_view_pen", "sheet_view_dash", "sheet_view_arrow"
 TEXT, HEIGHT = "sheet_view_text", "sheet_view_text_height"
 WIDTH = "sheet_view_text_width"  # of its column, mm; 0: lines are as long as they were typed
+MEMO = "sheet_view_memo"  # the number of the change memo a cloud belongs to, see revision/clouds.py
 PENS = (0.13, 0.18, 0.25, 0.35, 0.5, 0.7)
 DASHES = {"SOLID": "", "DASHED": "3 1.5", "DASHDOT": "8 1.5 0.5 1.5"}
 FONT = "Arial, Liberation Sans, sans-serif"
+CLOUD_FONT = "'OpenGost Type B TT', Arial, sans-serif"  # as in the drawings
 CAPITAL = 0.716  # of the font size, in Arial: a 2.5 mm text has capitals of 2.5 mm, as in CAD
 SPACING = 1.6  # from line to line, in text heights
 ABOVE = 0.0005  # over the views, so a click reaches the line and not the view behind it
@@ -88,6 +92,23 @@ def add_text(x: float, y: float, text: str, height: float = 2.5, turn: float = 0
     obj.rotation_euler.z = math.radians(turn)
     obj.matrix_world = Matrix.Translation(obj.location) @ Matrix.Rotation(math.radians(turn), 4, "Z")
     fit(obj)
+    return obj
+
+
+def add_cloud(points, tip=None, note: str = "", memo: str = "", height: float = 2.5, start=None):
+    """A revision cloud round these corners, with a line from start to a triangle at tip and the words after it."""
+    world = [session.to_world(*p) for p in points]
+    n = len(world)
+    edges = [(i, (i + 1) % n) for i in range(n)]
+    if tip is not None:
+        world += [session.to_world(*(start or cloud.start_of_line(list(points), tip))), session.to_world(*tip)]
+        edges.append((n, n + 1))
+    mesh = bpy.data.meshes.new("Revision Cloud")
+    mesh.from_pydata([p - world[0] for p in world], edges, [])
+    obj = _new("Revision Cloud", mesh, "cloud")
+    obj[TEXT], obj[HEIGHT], obj[MEMO] = note, height, memo
+    obj.location = world[0] + Vector((0, 0, ABOVE))
+    obj.matrix_world = Matrix.Translation(obj.location)
     return obj
 
 
@@ -193,6 +214,17 @@ def as_data(obj) -> list[dict]:
         if obj.get(WIDTH, 0.0) > 0:
             out["w"] = round(float(obj[WIDTH]), 3)
         return [out] if text.strip() else []
+    if obj[KIND] == "cloud":
+        from bonsai.bim.module.revision import clouds
+
+        place = clouds.Place([([session.to_paper(p) for p in points], closed) for points, closed in lines_of(obj)])
+        out = {"cloud": [[round(v, 3) for v in p] for p in place.outline], "h": round(float(obj.get(HEIGHT, 2.5)), 3)}
+        if place.tip:
+            out["start"], out["tip"] = ([round(v, 3) for v in p] for p in (place.start, place.tip))
+        for key, prop in (("note", TEXT), ("pm", MEMO)):
+            if text := str(obj.get(prop, "")).strip():
+                out[key] = text
+        return [out] if place.outline else []
     out = []
     for points, closed in lines_of(obj):
         data = {"points": [[round(v, 3) for v in session.to_paper(p)] for p in points], "pen": round(obj[PEN], 2)}
@@ -214,6 +246,8 @@ def build(the_sheet) -> None:
     for d in stored(the_sheet):
         if "text" in d:
             add_text(d["x"], d["y"], d["text"], d["h"], d.get("turn", 0.0), d.get("w", 0.0))
+        elif "cloud" in d:
+            add_cloud(d["cloud"], d.get("tip"), d.get("note", ""), d.get("pm", ""), d["h"], d.get("start"))
         else:
             add_line(d["points"], d.get("closed", False), d["pen"], d.get("dash", "SOLID"), d.get("arrow", False))
 
@@ -230,6 +264,11 @@ def _checked(d: dict) -> dict | None:
             if d.get("w"):
                 out["w"] = max(float(d["w"]), 0.0)
             return out if out["h"] > 0 else None
+        if "cloud" in d:
+            out = {"cloud": [[float(x), float(y)] for x, y in d["cloud"]], "h": float(d["h"])}
+            out.update({k: [float(d[k][0]), float(d[k][1])] for k in ("start", "tip") if d.get(k)})
+            out.update({k: str(d[k]) for k in ("note", "pm") if d.get(k)})
+            return out if out["h"] > 0 and len(out["cloud"]) > 1 else None
         out = {"points": [[float(x), float(y)] for x, y in d["points"]], "pen": float(d["pen"])}
         for key in ("closed", "arrow"):
             if d.get(key):
@@ -237,7 +276,7 @@ def _checked(d: dict) -> dict | None:
         if d.get("dash") in DASHES and d["dash"] != "SOLID":
             out["dash"] = d["dash"]
         return out if len(out["points"]) > 1 else None
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, IndexError):
         return None
 
 
@@ -268,8 +307,16 @@ def store(the_sheet, marks: list[dict]) -> bool:
 # --- as SVG: on screen, in the PDF and in the DXF --------------------------------------------------------------
 
 
+def _figure(d: dict) -> cloud.Figure:
+    return cloud.figure(d["cloud"], d.get("start"), d.get("tip"), d.get("note", ""), d["h"])
+
+
 def to_svg(d: dict, dx: float = 0.0, dy: float = 0.0) -> ET.Element:
     group = ET.Element(f"{SVG}g", {"data-type": "sheet-mark"})
+    if "cloud" in d:
+        group.set("transform", f"translate({-dx:.3f} {-dy:.3f})")
+        group.extend(cloud.svg(_figure(d), CLOUD_FONT))
+        return group
     if "text" in d:
         turn = f" rotate({-d['turn']:g})" if d.get("turn") else ""
         group.set("transform", f"translate({d['x'] - dx:.3f} {d['y'] - dy:.3f}){turn}")
@@ -305,10 +352,20 @@ def box(d: dict) -> tuple[float, float, float, float]:
         if not d.get("turn"):
             return d["x"] - d["h"], d["y"] - d["h"], d["x"] + w + d["h"], d["y"] + h + d["h"]
         return d["x"] - reach, d["y"] - reach, d["x"] + reach, d["y"] + reach
+    if "cloud" in d:
+        from . import display
+
+        font, size = display.font_for(CLOUD_FONT), d["h"] / cloud.CAPITAL
+        note = d.get("note", "")
+        x0, y0, x1, y1 = cloud.box(_figure(d), font.layout(note)[1] * size if font else len(note) * size * 0.6)
+        return x0 - 5, y0 - 5, x1 + 5, y1 + 5
     xs, ys = [p[0] for p in d["points"]], [p[1] for p in d["points"]]
     return min(xs) - 5, min(ys) - 5, max(xs) + 5, max(ys) + 5
 
 
 def add_to_svg(root: ET.Element, the_sheet) -> None:
+    from bonsai.bim.module.revision import clouds
+
     for d in stored(the_sheet):
-        root.append(to_svg(d))
+        if "cloud" not in d or clouds.index().mark_is_printed(the_sheet, d):
+            root.append(to_svg(d))

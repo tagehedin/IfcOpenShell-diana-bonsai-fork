@@ -1226,6 +1226,11 @@ class RevisionCloudDecorator(BaseDecorator):
     objecttype = "REVISION_CLOUD"
 
     def decorate(self, context, obj):
+        from bonsai.bim.module.revision import clouds
+
+        if clouds.is_ours(tool.Ifc.get_entity(obj)):  # fork: as it is printed
+            clouds.draw_view(self, context, obj)
+            return
         if obj.data.is_editmode:
             verts, idxs = self.get_editmesh_geom(obj)
         else:

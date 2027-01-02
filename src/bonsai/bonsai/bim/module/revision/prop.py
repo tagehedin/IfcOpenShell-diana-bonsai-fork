@@ -23,6 +23,8 @@ class BIMRevisionSheetChoice(bpy.types.PropertyGroup):
     sheet_id: IntProperty()
     label: StringProperty()
     chosen: BoolProperty(name="", default=False)
+    letters: StringProperty()
+    clouds: IntProperty()
 
 
 class BIMRevisionProperties(bpy.types.PropertyGroup):
@@ -30,3 +32,5 @@ class BIMRevisionProperties(bpy.types.PropertyGroup):
     new_date: StringProperty(name="Date", description="YYYY-MM-DD; empty = today")
     choices: CollectionProperty(type=BIMRevisionSheetChoice)
     active_issue: IntProperty()
+    active_choice: IntProperty()
+    without_words: IntProperty()

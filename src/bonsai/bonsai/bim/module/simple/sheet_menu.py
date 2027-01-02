@@ -26,7 +26,7 @@ import bpy
 import bonsai.tool as tool
 from bonsai.bim.module.sheet_view import draw_on_sheet, marks, pictures, session, up_to_date, views
 
-from . import card, menus, picture_menu, sheet_set
+from . import card, change_menu, menus, picture_menu, sheet_set
 from .menus import Tile
 
 MODE = "SHEETS"
@@ -37,6 +37,7 @@ BAR = (
     ("PICTURE", "Add Picture", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(3, 17), (9, 10), (14, 15), (17, 12), (21, 16)]]),
     ("WRITE", "Text and Lines", [[(4, 6), (4, 4), (14, 4), (14, 6)], [(9, 4), (9, 14)], [(7, 14), (11, 14)], [(4, 20), (20, 20)]]),
     ("NEW", "New Sheets", [PAPER, [(12, 9), (12, 17)], [(8, 13), (16, 13)]]),
+    ("CHANGES", "Changes", [[(6, 15), (3, 11), (6, 7), (9, 3), (14, 4), (19, 5), (21, 10), (18, 15), (12, 17), (6, 15)], [(16, 16), (20, 21)]]),
     ("PUBLISH", "Publish", [[(12, 15), (12, 3)], [(7, 8), (12, 3), (17, 8)], [(4, 14), (4, 20), (20, 20), (20, 14)]]),
     ("PANELS", "Panels", [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(9, 5), (9, 19)], [(5, 9), (7, 9)], [(5, 12), (7, 12)]]),
 )  # fmt: skip
@@ -109,7 +110,11 @@ def tiles(context, key: str) -> list[Tile]:
             Tile("Text", _run("fork_sheet_write")),
             Tile("Line", _run("fork_sheet_draw", shape="LINE")),
             Tile("Rectangle", _run("fork_sheet_draw", shape="RECTANGLE")),
+            Tile("Revision Cloud", _run("fork_sheet_draw_cloud"), "round a change"),
+            Tile("Cloud Around", _run("fork_sheet_draw_cloud", around=True), "what is selected"),
         ]
+    if key.startswith(change_menu.KEY):
+        return change_menu.tiles(context, key)
     if key == "NEW":
         left = len(sheet_set.waiting())
         every = [Tile("All Views on Sheets", _run("fork_simple_views_on_sheets"), f"{left} to place")] if left else []
@@ -132,7 +137,7 @@ def at_first() -> str:
 
 def strip(context) -> list[Tile]:
     if not is_open():
-        return []
+        return change_menu.strip()
     now = session.sheet()
     name = next((name for i, name in sheets() if i == now.id()), now.Name or "")
     out = [Tile(name, _run("fork_simple_sheet_name"), "Change its number and name")]
@@ -144,7 +149,7 @@ def strip(context) -> list[Tile]:
         what = "1 Old View" if old == 1 else f"{old} Old Views"
         about = "The model has changed since the views with an orange frame were drawn. Draw them again"
         out.append(Tile(f"Update {what}", _run("fork_sheet_views_update"), about, True))
-    return out
+    return out + change_menu.strip()
 
 
 def press(context, key: str, operator) -> None:
@@ -157,7 +162,7 @@ def press(context, key: str, operator) -> None:
     elif not ready(context, key):
         operator.report({"INFO"}, "Open a sheet first")
         menus.show(MODE, "SHEETS" if sheets() else "")
-    elif key in ("SHEETS", "WRITE", "NEW"):
+    elif key in ("SHEETS", "WRITE", "NEW", "CHANGES"):
         menus.show(MODE, key)
     else:
         name = {
@@ -197,6 +202,7 @@ ITEMS = {
     "SHEET_LARGEST": card.Item("Fill the Sheet", card.BUTTON, None, _do("fork_simple_largest_picture"), "As large as the paper has room for, in the middle"),
     "SHEET_CAPTION": card.Item("Width and Caption", card.BUTTON, None, _do("fork_simple_caption"), "Its width on paper, and the text under it"),
     "SHEET_COLUMN": card.Item("Size and Column", card.BUTTON, None, _do("fork_simple_text_size"), "Any height, and how wide its column is"),
+    "SHEET_CLOUD": card.Item("Edit Words", card.BUTTON, None, _do("fork_cloud_words"), "What has been changed. Also in the change memo"),
     "SHEET_TEXT": card.Item("Edit Text", card.BUTTON, None, _write, "Or double click it"),
 }  # fmt: skip
 PENS = {f"SHEET_PEN_{p}": card.Item(f"Pen {p:g}", card.BUTTON, None, _do("fork_sheet_mark_style", pen=p), "Thickness in mm") for p in marks.PENS}  # fmt: skip
@@ -237,6 +243,8 @@ def shown(context) -> card.Card | None:
         keys, title = ("SHEET_TEXT", *HEIGHTS, "SHEET_COLUMN"), "Text"
     elif active in draw_on_sheet.chosen(context, "line"):
         keys, title = (*PENS, *DASHES), "Line"
+    elif active in draw_on_sheet.chosen(context, "cloud"):
+        keys, title = ("SHEET_CLOUD",), "Revision Cloud"
     else:
         return None
     if len(chosen) > 1:
