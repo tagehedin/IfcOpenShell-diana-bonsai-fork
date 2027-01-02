@@ -2301,6 +2301,10 @@ class Drawing(bonsai.core.tool.Drawing):
     ) -> str:
         if not product:
             return text
+        if "{{fork." in text:  # fork
+            from bonsai.bim.module.drawing_tags import words
+
+            text = words.fill(text, product)
 
         for command in re.findall("``.+?``", text):
             original_command = command

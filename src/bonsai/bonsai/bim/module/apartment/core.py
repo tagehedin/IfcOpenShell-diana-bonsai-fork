@@ -140,6 +140,52 @@ def write_number(ifc_file, zone, number: str) -> None:
         _edit_pset(ifc_file, room, ROOM_PSET, {"Lägenhetsnummer": number or None})
 
 
+STORAGE_COUNTS = "Förråd i boarea"
+WALL_BETWEEN = 0.15  # m, half the thickest wall inside an apartment
+
+
+def storage_counts(ifc_file) -> bool:
+    """Whether the storage rooms inside an apartment are part of its living area in this project."""
+    projects = ifc_file.by_type("IfcProject")
+    value = ifcopenshell.util.element.get_pset(projects[0], PROJECT_PSET, STORAGE_COUNTS) if projects else None
+    return value is not False
+
+
+def set_storage_counts(ifc_file, counts: bool) -> None:
+    _edit_pset(ifc_file, ifc_file.by_type("IfcProject")[0], PROJECT_PSET, {STORAGE_COUNTS: counts})
+
+
+def living_area(rooms: list) -> float:
+    """BOA of one apartment in m²: its rooms with the walls between them. rooms: (floor outline, whether it counts). A
+    storage room that does not count leaves a hole, the walls around it stay."""
+    import shapely
+
+    def close(shape):
+        for r in (WALL_BETWEEN, -WALL_BETWEEN):
+            shape = shape.buffer(r, join_style="mitre", mitre_limit=3)
+        return shape
+
+    outlines = [p for p, _counts in rooms if p is not None and not p.is_empty]
+    if not outlines:
+        return 0.0
+    out = close(shapely.union_all(outlines))
+    if without := [p for p, counts in rooms if not counts and p is not None]:
+        out = out.difference(shapely.union_all(without))
+    return out.area
+
+
+def measure_living_areas(ifc_file, zones: list, outlines: dict) -> int:
+    """Writes BOA on the apartments where it has changed. outlines: room id -> floor outline in metres."""
+    every, changed = storage_counts(ifc_file), 0
+    for zone in zones:
+        rooms = [(outlines.get(r.id()), every or room_function(r) != "Förråd") for r in rooms_of(zone)]
+        area = round(living_area(rooms), 2)
+        if ifcopenshell.util.element.get_pset(zone, PSET, "BOA") != area:
+            _edit_pset(ifc_file, zone, PSET, {"BOA": area or None})
+            changed += 1
+    return changed
+
+
 def dissolve(ifc_file, zone) -> None:
     """Remove the apartment; its rooms stay. (_unassign removes the zone once it is empty: removing it a second
     time in the same transaction breaks Bonsai's undo.)"""

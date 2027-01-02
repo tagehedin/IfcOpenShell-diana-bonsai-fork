@@ -326,7 +326,7 @@ class AnnotationWriter:
                     self.count += 1
             for pts, closed in parse_path(el.get("d", "")):
                 self._polyline(_apply(m, pts), closed, layer, lt)
-                if not in_marker:
+                if not in_marker and "marker-end: none" not in (el.get("style") or ""):
                     self._markers(kind, m, pts, layer)
         elif tag in ("polyline", "polygon"):
             v = [float(n) for n in re.findall(_NUMBER, el.get("points", ""))]

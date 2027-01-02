@@ -23,7 +23,10 @@ drawing its doors, windows and walls too.
 
 from __future__ import annotations
 
+import json
+
 import bpy
+import ifcopenshell.util.element
 
 import bonsai.tool as tool
 from bonsai.bim.module.drawing_tags import autotag
@@ -31,9 +34,12 @@ from bonsai.bim.module.drawing_tags import autotag
 KINDS = (  # property, what autotag calls it
     ("doors", autotag.LITTERA),
     ("rooms", autotag.ROOM),
+    ("apartments", autotag.APARTMENT),
     ("walls", autotag.WALL),
     ("fire", autotag.FIRE),
 )
+CHOICES = "Choices"  # in EPset_AutoTag of the drawing: how its tags are written
+KEPT = ("own", "hinge", "large", "numbers", "decimals", "lines", "fire_walls")
 
 
 def now_in(drawing) -> tuple[set[str], bool]:
@@ -46,27 +52,98 @@ def now_in(drawing) -> tuple[set[str], bool]:
         if kind := autotag.tag_category(annotation):
             kinds.add(kind)
             if kind == autotag.LITTERA and not own:
-                own = "{{Tag}}" in autotag.current_literals(annotation)
+                own = any(t.startswith("{{Tag}}") for t in autotag.current_literals(annotation))
     return kinds, own
+
+
+def choices_of(drawing) -> dict:
+    try:
+        return json.loads(ifcopenshell.util.element.get_pset(drawing, autotag.PSET, CHOICES) or "{}")
+    except ValueError:
+        return {}
+
+
+def choices_of_another(drawing) -> dict:
+    """A new drawing is written as the last one of the same scale."""
+    scale = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing", "Scale")
+    for other in reversed(tool.Ifc.get().by_type("IfcAnnotation")):
+        if other.ObjectType == "DRAWING" and other != drawing and (found := choices_of(other)):
+            if ifcopenshell.util.element.get_pset(other, "EPset_Drawing", "Scale") == scale:
+                return found
+    return {}
+
+
+def wall_marks(drawing) -> list[str]:
+    """Of the walls a plan cuts."""
+    storey = tool.Drawing.get_drawing_target_view(drawing) == "PLAN_VIEW"
+    walls = [e for e in tool.Drawing.get_drawing_elements(drawing) if e.is_a("IfcWall")] if storey else []
+    return sorted({autotag.wall_mark(w) for w in walls} - {""})
+
+
+class WallMark(bpy.types.PropertyGroup):
+    """name: the mark"""
+
+    wanted: bpy.props.BoolProperty(description="Write this wall type's mark in the drawing", default=True)
 
 
 class Tags(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_simple_tags"
     bl_label = "Tags in This Drawing"
-    bl_description = "Mark doors, windows, rooms and walls with what the model says"
+    bl_description = "Mark doors, windows, rooms, apartments and walls with what the model says"
     bl_options = {"REGISTER", "UNDO", "INTERNAL"}
 
+    large: bpy.props.EnumProperty(
+        name="Text",
+        items=[
+            ("SMALL", "1.8 mm", "For plans at 1:100. Room names are 2.5 mm"),
+            ("LARGE", "2.5 mm", "For working drawings at 1:50. Rooms and apartments are written where there is room"),
+        ],
+        options={"SKIP_SAVE"},
+    )
     doors: bpy.props.BoolProperty(
         name="Doors and Windows", description="What is written at every door and window", options={"SKIP_SAVE"}
     )
     own: bpy.props.BoolProperty(
         name="Each One's Own Mark", description="D9-1-2 instead of the type's D9-1", options={"SKIP_SAVE"}
     )
-    rooms: bpy.props.BoolProperty(name="Rooms", description="Name, number and floor area", options={"SKIP_SAVE"})
-    walls: bpy.props.BoolProperty(name="Wall Types", description="Only in plans", options={"SKIP_SAVE"})
-    fire: bpy.props.BoolProperty(
-        name="Fire Class", description="At walls, doors and windows that have one, e.g. EI60", options={"SKIP_SAVE"}
+    hinge: bpy.props.BoolProperty(
+        name="Hinge Side", description="D9-1:H or D9-1:V after the mark of a door", options={"SKIP_SAVE"}
     )
+    rooms: bpy.props.BoolProperty(name="Rooms", description="Name, number and floor area", options={"SKIP_SAVE"})
+    numbers: bpy.props.EnumProperty(
+        name="Number",
+        items=[
+            ("ALL", "Every Room", ""),
+            ("STORAGE", "Storage Only", "The storage of an apartment gets the apartment's number: 1101F"),
+            ("NONE", "None", ""),
+        ],
+        options={"SKIP_SAVE"},
+    )
+    decimals: bpy.props.BoolProperty(
+        name="Area with a Decimal", description="7,4 m² instead of 7 m²", options={"SKIP_SAVE"}
+    )
+    apartments: bpy.props.BoolProperty(
+        name="Apartments", description="Number, type and living area, inside the entrance door", options={"SKIP_SAVE"}
+    )
+    storage: bpy.props.BoolProperty(
+        name="Storage Is Living Area",
+        description="Count the storage room inside an apartment in its living area. Holds for the whole project",
+        options={"SKIP_SAVE"},
+    )
+    walls: bpy.props.BoolProperty(name="Wall Types", description="Only in plans", options={"SKIP_SAVE"})
+    lines: bpy.props.EnumProperty(
+        name="Look",
+        items=[
+            ("BOX", "In a Box", "Beside the wall"),
+            ("LINE", "With a Line", "Where there is room, with a thin line to a dot in the wall"),
+        ],
+        options={"SKIP_SAVE"},
+    )
+    marks: bpy.props.CollectionProperty(type=WallMark, options={"SKIP_SAVE"})
+    fire: bpy.props.BoolProperty(
+        name="Fire Class", description="At doors and windows that have one, e.g. EI60", options={"SKIP_SAVE"}
+    )
+    fire_walls: bpy.props.BoolProperty(name="At Walls Too", default=True, options={"SKIP_SAVE"})
 
     @classmethod
     def poll(cls, context):
@@ -76,26 +153,67 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
         return True
 
     def invoke(self, context, event):
-        kinds, own = now_in(tool.Ifc.get_entity(context.scene.camera))
+        from bonsai.bim.module.apartment import core
+
+        drawing = tool.Ifc.get_entity(context.scene.camera)
+        kinds, own = now_in(drawing)
         usual = context.scene.BIMDrawingTagsProperties
+        choices = choices_of(drawing) or ({} if kinds else choices_of_another(drawing))
         for name, kind in KINDS:
-            setattr(self, name, kind in kinds if kinds else getattr(usual, "littera" if name == "doors" else name))
-        self.own = own if kinds else usual.own_marks
-        return context.window_manager.invoke_props_dialog(self, width=300, confirm_text="Tag")
+            setattr(self, name, kind in kinds if kinds else choices.get(name, getattr(usual, "littera" if name == "doors" else name, False)))  # fmt: skip
+        self.own = own if kinds else choices.get("own", usual.own_marks)
+        self.hinge, self.decimals = bool(choices.get("hinge")), bool(choices.get("decimals"))
+        self.large = "LARGE" if choices.get("large") else "SMALL"
+        self.numbers = choices.get("numbers", "ALL")
+        self.lines = "LINE" if choices.get("lines") else "BOX"
+        self.fire_walls = choices.get("fire_walls", True)
+        self.storage = core.storage_counts(tool.Ifc.get())
+        without = choices.get("without", [])
+        self.marks.clear()
+        for mark in wall_marks(drawing):
+            one = self.marks.add()
+            one.name, one.wanted = mark, mark not in without
+        return context.window_manager.invoke_props_dialog(self, width=340, confirm_text="Tag")
 
     def draw(self, context):
         column = self.layout.column()
+        column.row().prop(self, "large", expand=True)
+        column.separator()
+
+        def under(on: bool, *names: str):
+            for name in names:
+                row = column.row()
+                row.separator(factor=2)
+                row.active = on
+                row.prop(self, name)
+
         column.prop(self, "doors")
-        row = column.row()
-        row.separator(factor=2)
-        row.active = self.doors
-        row.prop(self, "own")
-        for name in ("rooms", "walls", "fire"):
-            column.prop(self, name)
+        under(self.doors, "own", "hinge")
+        column.prop(self, "fire")
+        under(self.fire, "fire_walls")
+        column.prop(self, "rooms")
+        under(self.rooms, "numbers", "decimals")
+        column.prop(self, "apartments")
+        under(self.apartments, "storage")
+        column.prop(self, "walls")
+        if self.marks:
+            under(self.walls, "lines")
+            row = column.row()
+            row.separator(factor=2)
+            row.active = self.walls
+            grid = row.grid_flow(row_major=True, columns=4, even_columns=True, align=True)
+            for one in self.marks:
+                grid.prop(one, "wanted", text=one.name, toggle=True)
         self.layout.label(text="Tags of a kind that is not ticked are taken away", icon="INFO")
 
     def _execute(self, context):
+        from bonsai.bim.module.apartment import core
+
+        ifc_file, drawing = tool.Ifc.get(), tool.Ifc.get_entity(context.scene.camera)
         usual = context.scene.BIMDrawingTagsProperties
+        if self.properties.is_property_set("storage") and self.storage != core.storage_counts(ifc_file):
+            core.set_storage_counts(ifc_file, self.storage)
+        without = sorted(m.name for m in self.marks if not m.wanted)
         options = autotag.Options(
             littera=self.doors,
             rooms=self.rooms,
@@ -105,7 +223,23 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
             fill_type_marks=usual.fill_type_marks,
             calculate_room_areas=usual.calculate_room_areas,
             take_away=True,
+            large=self.large == "LARGE",
+            hinge=self.hinge,
+            fire_walls=self.fire_walls,
+            numbers=self.numbers,
+            decimals=self.decimals,
+            apartments=self.apartments,
+            lines=self.lines == "LINE",
+            without=tuple(without),
         )
-        report = autotag.tag_drawing(tool.Ifc.get_entity(context.scene.camera), options)
+        choices = {name: getattr(options, {"own": "own_marks"}.get(name, name)) for name in KEPT}
+        choices |= {name: getattr(self, name) for name, _kind in KINDS} | {"without": without}
+        if choices != choices_of(drawing):
+            tool.Ifc.run(
+                "pset.edit_pset",
+                pset=autotag.pset_of(drawing),
+                properties={CHOICES: ifc_file.create_entity("IfcText", json.dumps(choices, ensure_ascii=False))},
+            )
+        report = autotag.tag_drawing(drawing, options)
         self.report({"INFO"}, report.message())
         return {"FINISHED"}

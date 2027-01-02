@@ -55,12 +55,13 @@ from mathutils import Matrix, Vector
 
 import bonsai.core.geometry
 import bonsai.tool as tool
+from bonsai.bim.module.drawing_tags import dot_leader, spots
 from bonsai.bim.module.littera.instances import is_own_mark
 
 PSET = "EPset_AutoTag"
 
-LITTERA, ROOM, WALL, FIRE = "LITTERA", "ROOM", "WALL", "FIRE"
-CATEGORIES = (LITTERA, ROOM, WALL, FIRE)
+LITTERA, ROOM, WALL, FIRE, APARTMENT = "LITTERA", "ROOM", "WALL", "FIRE", "APARTMENT"
+CATEGORIES = (LITTERA, ROOM, WALL, FIRE, APARTMENT)
 
 # Category -> (annotation type name, EPset_Annotation Classes, EPset_Annotation Symbol)
 STYLES = {
@@ -68,7 +69,10 @@ STYLES = {
     ROOM: ("Tagg rum", "regular", None),
     WALL: ("Tagg väggtyp", "small", "rectangle-tag"),
     FIRE: ("Tagg brandklass", "small", None),
+    APARTMENT: ("Tagg lägenhet", "regular", None),
 }
+# fork 2027-01-02: a category can be written in more than one way. The way is kept on the annotation type.
+LOOK, LARGE, LINES = "Look", "LARGE", "LINES"  # as the drawings of old; 2.5 mm; a line to a dot, not a box
 
 # Paper sizes in mm (drawing/data.py FONT_SIZES; rectangle-tag is 12 x 5 mm in symbols.svg).
 TEXT_HEIGHT_MM = {"small": 1.8, "regular": 2.5, "large": 3.5, "header": 5.0, "title": 7.0}
@@ -91,6 +95,19 @@ class Options:
     calculate_room_areas: bool = True
     own_marks: bool = False
     take_away: bool = False  # fork: the kinds not wanted are removed from the drawing (simple/tags.py)
+    # fork 2027-01-02, for working drawings:
+    large: bool = False  # every text 2.5 mm
+    hinge: bool = False  # D9-1:H
+    fire_walls: bool = True
+    numbers: str = "ALL"  # room numbers: ALL, STORAGE (with the apartment's: 1110F) or NONE
+    decimals: bool = False  # 7,4 m2, not 7
+    apartments: bool = False  # number, type and living area, in the hall
+    lines: bool = False  # wall types with a line to a dot, not in a box
+    without: tuple = ()  # wall type marks that are not written
+
+    def look(self, category: str) -> str:
+        words = [LARGE] if self.large and category not in (ROOM, APARTMENT) else []
+        return " ".join(words + ([LINES] if self.lines and category == WALL else []))
 
 
 @dataclass
@@ -100,6 +117,8 @@ class Target:
     literals: list[str]
     xy: tuple[float, float]  # drawing-plane (camera) coordinates, metres
     angle: float  # radians, in the drawing plane
+    line: list = field(default_factory=list)  # fork: a line from the text to this, seen from xy
+    align: str = "center"
 
 
 @dataclass
@@ -123,7 +142,9 @@ class Report:
         made = sum(self.created.values())
         parts = []
         if made:
-            names = {LITTERA: "type mark", ROOM: "room", WALL: "wall type", FIRE: "fire class"}
+            names = {
+                LITTERA: "type mark", ROOM: "room", WALL: "wall type", FIRE: "fire class", APARTMENT: "apartment"
+            }  # fmt: skip
             detail = ", ".join(f"{n} {names[c]}" for c, n in self.created.items() if n)
             parts.append(f"Added {made} tags ({detail}).")
         elif not self.taken_away:
@@ -310,6 +331,11 @@ def is_revit_id(tag: str) -> bool:
 
 
 def littera_literal(product: ifcopenshell.entity_instance, options: Options, report: Report) -> Optional[str]:
+    literal = _littera_literal(product, options, report)
+    return f"{literal}{{{{fork.hinge}}}}" if literal and options.hinge and product.is_a("IfcDoor") else literal
+
+
+def _littera_literal(product: ifcopenshell.entity_instance, options: Options, report: Report) -> Optional[str]:
     """The literal for a door/window/wall type mark, or None when there is no usable type mark."""
     if options.own_marks and is_own_mark(getattr(product, "Tag", None)):
         return "{{Tag}}"
@@ -352,16 +378,29 @@ def room_area_quantity(space: ifcopenshell.entity_instance) -> Optional[str]:
     return None
 
 
-def room_literals(space: ifcopenshell.entity_instance, area_quantity: Optional[str]) -> list[str]:
+def room_literals(
+    space: ifcopenshell.entity_instance, area_quantity: Optional[str], options: Optional[Options] = None
+) -> list[str]:
     lines = []
+    options = options or Options()
+    if options.numbers == "STORAGE" and _is_storage(space):
+        lines.append("{{fork.apartment}}F")
     if space.LongName:
         lines.append("{{LongName}}")
-    if space.Name:
+    if space.Name and options.numbers == "ALL":
         lines.append("{{Name}}")
-    if area_quantity:
+    if area_quantity and options.decimals:
+        lines.append("{{fork.area}}")
+    elif area_quantity:
         # Whole square metres with the Swedish unit style, as on Martin's A-40 plans ("13 m²").
         lines.append(f'``concat(round({{{{Qto_SpaceBaseQuantities.{area_quantity}}}}}, 1), " m²")``')
     return lines
+
+
+def _is_storage(space: ifcopenshell.entity_instance) -> bool:
+    from bonsai.bim.module.apartment import core
+
+    return core.room_function(space) == "Förråd" and core.apartment_of(space) is not None
 
 
 def calculate_room_areas(spaces: list[ifcopenshell.entity_instance]) -> int:
@@ -408,7 +447,12 @@ def filling_crosses_plan_cut(frame: Frame, element: ifcopenshell.entity_instance
 
 
 def opening_spot_plan(
-    frame: Frame, element: ifcopenshell.entity_instance, obj: bpy.types.Object, half_height: float, step: int = 0
+    frame: Frame,
+    element: ifcopenshell.entity_instance,
+    obj: bpy.types.Object,
+    half_height: float,
+    step: int = 0,
+    large: bool = False,
 ):
     """Door/window in a plan: just beyond the wall face on the element's local +Y side (the side
     Martin's A-40 tags sit on: 59 of 59 doors and 8 of 8 windows), centred on the opening, text
@@ -418,7 +462,7 @@ def opening_spot_plan(
     y_dir = frame.direction(obj, 1)
     if x_dir is None or y_dir is None:
         return None
-    face_y = hi.y
+    face_y, thickness = hi.y, 1.0
     # The plan symbol includes the door swing, so take the wall face from the host wall.
     host = host_wall(element)
     host_obj = tool.Ifc.get_object(host) if host else None
@@ -426,13 +470,16 @@ def opening_spot_plan(
         to_local = obj.matrix_world.inverted() @ host_obj.matrix_world
         ys = [(to_local @ Vector(c)).y for c in host_obj.bound_box]
         if max(ys) - min(ys) < 2.0:  # a sane wall thickness in the element's frame
-            face_y = max(ys)
+            face_y, thickness = max(ys), max(ys) - min(ys)
     face = frame.to_plane(obj.matrix_world @ Vector(((lo.x + hi.x) / 2, face_y, 0.0)))
     inner = frame.to_plane(obj.matrix_world @ Vector(((lo.x + hi.x) / 2, face_y - 0.01, 0.0)))
     outward = face - inner
     if outward.length > 1e-9:
         y_dir = outward.normalized()  # follows mirrored elements too
-    distance = frame.paper(GAP_MM) + half_height + step * 2 * half_height * 1.4
+    gap, apart = GAP_MM, 1.4
+    if large:  # fork: outside the casing of a door in a thin wall, and room between two lines
+        gap, apart = 3.75 if element.is_a("IfcDoor") and thickness < 0.15 else 1.5, 1.95
+    distance = frame.paper(gap) + half_height + step * 2 * half_height * apart
     p = face + y_dir * distance
     return (p.x, p.y), readable_angle(x_dir)
 
@@ -444,6 +491,36 @@ def above_spot(frame: Frame, obj: bpy.types.Object, half_height: float, step: in
     ys = [c.y for c in corners]
     y = max(ys) + frame.paper(GAP_MM) + half_height + step * 2 * half_height * 1.4
     return ((min(xs) + max(xs)) / 2, y), 0.0
+
+
+def free_stretches(obj: bpy.types.Object, wall: ifcopenshell.entity_instance, axis: int, margin: float) -> list:
+    """Where along a wall, in its own axes, there is no door, window or hole."""
+    lo, hi = local_bbox(obj)
+    blocked = []
+    inv = obj.matrix_world.inverted()
+    for rel in getattr(wall, "HasOpenings", []) or []:
+        opening = rel.RelatedOpeningElement
+        objs = [tool.Ifc.get_object(f.RelatedBuildingElement) for f in getattr(opening, "HasFillings", []) or []]
+        objs.append(tool.Ifc.get_object(opening))
+        for o in objs:
+            if not isinstance(o, bpy.types.Object):
+                continue
+            vals = [(inv @ (o.matrix_world @ Vector(c)))[axis] for c in o.bound_box]
+            blocked.append((min(vals), max(vals)))
+    segments = [(lo[axis], hi[axis])]
+    for b0, b1 in sorted(blocked):
+        b0, b1 = b0 - margin, b1 + margin
+        new = []
+        for s0, s1 in segments:
+            if b1 <= s0 or b0 >= s1:
+                new.append((s0, s1))
+                continue
+            if b0 > s0:
+                new.append((s0, b0))
+            if b1 < s1:
+                new.append((b1, s1))
+        segments = new
+    return segments
 
 
 def wall_spot_plan(
@@ -460,31 +537,7 @@ def wall_spot_plan(
     lo, hi = local_bbox(obj)
     axis = 0 if (hi.x - lo.x) >= (hi.y - lo.y) else 1
     across = 1 - axis
-    blocked = []
-    inv = obj.matrix_world.inverted()
-    for rel in getattr(wall, "HasOpenings", []) or []:
-        opening = rel.RelatedOpeningElement
-        objs = [tool.Ifc.get_object(f.RelatedBuildingElement) for f in getattr(opening, "HasFillings", []) or []]
-        objs.append(tool.Ifc.get_object(opening))
-        for o in objs:
-            if not isinstance(o, bpy.types.Object):
-                continue
-            vals = [(inv @ (o.matrix_world @ Vector(c)))[axis] for c in o.bound_box]
-            blocked.append((min(vals), max(vals)))
-    margin = frame.paper(0.5) + half_width
-    segments = [(lo[axis], hi[axis])]
-    for b0, b1 in sorted(blocked):
-        b0, b1 = b0 - margin, b1 + margin
-        new = []
-        for s0, s1 in segments:
-            if b1 <= s0 or b0 >= s1:
-                new.append((s0, s1))
-                continue
-            if b0 > s0:
-                new.append((s0, b0))
-            if b1 < s1:
-                new.append((b1, s1))
-        segments = new
+    segments = free_stretches(obj, wall, axis, frame.paper(0.5) + half_width)
     if segments:
         s0, s1 = max(segments, key=lambda s: s[1] - s[0])
         along = (s0 + s1) / 2
@@ -590,25 +643,31 @@ def wall_run_representatives(frame: Frame, walls: list, objs: dict) -> tuple[lis
 # --------------------------------------------------------------------------------------------
 
 
-def get_style_type(category: str, create: bool = True) -> Optional[ifcopenshell.entity_instance]:
+def get_style_type(category: str, create: bool = True, look: str = "") -> Optional[ifcopenshell.entity_instance]:
     ifc_file = tool.Ifc.get()
+    kind = "IfcAnnotation/TEXT_LEADER" if LINES in look else "IfcAnnotation/TEXT"
     for t in ifc_file.by_type("IfcTypeProduct"):
-        if (t.ApplicableOccurrence or "") != "IfcAnnotation/TEXT":
+        if (t.ApplicableOccurrence or "") != kind:
             continue
-        if ifcopenshell.util.element.get_pset(t, PSET, "Category") == category:
+        pset = ifcopenshell.util.element.get_pset(t, PSET) or {}
+        if pset.get("Category") == category and (pset.get(LOOK) or "") == look:
             return t
     if not create:
         return None
     name, classes, symbol = STYLES[category]
+    if LARGE in look:
+        name, classes = f"{name} 2,5", "regular"
+    if LINES in look:
+        name, classes, symbol = f"{name} med linje", f"{classes} {dot_leader.CLASS}", None
     t = tool.Ifc.run("root.create_entity", ifc_class="IfcTypeProduct", name=name)
-    t.ApplicableOccurrence = "IfcAnnotation/TEXT"
+    t.ApplicableOccurrence = kind
     pset = tool.Ifc.run("pset.add_pset", product=t, name="EPset_Annotation")
     props = {"Classes": classes}
     if symbol:
         props["Symbol"] = symbol
     tool.Ifc.run("pset.edit_pset", pset=pset, properties=props)
     pset = tool.Ifc.run("pset.add_pset", product=t, name=PSET)
-    tool.Ifc.run("pset.edit_pset", pset=pset, properties={"Category": category})
+    tool.Ifc.run("pset.edit_pset", pset=pset, properties={"Category": category} | ({LOOK: look} if look else {}))
     return t
 
 
@@ -655,15 +714,15 @@ def stored_placement(annotation: ifcopenshell.entity_instance, frame: Frame) -> 
     return m
 
 
+def pset_of(element: ifcopenshell.entity_instance) -> ifcopenshell.entity_instance:
+    found = ifcopenshell.util.element.get_pset(element, PSET, should_inherit=False)
+    return tool.Ifc.get().by_id(found["id"]) if found else tool.Ifc.run("pset.add_pset", product=element, name=PSET)
+
+
 def write_placement(annotation: ifcopenshell.entity_instance, matrix: Matrix) -> None:
     o, x = matrix.translation, matrix.to_3x3().col[0].normalized()
     value = f"{o.x:.4f} {o.y:.4f} {o.z:.4f} {x.x:.6f} {x.y:.6f} {x.z:.6f}"
-    pset = ifcopenshell.util.element.get_pset(annotation, PSET, should_inherit=False)
-    if pset:
-        pset_entity = tool.Ifc.get().by_id(pset["id"])
-    else:
-        pset_entity = tool.Ifc.run("pset.add_pset", product=annotation, name=PSET)
-    tool.Ifc.run("pset.edit_pset", pset=pset_entity, properties={"Placement": value})
+    tool.Ifc.run("pset.edit_pset", pset=pset_of(annotation), properties={"Placement": value})
 
 
 def placements_differ(frame: Frame, a: Matrix, b: Matrix) -> bool:
@@ -704,8 +763,8 @@ def remove_tag(annotation: ifcopenshell.entity_instance) -> None:
         tool.Ifc.run("root.remove_product", product=annotation)
 
 
-def set_tag_literals(obj: bpy.types.Object, literals: list[str]) -> None:
-    tool.Drawing.edit_text_literals(obj, [{"Literal": text, "BoxAlignment": "center"} for text in literals])
+def set_tag_literals(obj: bpy.types.Object, literals: list[str], align: str = "center") -> None:
+    tool.Drawing.edit_text_literals(obj, [{"Literal": text, "BoxAlignment": align} for text in literals])
 
 
 def refresh_text_display(obj: bpy.types.Object) -> None:
@@ -717,6 +776,19 @@ def refresh_text_display(obj: bpy.types.Object) -> None:
     DecoratorData.data.pop(obj.name, None)
 
 
+def leader_curve(frame: Frame, target: Target) -> bpy.types.Curve:
+    """The line of a tag in the tag's own axes: from its text to what it is about."""
+    curve = bpy.data.curves.new("TEXT_LEADER", "CURVE")
+    curve.dimensions = "3D"
+    c, s = math.cos(target.angle), math.sin(target.angle)
+    spline = curve.splines.new("POLY")
+    spline.points.add(len(target.line))
+    for p, (x, y) in zip(spline.points, [target.xy, *target.line]):
+        x, y = x - target.xy[0], y - target.xy[1]
+        p.co = (x * c + y * s, y * c - x * s, 0.0, 1.0)
+    return curve
+
+
 def create_tag(
     frame: Frame,
     drawing: ifcopenshell.entity_instance,
@@ -725,18 +797,26 @@ def create_tag(
     target: Target,
 ) -> ifcopenshell.entity_instance:
     ifc_file = tool.Ifc.get()
-    obj = bpy.data.objects.new("TEXT", None)
+    kind, curve = ("TEXT_LEADER", leader_curve(frame, target)) if target.line else ("TEXT", None)
+    obj = bpy.data.objects.new(kind, curve)
     obj.matrix_world = frame.tag_matrix(target.xy, target.angle)
     collection = tool.Blender.get_object_bim_props(frame.camera).collection
     (collection or bpy.context.scene.collection).objects.link(obj)
 
-    element = tool.Ifc.run("root.create_entity", ifc_class="IfcAnnotation", predefined_type="TEXT", name="TEXT")
+    element = tool.Ifc.run("root.create_entity", ifc_class="IfcAnnotation", predefined_type=kind, name=kind)
     tool.Root.set_object_name(obj, element)
     tool.Ifc.link(element, obj)
-    items = [tool.Drawing.add_literal(Literal=text, BoxAlignment="center") for text in target.literals]
+    items = [tool.Drawing.add_literal(Literal=text, BoxAlignment=target.align) for text in target.literals]
+    if curve:
+        places = [tuple(c / frame.unit_scale for c in p.co[:2]) for p in curve.splines[0].points]
+        polyline = ifc_file.createIfcPolyline([ifc_file.createIfcCartesianPoint(p) for p in places])
+        items.insert(0, ifc_file.createIfcGeometricCurveSet([polyline]))
     # Same shape as upstream's IfcTextLiteral representation (api/geometry/add_representation).
     representation = ifc_file.createIfcShapeRepresentation(context, context.ContextIdentifier, "Annotation3D", items)
     tool.Ifc.run("geometry.assign_representation", product=element, representation=representation)
+    if curve:
+        curve.name = tool.Loader.get_mesh_name(representation)
+        tool.Ifc.link(representation, curve)
     bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
     tool.Ifc.run("type.assign_type", related_objects=[element], relating_type=style_type)
     tool.Ifc.run("drawing.assign_product", relating_product=target.product, related_object=element)
@@ -828,6 +908,7 @@ def collect_targets(
     skipped.update(s.id() for s in spaces if s.id() in hand_tagged)
 
     targets: list[Target] = []
+    walls = [w for w in walls if not options.without or wall_mark(w) not in options.without]
     half = {c: style_half_height(frame, styles.get(c), c) for c in CATEGORIES}
 
     room_points = {}
@@ -839,7 +920,7 @@ def collect_targets(
 
     def opening_spot(e, cat, step):
         if is_plan:
-            return opening_spot_plan(frame, e, objs[e], half[cat], step)
+            return opening_spot_plan(frame, e, objs[e], half[cat], step, options.large)
         return above_spot(frame, objs[e], half[cat], step)
 
     if options.littera:
@@ -858,13 +939,16 @@ def collect_targets(
             if not literal:
                 report.walls_without_mark += 1
                 continue
+            if options.lines:
+                targets.append(Target(w, WALL, [literal], (0.0, 0.0), 0.0, line=[(0.0, 0.0)]))  # placed by spots.py
+                continue
             half_width = frame.paper(6.0)  # rectangle-tag is 12 mm wide
             spot = wall_spot_plan(frame, objs[w], w, half[WALL], half_width, rooms_polygons, 0)
             if spot:
                 targets.append(Target(w, WALL, [literal], *spot))
 
     if options.fire and (is_plan or is_section):
-        for e in doors_windows + walls:
+        for e in doors_windows + (walls if options.fire_walls else []):
             literal = fire_literal(e)
             if not literal:
                 continue
@@ -893,18 +977,44 @@ def collect_targets(
             area = room_area_quantity(s)
             if not area:
                 report.rooms_without_area += 1
-            literals = room_literals(s, area)
+            literals = room_literals(s, area, options)
             if not literals or room_points.get(s) is None:
                 continue
             x, y = room_points[s]
             # centre the block of lines on the label point (lines run downwards, 1 em apart)
             y += (len(literals) - 1) * half[ROOM]
             targets.append(Target(s, ROOM, literals, (x, y), 0.0))
+    if options.apartments and is_plan:
+        for s in apartment_rooms([s for s in spaces if room_points.get(s) is not None]):
+            lines = ["{{fork.apartment}}", "{{fork.apartment_type}}", "{{fork.apartment_area}}"]
+            targets.append(Target(s, APARTMENT, lines, room_points[s], 0.0))
     if options.fire and not (is_plan or is_section):
         report.notes.append("Fire classes are tagged in plans and sections only.")
     report.skipped_hand_tagged = len(skipped)
     report.short_wall_runs = short_runs
     return targets
+
+
+def wall_mark(wall: ifcopenshell.entity_instance) -> str:
+    element_type = ifcopenshell.util.element.get_type(wall)
+    return (element_type.Tag or element_type.Name or "") if element_type is not None else ""
+
+
+def apartment_rooms(spaces: list) -> list:
+    """The room where an apartment's number is written: its hall, else its largest room."""
+    from bonsai.bim.module.apartment import core
+
+    homes: dict = {}
+    for space in spaces:
+        if (zone := core.apartment_of(space)) is not None:
+            homes.setdefault(zone, []).append(space)
+
+    def rank(space) -> tuple:
+        name = room_area_quantity(space)
+        area = ifcopenshell.util.element.get_pset(space, "Qto_SpaceBaseQuantities", name) if name else 0.0
+        return core.room_function(space) in ("Hall", "Entré"), area or 0.0
+
+    return [max(rooms, key=rank) for rooms in homes.values()]
 
 
 def shifted(frame: Frame, target: Target, distance: float):
@@ -923,6 +1033,17 @@ def shifted(frame: Frame, target: Target, distance: float):
     return (p.x, p.y), a
 
 
+def measure_apartments(rooms: list) -> None:
+    """Their living area, as the apartments are now."""
+    from bonsai.bim.module.apartment import core
+    from bonsai.bim.module.rooms import rooms_core
+
+    ifc_file = tool.Ifc.get()
+    zones = [core.apartment_of(r) for r in rooms]
+    shapes = rooms_core.build_shapes(ifc_file, [r for z in zones for r in core.rooms_of(z)])
+    core.measure_living_areas(ifc_file, zones, {k: rooms_core.footprint(v)[0] for k, v in shapes.items()})
+
+
 def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Report:
     report = Report()
     camera = tool.Ifc.get_object(drawing)
@@ -932,8 +1053,11 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
         report.notes.append("This drawing has no annotation group; nothing was tagged.")
         return report
 
-    wanted = {LITTERA: options.littera, ROOM: options.rooms, WALL: options.walls, FIRE: options.fire}
-    styles = {c: get_style_type(c, create=wanted[c]) for c in CATEGORIES}
+    wanted = {
+        LITTERA: options.littera, ROOM: options.rooms, WALL: options.walls, FIRE: options.fire,
+        APARTMENT: options.apartments,
+    }  # fmt: skip
+    styles = {c: get_style_type(c, wanted[c], options.look(c)) for c in CATEGORIES}
 
     # What the drawing already has
     ours: dict[tuple[int, str], list] = {}
@@ -955,6 +1079,9 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
 
     targets = collect_targets(frame, drawing, options, report, styles, hand_tagged)
     by_key = {(t.product.id(), t.category): t for t in targets}
+    if options.apartments:
+        measure_apartments([t.product for t in targets if t.category == APARTMENT])
+    settled = spots.settle(frame, drawing, [t for t in targets if spots.is_free(t, options)], ours, options)
 
     for key, annotations in ours.items():
         target = by_key.get(key)
@@ -968,6 +1095,10 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
                     else:
                         report.taken_away += 1
             continue
+        if target.line and annotations[0].ObjectType != "TEXT_LEADER" or not target.line and annotations[0].ObjectType == "TEXT_LEADER":  # fmt: skip
+            for annotation in annotations:  # from a box to a line, or back
+                remove_tag(annotation)
+            continue
         keep, extra = annotations[0], annotations[1:]
         for annotation in extra:  # never two tags of one kind for one element
             remove_tag(annotation)
@@ -975,8 +1106,18 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
         obj = tool.Ifc.get_object(keep)
         if not isinstance(obj, bpy.types.Object):
             continue
+        if ifcopenshell.util.element.get_type(keep) != styles[key[1]]:
+            tool.Ifc.run("type.assign_type", related_objects=[keep], relating_type=styles[key[1]])
+            refresh_text_display(obj)
+        if key in settled:  # it stands where there was room for it
+            del by_key[key]
+            if current_literals(keep) != target.literals:
+                set_tag_literals(obj, target.literals, target.align)
+                refresh_text_display(obj)
+                report.updated_text += 1
+            continue
         if current_literals(keep) != target.literals:
-            set_tag_literals(obj, target.literals)
+            set_tag_literals(obj, target.literals, target.align)
             refresh_text_display(obj)
             report.updated_text += 1
         if is_hand_moved(frame, obj, keep):

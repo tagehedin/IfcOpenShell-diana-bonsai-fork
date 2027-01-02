@@ -856,6 +856,11 @@ class SvgWriter:
                 draw_simple_edge_annotation(*edge.vertices[:])
 
     def draw_leader_annotation(self, obj: bpy.types.Object) -> None:
+        from bonsai.bim.module.drawing_tags import dot_leader
+
+        if dot_leader.applies(obj):  # fork
+            dot_leader.draw_svg(self, obj)
+            return
         self.draw_line_annotation(obj)
         spline = obj.data.splines[0]
         spline_points = spline.bezier_points if spline.bezier_points else spline.points

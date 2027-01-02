@@ -1021,6 +1021,11 @@ class LeaderDecorator(BaseDecorator):
         return (obj.matrix_world @ spline_points[0].co).to_3d()
 
     def decorate(self, context, obj):
+        from bonsai.bim.module.drawing_tags import dot_leader
+
+        if dot_leader.applies(obj):  # fork: a thin line to a dot, e.g. a wall's type mark
+            dot_leader.draw_view(self, context, obj)
+            return
         self.draw_arrow(context, obj)
         self.draw_text(context, obj, self.get_spline_end(obj))
 

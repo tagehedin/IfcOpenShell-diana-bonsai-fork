@@ -137,6 +137,7 @@ classes = (
     *answers.CLASSES,
     sheet_set.ViewsOnSheets,
     drawing_menu.UpdateDrawings,
+    tags.WallMark,
     tags.Tags,
     drawing_menu.DrawingRow,
     drawing_menu.DrawingDetailsProps,
