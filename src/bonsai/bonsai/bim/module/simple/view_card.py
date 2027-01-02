@@ -479,7 +479,7 @@ class LookMenu(bpy.types.Menu):
         self.layout.operator(drawing_standard.StandardLook.bl_idname, text="Standard Look", icon=standard)
         self.layout.operator_context = "INVOKE_DEFAULT"
         self.layout.operator("bim.fork_line_weights", text="Lines and Dimensions", icon="BLANK1")
-        self.layout.operator("bim.fork_layer_colours", text="Layer Colours", icon="BLANK1")
+        self.layout.operator("bim.fork_layer_colours", text="Layer Colours and Strength", icon="BLANK1")
         self.layout.operator(DrawingDepth.bl_idname, text="How Far It Sees", icon="BLANK1")
         self.layout.operator_context = "EXEC_DEFAULT"
         if _like(_open()):

@@ -31,7 +31,7 @@ LARGEST = 3000  # objects that are selected: what comes above that is not looked
 _seen: tuple = (None, 0.0, None)
 
 ONE = ("BLOCK_EDIT", "BLOCK_MIRROR", "BLOCK_TURN", "BLOCK_ANOTHER", "BLOCK_UNIQUE", "BLOCK_ORIGIN", "BLOCK_DISSOLVE")
-LOOK = ("ANOTHER", "READ", "HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # of an element in a copy
+LOOK = ("PIECE_RENEW", "ANOTHER", "READ", "HIDE", "HIDE_CLASS", "CLIP", "MEASURE")  # of an element in a copy
 
 
 def forget() -> None:

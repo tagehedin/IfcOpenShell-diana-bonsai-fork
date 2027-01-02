@@ -71,12 +71,13 @@ TAGS = {
 STUDS = ("regel", "reglar", "stud", "träsyll", "framing")
 WOOL = ("mineralull", "stenull", "glasull", "isoler", "insul", "wool")
 STEEL = ("stål", "steel", "metal")
+WOOD = ("trä", "wood", "timber")
 BOARDS = ("plywood", "osb")
 
 
 def colour_of(name: str) -> str | None:
-    """What a layer of this material is filled with where it is cut. Insulation alone is left white: a facade would
-    otherwise be one large field of colour."""
+    """What a layer of this material is filled with where it is cut. Insulation alone, and studs that are not said to be
+    of steel or wood, are left white: a facade would otherwise be one large field of colour."""
     name = (name or "").casefold()
     has = lambda words: any(w in name for w in words)
     if has(BOARDS):
@@ -85,7 +86,7 @@ def colour_of(name: str) -> str | None:
         return None
     if has(WOOL):
         return "#fdefde" if re.search(r"(?<!\d)45(?!\d)", name) else "#ffff80"
-    return "#c0c0c0" if has(STEEL) else "#fdefde"
+    return "#c0c0c0" if has(STEEL) else "#fdefde" if has(WOOD) else None
 
 
 def _stored(file) -> dict:

@@ -58,18 +58,17 @@ from mathutils import Vector
 import bonsai.tool as tool
 from bonsai.bim.module.cad2 import (
     above_cut,
+    cut_joints,
     fire_cells,
     fire_lines,
     ground_line,
     layer_colours,
     layer_keys,
-    linked_joints,
     plan_floor,
     plot_styles,
     presentation,
     room_lines,
     wall_joints,
-    wall_layers,
 )
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 from bonsai.bim.module.furniture import symbols as furniture_symbols
@@ -1338,7 +1337,6 @@ def compute_drawing_lines(
     depsgraph = bpy.context.evaluated_depsgraph_get()
     per_layer: dict[str, list[np.ndarray]] = {}
     linked_walls: list[np.ndarray] = []
-    linked_cuts: list[tuple] = []
     cons: dict[str, sqlite3.Connection] = {}
     _set_phase(camera)
     n_objects = 0
@@ -1369,9 +1367,10 @@ def compute_drawing_lines(
     suffix = ""  # "@<aci>" for lines of a link with a print colour
     patterns = surface_patterns.View(tool.Ifc.get_entity(camera) if tool.Ifc.get() else None, point, normal)
 
-    fills = None
+    fills = layer_colours.Fills(drawing, point, normal, axis_x, axis_y)
     if fills_out is not None:
-        fills_out.append(fills := layer_colours.Fills(drawing, point, normal, axis_x, axis_y))
+        fills_out.append(fills)
+    cut = cut_joints.Cut(fills)  # fork 2027-01-02: walls, floors and columns, put together by their materials
 
     def add(name: str, seg: np.ndarray, sil: bool = False) -> None:
         name += suffix
@@ -1609,6 +1608,13 @@ def compute_drawing_lines(
             if lo < 0 < hi:
                 seg, tri_idx = slice_mesh(co, tris, matrix, point, normal)
                 tri_elem = elem[tri_idx]
+                joined = False
+                if not is_link_chunk and entity is not None and curves[0] is None:
+                    status = layer_keys.tag(_entity_tag(entity))
+                    try:
+                        joined = cut.add(entity, f"{stems[0]}-cut", f"{stems[0]}-projection", status, seg, matrix)
+                    except Exception as e:  # an odd body must never stop a drawing
+                        print(f"Layers that are cut: {obj.name}: {e!r}")
                 for e in np.unique(tri_elem):
                     whole = None  # in an elevation: the earth without the holes for floors and pavings
                     if curves[e] is not None and curves[e] >= 0 and stems[e]:
@@ -1618,9 +1624,18 @@ def compute_drawing_lines(
                             whole = ground_line.outline(earth, point, axis_x)
                         line = ground_line.surface(seg[tri_elem == e], wco[tris[tri_idx[tri_elem == e]]], own, matrix)
                         add(f"{layer_keys.GROUND_STEM}{stems[e][stems[e].find(layer_keys.TAG) :]}-cut", line)
-                    elif is_link_chunk and stems[e] and stems[e].startswith("IfcWall"):
-                        linked_walls.append(seg[tri_elem == e])
-                        linked_cuts.append(((f"{stems[e]}-cut{suffix}", bool(as_silhouette)), seg[tri_elem == e]))
+                    elif joined:
+                        pass
+                    elif is_link_chunk and stems[e] and cut.takes(stems[e]):
+                        of_e = seg[tri_elem == e]
+                        if stems[e].startswith("IfcWall"):
+                            linked_walls.append(of_e)
+                        status = stems[e][i:] if (i := stems[e].find(layer_keys.TAG)) >= 0 else ""
+                        key = f"{stems[e]}-cut{suffix}"
+                        if not cut.add_linked(
+                            stems[e], key, bool(as_silhouette), status, of_e, obj["guids"][e], obj["db"]
+                        ):
+                            add(f"{stems[e]}-cut", of_e, sil=bool(as_silhouette))
                     elif wall_kind is None:
                         add(f"{stems[e]}-cut", seg[tri_elem == e], sil=bool(as_silhouette))
                     else:
@@ -1637,18 +1652,12 @@ def compute_drawing_lines(
                         surfaces_out.add_cut(
                             seg[of_e], point, normal, axis_x, axis_y, stems[e], mesh, np.unique(poly[tri_idx[of_e]])
                         )
-                if fills is not None and not is_link_chunk:
+                if not is_link_chunk and not joined:
                     try:
                         fills.add(entity, seg, matrix)
                     except Exception as e:  # a colour must never stop a drawing
                         print(f"Layer colours: {obj.name}: {e!r}")
                 if not is_link_chunk and entity is not None and entity.is_a("IfcWall"):
-                    # the thin lines between the wall's material layers, inside its cut (cad2/wall_layers.py);
-                    # on the projection layer: thin pen, as Revit plans draw them
-                    add(
-                        f"{stems[0]}-projection",
-                        wall_layers.layer_lines(entity, seg, matrix) - normal * PROJECTION_LIFT,
-                    )
                     # a fire compartment boundary: a line along the wall's middle (cad2/fire_lines.py)
                     ei = fire_lines.rating(entity)
                     if ei:
@@ -1705,16 +1714,15 @@ def compute_drawing_lines(
                     add(f"{stems[e]}-projection", seg[seg_elem == e])
             n_elems += len(stems) + 1
         suffix = ""
+        cut.solve(cons)
+        between_layers = []
+        for key, seg, thin, outlined in cut.lines():
+            if thin:
+                between_layers.append((key, seg - normal * PROJECTION_LIFT))
+            else:
+                add(key, seg, sil=outlined)
         for name, parts in wall_parts.items():
-            joined = _without_joints(parts, axis_x, axis_y)
-            if name == "cut":
-                try:
-                    joined, linked_cuts = linked_joints.trim(list(joined), linked_cuts, point, axis_x, axis_y)
-                except Exception as e:  # odd outlines must never stop a drawing
-                    print(f"Joints with linked walls: {e!r}")
-                for (key, outlined), seg in linked_cuts:
-                    add(key, seg, sil=outlined)
-            for stem, seg in joined:
+            for stem, seg in _without_joints(parts, axis_x, axis_y):
                 if name == "projection":
                     seg = clip_to_depth(seg, point, normal, depth)[0] - normal * PROJECTION_LIFT
                 add(f"{stem}-{name}", seg)
@@ -1816,6 +1824,13 @@ def compute_drawing_lines(
                 seg, seg_elem = seg[keep], seg_elem[keep]
                 for e in np.unique(seg_elem):
                     add(f"{stems[e]}-projection", seg[seg_elem == e], sil=sil_job is not None)
+        for name, parts in per_layer.items():
+            if name.split("@")[0].endswith("-projection") and cut.takes(name):
+                per_layer[name] = [
+                    cut.outside(np.concatenate(parts).reshape(-1, 2, 3)).reshape(-1, 3).astype(np.float32)
+                ]
+        for key, seg in between_layers:
+            add(key, seg)
     finally:
         for con in cons.values():
             con.close()
@@ -1839,12 +1854,12 @@ def compute_drawing_lines(
         wall_cuts = [a for k, a in result.items() if split_layer_key(k)[0].startswith("IfcWall") and k.endswith("-cut")]
         if wall_cuts:
             cuts = np.concatenate(wall_cuts).reshape(-1, 2, 3)
-            past = 0.0
+            past, bodies = 0.0, cut.covered("IfcWall")
             if fire_lines.looks()[1] and (scale := tool.Drawing.get_diagram_scale(camera)):
                 past = fire_lines.PAST / 1000 / (tool.Drawing.get_scale_ratio(scale["Scale"]) or 1.0)
             for k in fire_keys:
                 seg = result[k].reshape(-1, 2, 3)
-                seg = fire_lines.extend_through_walls(seg, cuts, point, normal, axis_x, axis_y, past)
+                seg = fire_lines.extend_through_walls(seg, cuts, point, normal, axis_x, axis_y, past, bodies)
                 result[k] = seg.reshape(-1, 3).astype(np.float32)
     n_cut = sum(len(a) for k, a in result.items() if split_layer_key(k)[0].endswith("-cut")) // 2
     n_proj = sum(len(a) for k, a in result.items() if split_layer_key(k)[0].endswith("-projection")) // 2

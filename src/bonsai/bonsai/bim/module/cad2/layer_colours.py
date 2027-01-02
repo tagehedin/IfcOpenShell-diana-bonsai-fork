@@ -33,6 +33,7 @@ import numpy as np
 from lxml import etree
 
 import bonsai.tool as tool
+from bonsai.bim.module.cad2 import strength
 from bonsai.bim.module.surface_pattern import core as stored
 
 MATERIAL_PSET, MATERIAL_PROP = "AS_Snittfärg", "Färg"
@@ -270,6 +271,13 @@ class ForkLayerColour(bpy.types.PropertyGroup):
     colour: bpy.props.FloatVectorProperty(
         name="Colour", subtype="COLOR_GAMMA", size=3, min=0, max=1, default=(1, 1, 1), update=_picked
     )
+    strength: bpy.props.IntProperty(
+        name="Strength",
+        description="Where two elements meet in a drawing, the material with the higher number goes on and the other "
+        "one stops. The same material on both sides becomes one",
+        min=0,
+        max=strength.MOST,
+    )
 
 
 class BIM_UL_fork_layer_colours(bpy.types.UIList):
@@ -280,6 +288,9 @@ class BIM_UL_fork_layer_colours(bpy.types.UIList):
         sub = row.row()
         sub.scale_x = 0.5
         sub.prop(item, "colour", text="")
+        sub = row.row()
+        sub.scale_x = 0.55
+        sub.prop(item, "strength", text="")
 
 
 def in_layers(file) -> list:
@@ -299,10 +310,10 @@ def in_layers(file) -> list:
 
 class LayerColours(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_layer_colours"
-    bl_label = "Layer Colours"
+    bl_label = "Layer Colours and Strength"
     bl_description = (
-        "Fill insulation, studs and boards with a colour each where plans and sections cut them. The colour belongs to "
-        "the material, so every wall and floor with it gets the same"
+        "What plans and sections do with the materials that they cut: the colour they are filled with, and which one "
+        "goes on where two walls meet. Both belong to the material, so every wall and floor with it gets the same"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -327,12 +338,13 @@ class LayerColours(bpy.types.Operator, tool.Ifc.Operator):
             row.name, row.material = material.Name or "Unnamed", material.id()
             row.colour = _rgb(now.get(material.id()) or usual(row.name))
             row.on = material.id() in now
+            row.strength = strength.of(material)
         _filling = False
         self.shown = is_shown(self._drawing(context))
         if not len(self.rows):
             self.report({"INFO"}, "No wall or floor has a material yet")
             return {"CANCELLED"}
-        return context.window_manager.invoke_props_dialog(self, width=380, confirm_text="Use These Colours")
+        return context.window_manager.invoke_props_dialog(self, width=440, confirm_text="Use These")
 
     @staticmethod
     def _drawing(context):
@@ -342,7 +354,8 @@ class LayerColours(bpy.types.Operator, tool.Ifc.Operator):
 
     def draw(self, context):
         layout = self.layout
-        layout.label(text="Tick what is filled where it is cut:")
+        layout.label(text="Tick what is filled where it is cut.")
+        layout.label(text="Where two walls meet, the higher number goes on and the lower one stops.")
         layout.template_list(
             "BIM_UL_fork_layer_colours", "", self, "rows", self, "chosen", rows=min(14, len(self.rows))
         )
@@ -359,6 +372,9 @@ class LayerColours(bpy.types.Operator, tool.Ifc.Operator):
                 material = file.by_id(row.material)
                 white = NONE if drawing_standard.is_on(file) and drawing_standard.colour_of(material.Name) else None
                 set_colour(file, material, wanted or white)
+            if row.strength != strength.of(material := file.by_id(row.material)):
+                usual_one = row.strength == strength.usual(material.Name)
+                strength.write(file, material, None if usual_one else row.strength)
         if drawing is not None and is_shown(drawing) != self.shown:
             set_shown(file, drawing, self.shown)
         if drawing is not None:

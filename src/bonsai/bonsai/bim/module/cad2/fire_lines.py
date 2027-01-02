@@ -179,11 +179,13 @@ def extend_through_walls(
     axis_x: np.ndarray,
     axis_y: np.ndarray,
     past: float = 0.0,
+    bodies=None,
 ) -> np.ndarray:
     """Boundary lines (N,2,3) run on through the walls they meet, to the far face: a boundary between two
     flats ends on the facade's outside, as in the Revit drawings, not at the facade wall's inner face. Two boundaries
     that meet in a corner end where they meet. past: how far a line goes on when it has come out of the house (m).
-    wall_cuts: every cut segment of the drawing's walls (M,2,3)."""
+    wall_cuts: every cut segment of the drawing's walls (M,2,3). bodies: what these walls cover, as far as it is known
+    (shapely): their lines alone do not say what is inside where a wall ends in another one."""
     if not len(fire) or not len(wall_cuts):
         return fire
     import shapely
@@ -193,7 +195,8 @@ def extend_through_walls(
         return np.column_stack((d @ axis_x, d @ axis_y))
 
     cut2 = to2d(wall_cuts.reshape(-1, 3)).reshape(-1, 2, 2)
-    walls = solid(cut2).buffer(1e-4)
+    walls = solid(cut2)
+    walls = (walls if bodies is None else shapely.union(walls, bodies)).buffer(1e-4)
     if walls.is_empty:
         return fire
     flat = [to2d(np.array(seg)) for seg in fire]
