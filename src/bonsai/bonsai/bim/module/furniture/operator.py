@@ -279,6 +279,28 @@ class MirrorPiece(bpy.types.Operator, tool.Ifc.Operator):
         return {"FINISHED"}
 
 
+class RenewPieces(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_piece_renew"
+    bl_label = "Rounded Shape"
+    bl_description = (
+        "This one was made with an older, square shape. Gives all WCs and wash basins in the project the rounded one, "
+        "in the model and in drawings. They stay where they are and keep their size"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        element = tool.Ifc.get_entity(context.active_object) if tool.Ifc.get() and context.active_object else None
+        return element is not None and builder.has_older_shape(ifcopenshell.util.element.get_type(element))
+
+    def _execute(self, context):
+        older = [t for t in tool.Ifc.get().by_type("IfcTypeProduct") if builder.has_older_shape(t)]
+        for element_type in older:
+            builder.renew(element_type)
+        self.report({"INFO"}, f"{len(older)} type{'s have' if len(older) > 1 else ' has'} the rounded shape now")
+        return {"FINISHED"}
+
+
 class StoreFurnitureShapes(bpy.types.Operator, tool.Ifc.Operator):
     bl_idname = "bim.fork_furniture_shapes"
     bl_label = "Add Missing 2D Shapes"

@@ -28,7 +28,7 @@ from bpy_extras import view3d_utils
 from mathutils import Vector
 
 import bonsai.tool as tool
-from bonsai.bim.module.cad2 import presentation, surface_colours, void_symbols
+from bonsai.bim.module.cad2 import drawing_standard, presentation, surface_colours, void_symbols
 from bonsai.bim.module.drawing import view_framing
 
 from .menus import Tile
@@ -475,6 +475,8 @@ class LookMenu(bpy.types.Menu):
         for what, name, on in shows:
             icon = "CHECKBOX_HLT" if on else "CHECKBOX_DEHLT"
             self.layout.operator(DrawingShows.bl_idname, text=name, icon=icon).what = what
+        standard = "CHECKMARK" if drawing_standard.is_as_said(tool.Ifc.get()) else "BLANK1"
+        self.layout.operator(drawing_standard.StandardLook.bl_idname, text="Standard Look", icon=standard)
         self.layout.operator_context = "INVOKE_DEFAULT"
         self.layout.operator("bim.fork_line_weights", text="Lines and Dimensions", icon="BLANK1")
         self.layout.operator("bim.fork_layer_colours", text="Layer Colours", icon="BLANK1")

@@ -7,8 +7,10 @@ from __future__ import annotations
 import json
 import math
 
+import ifcopenshell.api.geometry
 import ifcopenshell.api.style
 import ifcopenshell.util.element
+import ifcopenshell.util.representation
 from mathutils import Matrix, Vector
 
 import bonsai.core.geometry
@@ -16,7 +18,7 @@ import bonsai.core.type
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets import builder as cabinets
 from bonsai.bim.module.curtain_wall import builder as shared
-from bonsai.bim.module.furniture import fittings, foliage, goods, logic, side_shapes
+from bonsai.bim.module.furniture import fittings, foliage, goods, logic, porcelain, side_shapes, symbols
 
 PSET = "AS_Mobel"
 for _part, _name in goods.NAMES.items():
@@ -121,12 +123,12 @@ class Maker(cabinets.Maker):
         ifcopenshell.api.style.assign_item_style(self.file, item=item, style=self.materials.get(self.names[part])[1])
         return item
 
-    def _meshes(self, meshes):
-        """Leaves and trunks: triangles, one item per material."""
+    def _meshes(self, meshes, closed: bool = False):
+        """Leaves and trunks, and porcelain: triangles, one item per part."""
         kind = "SurfaceModel" if self.ifc2x3 else "Tessellation"
-        return self.shapes.builder.get_representation(self.body, self._triangles(meshes), kind)
+        return self.shapes.builder.get_representation(self.body, self._triangles(meshes, closed), kind)
 
-    def _triangles(self, meshes) -> list:
+    def _triangles(self, meshes, closed: bool = False) -> list:
         mm, items = self.shapes.mm, []
         for part, points, triangles, _ in meshes:
             points = [tuple(c * mm for c in p) for p in points]
@@ -135,7 +137,7 @@ class Maker(cabinets.Maker):
                 items.append(self._faces(part, [[corners[i] for i in t] for t in triangles]))
                 continue
             item = self.shapes.builder.triangulated_face_set(points, triangles)
-            item.Closed = False
+            item.Closed = closed
             style = self.materials.get(self.names[part])[1]
             ifcopenshell.api.style.assign_item_style(self.file, item=item, style=style)
             items.append(item)
@@ -170,6 +172,8 @@ class Maker(cabinets.Maker):
             data["shape"], data["pot"] = foliage.shape_of(kind), pot
             if pot != logic.usually_potted(kind):
                 name += " i kruka" if pot else " utan kruka"
+        if kind in porcelain.KINDS:
+            data["shape"] = porcelain.SHAPE
         if loose:
             data["goods"] = goods.SHAPE
         data["materials"] = {p: self.names[p] for p in parts}
@@ -183,7 +187,10 @@ class Maker(cabinets.Maker):
         title = f"{name} {width:.0f}x{depth:.0f}" + (f"x{height:.0f}" if height != logic.KINDS[kind][4][2] else "")
         title += cabinets.letter_mark(data.get("letter", ""), usual)
         title = data["title"] = shared.free_name(self.file, ifc_class + "Type", title)
-        shape = self._meshes(solids) if kind in foliage.KINDS else self._solids(solids, loose)
+        if kind in porcelain.KINDS:
+            shape = self._meshes(porcelain.meshes(kind, width, depth, height), closed=True)
+        else:
+            shape = self._meshes(solids) if kind in foliage.KINDS else self._solids(solids, loose)
         element = self.make_type(ifc_class + "Type", title, predefined, parts, shape, PSET, data)
         if predefined == "USERDEFINED":  # has to be said what it is
             element.ElementType = kind
@@ -253,6 +260,29 @@ def change(element, settings: dict) -> bool:
         tool.Root.set_object_name(tool.Ifc.get_object(element), element)
     cabinets.remove_unused(old, data, PSET)
     return True
+
+
+def has_older_shape(element_type) -> bool:
+    """A WC or wash basin made before they were rounded."""
+    data = data_of(element_type)
+    return data is not None and data["kind"] in porcelain.KINDS and data.get("shape") != porcelain.SHAPE
+
+
+def renew(element_type) -> None:
+    """The shape a new one has, in 3D and in drawings. Every piece of the type follows, where it stands."""
+    data = data_of(element_type)
+    maker = Maker(data["materials"])
+    meshes = porcelain.meshes(data["kind"], data["width"], data["depth"], data["height"])
+    data["shape"] = porcelain.SHAPE
+    obj = tool.Ifc.get_object(element_type)
+    tool.Model.replace_object_ifc_representation(maker.body, obj, maker._meshes(meshes, closed=True))
+    text = maker.file.createIfcText(json.dumps(data, ensure_ascii=False))
+    shared._set_pset(maker.file, element_type, PSET, {"Data": text})
+    if old := ifcopenshell.util.representation.get_representation(element_type, "Plan", "Body", "PLAN_VIEW"):
+        old = ifcopenshell.util.representation.resolve_representation(old)
+        ifcopenshell.api.geometry.unassign_representation(maker.file, product=element_type, representation=old)
+        ifcopenshell.api.geometry.remove_representation(maker.file, representation=old)
+    symbols.store(maker.file, element_type)
 
 
 def set_letter(element, letter: str) -> bool:

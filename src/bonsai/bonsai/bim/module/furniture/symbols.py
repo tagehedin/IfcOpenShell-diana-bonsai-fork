@@ -121,9 +121,9 @@ def plant(kind: str, meshes: list[tuple], width: float, front: bool) -> Lines:
 
 
 @functools.lru_cache(maxsize=512)
-def _of_furniture(kind: str, w: float, d: float, h: float, cord: float, pot: bool, front: bool):
+def _of_furniture(kind: str, w: float, d: float, h: float, cord: float, pot: bool, front: bool, shape: str = ""):
     from bonsai.bim.module.cabinets import plan as cabinet_plan
-    from bonsai.bim.module.furniture import fittings, foliage, logic, side_shapes
+    from bonsai.bim.module.furniture import fittings, foliage, logic, porcelain, side_shapes
 
     if kind in foliage.KINDS:
         return plant(kind, foliage.meshes(kind, w, d, h, pot), w, front), (0.0, h)
@@ -135,6 +135,8 @@ def _of_furniture(kind: str, w: float, d: float, h: float, cord: float, pot: boo
         return [np.array(line, float) for line in fittings.plan(kind, w, d, h)], heights
     if kind == "HOB":
         return [np.array(line, float) for line in cabinet_plan.flash(-w / 2, -d, w / 2, 0.0)], heights
+    if kind in porcelain.KINDS and shape == porcelain.SHAPE:
+        return [np.array(line, float) for line in porcelain.plan(kind, w, d)], heights
     lines = furniture_plan(kind, solids)
     if kind == "BASIN":  # the tap and the drain
         lines += [
@@ -183,7 +185,7 @@ def of_type(element, front: bool = False) -> tuple[Lines, tuple[float, float]] |
         if data["kind"] in foliage.KINDS and data.get("shape") != foliage.shape_of(data["kind"]):
             return None  # made by an older version: its 3D shape is another plant
         size = (data["width"], data["depth"], data["height"], data.get("cord", 0.0), bool(data.get("pot", True)))
-        lines, heights = _of_furniture(data["kind"], *size, front)
+        lines, heights = _of_furniture(data["kind"], *size, front, str(data.get("shape", "")))
         return (lines if front else _turned(element, lines, 0.0), heights) if lines else None
     if not front and (data := cabinets.data_of(element)):
         outline, seen, heights = _cabinet(data)

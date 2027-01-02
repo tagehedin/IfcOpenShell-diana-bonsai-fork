@@ -175,7 +175,11 @@ def forget_tool(ifc_file, drawing) -> None:
 def _new_drawing(ifc_file, target_view, hint):
     before = {d.id() for d in ifc_file.by_type("IfcAnnotation") if d.ObjectType == "DRAWING"}
     drawing_core.add_drawing(tool.Ifc, tool.Collector, tool.Drawing, target_view=target_view, location_hint=hint)
-    return next(d for d in ifc_file.by_type("IfcAnnotation") if d.ObjectType == "DRAWING" and d.id() not in before)
+    from bonsai.bim.module.cad2 import drawing_standard
+
+    new = next(d for d in ifc_file.by_type("IfcAnnotation") if d.ObjectType == "DRAWING" and d.id() not in before)
+    drawing_standard.with_the_first(ifc_file, new)
+    return new
 
 
 class BuildViews(bpy.types.Operator, tool.Ifc.Operator):

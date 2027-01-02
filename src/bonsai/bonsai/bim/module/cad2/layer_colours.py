@@ -37,6 +37,7 @@ from bonsai.bim.module.surface_pattern import core as stored
 
 MATERIAL_PSET, MATERIAL_PROP = "AS_Snittfärg", "Färg"
 DRAWING_PSET, DRAWING_PROP = "AS_Ritning", "VisaSkiktfärger"
+NONE = "-"  # somebody has said that it is not filled, although the standard look would
 LAYER = "CUT-FILL"
 SVG_NS = "http://www.w3.org/2000/svg"
 CLASSES = (
@@ -69,11 +70,15 @@ STEP = 0.002  # m: how finely a curved wall is looked at where a section cuts it
 
 def colours(file) -> dict[int, str]:
     """{id of the material: #rrggbb}"""
-    out = {}
+    from bonsai.bim.module.cad2 import drawing_standard
+
+    out, standard = {}, drawing_standard.is_on(file)
     for material in file.by_type("IfcMaterial"):
         value = ifcopenshell.util.element.get_pset(material, MATERIAL_PSET, MATERIAL_PROP)
         if isinstance(value, str) and len(value) == 7 and value[0] == "#":
             out[material.id()] = value.lower()
+        elif standard and value != NONE and (usual_one := drawing_standard.colour_of(material.Name)):
+            out[material.id()] = usual_one
     return out
 
 
@@ -90,6 +95,10 @@ def set_shown(file, drawing, shown: bool) -> None:
 
 
 def usual(name: str) -> str:
+    from bonsai.bim.module.cad2 import drawing_standard
+
+    if ours := drawing_standard.colour_of(name):
+        return ours
     name = name.casefold()
     return next((colour for words, colour in USUAL if any(w in name for w in words)), "#e0e0e0")
 
@@ -341,11 +350,15 @@ class LayerColours(bpy.types.Operator, tool.Ifc.Operator):
             layout.prop(self, "shown")
 
     def _execute(self, context):
+        from bonsai.bim.module.cad2 import drawing_standard
+
         file, now, drawing = tool.Ifc.get(), colours(tool.Ifc.get()), self._drawing(context)
         for row in self.rows:
             wanted = _hex(row.colour) if row.on else None
             if wanted != now.get(row.material):
-                set_colour(file, file.by_id(row.material), wanted)
+                material = file.by_id(row.material)
+                white = NONE if drawing_standard.is_on(file) and drawing_standard.colour_of(material.Name) else None
+                set_colour(file, material, wanted or white)
         if drawing is not None and is_shown(drawing) != self.shown:
             set_shown(file, drawing, self.shown)
         if drawing is not None:

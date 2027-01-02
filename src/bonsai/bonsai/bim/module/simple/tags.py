@@ -29,6 +29,7 @@ import bpy
 import ifcopenshell.util.element
 
 import bonsai.tool as tool
+from bonsai.bim.module.cad2 import drawing_standard
 from bonsai.bim.module.drawing_tags import autotag
 
 KINDS = (  # property, what autotag calls it
@@ -71,6 +72,20 @@ def choices_of_another(drawing) -> dict:
             if ifcopenshell.util.element.get_pset(other, "EPset_Drawing", "Scale") == scale:
                 return found
     return {}
+
+
+def standard_choices() -> dict:
+    """What our standard look says, in a project that follows it."""
+    return dict(drawing_standard.TAGS) if drawing_standard.is_on(tool.Ifc.get()) else {}
+
+
+def outer_marks(drawing) -> list[str]:
+    """Wall types that are only used in outer walls: a working drawing marks the inner ones."""
+    inner, outer = set(), set()
+    for wall in (e for e in tool.Drawing.get_drawing_elements(drawing) if e.is_a("IfcWall")):
+        external = ifcopenshell.util.element.get_pset(wall, "Pset_WallCommon", "IsExternal")
+        (outer if external else inner).add(autotag.wall_mark(wall))
+    return sorted(outer - inner - {""})
 
 
 def wall_marks(drawing) -> list[str]:
@@ -163,6 +178,8 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
         kinds, own = now_in(drawing)
         usual = context.scene.BIMDrawingTagsProperties
         choices = choices_of(drawing) or ({} if kinds else choices_of_another(drawing))
+        if not choices and not kinds and (choices := standard_choices()):
+            choices["without"] = outer_marks(drawing)
         for name, kind in KINDS:
             setattr(self, name, kind in kinds if kinds else choices.get(name, getattr(usual, "littera" if name == "doors" else name, False)))  # fmt: skip
         self.own = own if kinds else choices.get("own", usual.own_marks)
