@@ -82,6 +82,18 @@ def apartment_of(space):
     return None
 
 
+def without_rooms(ifc_file) -> list:
+    return [z for z in apartments(ifc_file) if not rooms_of(z)]
+
+
+def remove_empty(ifc_file) -> int:
+    """An apartment whose rooms have all been deleted is none: its number would be taken for ever."""
+    empty = without_rooms(ifc_file)
+    for zone in empty:
+        ifcopenshell.api.group.remove_group(ifc_file, group=zone)
+    return len(empty)
+
+
 def _edit_pset(ifc_file, element, name: str, properties: dict) -> None:
     pset = ifcopenshell.util.element.get_pset(element, name)
     pset = ifc_file.by_id(pset["id"]) if pset else ifcopenshell.api.pset.add_pset(ifc_file, product=element, name=name)

@@ -184,6 +184,7 @@ class FindApartments(bpy.types.Operator, tool.Ifc.Operator):
         if not any(core.room_function(s) in find.KITCHEN for s in spaces):
             self.report({"ERROR"}, "No room here has the function Kitchen. Give the rooms their functions first")
             return {"CANCELLED"}
+        core.remove_empty(ifc_file)
         new, more, alone = find.find(ifc_file, storey)
         core.apply(ifc_file, [core.Row(zone=z) for z in core.apartments(ifc_file)], _areas(ifc_file))
         said = [f"{new} new apartments on {storey.Name}"]
@@ -279,11 +280,12 @@ class CloseGaps(bpy.types.Operator, tool.Ifc.Operator):
 
     def _execute(self, context):
         ifc_file = tool.Ifc.get()
+        emptied = core.remove_empty(ifc_file)
         storey, here = self._storey_numbers(context)
         new = {z: n for z, n in gaps.without_gaps(here, self.first).items() if here[z] != n}
         if not new:
             self.report({"INFO"}, "There are no gaps")
-            return {"CANCELLED"}
+            return {"FINISHED"} if emptied else {"CANCELLED"}
         numbers = list(here.values())
         for zone, number in new.items():
             old = here[zone]

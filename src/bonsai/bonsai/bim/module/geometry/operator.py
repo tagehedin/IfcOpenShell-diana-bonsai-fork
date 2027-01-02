@@ -1222,6 +1222,10 @@ class OverrideDelete(bpy.types.Operator):
                 bpy.data.objects.remove(opening.obj)
         tool.Model.purge_scene_openings()
         bulk_delete.end(self)  # fork
+        from bonsai.bim.module.apartment import core as apartments
+
+        if not self.is_batch:
+            apartments.remove_empty(tool.Ifc.get())  # fork: one whose rooms are all gone now
 
         if self.is_batch:
             old_file = tool.Ifc.get()
