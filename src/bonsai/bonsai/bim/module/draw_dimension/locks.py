@@ -530,7 +530,9 @@ def close(annotation_id: int, part: int) -> None:
         raise Refused("This dimension does not know what it measures. Draw it again")
     ends = now[1][part : part + 2]
     way = (ends[1] - ends[0]) / np.linalg.norm(ends[1] - ends[0])
-    pair = [_on_the_wall_there(one, way) if one else None for one in measured[part : part + 2]]
+    # what is in another file can't be moved from here: a lock holds to the place where it is now
+    pair = [None if references.is_linked(one) else one for one in measured[part : part + 2]]
+    pair = [_on_the_wall_there(one, way) if one else None for one in pair]
     if pair[0] and pair[1] and pair[0][0] == pair[1][0]:
         raise Refused("That is the size of the thing itself, and nothing between two things")
     places = [None if one else [round(v, 5) for v in _place(at, False)] for one, at in zip(pair, ends)]

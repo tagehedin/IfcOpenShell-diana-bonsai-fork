@@ -29,7 +29,7 @@ import numpy as np
 
 import bonsai.tool as tool
 from bonsai.bim.module.drawing import dimension_row, dimension_style, drawing_font
-from bonsai.bim.module.drawing_tags import autotag, dot_leader, white
+from bonsai.bim.module.drawing_tags import autotag, dot_leader, linked, white
 
 from . import page as P
 
@@ -45,6 +45,7 @@ class Reader:
 
         self.frame = autotag.Frame(camera, drawing)
         self.drawing = drawing
+        self.scene = linked.Scene(self.frame)
         self.left, right, low, self.top = helper.ortho_view_frame(camera.data)[:4]
         self.mm = 1000.0 * self.frame.scale
         self.size = ((right - self.left) * self.mm, (self.top - low) * self.mm)

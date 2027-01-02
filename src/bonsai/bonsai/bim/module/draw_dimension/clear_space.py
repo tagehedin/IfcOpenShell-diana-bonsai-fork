@@ -156,7 +156,7 @@ class DrawClearSpace(OnPaper, bpy.types.Operator):
             return
         start, way = np.array(self.start.at), self.way()
         a, b = start, start + way * least / 1000
-        measures = [references.note(self.start.element, Vector(self.paper.world(start))), None]
+        measures = [references.measure(self.paper, self.start, way), None]
         if way[0] < -1e-6 or (abs(way[0]) <= 1e-6 and way[1] < 0):  # read from below or from the right
             a, b = b, a
             measures.reverse()

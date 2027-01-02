@@ -2238,8 +2238,10 @@ class CreateDrawing(bpy.types.Operator):
             return
         if not ifcopenshell.util.element.get_pset(self.drawing, "EPset_Drawing", "HasAnnotation"):
             return
+        from bonsai.bim.module.draw_dimension import references
         from bonsai.bim.module.simple import tags
 
+        references.after_reload()  # a linked model can have changed while another drawing was open
         try:
             tags.before_printing(self.drawing)
         except Exception:  # without the newest tags is better than no drawing

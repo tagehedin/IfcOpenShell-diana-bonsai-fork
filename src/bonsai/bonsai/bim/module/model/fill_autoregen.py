@@ -628,10 +628,12 @@ class UpdateFillingsAfterTransform(bpy.types.Operator, tool.Ifc.Operator):
         from bonsai.bim.module.draw_dimension import references
         from bonsai.bim.module.drawing import section_line
         from bonsai.bim.module.frame import follow as frames_follow
+        from bonsai.bim.module.rafters import follow as rafters_follow
         from bonsai.bim.module.railing import follow
 
         follow.after_move()  # railings follow the stairs and floors that were moved
         frames_follow.after_move()  # and frames their walls
+        rafters_follow.after_move()  # and rafters their roof
         if told := section_line.after_move(context):  # a section goes where its line in the plan went
             self.report({"INFO"}, told)
 

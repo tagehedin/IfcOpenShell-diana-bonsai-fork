@@ -65,7 +65,7 @@ GROUPS = {
         for run, about in cabinets.RUNS.items()
     ),
     "ROOF_PARTS": (
-        ("The Roof Itself", ("SLOPE", "WINDOW", "HATCH", "BEAM")),
+        ("The Roof Itself", ("SLOPE", "WINDOW", "HATCH", "RAFTERS", "BEAM")),
         ("Water", ("GUTTER", "PIPE")),
         ("Safety", ("GUARD", "RAIL", "WALKWAY", "LADDER", "ANCHOR")),
         ("Air", ("VENT",)),
@@ -80,7 +80,7 @@ FIRST = {
     "PLANTS": ("TREE", "BUSH", "PLANT", "CONIFER", "PERSON"),
     "BLOCK": (),
     "CABINETS": ("BASE", "WALL", "TALL", "WARDROBE", "FRIDGE_FREEZER"),
-    "ROOF_PARTS": ("SLOPE", "WINDOW", "GUTTER", "PIPE", "GUARD"),
+    "ROOF_PARTS": ("SLOPE", "WINDOW", "RAFTERS", "GUTTER", "PIPE"),
 }
 GROUND = {"LINE": "Height Line", "AREA": "Level Ground", "STREAM": "Stream", "GROUND": "New Ground"}
 _ground = "LINE"  # what is drawn on the ground

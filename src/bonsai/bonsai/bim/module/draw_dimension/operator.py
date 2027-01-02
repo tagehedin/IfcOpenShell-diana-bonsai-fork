@@ -274,11 +274,11 @@ class DrawDimension(bpy.types.Operator):
         if len(points) < 2:
             self.report({"WARNING"}, "The two places are in line with each other: there is nothing to measure that way")
             return
-        measures = [references.note(p.element, self.paper.world(p.at)) for p in places]
+        way = points[-1] - points[0]
+        measures = [references.measure(self.paper, p, way) for p in places]
         _job.clear()
         _job.update(points=[Vector(self.paper.world(p)) for p in points], measures=measures)
         bpy.ops.bim.fork_make_dimension("EXEC_DEFAULT", True)  # its own step: Ctrl Z takes one dimension at a time
-        way = points[-1] - points[0]
         self.others.append((points[0], way / np.linalg.norm(way)))
 
     # --- what is shown meanwhile -----------------------------------------------------------------------------

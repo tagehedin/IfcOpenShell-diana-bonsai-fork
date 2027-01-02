@@ -51,6 +51,40 @@ def note(element, world) -> list | None:
     return [element.GlobalId, *(round(v, 5) for v in at)]
 
 
+def note_linked(camera, world, way) -> list | None:
+    """[GlobalId@number of its link, x, y, z, file] of a place on a wall, a door or a window of a linked model, in its own
+    axes. way: of the dimension, in the building. Where two walls meet, the one that lies across it is what it measures.
+    None: nothing of that kind is there, or the link's cache is older than its axes (loading the link anew makes them)."""
+    from bonsai.bim.module.drawing_tags import autotag, linked
+
+    drawing = tool.Ifc.get_entity(camera)
+    if drawing is None or not linked.any_in_drawings():
+        return None
+    found = linked.Scene(autotag.Frame(camera, drawing)).at(np.array(world, float), np.array(way, float))
+    if found is None or found.axes is None:
+        return None
+    at = np.linalg.inv(found.axes) @ np.array((*world, 1.0))
+    return [
+        f"{found.GlobalId}@{found.source.reference}",
+        *(round(float(v), 5) for v in at[:3]),
+        found.source.location,
+    ]
+
+
+def measure(paper, place, way) -> list | None:
+    """What a place of snap.Paper is on. way: of the dimension, on the paper."""
+    world = paper.world(place.at)
+    if place.element is not None or not place.found:
+        return note(place.element, world)
+    way = paper.matrix[:3, :2] @ np.asarray(way, float)
+    return note_linked(paper.camera, world, way / (np.linalg.norm(way) or 1.0))
+
+
+def is_linked(one: list | None) -> bool:
+    """Whether a point is on something in a linked model."""
+    return bool(one) and "@" in (one[0] or "")
+
+
 def write(annotation, points: list) -> None:
     ifc_file = tool.Ifc.get()
     pset = ifcopenshell.util.element.get_pset(annotation, PSET)
@@ -126,7 +160,9 @@ def draw_line(obj: bpy.types.Object, points) -> None:
 
 def outdated() -> list[tuple]:
     """(annotation id, its points in the building, what they measure) of the dimensions whose elements have moved."""
-    out = []
+    from bonsai.bim.module.drawing_tags import linked
+
+    out, links = [], None
     for annotation_id, measured in of_drawing().items():
         if (now := line(annotation_id)) is None or len(now[1]) != len(measured):
             continue  # its points were changed by hand: they are the user's own
@@ -136,6 +172,12 @@ def outdated() -> list[tuple]:
         places = [float((p - start) @ way) for p in points]
         moved = list(places)
         for i, one in enumerate(measured):
+            if is_linked(one):
+                if links is None:
+                    links = linked.Axes()
+                if (axes := links.of(one[0], one[4])) is not None:  # None: it is not loaded, or is gone
+                    moved[i] = float(((axes @ np.array((*one[1:4], 1.0)))[:3] - start) @ way)
+                continue
             element = _element(one[0]) if one else None
             obj = tool.Ifc.get_object(element) if element is not None else None
             if obj is not None:
@@ -167,6 +209,18 @@ def follow() -> int:
     if changed:
         forget()
     return len(changed)
+
+
+def after_reload() -> None:
+    """A linked model has been loaded: the dimensions of the open drawing that measure it follow, if it has changed."""
+    try:
+        if active_camera() is None or not any(is_linked(one) for points in of_drawing().values() for one in points):
+            return
+        bpy.context.view_layer.update()
+        if outdated():
+            bpy.ops.bim.fork_dimensions_follow()
+    except Exception as error:  # neither a link nor a drawing must be stopped by a dimension
+        print(f"Dimensions could not follow the linked model: {error!r}")
 
 
 def after_move() -> tuple[str, str] | None:

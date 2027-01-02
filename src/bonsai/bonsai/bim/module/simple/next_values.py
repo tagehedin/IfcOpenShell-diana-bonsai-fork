@@ -366,6 +366,11 @@ ROOF_PARTS = {
         _roof("beam_height", "Height", 0.01, "Square to the beam"),
         _roof("beam_below", "Below Roof", 0.0, "From the top of the roof straight down to the top of the beam"),
     ),
+    "RAFTERS": (
+        Next("Size", "size", 0, "Width x height of the next ones", of="fork_rafters", words=True),
+        Next("Spacing", "spacing", 0.02, "From middle to middle", of="fork_rafters"),
+        Next("", "place", 0, "Where the first one lies", of="fork_rafters", choices=(("EVEN", "Evenly"), ("EAVES", "From the Edge"), ("MIDDLE", "From the Middle"), ("POINT", "From a Point"))),
+    ),
 }  # fmt: skip
 
 

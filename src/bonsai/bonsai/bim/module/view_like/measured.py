@@ -115,6 +115,7 @@ def settle(context, source, drawing, told: dict[str, list]) -> tuple[int, set[st
     faces, gone, homes = _Faces(context, drawing, lines), 0, set()
     for annotation, (_obj, world) in lines.items():
         was, of = told[copies[annotation]], _measures(ifc_file.by_guid(copies[annotation]))
+        of = [None if references.is_linked(one) else one for one in of]  # another storey has others, if any
         now = _measures(annotation)
         if not len(was) == len(world) == len(now) == len(of):
             continue

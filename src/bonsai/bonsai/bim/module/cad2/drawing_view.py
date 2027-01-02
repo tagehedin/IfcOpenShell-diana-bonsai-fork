@@ -74,6 +74,7 @@ from bonsai.bim.module.cad2 import (
 )
 from bonsai.bim.module.cad2.cad2engine import Cad2Canvas
 from bonsai.bim.module.furniture import symbols as furniture_symbols
+from bonsai.bim.module.rafters import drawing as rafters
 from bonsai.bim.module.surface_pattern import draw as surface_patterns
 
 # Never shown as cut lines (spaces are drawn by the export as room polygons, not as cut elements).
@@ -1391,6 +1392,7 @@ def compute_drawing_lines(
     cut = cut_joints.Cut(fills)  # fork 2027-01-02: walls, floors and columns, put together by their materials
     cut.is_plain, cut.plain_colour = crop.is_plain(drawing), crop.plain_colour(drawing)
     pressed: dict[str, np.ndarray] = {}
+    under_roof = normal[2] < -0.99 and rafters.shows_hidden(drawing)  # fork: dashed in this plan of the roof
     marks_gap = 0.0  # fork 2027-01-02: metres between the lines on contrast marks, in plans
     if normal[2] < -0.99:
         try:
@@ -1476,6 +1478,15 @@ def compute_drawing_lines(
                     lo = point[2] - matrix[2, 3] - own_symbol[1]
                     hi = point[2] - matrix[2, 3] - own_symbol[0]
             is_above = hi <= 0 and lo > -above_cut.ABOVE_RANGE and obj.data is not None and "guids" not in obj
+            if (
+                in_front is not False
+                and not is_above
+                and -above_cut.ABOVE_RANGE < hi <= 0
+                and obj.data is not None
+                and "guids" not in obj
+            ):
+                # fork: a rafter counts by its foot, for its top is often higher than that
+                is_above = rafters.is_ours(tool.Ifc.get_entity(inst.instance_object if inst.is_instance else obj))
             is_above = is_above and in_front is not False
             if getattr(inst, "only_above", False) and not is_above:
                 continue
@@ -1607,6 +1618,9 @@ def compute_drawing_lines(
             else:
                 elem = np.zeros(len(tris), np.int64)
             wco = co @ matrix[:3, :3].T + matrix[:3, 3]
+            if under_roof and lo >= 0 and not is_link_chunk and rafters.is_ours(entity):
+                add(f"{stems[0]}-above", above_cut.outline(wco, tris, point, normal, axis_x, axis_y))
+                continue
             if not is_link_chunk:
                 # fork: furniture and plants are drawn as their silhouette (furniture/symbols.py)
                 drawn = furniture_lines(entity, None, matrix)
@@ -1685,9 +1699,14 @@ def compute_drawing_lines(
                         surfaces_out.add_cut(
                             seg[of_e], point, normal, axis_x, axis_y, stems[e], mesh, np.unique(poly[tri_idx[of_e]])
                         )
+                if not is_link_chunk and rafters.is_ours(entity):  # fork: a timber cut across has a cross
+                    add(
+                        surface_patterns.KEY,
+                        rafters.cross(entity, seg, point, axis_x, axis_y) - normal * PROJECTION_LIFT,
+                    )
                 if not is_link_chunk and not joined:
                     try:
-                        fills.add(entity, seg, matrix)
+                        fills.add(entity, seg, matrix, rafters.is_ours(entity))
                     except Exception as e:  # a colour must never stop a drawing
                         print(f"Layer colours: {obj.name}: {e!r}")
                 if not is_link_chunk and entity is not None and entity.is_a("IfcWall"):

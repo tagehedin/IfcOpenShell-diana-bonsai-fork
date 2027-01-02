@@ -2107,6 +2107,10 @@ class LoadLink(bpy.types.Operator, tool.Ifc.Operator):
         self.set_model_origin_from_link()
         self.set_georeferencing_indicator()
         self.link_blend(blend_filepath)
+        if tool.Ifc.get():  # fork
+            from bonsai.bim.module.draw_dimension import references
+
+            references.after_reload()
         if needs_rebuild:
             # fork: change report + Link Check for the rebuilt cache (link_check.py); never raises.
             from bonsai.bim.module.project import link_check
@@ -3398,6 +3402,12 @@ class LoadLinkedProject(bpy.types.Operator, ImportHelper):
             tool.Loader.guess_false_origin(self.file)
 
         tool.Georeference.set_model_origin()
+        try:  # fork: for marks and dimensions in linked models. Without it they make do with the shapes
+            from bonsai.bim.module.project import link_axes
+
+            link_axes.write(self.file, self.db_filepath, self.unit_scale, gprops)
+        except Exception as error:
+            print(f"[Bonsai] The axes of the link's elements could not be written: {error!r}", flush=True)
         self.json_filepath = self.filepath + ".cache.json"
         from bonsai.bim.module.project import link_colour  # fork 2026-12-17
 

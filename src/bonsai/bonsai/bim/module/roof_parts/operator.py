@@ -43,6 +43,7 @@ THINGS = {
     "VENT": ("Vent", "Click where each one stands, then press Enter", 1, 0, "MESH_CYLINDER"),
     "ANCHOR": ("Anchor Eye", "Click where each one stands, then press Enter", 1, 0, "MESH_TORUS"),
     "BEAM": ("Beam", "Click along its middle line, over the ridge if it goes there, then press Enter. It lies under the roof and follows it", 2, 0, "MOD_BUILD"),
+    "RAFTERS": ("Rafters", "Click a slope to fill it, or go round the part of it that gets them. Then press Enter. With From a Point one of them lies where you clicked", 1, 0, "ALIGN_JUSTIFY"),
 }  # fmt: skip
 # the sizes each thing has, in the order they are shown
 FIELDS = {
@@ -58,6 +59,7 @@ FIELDS = {
     "VENT": ("vent_form", "vent_length", "vent_width", "vent_height", "cap_height", "neck_inset", "vent_below", "turn", "metal_material"),
     "ANCHOR": ("anchor_height", "turn", "metal_material"),
     "BEAM": ("beam_width", "beam_height", "beam_below", "frame_material"),
+    "RAFTERS": (),
 }  # fmt: skip
 # what differs from the first values when this thing is chosen
 START = {"GUARD": {"bars": 3, "first": 60, "spacing": 60, "stands": "OUT", "posts": 1000},
@@ -190,6 +192,11 @@ class ForkRoofPartProperties(bpy.types.PropertyGroup):
 
 
 def draw_settings(layout, props) -> None:
+    if props.what == "RAFTERS":
+        from bonsai.bim.module.rafters import operator as rafters
+
+        rafters.draw_settings(layout, bpy.context.window_manager.fork_rafters)
+        return
     col = layout.column(align=True)
     if props.what != "SLOPE":
         col.prop(props, "name")
@@ -251,11 +258,23 @@ class DrawRoofPart(DrawOutline, bpy.types.Operator, tool.Ifc.Operator):
         if len(points) < self.least:
             self.report({"INFO"}, THINGS[self.what][1])
             return {"RUNNING_MODAL"}
+        if self.what == "RAFTERS":
+            from bonsai.bim.module.rafters import operator as rafters
+
+            points = rafters.under_pointer(context, points)
         self.tool_state.plane_method = None
         self.cleanup(context)
         return self.build(context, points)
 
     def build(self, context, points):
+        if self.what == "RAFTERS":
+            from bonsai.bim.module.rafters import operator as rafters
+
+            try:
+                return rafters.lay_at(self, context, points)
+            except RoofError as error:
+                self.report({"WARNING"}, str(error))
+                return {"CANCELLED"}
         # one at a time at points: a window that would reach outside the roof does not take the others with it
         each = [[p] for p in points] if self.most == 0 and self.least == 1 else [points]
         made, wrong = [], ""

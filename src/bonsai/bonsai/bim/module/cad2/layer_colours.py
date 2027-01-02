@@ -137,10 +137,11 @@ class Fills:
         self.colours = colours(file) if file and is_shown(drawing) else {}
         self.plane = tuple(np.array(v, np.float64) for v in (point, normal, axis_x, axis_y))
         self.areas: dict[str, list] = {}
+        self.inside: dict[str, list] = {}  # of what lies inside a layer, as rafters in a roof: over the layer's own
         self.unit = ifcopenshell.util.unit.calculate_unit_scale(file) if self.colours else 1.0
 
-    def add(self, entity, segments: np.ndarray, matrix: np.ndarray) -> None:
-        """segments (S,2,3): the outline of the cut, in the world."""
+    def add(self, entity, segments: np.ndarray, matrix: np.ndarray, inside: bool = False) -> None:
+        """segments (S,2,3): the outline of the cut, in the world. inside: it lies in a layer of something else."""
         if not self.colours or entity is None or not len(segments) or not any(entity.is_a(c) for c in CLASSES):
             return
         axis, layers = layers_of(entity, self.unit)
@@ -155,7 +156,7 @@ class Fills:
         if area.is_empty:
             return
         if len(layers) == 1 and np.isinf(layers[0][0]):
-            self._keep(self.colours[layers[0][2]], area)
+            self._keep(self.colours[layers[0][2]], area, self.inside if inside else None)
             return
         inv = np.linalg.inv(matrix)
         for low, high, material in layers:
@@ -164,9 +165,9 @@ class Fills:
                     self.colours[material], area.intersection(self._band(entity, area, inv, matrix, axis, low, high))
                 )
 
-    def _keep(self, colour: str, area) -> None:
+    def _keep(self, colour: str, area, among: dict | None = None) -> None:
         if not area.is_empty and area.area > 1e-8:
-            self.areas.setdefault(colour, []).append(area)
+            (self.areas if among is None else among).setdefault(colour, []).append(area)
 
     def _band(self, entity, area, inv, matrix, axis: int, low: float, high: float):
         """The part of the cut plane that lies between two faces of a layer."""
@@ -223,14 +224,14 @@ class Fills:
 
         from bonsai.bim.module.colour_scheme.fills import _d
 
-        if not self.areas:
+        if not self.areas and not self.inside:
             return 0
         point, _normal, ax, ay = self.plane
         g = etree.Element(f"{{{SVG_NS}}}g")
         g.set("class", "cut-fill")
         g.set("data-layer", LAYER)
         n = 0
-        for colour, areas in sorted(self.areas.items()):
+        for colour, areas in (*sorted(self.areas.items()), *sorted(self.inside.items())):
             whole = shapely.union_all([shapely.set_precision(a, 1e-4) for a in areas])
             for part in getattr(whole, "geoms", [whole]):
                 if part.geom_type != "Polygon" or part.area < 1e-7:

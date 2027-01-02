@@ -40,6 +40,8 @@ class BIM_PT_fork_roof_parts(bpy.types.Panel):
         return tool.Ifc.get() is not None
 
     def draw(self, context):
+        from bonsai.bim.module.rafters import operator as rafters
+
         layout, props = self.layout, context.window_manager.fork_roof_parts
         layout.grid_flow(columns=2, align=True).prop(props, "what", expand=True)
         operator.draw_settings(layout, props)
@@ -51,6 +53,12 @@ class BIM_PT_fork_roof_parts(bpy.types.Panel):
             col.operator("bim.fork_roof_meet")
             col.operator("bim.fork_walls_cut_by_roof")
             col.operator("bim.fork_walls_on_roof")
+        elif props.what == "RAFTERS":
+            col.operator("bim.fork_rafters", text="Rafters in Selected Slopes")
+            col.operator("bim.fork_rafters_remove")
+            col.operator("bim.fork_rafters_list", icon="FILE_TEXT")
+            if rafters.DashedRafters.poll(context):
+                col.operator("bim.fork_rafters_dashed")
         else:
             col.operator("bim.fork_roof_part_take")
             if props.what in operator.builder.ON_LINE:

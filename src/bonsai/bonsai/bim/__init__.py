@@ -136,6 +136,7 @@ modules = {
     "wall_opening": None,  # fork: an opening in a wall without a door or window; after model (bim/module/wall_opening)
     "frame": None,  # fork: frames of timber or concrete, worked out and priced; after railing (bim/module/frame)
     "roof_parts": None,  # fork: slopes, roof windows, gutters, guards and walkways of a roof (bim/module/roof_parts)
+    "rafters": None,  # fork: rafters, purlins and trimmers in a roof slope, after frame and roof_parts (bim/module/rafters)
     "analysis": None,  # fork: what a calculation tells, for the tabs Analysis and Cost Estimation (bim/module/analysis)
     "cost_estimate": None,  # fork: what the house costs, early: building parts, mark-ups, per m2; after frame (bim/module/cost_estimate)
     "fire_check": None,  # fork: compartments, ways out and escape windows against BFS 2024:7 (bim/module/fire_check)

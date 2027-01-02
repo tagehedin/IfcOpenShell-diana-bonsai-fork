@@ -116,7 +116,7 @@ class Job:
 
     def read(self) -> None:
         """The notes of the copy, the tags in all copies, and what was repeated before."""
-        from bonsai.bim.module.drawing_tags import autotag
+        from bonsai.bim.module.drawing_tags import autotag, linked
 
         self.notes: list[tuple] = []  # (annotation, object, kind of tag or None, key of what it is about)
         self.tags: dict[tuple[int, str], list] = {}
@@ -131,6 +131,8 @@ class Job:
             if not isinstance(obj, bpy.types.Object):
                 continue
             kind, product = autotag.tag_category(annotation), tool.Drawing.get_assigned_product(annotation)
+            if kind and linked.said_by(annotation):  # what is in a linked model is in no block
+                continue
             if kind and product is not None:
                 self.tags.setdefault((product.id(), kind), []).append(annotation)
                 if key := self.source.key_of.get(product.id()):

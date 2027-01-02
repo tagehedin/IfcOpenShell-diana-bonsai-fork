@@ -30,7 +30,7 @@ import ifcopenshell.util.element
 
 import bonsai.tool as tool
 from bonsai.bim.module.cad2 import drawing_standard
-from bonsai.bim.module.drawing_tags import autotag
+from bonsai.bim.module.drawing_tags import autotag, linked
 
 KINDS = (  # property, what autotag calls it
     ("doors", autotag.LITTERA),
@@ -106,6 +106,9 @@ def options_from(choices: dict) -> autotag.Options:
         apartments=bool(choices.get("apartments")),
         lines=bool(choices.get("lines")),
         without=tuple(choices.get("without", ())),
+        # a drawing that was tagged before linked models could be: not until Tags is pressed in it
+        linked=bool(choices.get("linked")),
+        without_linked=tuple(tuple(t) for t in choices.get("without_linked", ())),
     )
 
 
@@ -116,6 +119,7 @@ def write(drawing, choices: dict) -> str:
     ifc_file, options = tool.Ifc.get(), options_from(choices)
     said = {name: getattr(options, {"own": "own_marks"}.get(name, name)) for name in KEPT}
     said |= {name: bool(choices.get(name)) for name, _kind in KINDS} | {"without": sorted(choices.get("without", ()))}
+    said |= {"linked": options.linked, "without_linked": sorted(map(list, options.without_linked))}
     if said != choices_of(drawing):
         tool.Ifc.run(
             "pset.edit_pset",
@@ -123,7 +127,7 @@ def write(drawing, choices: dict) -> str:
             properties={CHOICES: ifc_file.create_entity("IfcText", json.dumps(said, ensure_ascii=False))},
         )
     report = autotag.tag_drawing(drawing, options)
-    _remember(drawing, report.signs)
+    _remember(drawing, report)
     return f"{report.message()} {readable.arrange(drawing)}".strip()
 
 
@@ -133,7 +137,10 @@ def _known_in(drawing) -> frozenset | None:
     return None if text is None else frozenset(text[i : i + 8] for i in range(0, len(text), 8))
 
 
-def _remember(drawing, signs: frozenset) -> None:
+def _remember(drawing, report: autotag.Report) -> None:
+    signs = report.signs
+    if report.unseen:  # what is known of a linked model that can't be seen now is kept until it can
+        signs |= _known_in(drawing) or frozenset()
     if signs != _known_in(drawing):
         tool.Ifc.run(
             "pset.edit_pset",
@@ -186,7 +193,7 @@ class KeepTags(bpy.types.Operator, tool.Ifc.Operator):
             self.report({"INFO"}, "This drawing has no tags to keep up. Press Tags first")
             return {"CANCELLED"}
         report = autotag.tag_drawing(drawing, options)
-        _remember(drawing, report.signs)
+        _remember(drawing, report)
         self.report({"INFO"}, report.message())
         return {"FINISHED"}
 
@@ -212,10 +219,48 @@ def wall_marks(drawing) -> list[str]:
     return sorted({autotag.wall_mark(w) for w in walls} - {""})
 
 
+def linked_types(drawing) -> list:
+    """One element of every type of linked model that the drawing can mark: walls first, by file and name."""
+    camera = tool.Ifc.get_object(drawing)
+    if camera is None:
+        return []
+    frame, found = autotag.Frame(camera, drawing), {}
+    plan = frame.target_view == "PLAN_VIEW"
+    if not plan and frame.target_view not in ("SECTION_VIEW", "ELEVATION_VIEW"):
+        return []
+    for element in linked.Scene(frame).elements.values():
+        is_wall = element.is_a("IfcWall")
+        if (is_wall and not plan) or (element.type_key, is_wall) in found or not element.type_name:
+            continue
+        shape = element.shape
+        if (
+            frame.target_view == "ELEVATION_VIEW"
+            or frame.crosses_cut(shape)
+            or is_wall
+            and frame.seen_from_above(shape)
+        ):
+            found[element.type_key, is_wall] = element
+    return sorted(found.values(), key=lambda e: (not e.is_a("IfcWall"), e.type_key))
+
+
 class WallMark(bpy.types.PropertyGroup):
     """name: the mark"""
 
     wanted: bpy.props.BoolProperty(description="Write this wall type's mark in the drawing", default=True)
+
+
+class LinkedMark(bpy.types.PropertyGroup):
+    """name: of a type in a linked model"""
+
+    wanted: bpy.props.BoolProperty(description="Write this type's mark in the drawing", default=True)
+    file: bpy.props.StringProperty()
+    is_wall: bpy.props.BoolProperty()
+    proposed: bpy.props.StringProperty()
+    mark: bpy.props.StringProperty(
+        name="Mark",
+        description="What this type of the linked model is called on our drawings, all of them. Empty: as proposed. The "
+        "linked file is not changed",
+    )
 
 
 class Tags(bpy.types.Operator, tool.Ifc.Operator):
@@ -281,6 +326,14 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
         options={"SKIP_SAVE"},
     )
     marks: bpy.props.CollectionProperty(type=WallMark, options={"SKIP_SAVE"})
+    linked: bpy.props.BoolProperty(
+        name="Linked Models Too",
+        description="Mark the walls, doors and windows of linked models as our own. Not their rooms",
+        default=True,
+        options={"SKIP_SAVE"},
+    )
+    linked_marks: bpy.props.CollectionProperty(type=LinkedMark, options={"SKIP_SAVE"})
+    has_linked: bpy.props.BoolProperty(options={"SKIP_SAVE", "HIDDEN"})
     fire: bpy.props.BoolProperty(
         name="Fire Class",
         description="At doors and windows that have one, e.g. EI60, with DA in front at a door that opens by a motor",
@@ -320,6 +373,14 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
         for mark in wall_marks(drawing):
             one = self.marks.add()
             one.name, one.wanted = mark, mark not in without
+        self.linked, self.has_linked = choices.get("linked", True), linked.any_in_drawings()
+        self.linked_marks.clear()
+        left_out, ours = {tuple(t) for t in choices.get("without_linked", ())}, linked.all_marks()
+        for element in linked_types(drawing) if self.has_linked else ():
+            one = self.linked_marks.add()
+            one.name, one.file, one.is_wall = element.type_name, element.source.location, element.is_a("IfcWall")
+            one.wanted, one.proposed = element.type_key not in left_out, element.proposed
+            one.mark = linked.marks_of(one.file, ours).get(one.name, "")
         return context.window_manager.invoke_props_dialog(self, width=340, confirm_text="Tag")
 
     def draw(self, context):
@@ -334,8 +395,24 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
                 row.active = on
                 row.prop(self, name)
 
+        def types_of_links(on: bool, is_wall: bool):
+            """Each with a field for what it is called on our drawings."""
+            rows = [m for m in self.linked_marks if m.is_wall == is_wall] if self.linked else []
+            several = len({m.file for m in rows}) > 1
+            for one in rows:
+                row = column.row()
+                row.separator(factor=2)
+                row.active = on
+                split = row.split(factor=0.68, align=True)
+                name = f"{one.name}  ({linked.name_of_file(one.file)})" if several else one.name
+                split.prop(one, "wanted", text=name, toggle=True)
+                split.prop(one, "mark", text="", placeholder=one.proposed)
+
+        if self.has_linked:
+            column.prop(self, "linked")
         column.prop(self, "doors")
         under(self.doors, "own", "hinge")
+        types_of_links(self.doors, False)
         column.prop(self, "fire")
         under(self.fire, "fire_walls")
         column.prop(self, "rooms")
@@ -343,14 +420,16 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
         column.prop(self, "apartments")
         under(self.apartments, "storage")
         column.prop(self, "walls")
-        if self.marks:
+        if self.marks or self.linked and any(m.is_wall for m in self.linked_marks):
             under(self.walls, "lines")
+        if self.marks:
             row = column.row()
             row.separator(factor=2)
             row.active = self.walls
             grid = row.grid_flow(row_major=True, columns=4, even_columns=True, align=True)
             for one in self.marks:
                 grid.prop(one, "wanted", text=one.name, toggle=True)
+        types_of_links(self.walls, True)
         self.layout.label(text="Tags of a kind that is not ticked are taken away", icon="INFO")
 
     def _execute(self, context):
@@ -362,5 +441,11 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
         choices = {name: getattr(self, name) for name in KEPT} | {name: getattr(self, name) for name, _kind in KINDS}
         choices |= {"large": self.large == "LARGE", "lines": self.lines == "LINE"}
         choices["without"] = sorted(m.name for m in self.marks if not m.wanted)
+        rows = {(m.file, m.name): m for m in self.linked_marks}
+        kept = choices_of(drawing).get("without_linked", ())  # also types that it does not show just now
+        left_out = {tuple(t) for t in kept} - set(rows) | {k for k, m in rows.items() if not m.wanted}
+        choices |= {"linked": self.linked, "without_linked": sorted(map(list, left_out))}
+        if rows and linked.set_marks({k: m.mark for k, m in rows.items()}):
+            autotag.show_new_marks()
         self.report({"INFO"}, write(drawing, choices))
         return {"FINISHED"}

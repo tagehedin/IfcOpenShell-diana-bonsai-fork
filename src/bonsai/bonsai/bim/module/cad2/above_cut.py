@@ -23,6 +23,10 @@ def is_drawn_above(entity) -> bool:
         return entity.PredefinedType == "CEILING"
     from bonsai.bim.module.furniture import symbols
 
+    if entity.is_a("IfcMember"):  # the rafters of a roof; not the studs in a wall
+        from bonsai.bim.module.rafters import drawing as rafters
+
+        return rafters.is_ours(entity)
     return any(entity.is_a(c) for c in ABOVE_CLASSES) or symbols.hangs_above(entity)
 
 

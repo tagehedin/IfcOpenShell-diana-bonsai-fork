@@ -71,7 +71,21 @@ def has_drive(door) -> bool:
     return door.is_a("IfcDoor") and ifcopenshell.util.element.get_pset(door, "Pset_DoorCommon", "HasDrive") is True
 
 
+def _linked(name: str):
+    """Of a tag that is about something in a linked model."""
+
+    def word(about) -> str:
+        from . import linked
+
+        return getattr(linked, name)(about)
+
+    return word
+
+
 WORDS = {
+    "linked_mark": _linked("mark_in"),
+    "linked_own": _linked("own_in"),
+    "linked_fire": _linked("fire_in"),
     "hinge": _hinge,
     "drive": lambda door: "DA " if has_drive(door) else "",  # in front of the fire class
     "area": _area,

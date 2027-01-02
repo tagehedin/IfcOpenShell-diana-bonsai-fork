@@ -142,6 +142,7 @@ classes = (
     sheet_set.ViewsOnSheets,
     drawing_menu.UpdateDrawings,
     tags.WallMark,
+    tags.LinkedMark,
     tags.Tags,
     tags.KeepTags,
     drawing_menu.DrawingRow,

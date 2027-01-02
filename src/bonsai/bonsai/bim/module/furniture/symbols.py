@@ -53,6 +53,7 @@ Lines = list  # of (N, 2) arrays in millimetres, the first point repeated when c
 # own outline is seen. SHOWER: plain, but not in a corner where a mixer hangs, which has the same sign
 PLAIN, DASHED, HIDDEN, SHOWER = "PLAIN", "DASHED", "HIDDEN", "SHOWER"
 LETTER = 2.5  # mm on paper
+WORDS, WORDS_MM = 5, 1.8  # so many characters or more are words: smaller, and along the piece
 
 
 def _polygons(shape) -> list:
@@ -494,8 +495,8 @@ def _world(points: np.ndarray, matrix: np.ndarray, z: float) -> np.ndarray:
 
 
 def more_in_plan(entity, matrix: np.ndarray, cut_z: float):
-    """({PLAIN, DASHED or HIDDEN: world segments (N,2,3)}, [(text, world place, height on paper)]) of a piece of our
-    tools, at its own top or just below the cut."""
+    """({PLAIN, DASHED or HIDDEN: world segments (N,2,3)}, [(text, world place, height on paper, way)]) of a piece of our
+    tools, at its own top or just below the cut. way: of its long side in the world, for words; None: upright."""
     import ifcopenshell.util.element
 
     if entity is None or not any(entity.is_a(c) for c in CLASSES if _known(entity, c)):
@@ -514,8 +515,22 @@ def more_in_plan(entity, matrix: np.ndarray, cut_z: float):
         if style == SHOWER and _has_mixer(entity, element, matrix):
             continue
         lines.setdefault(PLAIN if style == SHOWER else style, []).append(line)
-    places = [(text, _world(np.array([[place]]) / 1000, matrix, z)[0, 0], mm) for text, place, mm in letters]
+    places = []
+    for text, place, mm in letters:
+        is_words = len(text) >= WORDS
+        way = matrix[:3, _long_side(element)] / np.linalg.norm(matrix[:3, _long_side(element)]) if is_words else None
+        at = _world(np.array([[place]]) / 1000, matrix, z)[0, 0]
+        places.append((text, at, min(mm, WORDS_MM) if is_words else mm, way))
     return {style: _world(_segments(found) / 1000, matrix, z) for style, found in lines.items()}, places
+
+
+def _long_side(element) -> int:
+    """0: it is longest along its back, 1: it is deeper than that."""
+    from bonsai.bim.module.cabinets import builder as cabinets
+    from bonsai.bim.module.furniture import builder
+
+    data = builder.data_of(element) or cabinets.data_of(element)
+    return int(data["depth"] > data["width"])
 
 
 def _has_mixer(entity, element, matrix: np.ndarray) -> bool:

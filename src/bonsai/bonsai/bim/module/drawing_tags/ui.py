@@ -43,6 +43,8 @@ class BIM_PT_drawing_tags(Panel):
         col.prop(props, "rooms")
         col.prop(props, "walls")
         col.prop(props, "fire")
+        if any(link.is_loaded and not link.is_hidden for link in tool.Project.get_project_props().links):
+            col.prop(props, "linked")
         col = layout.column(align=True)
         col.prop(props, "fill_type_marks")
         col.prop(props, "own_marks")

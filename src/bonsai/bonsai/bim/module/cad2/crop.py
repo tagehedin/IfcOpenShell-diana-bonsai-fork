@@ -148,11 +148,12 @@ def apply(crop: Crop, origin, axis_x, axis_y, layers: dict, blocks: list | None,
             for one, (x, y) in zip(letters, at)
             if x0 <= x <= x1 and y0 <= y <= y1 and (room is None or room.contains(shapely.Point(x, y)))
         ]
-    if fills is not None and fills.areas:
+    if fills is not None and (fills.areas or fills.inside):
         # the fills count from the point that the plane is given by
         dx, dy = (args[1] - fills.plane[0]) @ flat
         box = shapely.box(rectangle[0] + dx, rectangle[1] + dy, rectangle[2] + dx, rectangle[3] + dy)
-        for colour, areas in fills.areas.items():
-            cut = [shapely.intersection(a, box) for a in areas]
-            fills.areas[colour] = [a for a in cut if not a.is_empty and a.area > 1e-9]
+        for among in (fills.areas, fills.inside):
+            for colour, areas in among.items():
+                cut = [shapely.intersection(a, box) for a in areas]
+                among[colour] = [a for a in cut if not a.is_empty and a.area > 1e-9]
     return {k: v for k, v in layers.items() if len(v)}

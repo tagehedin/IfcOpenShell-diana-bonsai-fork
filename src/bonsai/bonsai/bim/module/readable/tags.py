@@ -32,7 +32,7 @@ from mathutils import Vector
 
 import bonsai.core.geometry
 import bonsai.tool as tool
-from bonsai.bim.module.drawing_tags import autotag, spots
+from bonsai.bim.module.drawing_tags import autotag, linked, spots
 
 from . import collect
 from . import page as P
@@ -51,7 +51,8 @@ class Tag:
         frame = reader.frame
         self.annotation, self.obj = annotation, obj
         self.category = autotag.tag_category(annotation)
-        self.product = tool.Drawing.get_assigned_product(annotation)
+        said = linked.said_by(annotation)  # None as product: its link can't be seen now, so it stands where it stands
+        self.product = reader.scene.about(said)[1] if said else tool.Drawing.get_assigned_product(annotation)
         self.boxes, self.strokes = reader.text(annotation, obj)
         self.is_boxed = bool(ifcopenshell.util.element.get_pset(annotation, "EPset_Annotation", "Symbol"))
         self.is_moved_by_hand = autotag.is_hand_moved(frame, obj, annotation)
@@ -60,7 +61,7 @@ class Tag:
 
     @property
     def can_move(self) -> bool:
-        about = tool.Ifc.get_object(self.product) if self.product else None
+        about = linked.object_of(self.product) if self.product else None
         return about is not None and not self.is_moved_by_hand and not self.is_boxed and len(self.boxes) > 0
 
 
@@ -181,7 +182,7 @@ def _wall_places(reader: collect.Reader, tag: Tag):
     """Beside the wall with a straight line to it, as Tags puts them (drawing_tags/spots.py)."""
 
     def places(_page: P.Page, _i: int) -> P.Places:
-        frame, obj = reader.frame, tool.Ifc.get_object(tag.product)
+        frame, obj = reader.frame, linked.object_of(tag.product)
         lines, size = reader.lines(tag.annotation)
         low, high = autotag.local_bbox(obj)
         axis = 0 if (high.x - low.x) >= (high.y - low.y) else 1
@@ -235,7 +236,7 @@ def _opening_places(reader: collect.Reader, tags: list[Tag]):
     """Along the wall, further out from it, or on its other side; with a line when it is far from its opening."""
 
     def places(_page: P.Page, _i: int) -> P.Places:
-        frame, about = reader.frame, tool.Ifc.get_object(tags[0].product)
+        frame, about = reader.frame, linked.object_of(tags[0].product)
         low, high = autotag.local_bbox(about)
         opening = np.array(reader.on(*frame.to_plane(about.matrix_world @ Vector(((low.x + high.x) / 2, 0.0, 0.0)))))
         half = (high.x - low.x) / 2 * reader.mm

@@ -57,6 +57,7 @@ class TagDrawing(bpy.types.Operator, tool.Ifc.Operator):
             fill_type_marks=props.fill_type_marks,
             own_marks=props.own_marks,
             calculate_room_areas=props.calculate_room_areas,
+            linked=props.linked,
         )
         if not (options.littera or options.rooms or options.walls or options.fire):
             self.report({"WARNING"}, "Nothing to tag: tick at least one kind of tag.")

@@ -30,7 +30,7 @@ from mathutils import Vector
 
 import bonsai.tool as tool
 
-from . import dot_leader, white
+from . import dot_leader, linked, white
 
 LINE = 4.13  # mm from line to line in a text of 2.5 mm
 AIR = 0.5  # mm around a text
@@ -47,6 +47,8 @@ def is_free(target, options) -> bool:
 
 
 def _written(target) -> list[str]:
+    if linked.is_linked(target.product):
+        return [t for t in (linked.text_of(x, target.product) for x in target.literals) if t]
     return [t for t in (tool.Drawing.replace_text_literal_variables(x, target.product) for x in target.literals) if t]
 
 
@@ -137,7 +139,7 @@ def stands(frame, target, annotation) -> bool:
     from . import autotag
 
     obj = tool.Ifc.get_object(annotation)
-    about = tool.Ifc.get_object(target.product)
+    about = linked.object_of(target.product)
     if target.category in (autotag.ROOM, autotag.APARTMENT) and points_into(frame, target, annotation):
         return True
     if obj is None or about is None or bool(target.line) != (annotation.ObjectType == "TEXT_LEADER"):
@@ -230,7 +232,7 @@ def _inside_the_door(frame, space, outline):
 def _beside_wall(frame, sheet: Sheet, target) -> None:
     from . import autotag
 
-    obj = tool.Ifc.get_object(target.product)
+    obj = linked.object_of(target.product)
     width, height = size_of(target)
     low, high = autotag.local_bbox(obj)
     axis = 0 if (high.x - low.x) >= (high.y - low.y) else 1

@@ -59,7 +59,7 @@ from mathutils import Matrix, Vector
 import bonsai.core.geometry
 import bonsai.tool as tool
 from bonsai.bim.module.apartment import core as apartment_core
-from bonsai.bim.module.drawing_tags import dot_leader, spots, words
+from bonsai.bim.module.drawing_tags import dot_leader, linked, spots, words
 from bonsai.bim.module.littera.instances import is_own_mark
 from bonsai.bim.module.rooms.rooms_core import is_outdoor
 
@@ -112,6 +112,8 @@ class Options:
     apartments: bool = False  # number, type and living area, in the hall
     lines: bool = False  # wall types with a line to a dot, not in a box
     without: tuple = ()  # wall type marks that are not written
+    linked: bool = True  # walls, doors and windows of linked models too
+    without_linked: tuple = ()  # (file, name of a type): types of linked models that are not marked
     # fork: what has had its tag in this drawing before (signs). Without one now: somebody has deleted it, and it stays so
     known: Optional[frozenset] = None
     look_only: bool = False  # nothing in the file is changed
@@ -152,6 +154,9 @@ class Report:
     calculated_areas: int = 0
     notes: list = field(default_factory=list)
     signs: frozenset = frozenset()  # fork: of everything that is to have a tag
+    unseen: bool = False  # fork: something of a linked model can't be seen now, so what was known of it still holds
+    linked_hidden: int = 0
+    linked_without_mark: int = 0
 
     def message(self) -> str:
         made = sum(self.created.values())
@@ -195,6 +200,10 @@ class Report:
             )
         if self.rooms_without_area:
             parts.append(f"{self.rooms_without_area} rooms have no floor area, so their tag shows no area.")
+        if self.linked_without_mark:
+            parts.append(f"{self.linked_without_mark} elements of linked models got no mark: their type has no name.")
+        if self.linked_hidden:
+            parts.append(f"{self.linked_hidden} hidden elements of linked models got no new mark.")
         parts.extend(self.notes)
         return " ".join(parts)
 
@@ -369,6 +378,10 @@ def is_revit_id(tag: str) -> bool:
 
 
 def littera_literal(product: ifcopenshell.entity_instance, options: Options, report: Report) -> Optional[str]:
+    if linked.is_linked(product):  # which way a linked door is hung is not known
+        if options.own_marks and product.own:
+            return linked.OWN
+        return linked.MARK if product.mark else None
     literal = _littera_literal(product, options, report)
     hung = product.is_a("IfcDoor") or product.is_a("IfcWindow")  # the word is empty where there is no hinge side
     return f"{literal}{{{{fork.hinge}}}}" if literal and options.hinge and hung else literal
@@ -402,6 +415,8 @@ def fire_pset_name(product: ifcopenshell.entity_instance) -> Optional[str]:
 
 
 def fire_literal(product: ifcopenshell.entity_instance) -> Optional[str]:
+    if linked.is_linked(product):
+        return linked.FIRE if product.fire else None
     pset = fire_pset_name(product)
     if not pset:
         return None
@@ -466,6 +481,14 @@ def calculate_room_areas(spaces: list[ifcopenshell.entity_instance]) -> int:
 # --------------------------------------------------------------------------------------------
 
 
+def host_object(element):
+    """The Blender object of the wall a door or window stands in; the linked.Shape of it in a linked model."""
+    if linked.is_linked(element):
+        return element.host
+    host = host_wall(element)
+    return tool.Ifc.get_object(host) if host else None
+
+
 def host_wall(element: ifcopenshell.entity_instance) -> Optional[ifcopenshell.entity_instance]:
     for rel in getattr(element, "FillsVoids", None) or []:
         for void in getattr(rel.RelatingOpeningElement, "VoidsElements", None) or []:
@@ -476,6 +499,8 @@ def host_wall(element: ifcopenshell.entity_instance) -> Optional[ifcopenshell.en
 def filling_crosses_plan_cut(frame: Frame, element: ifcopenshell.entity_instance, obj: bpy.types.Object) -> bool:
     """Is a door/window cut by a plan's cut plane? In a plan Bonsai shows doors and windows with
     their flat 2D plan symbol, so the Blender object has no height: use the IFC height instead."""
+    if linked.is_linked(element):
+        return frame.crosses_cut(obj)
     cut_z = (frame.matrix @ Vector((0.0, 0.0, -frame.clip_start))).z
     z0 = obj.matrix_world.translation.z
     height = getattr(element, "OverallHeight", None)
@@ -509,9 +534,8 @@ def opening_spot_plan(
         return None
     face_y, back_y, thickness = hi.y, lo.y, 1.0
     # The plan symbol includes the door swing, so take the wall face from the host wall.
-    host = host_wall(element)
-    host_obj = tool.Ifc.get_object(host) if host else None
-    if isinstance(host_obj, bpy.types.Object):
+    host_obj = host_object(element)
+    if isinstance(host_obj, (bpy.types.Object, linked.Shape)):
         to_local = obj.matrix_world.inverted() @ host_obj.matrix_world
         ys = [(to_local @ Vector(c)).y for c in host_obj.bound_box]
         if max(ys) - min(ys) < 2.0:  # a sane wall thickness in the element's frame
@@ -528,8 +552,11 @@ def opening_spot_plan(
         )
         if there and here:  # rooms on both sides: out of the apartment, or else the side that our own windows look to
             lived_in, other = (bool(homes.intersection(side)) for side in (there, here))
-            own = ifcopenshell.util.element.get_pset(element, "BBIM_Window") or ifcopenshell.util.element.get_pset(
-                ifcopenshell.util.element.get_type(element) or element, "BBIM_Window"
+            own = not linked.is_linked(element) and (
+                ifcopenshell.util.element.get_pset(element, "BBIM_Window")
+                or ifcopenshell.util.element.get_pset(
+                    ifcopenshell.util.element.get_type(element) or element, "BBIM_Window"
+                )
             )
             turn = lived_in if lived_in != other else bool(own)
         else:
@@ -565,6 +592,9 @@ def free_stretches(obj: bpy.types.Object, wall: ifcopenshell.entity_instance, ax
     lo, hi = local_bbox(obj)
     blocked = []
     inv = obj.matrix_world.inverted()
+    if linked.is_linked(wall):  # its holes are known from its shape
+        ends = [lo[axis], *(v for stretch in obj.stretches for v in stretch), hi[axis]]
+        blocked = [(a, b) for a, b in zip(ends[::2], ends[1::2]) if b - a > 0.02]
     for rel in getattr(wall, "HasOpenings", []) or []:
         opening = rel.RelatedOpeningElement
         objs = [tool.Ifc.get_object(f.RelatedBuildingElement) for f in getattr(opening, "HasFillings", []) or []]
@@ -665,10 +695,14 @@ def wall_run_representatives(frame: Frame, walls: list, objs: dict, tagged: Iter
         if d.length < 1e-6:
             continue
         thickness = abs(hi[across] - lo[across]) * o.matrix_world.to_3x3().col[across].length
-        element_type = ifcopenshell.util.element.get_type(w)
-        fire = ifcopenshell.util.element.get_pset(w, "Pset_WallCommon", "FireRating")
-        key = (element_type.id() if element_type else -w.id(), str(fire or ""))
-        infos.append({"wall": w, "p0": p0, "dir": d.normalized(), "length": d.length, "t": thickness, "key": key})
+        whole = d.length
+        if linked.is_linked(w):
+            key, whole = (w.source.reference, w.type_name or w.id(), w.fire), max(whole, o.length)
+        else:
+            element_type = ifcopenshell.util.element.get_type(w)
+            fire = ifcopenshell.util.element.get_pset(w, "Pset_WallCommon", "FireRating")
+            key = (element_type.id() if element_type else -w.id(), str(fire or ""))
+        infos.append({"wall": w, "p0": p0, "dir": d.normalized(), "length": d.length, "t": thickness, "key": key, "whole": whole})  # fmt: skip
 
     parent = list(range(len(infos)))
 
@@ -699,11 +733,11 @@ def wall_run_representatives(frame: Frame, walls: list, objs: dict, tagged: Iter
         runs.setdefault(find(i), []).append(infos[i])
     chosen, too_short = [], 0
     for members in runs.values():
-        total = sum(m["length"] for m in members)
+        total = sum(m["whole"] for m in members)
         if total < frame.paper(MIN_WALL_RUN_MM):
             too_short += 1
             continue
-        chosen.append(max(members, key=lambda m: (m["wall"].id() in tagged, m["length"]))["wall"])
+        chosen.append(max(members, key=lambda m: (m["wall"].id() in tagged, m["whole"]))["wall"])
     return chosen, too_short
 
 
@@ -858,6 +892,17 @@ def refresh_text_display(obj: bpy.types.Object) -> None:
     DecoratorData.data.pop(obj.name, None)
 
 
+def show_new_marks() -> None:
+    """A type of a linked model is called something else now, in every drawing that is open in Blender."""
+    from bonsai.bim.module.drawing.data import DecoratorData
+
+    for name in list(DecoratorData.data):
+        obj = bpy.data.objects.get(name) if isinstance(name, str) else None
+        element = tool.Ifc.get_entity(obj) if obj is not None else None
+        if element is not None and element.is_a("IfcAnnotation") and linked.said_by(element):
+            DecoratorData.data.pop(name)
+
+
 def leader_curve(frame: Frame, target: Target) -> bpy.types.Curve:
     """The line of a tag in the tag's own axes: from its text to what it is about."""
     curve = bpy.data.curves.new("TEXT_LEADER", "CURVE")
@@ -902,7 +947,9 @@ def create_tag(
     bonsai.core.geometry.edit_object_placement(tool.Ifc, tool.Geometry, tool.Surveyor, obj=obj)
     if style_type is not None:
         tool.Ifc.run("type.assign_type", related_objects=[element], relating_type=style_type)
-    if target.product is not None:
+    if linked.is_linked(target.product):
+        linked.write_said(element, target.product)
+    elif target.product is not None:
         tool.Ifc.run("drawing.assign_product", relating_product=target.product, related_object=element)
     if target.category:  # a text that somebody has written has none
         write_placement(element, obj.matrix_world)
@@ -933,6 +980,7 @@ def collect_targets(
     styles: dict,
     hand_tagged: set[int],
     tagged_walls: Iterable[int] = (),
+    scene: Optional[linked.Scene] = None,
 ) -> list[Target]:
     view = frame.target_view
     is_plan = view == "PLAN_VIEW"
@@ -952,6 +1000,12 @@ def collect_targets(
         o = tool.Ifc.get_object(e)
         if isinstance(o, bpy.types.Object):
             objs[e] = o
+    if scene is not None and options.linked:
+        for e in scene.elements.values():
+            if e.id() in hand_tagged:
+                skipped.add(e.id())
+            elif e.type_key not in options.without_linked:
+                objs[e] = e.shape
 
     def cut(e) -> bool:
         return frame.crosses_cut(objs[e])
@@ -976,6 +1030,10 @@ def collect_targets(
         doors_windows, walls = [], []
     if is_section:
         walls = []  # wall-type tags in sections are rare and would sit in the hatch; not done
+    if scene is not None:  # what is hidden now keeps its mark, but gets no new one
+        unseen = {e for e in (*doors_windows, *walls) if linked.is_linked(e) and e.is_hidden and e.id() not in scene.tagged}  # fmt: skip
+        doors_windows, walls = ([e for e in some if e not in unseen] for some in (doors_windows, walls))
+        report.linked_hidden = len(unseen)
     walls, short_runs = wall_run_representatives(frame, walls, objs, tagged_walls) if walls else ([], 0)
 
     spaces = []
@@ -994,7 +1052,7 @@ def collect_targets(
     skipped.update(s.id() for s in spaces if s.id() in hand_tagged)
 
     targets: list[Target] = []
-    walls = [w for w in walls if not options.without or wall_mark(w) not in options.without]
+    walls = [w for w in walls if linked.is_linked(w) or not options.without or wall_mark(w) not in options.without]
     half = {c: style_half_height(frame, styles.get(c), c) for c in CATEGORIES}
 
     room_points = {}
@@ -1018,7 +1076,10 @@ def collect_targets(
         for e in doors_windows:
             literal = littera_literal(e, options, report)
             if not literal:
-                report.no_littera.append(e)
+                if linked.is_linked(e):
+                    report.linked_without_mark += 1
+                else:
+                    report.no_littera.append(e)
                 continue
             spot = opening_spot(e, LITTERA, 0)
             if spot:
@@ -1028,7 +1089,10 @@ def collect_targets(
         for w in walls:
             literal = littera_literal(w, options, report)
             if not literal:
-                report.walls_without_mark += 1
+                if linked.is_linked(w):
+                    report.linked_without_mark += 1
+                else:
+                    report.walls_without_mark += 1
                 continue
             if options.lines:
                 targets.append(Target(w, WALL, [literal], (0.0, 0.0), 0.0, line=[(0.0, 0.0)]))  # placed by spots.py
@@ -1089,6 +1153,8 @@ def collect_targets(
 
 
 def wall_mark(wall: ifcopenshell.entity_instance) -> str:
+    if linked.is_linked(wall):
+        return wall.mark
     element_type = ifcopenshell.util.element.get_type(wall)
     return (element_type.Tag or element_type.Name or "") if element_type is not None else ""
 
@@ -1115,8 +1181,8 @@ def shifted(frame: Frame, target: Target, distance: float):
     a = target.angle
     normal = Vector((-math.sin(a), math.cos(a)))
     # move away from the element: the side the target already sits on
-    obj = tool.Ifc.get_object(target.product)
-    if isinstance(obj, bpy.types.Object):
+    obj = linked.object_of(target.product)
+    if isinstance(obj, (bpy.types.Object, linked.Shape)):
         centre = Vector((0.0, 0.0))
         corners = frame.corners(obj)
         centre = Vector((sum(c.x for c in corners) / 8, sum(c.y for c in corners) / 8))
@@ -1156,9 +1222,10 @@ def look_of(annotation: ifcopenshell.entity_instance, look: str) -> str:
     return " ".join(words + [LINES] * is_leader)
 
 
-def tags_in(group: ifcopenshell.entity_instance) -> tuple[dict, list, set[int]]:
+def tags_in(group: ifcopenshell.entity_instance, scene: Optional[linked.Scene] = None) -> tuple[dict, list, set[int]]:
     """What a drawing already has: {(element, category): its tags}, tags whose element was deleted, and elements with a
-    hand-made tag."""
+    hand-made tag. With a scene also those of linked models; the ones whose link can't be seen now are kept apart in
+    scene.waiting."""
     ours: dict[tuple[int, str], list] = {}
     lost, hand_tagged = [], set()
     for annotation in tool.Drawing.get_group_elements(group) or ():
@@ -1167,8 +1234,23 @@ def tags_in(group: ifcopenshell.entity_instance) -> tuple[dict, list, set[int]]:
             "TEXT_LEADER",
         ):
             continue
-        product = tool.Drawing.get_assigned_product(annotation)
         category = tag_category(annotation)
+        if said := linked.said_by(annotation):
+            if scene is None:
+                continue
+            if (source := scene.source_of(said)) is None:
+                lost.append(annotation)
+            elif source.why_not:
+                scene.waiting.append((annotation, source))
+            else:
+                guid = f"{source.reference}:{said.get('Element')}"
+                if category is None:
+                    hand_tagged.add(guid)
+                else:
+                    scene.tagged.add(guid)
+                    ours.setdefault((guid, category), []).append(annotation)
+            continue
+        product = tool.Drawing.get_assigned_product(annotation)
         if category is None:
             if product is not None:
                 hand_tagged.add(product.id())
@@ -1181,7 +1263,8 @@ def tags_in(group: ifcopenshell.entity_instance) -> tuple[dict, list, set[int]]:
 
 def sign_of(target: Target) -> str:
     """Eight letters for an element and the kind of its tag."""
-    name = f"{target.product.GlobalId} {target.category}".encode()
+    about = target.product.sign if linked.is_linked(target.product) else target.product.GlobalId
+    name = f"{about} {target.category}".encode()
     return base64.urlsafe_b64encode(hashlib.blake2b(name, digest_size=6).digest()).decode()
 
 
@@ -1191,13 +1274,16 @@ def is_behind(drawing: ifcopenshell.entity_instance, options: Options) -> bool:
     if camera is None or group is None:
         return False
     frame, options = Frame(camera, drawing), replace(options, look_only=True)
-    ours, lost, hand_tagged = tags_in(group)
+    scene = linked.Scene(frame)
+    if scene.adopt(tool.Drawing.get_group_elements(group), only_look=True):
+        return True
+    ours, lost, hand_tagged = tags_in(group, scene)
     if lost or any(len(annotations) > 1 for annotations in ours.values()):
         return True
     wanted = _wanted(options)
     styles = {c: get_style_type(c, False, options.look(c)) for c in CATEGORIES}
-    targets = collect_targets(frame, drawing, options, Report(), styles, hand_tagged, _walls_of(ours))
-    if {k for k in ours if wanted[k[1]]} - {(t.product.id(), t.category) for t in targets}:
+    targets = collect_targets(frame, drawing, options, Report(), styles, hand_tagged, _walls_of(ours), scene)
+    if {k for k in ours if _is_kept_up(k, wanted, options)} - {(t.product.id(), t.category) for t in targets}:
         return True
     known = options.known or frozenset()
     for target in targets:
@@ -1207,6 +1293,10 @@ def is_behind(drawing: ifcopenshell.entity_instance, options: Options) -> bool:
                 return True
             continue
         tag = found[0]
+        if linked.is_linked(target.product):
+            _keep_words(target, tag)
+            if not linked.is_current(tag, target.product):
+                return True
         if current_literals(tag) != target.literals:
             return True
         if spots.is_free(target, options):
@@ -1218,6 +1308,17 @@ def is_behind(drawing: ifcopenshell.entity_instance, options: Options) -> bool:
             ):
                 return True
     return False
+
+
+def _is_kept_up(key: tuple, wanted: dict, options: Options) -> bool:
+    """Whether tags of this kind are wanted in the drawing. key: as in tags_in"""
+    return wanted[key[1]] and (options.linked or not isinstance(key[0], str))
+
+
+def _keep_words(target: Target, annotation: ifcopenshell.entity_instance) -> None:
+    """What somebody has written by hand on the tag of a linked element stays: one type there can be two of ours."""
+    if linked.is_by_hand(literals := current_literals(annotation)):
+        target.literals = literals
 
 
 def _walls_of(ours: dict) -> set[int]:
@@ -1247,31 +1348,41 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
         look = options.look(target.category, target.product)
         return get_style_type(target.category, True, look) if look == SMALL else styles[target.category]
 
-    ours, lost, hand_tagged = tags_in(group)
+    scene = linked.Scene(frame)
+    scene.adopt(tool.Drawing.get_group_elements(group))
+    ours, lost, hand_tagged = tags_in(group, scene)
     for annotation in lost:  # its element was deleted
         remove_tag(annotation)
         report.removed += 1
 
-    targets = collect_targets(frame, drawing, options, report, styles, hand_tagged, _walls_of(ours))
+    targets = collect_targets(frame, drawing, options, report, styles, hand_tagged, _walls_of(ours), scene)
+    report.unseen = bool(report.linked_hidden) or len(scene.seen) < len(scene.sources)
     report.signs = frozenset(sign_of(t) for t in targets)
     if options.known:
         targets = [t for t in targets if (t.product.id(), t.category) in ours or sign_of(t) not in options.known]
     by_key = {(t.product.id(), t.category): t for t in targets}
     for target in targets:
+        if linked.is_linked(target.product):
+            for annotation in ours.get((target.product.id(), target.category), ()):
+                _keep_words(target, annotation)
+                if linked.write_said(annotation, target.product):
+                    refresh_text_display(tool.Ifc.get_object(annotation))
         if options.look(target.category, target.product) == SMALL:
             target.size = TEXT_HEIGHT_MM["small"]
     if options.apartments:
         measure_apartments([t.product for t in targets if t.category == APARTMENT])
+    remade: set = set()
     settled = spots.settle(frame, drawing, [t for t in targets if spots.is_free(t, options)], ours, options)
 
     for key, annotations in ours.items():
         target = by_key.get(key)
         if target is None:
             # A category switched off this run is left alone; one that no longer applies goes.
-            if wanted.get(key[1]) or options.take_away:
+            is_kept_up = _is_kept_up(key, wanted, options)
+            if is_kept_up or options.take_away:
                 for annotation in annotations:
                     remove_tag(annotation)
-                    if wanted.get(key[1]):
+                    if is_kept_up:
                         report.removed += 1
                     else:
                         report.taken_away += 1
@@ -1294,6 +1405,11 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
         if target.line and annotations[0].ObjectType != "TEXT_LEADER" or not target.line and annotations[0].ObjectType == "TEXT_LEADER":  # fmt: skip
             for annotation in annotations:  # from a box to a line, or back
                 remove_tag(annotation)
+            continue
+        if target.line and key not in settled and not is_hand_moved(frame, tool.Ifc.get_object(annotations[0]), annotations[0]):  # fmt: skip
+            for annotation in annotations:  # what it points at has moved, and its line is part of its shape: made anew
+                remove_tag(annotation)
+            remade.add(key)
             continue
         keep, extra = annotations[0], annotations[1:]
         for annotation in extra:  # never two tags of one kind for one element
@@ -1336,20 +1452,26 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
     if not context:
         context = tool.Drawing.create_annotation_context(frame.target_view, "TEXT")
 
-    new_elements = []
+    new_elements, of_style = [], {}
     for target in by_key.values():
-        new_elements.append(create_tag(frame, drawing, context, style_of(target), target))
-        report.created[target.category] += 1
+        new_elements.append(create_tag(frame, drawing, context, None, target))
+        of_style.setdefault(style_of(target), []).append(new_elements[-1])
+        if (target.product.id(), target.category) in remade:
+            report.moved += 1
+        else:
+            report.created[target.category] += 1
+    for style, those in of_style.items():  # all at once: one by one each takes longer than the one before
+        tool.Ifc.run("type.assign_type", related_objects=those, relating_type=style)
     if new_elements:
         tool.Ifc.run("group.assign_group", group=group, products=new_elements)
     show_in_drawing(
         camera, [e for e in tool.Drawing.get_group_elements(group) if e.is_a("IfcAnnotation") and tag_category(e)]
     )
-    # fork review: say so when the drawing can show linked models, whose elements cannot carry our tags
-    links = [link.name for link in tool.Project.get_project_props().links if link.is_loaded and not link.is_hidden]
-    if links:
-        report.notes.append(
-            f"Doors, windows, walls and rooms in linked models ({len(links)} loaded) were not tagged: a tag can "
-            "only point at an element in this IFC file. Tag them in the drawings of their own file."
-        )
+    waiting = {source: None for _tag, source in scene.waiting}
+    report.notes += [f"{source.name} {source.why_not}, its marks were left as they are." for source in waiting]
+    if options.linked and (options.walls or options.littera):
+        unread = [s.name for s in scene.sources if s.why_not and s.handle is None and s not in waiting]
+        report.notes += [f"{name} is not loaded, so nothing in it was marked." for name in dict.fromkeys(unread)]
+    if options.rooms and (names := linked.with_rooms(scene)):
+        report.notes.append(f"Rooms in linked models ({', '.join(names)}) were not tagged.")
     return report

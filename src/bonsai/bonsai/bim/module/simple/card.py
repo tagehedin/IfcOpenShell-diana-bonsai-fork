@@ -42,6 +42,7 @@ from mathutils import Vector
 import bonsai.tool as tool
 from bonsai.bim.module.curtain_wall import operator as glass
 from bonsai.bim.module.frame import operator as frames
+from bonsai.bim.module.rafters import operator as rafters
 from bonsai.bim.module.railing import operator as railings
 from bonsai.bim.module.roof_parts import walls as roof_walls
 from bonsai.bim.module.roof_parts.builder import data_of as roof_part
@@ -496,6 +497,12 @@ def _is_text(obj, element) -> bool | None:
     return ifcopenshell.util.element.get_predefined_type(element) in ("TEXT", "TEXT_LEADER") or None
 
 
+def _linked_tag(obj, element) -> str | None:
+    from bonsai.bim.module.drawing_tags import linked
+
+    return linked.card(element)
+
+
 def _is_cloud(obj, element) -> bool | None:
     from bonsai.bim.module.revision import clouds
 
@@ -905,6 +912,10 @@ ITEMS = {
     "EDIT_RAMP": Item("Edit Ramp", BUTTON, _can("fork_ramp_edit"), _run("fork_ramp_edit")),
     "EDIT_RAIL": Item("Edit Rail", BUTTON, _can("fork_bent_rail_edit"), _run("fork_bent_rail_edit")),
     "FRAME": Item("Frame", CHOICE, lambda obj, element: frames.words(element), _run("fork_frame"), "Work out what holds it up: sizes and price of a frame of timber or concrete"),
+    "RAFTERS": Item("Rafters", CHOICE, lambda obj, element: rafters.words(element), _run("fork_rafters"), "Size, spacing and rows of the rafters of this slope. They follow the roof"),
+    "RAFTERS_REMOVE": Item("Remove Rafters", BUTTON, _can("fork_rafters_remove"), _run("fork_rafters_remove"), "Take away all rafters of the slope. The roof stays"),
+    "RAFTERS_LIST": Item("Timber List", BUTTON, _can("fork_rafters_list"), _run("fork_rafters_list"), "Number and lengths of all roof timbers, in Excel beside the project"),
+    "RAFTER_LENGTH": Item("Length", FACT, lambda obj, element: rafters.length_words(element)),
     "FRAME_SHOW": Item("Show Frames", BUTTON, lambda obj, element: frames.has_frame(element), _run("fork_frame_show"), "Hide everything but the frames, or show the building again"),
     "FRAME_USE": Item("Used", FACT, lambda obj, element: frames.use_words(element)),
     "FRAME_PRICE": Item("Price", FACT, lambda obj, element: frames.part_price(element)),
@@ -1020,6 +1031,7 @@ ITEMS = {
     "OPEN_VIEW": Item("Open View", BUTTON, _leads_to_view, _open_view, "Go to the drawing this mark stands for"),
     "BUBBLES": Item("Bubbles", CHOICE, _bubbles, _choose_bubbles, "The round mark with its name: at which end"),
     "TEXT": Item("Edit Text", BUTTON, _is_text, _run("edit_text_popup")),
+    "LINKED_TAG": Item("Marks", FACT, _linked_tag, None, "Something in a linked model. Tags gives its type another mark; Edit Text changes this one only"),
     "CLOUD": Item("Edit Words", BUTTON, _is_cloud, _run("fork_cloud_words"), "What has been changed. Also in the change memo"),
     "READ": Item("Info", BUTTON, None, _read, "Show what the project says about it, bottom left. Again: away"),
     "HIDE": Item("Hide", BUTTON, None, _hide, SEEN),
@@ -1177,7 +1189,7 @@ CARDS = (
         ),
     ),
     ("IfcGridAxis", "Grid Axis", AXIS),
-    ("IfcAnnotation", "Note", ("OPEN_VIEW", "BUBBLES", "TEXT", "CLOUD", "COPY")),
+    ("IfcAnnotation", "Note", ("OPEN_VIEW", "BUBBLES", "LINKED_TAG", "TEXT", "CLOUD", "COPY")),
 )
 # With Explore in hand: the numbers and texts of CARDS, only to read, and these
 EXPLORING = ("MEASURE_0", "READ", "HIDE", "HIDE_CLASS", "CLIP", "ONLY", "ONLY_CLASS", *list(MEASURING)[1:])
@@ -1305,7 +1317,11 @@ def choices_for_several(found: list, thing: str) -> tuple[str, list[tuple[str, I
         keys = ["INSET", "FLIP"]
         keys += [*(() if all(e.is_a("IfcDoor") for e in elements) else ("SILL",)), "HINGES"]
     elif len(elements) == 2 and all(_is_roof_slab(e) for e in elements):
-        title, keys = "2 Roofs", ["ROOF_MEET"]
+        title, keys = "2 Roofs", ["RAFTERS", "ROOF_MEET"]
+    elif all(_is_roof_slab(e) for e in elements):
+        title, keys = f"{len(found)} Roofs", ["RAFTERS"]
+    elif all(rafters.builder.group_of(e) for e in elements):
+        return f"{len(found)} Rafters", [(k, ITEMS[k]) for k in ("RAFTERS", "TYPE", "RAFTERS_LIST", "RAFTERS_REMOVE")]
     kinds = {(_piece(e) or {}).get("kind") for e in elements}
     if None not in kinds:
         keys += PIECE
@@ -1368,6 +1384,9 @@ def rows(obj: bpy.types.Object, element, others: tuple = ()) -> tuple[str, list[
             title, keys = "Pool", [k for k in keys if k != "TYPE"]
         elif _is_roof_slab(element):
             title = "Roof"
+            keys = [*keys[: keys.index("TYPE") + 1], "RAFTERS", *keys[keys.index("TYPE") + 1 :]]
+        elif title == "Member" and rafters.builder.group_of(element):
+            title, keys = rafters.title_of(element), ["RAFTER_LENGTH", "RAFTERS", "TYPE", "COPY"]
         elif title == "Wall" and roof_walls.stands_on(element):
             keys = [*keys, "OFF_ROOF"]
         chosen = choices(keys, thing, element)

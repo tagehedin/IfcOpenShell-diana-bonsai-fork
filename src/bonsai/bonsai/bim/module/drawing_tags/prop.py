@@ -42,6 +42,11 @@ class BIMDrawingTagsProperties(PropertyGroup):
         description="Tag walls, doors and windows that have a fire rating (e.g. EI60) with it",
         default=True,
     )
+    linked: BoolProperty(
+        name="Linked Models Too",
+        description="Tag the walls, doors and windows of linked models too, not their rooms",
+        default=True,
+    )
     fill_type_marks: BoolProperty(
         name="Fill Missing Type Marks",
         description=(
