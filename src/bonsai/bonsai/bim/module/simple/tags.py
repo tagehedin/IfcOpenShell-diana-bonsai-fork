@@ -40,7 +40,7 @@ KINDS = (  # property, what autotag calls it
     ("fire", autotag.FIRE),
 )
 CHOICES = "Choices"  # in EPset_AutoTag of the drawing: how its tags are written
-KEPT = ("own", "hinge", "large", "numbers", "decimals", "lines", "fire_walls")
+KEPT = ("own", "hinge", "large", "numbers", "decimals", "shared", "lines", "fire_walls")
 
 
 def now_in(drawing) -> tuple[set[str], bool]:
@@ -142,6 +142,13 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
     decimals: bpy.props.BoolProperty(
         name="Area with a Decimal", description="7,4 m² instead of 7 m²", options={"SKIP_SAVE"}
     )
+    shared: bpy.props.BoolProperty(
+        name="Outside the Apartments Too",
+        description="Stairwells, walkways and other rooms that belong to no apartment",
+        default=True,
+        options={"SKIP_SAVE"},
+    )
+    has_apartments: bpy.props.BoolProperty(options={"SKIP_SAVE", "HIDDEN"})
     apartments: bpy.props.BoolProperty(
         name="Apartments", description="Number, type and living area, inside the entrance door", options={"SKIP_SAVE"}
     )
@@ -189,6 +196,8 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
         self.hinge, self.decimals = bool(choices.get("hinge")), bool(choices.get("decimals"))
         self.large = "LARGE" if choices.get("large") else "SMALL"
         self.numbers = choices.get("numbers", "ALL")
+        self.shared = choices.get("shared", True)
+        self.has_apartments = any(core.apartment_of(s) for s in tool.Drawing.get_drawing_spaces(drawing))
         self.lines = "LINE" if choices.get("lines") else "BOX"
         self.fire_walls = choices.get("fire_walls", True)
         self.storage = core.storage_counts(tool.Ifc.get())
@@ -216,7 +225,7 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
         column.prop(self, "fire")
         under(self.fire, "fire_walls")
         column.prop(self, "rooms")
-        under(self.rooms, "numbers", "decimals")
+        under(self.rooms, "numbers", "decimals", *(["shared"] if self.has_apartments else []))
         column.prop(self, "apartments")
         under(self.apartments, "storage")
         column.prop(self, "walls")
@@ -252,6 +261,7 @@ class Tags(bpy.types.Operator, tool.Ifc.Operator):
             fire_walls=self.fire_walls,
             numbers=self.numbers,
             decimals=self.decimals,
+            shared=self.shared,
             apartments=self.apartments,
             lines=self.lines == "LINE",
             without=tuple(without),

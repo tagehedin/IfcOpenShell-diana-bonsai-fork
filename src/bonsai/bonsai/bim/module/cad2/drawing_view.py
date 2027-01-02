@@ -1164,6 +1164,11 @@ def feature_edges(
     _, first, wid = np.unique(keys, axis=0, return_index=True, return_inverse=True)
     wid = wid.reshape(-1, 3)
     vert_of = corner_v[first]  # welded id -> an original vertex
+    # A triangle at a notch of a tenth of a millimetre is only a line once its corners are welded. Left in, it made the
+    # two beside it look like more than two faces at one edge, and a line went straight across the floor.
+    whole = (wid[:, 0] != wid[:, 1]) & (wid[:, 1] != wid[:, 2]) & (wid[:, 2] != wid[:, 0])
+    if not whole.all():
+        tris, elem, n, wid = tris[whole], elem[whole], n[whole], wid[whole]
     n_tris = len(tris)
     edges = np.concatenate((wid[:, [0, 1]], wid[:, [1, 2]], wid[:, [2, 0]]))
     opposite = np.concatenate((wid[:, 2], wid[:, 0], wid[:, 1]))

@@ -52,9 +52,9 @@ def _written(target) -> list[str]:
 
 def size_of(target) -> tuple[float, float]:
     """mm on paper, with a little air."""
-    texts = _written(target)
-    width = max((white.text_width(t) for t in texts), default=0.0)
-    return width + 2 * AIR, (len(texts) - 1) * LINE + 2.5 + 2 * AIR
+    texts, part = _written(target), target.size / 2.5
+    width = max((white.text_width(t) for t in texts), default=0.0) * part
+    return width + 2 * AIR, (len(texts) - 1) * LINE * part + target.size + 2 * AIR
 
 
 class Sheet:
@@ -193,7 +193,7 @@ def _in_room(frame, sheet: Sheet, target) -> None:
         x, y = float(cx[best]), float(cy[best])
     sheet.paper.take(x, y, width, height)
     lines = len(_written(target))
-    target.xy = sheet.back(x - width / 2 + AIR, y - (lines - 1) * LINE / 2)
+    target.xy = sheet.back(x - width / 2 + AIR, y - (lines - 1) * LINE * target.size / 2.5 / 2)
     target.align = LEFT
 
 

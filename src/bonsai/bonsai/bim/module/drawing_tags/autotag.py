@@ -77,6 +77,7 @@ STYLES = {
 # fork 2027-01-02: a category can be written in more than one way. The way is kept on the annotation type.
 CLEARED = "Cleared"  # where we had put it before it was moved because it stood on another text (module readable)
 LOOK, LARGE, LINES = "Look", "LARGE", "LINES"  # as the drawings of old; 2.5 mm; a line to a dot, not a box
+SMALL = "SMALL"  # 1.8 mm: a balcony among rooms of 2.5 mm
 
 # Paper sizes in mm (drawing/data.py FONT_SIZES; rectangle-tag is 12 x 5 mm in symbols.svg).
 TEXT_HEIGHT_MM = {"small": 1.8, "regular": 2.5, "large": 3.5, "header": 5.0, "title": 7.0}
@@ -105,11 +106,14 @@ class Options:
     fire_walls: bool = True
     numbers: str = "ALL"  # room numbers: ALL, STORAGE (with the apartment's: 1110F) or NONE
     decimals: bool = False  # 7,4 m2, not 7
+    shared: bool = True  # rooms of no apartment too: the stairwell and the walkway of a storey of apartments
     apartments: bool = False  # number, type and living area, in the hall
     lines: bool = False  # wall types with a line to a dot, not in a box
     without: tuple = ()  # wall type marks that are not written
 
-    def look(self, category: str) -> str:
+    def look(self, category: str, product=None) -> str:
+        if category == ROOM and self.large and product is not None and is_outdoor(product):
+            return SMALL
         words = [LARGE] if self.large and category not in (ROOM, APARTMENT) else []
         return " ".join(words + ([LINES] if self.lines and category == WALL else []))
 
@@ -123,6 +127,7 @@ class Target:
     angle: float  # radians, in the drawing plane
     line: list = field(default_factory=list)  # fork: a line from the text to this, seen from xy
     align: str = "center"
+    size: float = 2.5  # mm, of a text that is put where there is room for it
 
 
 @dataclass
@@ -697,6 +702,8 @@ def get_style_type(category: str, create: bool = True, look: str = "") -> Option
     name, classes, symbol = STYLES[category]
     if LARGE in look:
         name, classes = f"{name} 2,5", "regular"
+    if SMALL in look:
+        name, classes = f"{name} 1,8", "small"
     if LINES in look:
         name, classes, symbol = f"{name} med linje", f"{classes} {dot_leader.CLASS}", None
     t = tool.Ifc.run("root.create_entity", ifc_class="IfcTypeProduct", name=name)
@@ -1025,6 +1032,8 @@ def collect_targets(
             if spot:
                 targets.append(Target(e, FIRE, [literal], *spot))
 
+    if not options.shared:
+        tag_spaces = [s for s in tag_spaces if is_outdoor(s) or apartment_core.apartment_of(s) is not None]
     if options.rooms and tag_spaces:
         missing = [s for s in tag_spaces if not room_area_quantity(s)]
         if missing and options.calculate_room_areas:
@@ -1137,6 +1146,10 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
     }  # fmt: skip
     styles = {c: get_style_type(c, wanted[c], options.look(c)) for c in CATEGORIES}
 
+    def style_of(target: Target):
+        look = options.look(target.category, target.product)
+        return get_style_type(target.category, True, look) if look == SMALL else styles[target.category]
+
     # What the drawing already has
     ours: dict[tuple[int, str], list] = {}
     hand_tagged: set[int] = set()
@@ -1160,6 +1173,9 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
 
     targets = collect_targets(frame, drawing, options, report, styles, hand_tagged)
     by_key = {(t.product.id(), t.category): t for t in targets}
+    for target in targets:
+        if options.look(target.category, target.product) == SMALL:
+            target.size = TEXT_HEIGHT_MM["small"]
     if options.apartments:
         measure_apartments([t.product for t in targets if t.category == APARTMENT])
     settled = spots.settle(frame, drawing, [t for t in targets if spots.is_free(t, options)], ours, options)
@@ -1185,7 +1201,7 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
             for annotation in annotations[1:]:
                 remove_tag(annotation)
                 report.removed += 1
-            style = get_style_type(key[1], True, look_of(annotations[0], options.look(key[1])))
+            style = get_style_type(key[1], True, look_of(annotations[0], options.look(key[1], target.product)))
             if ifcopenshell.util.element.get_type(annotations[0]) != style:
                 tool.Ifc.run("type.assign_type", related_objects=[annotations[0]], relating_type=style)
                 refresh_text_display(obj)
@@ -1202,8 +1218,8 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
         obj = tool.Ifc.get_object(keep)
         if not isinstance(obj, bpy.types.Object):
             continue
-        if ifcopenshell.util.element.get_type(keep) != styles[key[1]]:
-            tool.Ifc.run("type.assign_type", related_objects=[keep], relating_type=styles[key[1]])
+        if ifcopenshell.util.element.get_type(keep) != (style := style_of(target)):
+            tool.Ifc.run("type.assign_type", related_objects=[keep], relating_type=style)
             refresh_text_display(obj)
         if key in settled:  # it stands where there was room for it
             del by_key[key]
@@ -1238,7 +1254,7 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
 
     new_elements = []
     for target in by_key.values():
-        new_elements.append(create_tag(frame, drawing, context, styles[target.category], target))
+        new_elements.append(create_tag(frame, drawing, context, style_of(target), target))
         report.created[target.category] += 1
     if new_elements:
         tool.Ifc.run("group.assign_group", group=group, products=new_elements)
