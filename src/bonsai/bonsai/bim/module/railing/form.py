@@ -36,6 +36,7 @@ from bonsai.bim.module.railing import builder, logic, picture, rules
 SHAPES = [(key, name, "") for key, name in logic.SHAPES.items()]
 SIZE = 256  # pixels of a picture
 ROWS = 13  # in a tab, at least
+FAULT_LINES = 4  # room for the building rules under the picture
 PAPER = (0.80, 0.81, 0.82)  # black steel and glass are both seen against it
 MATERIAL = "Material in the project. A new name makes a new one, coloured after its name"
 
@@ -230,7 +231,7 @@ def _group(name: str) -> type:
             out[key] = bpy.props.BoolProperty(**common)
         elif first is str:
             out[key] = bpy.props.StringProperty(
-                **dict(common, description=MATERIAL), search=_material_names, search_options={"SORT"}
+                **dict(common, description=MATERIAL), search=_material_names, search_options={"SORT", "SUGGESTION"}
             )
         elif first is int:
             about = rest[3] if len(rest) > 3 else ""
@@ -494,13 +495,17 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
             left.template_icon(icon_value=_pictures["now"].icon_id, scale=12)
         left.label(text="Click for a ready-made look:" if not p.type_id else "Start again from a ready-made look:")
         left.template_icon_view(p, "preset", show_labels=True, scale=4.5, scale_popup=5.5)
+        lines = 0
         if p.faults and not p.wrong:
             from bonsai.bim.module.railing.operator import draw_faults
 
             faults = [rules.Fault(*f) for f in json.loads(p.faults)]
-            draw_faults(left, faults[:3], width=40, sources=False)
+            lines = draw_faults(left, faults[:3], width=40, sources=False)
             if not faults:
                 left.label(text="Building rules: nothing wrong", icon="CHECKMARK")
+                lines = 1
+        for _ in range(FAULT_LINES - lines):  # a warning that comes or goes may not move what the pointer is over
+            left.label(text="")
         self.draw_type(right, p)
         right.row(align=True).prop(p, "tab", expand=True)
         box = right.box().column()
@@ -509,6 +514,8 @@ class RailingType(bpy.types.Operator, tool.Ifc.Operator):
             box.label(text="")
         if p.wrong:
             right.label(text=p.wrong, icon="ERROR")
+        else:
+            right.label(text="")
 
     @staticmethod
     def _used(p) -> int:

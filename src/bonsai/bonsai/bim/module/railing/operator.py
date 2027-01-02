@@ -1188,13 +1188,18 @@ def gate_words(element) -> str | None:
 # ---------------------------------------------------------------- the building rules
 
 
-def draw_faults(layout, faults, width: int = 70, sources: bool = True) -> None:
+def draw_faults(layout, faults, width: int = 70, sources: bool = True) -> int:
+    """Returns the number of lines."""
+    lines = 0
     for fault in faults:
         column = layout.column(align=True)
         for i, words in enumerate(textwrap.wrap(fault.text, width)):
+            lines += 1
             column.label(text=words, icon="ERROR" if i == 0 else "BLANK1")
         if sources:
             column.label(text=fault.source, icon="BLANK1")
+            lines += 1
+    return lines
 
 
 class RailingRules(_OfOne, bpy.types.Operator):
