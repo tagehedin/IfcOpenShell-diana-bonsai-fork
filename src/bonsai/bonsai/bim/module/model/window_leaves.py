@@ -123,6 +123,12 @@ class Opening(NamedTuple):
 # --- which light is where ------------------------------------------------------------------------------------------
 
 
+def grid(window_type: str) -> tuple[int, int]:
+    """How many panes stand beside each other, and above each other, where there are most."""
+    schema = DEFAULT_PANEL_SCHEMAS[window_type]
+    return len(schema[0]), len(schema)
+
+
 def count(window_type: str) -> int:
     return len(POSITIONS[window_type])
 
@@ -276,11 +282,6 @@ def mirrored(data: dict) -> dict:
             for light, place in enumerate(_places(window_type)):
                 out["panel_properties"][name][place] = values[light]
     return out
-
-
-def has_side(data: dict) -> bool:
-    """Has any light its hinges to the left or the right?"""
-    return any(light in OTHER_SIDE for light in data[LIGHTS])
 
 
 # --- standard IFC --------------------------------------------------------------------------------------------------

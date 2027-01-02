@@ -58,8 +58,16 @@ LEAVES = (
 )
 GLASS = ("glass_frame", "glass_below", "glass_rail", "cover_above")  # as in Bonsai's settings, there in metres
 SIZES = {"DOOR": (900.0, 2100.0), "WINDOW": (1200.0, 1200.0)}
-# where the posts and rails stand, as parts of the whole
-HALVES, THIRDS = (0.5, 0.0), (1 / 3, 2 / 3)
+# where the posts and rails of a window stand: the middle of each, from its left end and its lower edge, seen from outside
+POSTS, RAILS = ("post_1", "post_2"), ("rail_1", "rail_2")
+
+
+OFFSETS = dict(
+    zip(
+        POSTS + RAILS,
+        ("first_mullion_offset", "second_mullion_offset", "first_transom_offset", "second_transom_offset"),
+    )
+)  # in Bonsai's settings
 
 
 def _material_names(self, context, text):  # not a lambda: Blender reads these lines as text and would not find tool
@@ -75,18 +83,75 @@ def _follow(self, context):
             setattr(self, f"light_{i}", light)
 
 
+def _even(p) -> dict[str, float]:
+    """Where the posts and rails stand when all panes are alike: only those that this kind of window has."""
+    wide, high = window_leaves.grid(p.window)
+    at = {key: p.width * (i + 1) / wide for i, key in enumerate(POSTS[: wide - 1])}
+    return at | {key: p.height * (i + 1) / high for i, key in enumerate(RAILS[: high - 1])}
+
+
+def _share(self, context):
+    """Panes that are alike stay alike in another size. What somebody has set in millimetres stays where it is."""
+    for key, at in _even(self).items():
+        if getattr(self, f"{key}_is_even"):
+            setattr(self, key, at)
+
+
+def _place(key: str):
+    def update(self, context):
+        now = getattr(self, key)
+        setattr(self, f"{key}_is_even", abs(now - _even(self).get(key, now)) < 0.5)
+
+    return update
+
+
+def _kind(self, context):
+    _follow(self, context)
+    _make_even(self)
+
+
+def _make_even(p) -> None:
+    for key in POSTS + RAILS:
+        setattr(p, f"{key}_is_even", True)
+    _share(p, None)
+
+
+def _post(name: str, key: str, start: str):
+    return bpy.props.FloatProperty(
+        name=name,
+        min=1,
+        max=20000,
+        precision=0,
+        step=1000,
+        update=_place(key),
+        description=f"Where its middle stands, in mm from the window's {start}",
+    )
+
+
 class ForkNewOpeningProps(bpy.types.PropertyGroup):
     has_size: bpy.props.BoolProperty()  # its shape is one of Bonsai's, which can be changed here
     door: bpy.props.EnumProperty(name="Kind", items=[d[:3] for d in DOORS])
-    window: bpy.props.EnumProperty(name="Panes", items=WINDOWS, update=_follow)
+    window: bpy.props.EnumProperty(name="Panes", items=WINDOWS, update=_kind)
     opens: bpy.props.EnumProperty(name="Opens", items=window_leaves.PRESETS, update=_follow)
     way: bpy.props.EnumProperty(name="Opens", items=window_leaves.WAYS)
     light_0: bpy.props.EnumProperty(name="First Light", items=[k[:3] for k in window_leaves.KINDS])
     light_1: bpy.props.EnumProperty(name="Second Light", items=[k[:3] for k in window_leaves.KINDS])
     light_2: bpy.props.EnumProperty(name="Third Light", items=[k[:3] for k in window_leaves.KINDS])
     opening_is_known: bpy.props.BoolProperty()  # an old window that nobody has said anything about stays so
-    width: bpy.props.FloatProperty(name="Width (mm)", default=900, min=100, max=20000, precision=0, step=1000)
-    height: bpy.props.FloatProperty(name="Height (mm)", default=2100, min=100, max=20000, precision=0, step=1000)
+    width: bpy.props.FloatProperty(
+        name="Width (mm)", default=900, min=100, max=20000, precision=0, step=1000, update=_share
+    )
+    height: bpy.props.FloatProperty(
+        name="Height (mm)", default=2100, min=100, max=20000, precision=0, step=1000, update=_share
+    )
+    post_1: _post("Post 1", "post_1", "left end, seen from outside")
+    post_2: _post("Post 2", "post_2", "left end, seen from outside")
+    rail_1: _post("Rail 1", "rail_1", "lower edge")
+    rail_2: _post("Rail 2", "rail_2", "lower edge")
+    post_1_is_even: bpy.props.BoolProperty(default=True)
+    post_2_is_even: bpy.props.BoolProperty(default=True)
+    rail_1_is_even: bpy.props.BoolProperty(default=True)
+    rail_2_is_even: bpy.props.BoolProperty(default=True)
     depth: bpy.props.FloatProperty(
         name="Frame Depth (mm)", default=100, min=10, max=1000, precision=0, step=1000, description="Into the wall"
     )
@@ -170,7 +235,8 @@ def _opening() -> window_leaves.Opening:
 def _state() -> str:
     p = props()
     sizes = [round(getattr(p, key), 2) for key in ("width", "height", "depth", "arch", "jamb", "casing", *GLASS)]
-    return repr((p.door, p.window, _opening(), p.leaf, sizes, p.frame.strip()))
+    places = [round(getattr(p, key), 1) for key in _even(p)]
+    return repr((p.door, p.window, _opening(), p.leaf, sizes, places, p.frame.strip()))
 
 
 def _settings(thing: str, obj):
@@ -198,6 +264,7 @@ def start(thing: str, element_type, is_new: bool) -> None:
     p.leaf, p.jamb, p.casing = "BOARD", 50.0, 75.0
     p.glass_frame, p.glass_below, p.glass_rail, p.cover_above = 100.0, 0.0, 800.0, 0.0
     p.opens, p.way, p.opening_is_known = "FIXED", "IN", is_new
+    _make_even(p)
     p.has_size = is_new
     obj = tool.Ifc.get_object(element_type) if element_type is not None else None
     if obj is not None and ifcopenshell.util.element.get_pset(element_type, PSETS[thing], "Data"):
@@ -215,6 +282,8 @@ def start(thing: str, element_type, is_new: bool) -> None:
                 p.glass_rail = now.glass_rail * 1000 or p.glass_rail
         else:
             p.window, p.arch = now.window_type, now.arch_rise * 1000
+            for key in _even(p):
+                setattr(p, key, getattr(now, OFFSETS[key]) * 1000)
             if opening := window_leaves.of(now):
                 p.opens, p.way = window_leaves.preset_of(p.window, opening.lights), now.opens
                 for i, light in enumerate(opening.lights):
@@ -257,6 +326,12 @@ def draw(layout, thing: str) -> None:
             part.enabled = p.leaf in kinds.split()
             part.prop(p, key)
     if thing == "WINDOW":
+        row = box.row(align=True)  # always there, greyed when the window has no such post
+        has = _even(p)
+        for key in POSTS + RAILS:
+            part = row.row(align=True)
+            part.enabled = key in has
+            part.prop(p, key)
         box.prop(p, "arch")
         _draw_opening(box, p)
     if tool.Ifc.get_schema() != "IFC2X3":  # has no material for each part
@@ -287,15 +362,21 @@ def _draw_opening(box, p) -> None:
     row.prop(p, "way", expand=True)
 
 
-def _divide(now, width: float, height: float) -> None:
-    """Panes of equal size: Bonsai's own places are for one certain window."""
-    kind = now.window_type
-    beside = THIRDS if kind == "TRIPLE_PANEL_VERTICAL" else HALVES
-    above = THIRDS if kind == "TRIPLE_PANEL_HORIZONTAL" else HALVES
-    if kind not in ("SINGLE_PANEL", "DOUBLE_PANEL_HORIZONTAL", "TRIPLE_PANEL_HORIZONTAL"):
-        now.first_mullion_offset, now.second_mullion_offset = (part * width for part in beside)
-    if kind not in ("SINGLE_PANEL", "DOUBLE_PANEL_VERTICAL", "TRIPLE_PANEL_VERTICAL"):
-        now.first_transom_offset, now.second_transom_offset = (part * height for part in above)
+def _places(p, is_twin: bool) -> dict[str, float]:
+    """Where the posts and rails stand, in order. In the mirror twin the posts count from the other end."""
+    places = {}
+    for keys, whole in ((POSTS, p.width), (RAILS, p.height)):
+        here = sorted(min(max(getattr(p, key), 1), whole - 1) for key in keys if key in _even(p))
+        if is_twin and keys is POSTS:
+            here = [whole - at for at in reversed(here)]
+        places |= zip(keys, here)
+    return places
+
+
+def _divide(now, p, is_twin: bool) -> None:
+    for key, at in _places(p, is_twin).items():
+        if abs(getattr(now, OFFSETS[key]) * 1000 - at) > 0.05:
+            setattr(now, OFFSETS[key], at / 1000)
 
 
 def twin_of(thing: str, element_type):
@@ -332,7 +413,6 @@ def write(thing: str, element_type, context, is_twin: bool = False) -> bool:
     with context.temp_override(active_object=obj, selected_objects=[obj]):
         now = _read(thing, element_type, obj)
         width, height = p.width / 1000, p.height / 1000
-        resized = abs(now.overall_width - width) > 1e-6 or abs(now.overall_height - height) > 1e-6
         if thing == "DOOR":
             kinds = next(d[3:] for d in DOORS if d[0] == p.door)
             if is_twin:
@@ -352,18 +432,19 @@ def write(thing: str, element_type, context, is_twin: bool = False) -> bool:
             kind, opening = p.window, _opening()
             if is_twin:
                 kind, lights = window_leaves.mirrored_lights(p.window, opening.lights)
-                if (kind, lights) == (p.window, opening.lights):  # alike on both sides now: see write_twin
-                    return False
+                here, there = _places(p, False), _places(p, True)
+                if (kind, lights) == (p.window, opening.lights) and all(abs(here[k] - there[k]) < 0.5 for k in here):
+                    return False  # alike on both sides now: see write_twin
                 opening = opening._replace(lights=lights)
-            if now.window_type != kind or resized:
-                if now.window_type != kind:
-                    now.window_type = kind
-                _divide(now, width, height)
+            if now.window_type != kind:
+                now.window_type = kind
             if p.opening_is_known or opening.opens:
                 window_leaves.give(now, opening)
         if thing == "WINDOW":
             now.arch_rise = min(p.arch, p.width / 2, p.height) / 1000
         now.overall_width, now.overall_height, now.lining_depth = width, height, p.depth / 1000
+        if thing == "WINDOW":
+            _divide(now, p, is_twin)
         if (name := p.frame.strip()) and ifc_file.schema != "IFC2X3":
             material = logic.get_material(ifc_file, name)
             material_styles.ensure_style(ifc_file, material)

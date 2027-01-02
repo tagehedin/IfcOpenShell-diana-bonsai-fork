@@ -70,9 +70,7 @@ def turned(element_type) -> dict | None:
     if "door_type" in data:
         kind = other_side(data["door_type"])
         return {**data, "door_type": kind} if kind else None
-    if not window_leaves.has_side(data):
-        return None
-    wanted = window_leaves.mirrored(data)  # a window that opens from its middle is the same in a mirror
+    wanted = window_leaves.mirrored(data)  # one that is fixed or opens from its middle is the same in a mirror
     return None if _same(wanted, data) else wanted
 
 
