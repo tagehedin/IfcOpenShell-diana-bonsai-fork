@@ -1,3 +1,21 @@
+# Bonsai - OpenBIM Blender Add-on
+# Copyright (C) 2026 diana-bonsai-fork
+#
+# This file is part of Bonsai.
+#
+# Bonsai is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Bonsai is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Bonsai.  If not, see <http://www.gnu.org/licenses/>.
+
 """Anything that is chosen on a sheet of its own: a plan, a view from the front and a section through it, with its measures
 (fork, Martin 2027-01-02; the look is that of the office's own sheet A-45-4-201, a canopy). No bpy. Metres in the 3D view,
 and millimetres on paper from the lower left front corner of the object."""

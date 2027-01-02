@@ -41,6 +41,16 @@ THIN, HEAVY, ARROW = 0.18, 0.35, 0.7
 DASH = "8.5, 1.2, 0.6, 1.2"
 
 
+PENS = (0.13, 0.25)  # with the standard look: the line, its ends
+BESIDE, LEVEL = 1.8, 1.45  # mm there from the line to the text, and from the line's end to the nearest text's edge
+
+
+def _office() -> bool:
+    from bonsai.bim.module.drawing import level_mark
+
+    return level_mark.is_used()
+
+
 def applies(display_data: dict) -> bool:
     ends = (display_data["start"], display_data["end"])
     return all(e["add_circle"] or not e["add_symbol"] for e in ends)
@@ -95,6 +105,10 @@ def mark(end: Vector, inward: Vector, look: Vector) -> dict:
         anchor = "right" if look.x < 0 else "left"
         text = end + look * TEXT_GAP + Vector((0, TEXT_HEIGHT / 2))
         first = -1  # the last line of text is level with the end, the others above it
+        if _office():  # by the lower end to the right, by the upper end to the left, and clear of the arrow
+            below = inward.y < 0
+            anchor, first = ("left", 0) if below else ("right", -1)
+            text = end + Vector((BESIDE if below else -BESIDE, LEVEL))
     else:
         # Across the paper: above (or below) the line, from the end inwards.
         anchor = "left" if inward.x > 0 else "right"
@@ -106,12 +120,13 @@ def mark(end: Vector, inward: Vector, look: Vector) -> dict:
         "text": text,
         "anchor": anchor,
         "upwards": first == -1,
+        "name_first": first == 0 and _office(),  # the name stands nearest the arrow
     }
 
 
 def text_lines(shape: dict, lines: list[str]):
     """(text, baseline position) of each line."""
-    for i, line in enumerate(lines):
+    for i, line in enumerate(lines[::-1] if shape.get("name_first") else lines):
         row = i - len(lines) + 1 if shape["upwards"] else i
         yield line, shape["text"] + Vector((0, row * LINE_SPACING))
 
@@ -130,9 +145,10 @@ def draw_svg(writer, obj, display_data: dict) -> None:
         style = f"stroke-width: {width}; stroke-dasharray: {dash}; marker-start: none; marker-end: none"
         writer.svg.add(writer.svg.line(start=tuple(a), end=tuple(b), class_=classes, style=style))
 
+    thin, heavy = PENS if _office() else (THIN, HEAVY)
     if display_data["connect_markers"]:
         for a, b in edges:
-            line(points[a], points[b], THIN, DASH)
+            line(points[a], points[b], thin, DASH)
     lines = labels(element)
     for end, neighbour in ends(edges):
         if not display_data["start" if end == 0 else "end"]["add_symbol"]:
@@ -141,7 +157,7 @@ def draw_svg(writer, obj, display_data: dict) -> None:
         if span.length < 1e-6:
             continue
         inward = span.normalized()
-        line(points[end], points[end] + inward * min(HEAVY_LENGTH, span.length / 3), HEAVY, DASH)
+        line(points[end], points[end] + inward * min(HEAVY_LENGTH, span.length / 3), heavy, DASH)
         shape = mark(points[end], inward, look_direction(points, edges, end, neighbour))
         line(*shape["shaft"], ARROW, "none")
         style = f"stroke-width: {ARROW}; stroke-dasharray: none; fill: none; marker-start: none; marker-end: none"
@@ -153,7 +169,9 @@ def draw_svg(writer, obj, display_data: dict) -> None:
 
 def decorate(decorator, context, obj, winspace_verts, edges, display_data: dict) -> None:
     """The same mark in the 3D view, over the drawing."""
-    scale = decorator.get_viewport_drawing_scale(context) * 1.6  # px per mm: the old mark's 5 mm circle was 8 units
+    scale = decorator._mm_to_px(context) / 1000  # px per mm
+    if scale <= 0:
+        return
     flip = Vector((1, -1))
     points = {i: Vector(v[:2]) * flip / scale for i, v in enumerate(winspace_verts)}
     thin, heavy = ([], []), ([], [])

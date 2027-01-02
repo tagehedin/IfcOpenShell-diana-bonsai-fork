@@ -20,12 +20,17 @@
 In front of its facade, outside the dimensions there, and it goes along when the elevation is framed again. A mark the
 user has moved stays where it was put: the place we chose is remembered on the mark, and when it stands somewhere else it
 is not ours any more.
+
+With the standard look it is the office's mark: a black triangle that points at the facade, and the elevation's name
+beyond its tip (Martin 2027-01-02).
 """
 
 from __future__ import annotations
 
 import json
+import math
 import time
+from dataclasses import dataclass
 
 import bpy
 import ifcopenshell.api.geometry
@@ -34,8 +39,9 @@ import ifcopenshell.util.element
 import ifcopenshell.util.placement
 import ifcopenshell.util.unit
 import numpy as np
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
+import bonsai.bim.module.drawing.facades as facades
 import bonsai.bim.module.drawing.view_framing as view_framing
 import bonsai.core.geometry
 import bonsai.tool as tool
@@ -43,6 +49,110 @@ import bonsai.tool as tool
 FRONT = 0.026  # m on paper from the facade: a dimension chain stands 8 mm from it, the whole length 6 mm further out
 TIP = 0.0071  # m on paper from the mark's middle to the tip of its arrow
 SAME = 0.001  # m
+LARGE = 5.0  # m each way: a railing or a slab that goes around a corner of the yard
+
+# The triangle and the name, mm on paper
+BASE, HIGH = 7.0, 3.5
+TO_NAME = 2.2
+TEXT, SPACING = 2.5, 4.0
+LONG = 40.0  # a longer name is written in two lines
+
+
+@dataclass
+class Mark:
+    triangle: list[tuple[float, float]]  # its tip is the mark's own place
+    lines: list[tuple[str, tuple[float, float]]]  # the middle of each line's lower edge
+    along: tuple[float, float]  # the way the name is written
+
+    @property
+    def angle(self) -> float:
+        """Degrees, clockwise on a paper with y down."""
+        return math.degrees(math.atan2(self.along[1], self.along[0]))
+
+
+def _in_lines(name: str) -> list[str]:
+    from bonsai.bim.module.drawing import drawing_font
+
+    lines = name.replace("\\n", "\n").split("\n")
+    if len(lines) > 1 or drawing_font.text_width(name, TEXT) <= LONG or " " not in name:
+        return lines
+    if " - " in name:
+        return name.split(" - ", 1)
+    words = name.split()
+    halves = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))]
+    return list(min(halves, key=lambda h: max(drawing_font.text_width(t, TEXT) for t in h)))
+
+
+def layout(name: str, at, look) -> Mark:
+    """mm on paper, y down. look: the way one sees from the mark."""
+    x, y = at
+    lx, ly = look
+    side = (-ly, lx)
+    back = (x - lx * HIGH, y - ly * HIGH)
+    triangle = [
+        (x, y),
+        (back[0] + side[0] * BASE / 2, back[1] + side[1] * BASE / 2),
+        (back[0] - side[0] * BASE / 2, back[1] - side[1] * BASE / 2),
+    ]
+    # Along the facade, read from below or from the right
+    along = side if side[0] > 1e-3 or (abs(side[0]) <= 1e-3 and side[1] < 0) else (-side[0], -side[1])
+    down = (-along[1], along[0])
+    lines = _in_lines(name)
+    above = lx * down[0] + ly * down[1] < 0  # the name stands above the tip as it is read
+    out = []
+    for i, line in enumerate(lines):
+        away = TO_NAME + (len(lines) - 1 - i) * SPACING if above else TO_NAME + TEXT + i * SPACING
+        out.append((line, (x + lx * away, y + ly * away)))
+    return Mark(triangle, out, along)
+
+
+def _name(obj) -> str:
+    element = tool.Ifc.get_entity(obj)
+    drawing = tool.Drawing.get_annotation_element(element)
+    return (drawing.Name if drawing else element.Description or element.Name) or ""
+
+
+def draw_svg(writer, obj) -> None:
+    middle = np.array((writer.raw_width, writer.raw_height)) / 2
+    ends = [writer.project_point_onto_camera(obj.matrix_world @ Vector(v)) for v in ((0, 0, 0), (0, 0, -1))]
+    at, towards = ((middle + np.array((p.x, -p.y))) * writer.svg_scale for p in ends)
+    look = towards - at
+    if np.hypot(*look) < 1e-6:
+        return
+    mark = layout(_name(obj), at, look / np.hypot(*look))
+    corners = " L ".join(f"{x:.3f},{y:.3f}" for x, y in mark.triangle)
+    triangle = writer.svg.path(d=f"M {corners} Z", class_=" ".join(writer.get_attribute_classes(obj)))
+    # written on it: a project keeps its own copy of the style sheet from the day it was made
+    triangle["style"] = "marker-start: none; marker-end: none; stroke: none; fill: black"
+    writer.svg.add(triangle)
+    for text, place in mark.lines:
+        for tag in writer.create_text_tag(
+            text, Vector(place), angle=round(mark.angle, 3), box_alignment="bottom-middle", class_str="regular"
+        ):
+            writer.svg.add(tag)
+
+
+def decorate(decorator, context, obj, ends) -> None:
+    """The same in the 3D view. ends: the mark's place and a point further on the way it looks, in pixels."""
+    scale = decorator._mm_to_px(context) / 1000  # px per mm
+    a, b = (np.array(v[:2], float) for v in ends)
+    if scale <= 0 or np.hypot(*(b - a)) < 1e-6:
+        return
+    look = (b - a) / np.hypot(*(b - a))
+    mark = layout(_name(obj), a * (1, -1) / scale, look * (1, -1))
+    pixels = lambda p: Vector((p[0] * scale, -p[1] * scale, 0.0))
+    decorator.draw_batch(
+        "TRIS", [pixels(p) for p in mark.triangle], decorator._prefs_value("decorations_colour"), [(0, 1, 2)]
+    )
+    for text, place in mark.lines:
+        decorator.draw_label(
+            context,
+            text,
+            pixels(place).xy,
+            Vector((mark.along[0], -mark.along[1])),
+            box_alignment="bottom-middle",
+            font_size_mm=TEXT,
+        )
 
 
 def never_framed(elevation) -> bool:
@@ -73,6 +183,29 @@ def _building():
     return _box[2]
 
 
+_round: tuple = (None, 0.0, [])
+
+
+def _around():
+    """The corners of what runs around a yard, such as the railing of a walkway: the box around it says nothing of where
+    it stands."""
+    global _round
+    model = (id(tool.Ifc.get()), len(bpy.data.objects))
+    if _round[0] != model or time.monotonic() - _round[1] > 2.0:
+        found = []
+        for of_class in ("IfcRailing", "IfcSlab", "IfcRoof", "IfcCurtainWall"):
+            for element in tool.Ifc.get().by_type(of_class):
+                obj = tool.Ifc.get_object(element)
+                if obj is None or obj.type != "MESH" or min(obj.dimensions.xy) < LARGE:
+                    continue
+                corners = np.empty(len(obj.data.vertices) * 3, dtype=np.float32)
+                obj.data.vertices.foreach_get("co", corners)
+                place = np.array(view_framing._world(obj))
+                found.append(corners.reshape(-1, 3) @ place[:3, :3].T + place[:3, 3])
+        _round = (model, time.monotonic(), found)
+    return _round[2]
+
+
 def _indoors(at: Matrix, points) -> bool:
     """An elevation of a room, its camera put there by hand: the mark stays where it is seen from."""
     x, y = at.translation.xy
@@ -80,10 +213,30 @@ def _indoors(at: Matrix, points) -> bool:
     return low[0] < x < high[0] and low[1] < y < high[1]
 
 
+def _before(facade, points, ratio: float) -> np.ndarray:
+    """In front of the middle of a facade and of the balconies there; in a yard not further out than its middle."""
+    normal, right = np.array(facade.normal), np.array(facade.right)
+    front = facade.out
+    if points is not None:
+        points = np.vstack([points, *_around()]) if facade.kind == facades.COURT else points
+        along, ahead = points[:, :2] @ right, points[:, :2] @ normal
+        end = facade.out + (facade.far - facade.out) / 3
+        # at the sides of a yard stand the facades next to it, some of them aslant
+        side = (facade.high - facade.low) / 4 if facade.kind == facades.COURT else 0.0
+        front = max([front, *ahead[(along > facade.low + side) & (along < facade.high - side) & (ahead < end)]])
+    ahead = front + (FRONT / ratio if ratio else 0.0)
+    if facade.kind == facades.COURT:
+        ahead = min(ahead, facade.out + 0.45 * (facade.far - facade.out))
+    return normal * ahead + right * (facade.low + facade.high) / 2
+
+
 def wanted(camera, elevation, matrix: Matrix) -> Matrix:
     """The mark's place in the plan of this camera. matrix: the elevation's own."""
     at = seen_from(elevation, matrix).copy()
     points = _building()
+    if (facade := facades.of(elevation, at)) is not None:
+        at.translation = (*_before(facade, points, view_framing._paper_ratio(camera)), at.translation.z)
+        return view_framing.clear_spot(camera, tool.Drawing.get_default_annotation_matrix(camera, matrix_world=at))
     if points is not None and never_framed(elevation):
         axes = np.array(at.to_3x3()).T
         along = points @ axes.T

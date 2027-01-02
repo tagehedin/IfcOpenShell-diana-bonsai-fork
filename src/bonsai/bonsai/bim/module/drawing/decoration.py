@@ -1622,6 +1622,11 @@ class ElevationDecorator(BaseDecorator):
         edges_original = [(0, 1)]
         viewportDrawingScale = self.get_viewport_drawing_scale(context)
         winspace_verts = worldspace_to_winspace(verts, context)
+        from bonsai.bim.module.drawing import elevation_mark, level_mark  # fork: the office's mark
+
+        if level_mark.is_used():
+            elevation_mark.decorate(self, context, obj, winspace_verts)
+            return
 
         # setup geometry parameters
         triangle_length = viewportDrawingScale * 22.63

@@ -26,12 +26,15 @@ from mathutils import Vector
 import bonsai.core.drawing
 import bonsai.tool as tool
 from bonsai.bim.module.cabinets import operator as cabinets
+from bonsai.bim.module.cad2 import drawing_standard
+from bonsai.bim.module.drawing import facades, view_framing
 
 from . import menus, section_line
 from .menus import Tile
 
 SIDES = {"NORTH": ("North", "norr"), "EAST": ("East", "öster"), "SOUTH": ("South", "söder"), "WEST": ("West", "väster")}
 SCALES = ("1:50", "1:100", "1:200", "1:400", "1:500", "1:1000", "1:2000")
+FACADE = "FACADE"  # an elevation of the facade with that name
 LOOKS = {"NORTH": (0, 1), "EAST": (1, 0), "SOUTH": (0, -1), "WEST": (-1, 0)}
 
 
@@ -50,12 +53,32 @@ def _storeys() -> list:
     return [tool.Ifc.get().by_id(row[0]) for row in reversed(storeys.rows())]
 
 
+def _elevations() -> list[tuple[str, str, str, bool]]:
+    """(side, drawing's name, name in the program, is there one) for each facade of the building, or for the four
+    sides when it has no walls yet."""
+    found, seen = facades.facades(), set()
+    if not found:
+        there = _views()
+        names = [(side, f"Fasad mot {swedish}", english) for side, (english, swedish) in SIDES.items()]
+        return [(*n, ("ELEVATION_VIEW", n[1]) in there) for n in names]
+    for drawing in tool.Ifc.get().by_type("IfcAnnotation"):
+        if drawing.ObjectType != "DRAWING":
+            continue
+        pset = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing") or {}
+        if pset.get("TargetView") != "ELEVATION_VIEW" or not pset.get("GlobalReferencing"):
+            continue
+        place = view_framing.place_of(drawing)
+        if (facade := facades.of(drawing, place) or facades.seen_by(place)) is not None:
+            seen.add(facade.name)
+    return [(FACADE, f.name, f.title, f.name in seen) for f in found]
+
+
 def usual() -> list[tuple[str, object, str]]:
     """(kind, storey or side, name) of what a building needs and does not have."""
     wanted = [("PLAN_VIEW", s.id(), s.Name or "Plan") for s in _storeys()]
-    wanted += [("ELEVATION_VIEW", side, f"Fasad mot {swedish}") for side, (_english, swedish) in SIDES.items()]
     there = _views()
-    return [w for w in wanted if (w[0], w[2]) not in there]
+    wanted = [w for w in wanted if (w[0], w[2]) not in there]
+    return wanted + [("ELEVATION_VIEW", side, name) for side, name, _title, made in _elevations() if not made]
 
 
 def is_saved(operator) -> bool:
@@ -69,6 +92,9 @@ def is_saved(operator) -> bool:
 def add(kind: str, where, name: str = ""):
     """Makes a view, framed on its storey or the building, and returns it."""
     ifc_file, props = tool.Ifc.get(), tool.Drawing.get_document_props()
+    facade = next((f for f in facades.facades() if f.name == name), None) if where == FACADE else None
+    if where == FACADE:
+        where = _looks(Vector(facade.normal)) if facade else "SOUTH"
     before = {a.id() for a in ifc_file.by_type("IfcAnnotation")}
     props.target_view = kind  # its places are listed after this
     if kind != "MODEL_VIEW":
@@ -78,12 +104,15 @@ def add(kind: str, where, name: str = ""):
     if name and made.Name != name:
         name = tool.Drawing.ensure_unique_drawing_name(name)
         bonsai.core.drawing.update_drawing_name(tool.Ifc, tool.Drawing, drawing=made, name=name)
+    if facade is not None:
+        view_framing.face(made, facade)
     return made
 
 
 def section_name() -> str:
     taken = {name for kind, name in _views() if kind == "SECTION_VIEW"}
-    letters = (f"Sektion {chr(65 + i // 26 - 1) if i > 25 else ''}{chr(65 + i % 26)}" for i in range(600))
+    word = "SEKTION" if drawing_standard.is_on(tool.Ifc.get()) else "Sektion"
+    letters = (f"{word} {chr(65 + i // 26 - 1) if i > 25 else ''}{chr(65 + i % 26)}" for i in range(600))
     return next(n for n in letters if n not in taken)
 
 
@@ -114,7 +143,7 @@ class MakeViews(bpy.types.Operator, tool.Ifc.Operator):
     def _execute(self, context):
         wanted = [(self.kind, self.where, self.name)] if self.kind else usual()
         if not wanted:
-            self.report({"INFO"}, "Every storey has its plan, and there are four elevations")
+            self.report({"INFO"}, "Every storey has its plan, and every facade its elevation")
             return {"CANCELLED"}
         if self.kind == "MODEL_VIEW":
             from . import modes
@@ -220,9 +249,8 @@ def tiles() -> list[Tile]:
     for storey in _storeys():
         name = storey.Name or "Plan"
         out.append(Tile(name, _make("PLAN_VIEW", storey.id(), name), "Plan", ("PLAN_VIEW", name) in there))
-    for side, (english, swedish) in SIDES.items():
-        name = f"Fasad mot {swedish}"
-        out.append(Tile(english, _make("ELEVATION_VIEW", side, name), "Elevation", ("ELEVATION_VIEW", name) in there))
+    for side, name, title, made in _elevations():
+        out.append(Tile(title, _make("ELEVATION_VIEW", side, name), "Elevation", made))
     out.append(Tile(f"Scale {scale}", _scale, "Press to change"))
     out.append(Tile("Other", lambda c, o: bpy.ops.bim.fork_simple_new_view("INVOKE_DEFAULT"), "Ceiling plan, scale"))
     return out

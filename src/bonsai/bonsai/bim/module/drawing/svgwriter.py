@@ -977,6 +977,11 @@ class SvgWriter:
                     )
 
     def draw_elevation_annotation(self, obj: bpy.types.Object) -> None:
+        if level_mark.is_used():  # fork: the office's mark
+            from bonsai.bim.module.drawing import elevation_mark
+
+            elevation_mark.draw_svg(self, obj)
+            return
         x_offset = self.raw_width / 2
         y_offset = self.raw_height / 2
         symbol_position = self.project_point_onto_camera(obj.location)

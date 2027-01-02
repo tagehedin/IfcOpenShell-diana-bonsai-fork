@@ -36,6 +36,7 @@ from mathutils import Matrix, Vector
 
 import bonsai.core.drawing
 import bonsai.tool as tool
+from bonsai.bim.module.drawing import facades
 
 MARGIN = 1.0  # metres around the building: room for grid bubbles and dimensions
 PAPER_MARGIN = 0.036  # a plan's margin is at least this on paper: two rows of dimensions, the elevations' marks, and a
@@ -43,6 +44,7 @@ PAPER_MARGIN = 0.036  # a plan's margin is at least this on paper: two rows of d
 LEVEL_MARGIN = 0.038  # m on paper beside a section or elevation: the level lines stop 15 mm short, their text is 20 mm
 renew_marks = False  # True: section lines get their full length again, also those shortened by hand
 GROUND_BEYOND = 3.0  # m past the walls and columns: such a slab is a lawn or a street, not a floor or a terrace
+BESIDE = 10.0  # m: what a linked file has further out than this from our own building is not the building
 OUTSIDE = 1.0  # m in front of the outermost part: there an elevation is seen from
 LEVEL_TEXT = 0.016  # m on paper above the highest part: the top level's name and height
 LEVEL_LINE = 0.035  # m on paper: a level's line stands beside the building, not across it
@@ -90,6 +92,8 @@ def _world(obj: bpy.types.Object):
 
 def _corners(storey) -> np.ndarray | None:
     """World corners of the boxes around the storey's elements, or around the building's when storey is None."""
+    from bonsai.bim.module.base_point import builder as base_point
+
     points, slabs, upright = [], [], []
     town = _town()
     for obj in bpy.data.objects:
@@ -103,6 +107,7 @@ def _corners(storey) -> np.ndarray | None:
             or element.is_a("IfcFeatureElement")
             or element.is_a("IfcGeographicElement")
             or element.id() in town
+            or (element.is_a("IfcBuildingElementProxy") and base_point.data_of(element))  # at the origin, far away
         ):
             continue
         box = [_world(obj) @ Vector(c) for c in obj.bound_box]
@@ -126,6 +131,28 @@ def _corners(storey) -> np.ndarray | None:
     return np.array(points) if points else None
 
 
+def _linked_corners(near: np.ndarray | None) -> np.ndarray | None:
+    """The same of what is shown from linked files. near: the corners of our own building; a street or a landscape
+    around it is no part of it."""
+    props, points = tool.Project.get_project_props(), []
+    for link in props.links:
+        handle = tool.Project.get_link_empty_handle(link) if link.is_loaded else None
+        if handle is None or handle.instance_collection is None:
+            continue
+        place = handle.matrix_world
+        points += [np.array([place @ obj.matrix_world @ Vector(c) for c in obj.bound_box]) for obj in handle.instance_collection.all_objects if obj.type == "MESH" and len(obj.data.vertices)]  # fmt: skip
+    if near is not None:
+        low, high = near.min(0)[:2] - BESIDE, near.max(0)[:2] + BESIDE
+        points = [p for p in points if (p.min(0)[:2] > low).all() and (p.max(0)[:2] < high).all()]
+    return np.vstack(points) if points else None
+
+
+def _with_links() -> np.ndarray | None:
+    own = _corners(None)
+    linked = _linked_corners(own)
+    return own if linked is None else linked if own is None else np.vstack([own, linked])
+
+
 def _paper_ratio(camera: bpy.types.Object) -> float:
     scale = tool.Drawing.get_diagram_scale(camera)
     return tool.Drawing.get_scale_ratio(scale["Scale"]) if scale else 0
@@ -136,9 +163,9 @@ def frame(camera: bpy.types.Object, target_view: str, location_hint) -> bool:
     if target_view not in ("PLAN_VIEW", "REFLECTED_PLAN_VIEW", "SECTION_VIEW", "ELEVATION_VIEW"):
         return False
     storey = tool.Ifc.get().by_id(location_hint) if isinstance(location_hint, int) and location_hint else None
-    points = _corners(storey)
+    points = _corners(storey) if storey is not None else _with_links()
     if points is None and storey is not None:
-        points = _corners(None)
+        points = _with_links()
     if points is None:
         return False
     matrix = camera.matrix_world.copy()
@@ -176,7 +203,50 @@ def frame(camera: bpy.types.Object, target_view: str, location_hint) -> bool:
     return depth is not None
 
 
+def face(drawing, facade) -> None:
+    """Turn a new elevation to a facade. It goes along when the facade moves."""
+    camera, file = tool.Ifc.get_object(drawing), tool.Ifc.get()
+    normal, right = Vector((*facade.normal, 0.0)), Vector((*facade.right, 0.0))
+    at = normal * (facade.out + OUTSIDE) + right * (facade.low + facade.high) / 2
+    matrix = Matrix((right, Vector((0.0, 0.0, 1.0)), normal)).transposed().to_4x4()
+    matrix.translation = (at.x, at.y, camera.matrix_world.translation.z)
+    camera.matrix_world = matrix
+    pset = ifcopenshell.api.pset.add_pset(file, product=drawing, name=PART)
+    ifcopenshell.api.pset.edit_pset(file, pset=pset, properties={"Facade": facade.kind})
+    if any(facade.cut):  # no room beside it: the levels would be written on the facade
+        pset = ifcopenshell.util.element.get_pset(drawing, "EPset_Drawing")
+        ifcopenshell.api.pset.edit_pset(file, pset=file.by_id(pset["id"]), properties={"AutomaticMarks": False})
+    fit(drawing)
+    tool.Drawing.sync_object_placement(camera)
+    bpy.ops.bim.update_representation(obj=camera.name, ifc_representation_class="")
+
+
+def _frame_facade(camera, facade) -> bool:
+    """After frame(): end the view where the facade ends, when a neighbour would be seen aslant there. In a yard it is
+    seen from the middle; True when its depth was set."""
+    props = tool.Drawing.get_camera_props(camera.data)
+    matrix = camera.matrix_world.copy()
+    right, back = (np.array(matrix.col[i])[:3] for i in (0, 2))
+    middle = float(np.array(matrix.translation) @ right)
+    left_end, right_end = middle - props.width / 2, middle + props.width / 2
+    if facade.cut[0]:
+        left_end = facade.low
+    if facade.cut[1]:
+        right_end = facade.high
+    matrix.translation += Vector(right * ((left_end + right_end) / 2 - middle))
+    yard = facade.kind == "COURT"
+    if yard:
+        stands = float(np.array(matrix.translation) @ back)
+        ahead = (facade.out + facade.far) / 2 - stands
+        matrix.translation += Vector(back * ahead)
+        camera.data.clip_end = max(1.0, camera.data.clip_end + ahead)
+    camera.matrix_world = matrix
+    props.width = round(right_end - left_end, 4)
+    return yard
+
+
 PART = "AS_View"  # property set of a view of a part, or of a whole site: Frame = [x0, y0, x1, y1, lowest, highest]
+# Facade = STREET or COURT: an elevation that goes along with a facade (facades.py)
 
 
 def small_crosses(camera: bpy.types.Object | None) -> None:
@@ -202,6 +272,15 @@ def part_of(drawing) -> list | None:
     except ValueError:
         return None
     return part if isinstance(part, list) and len(part) == 6 else None
+
+
+def place_of(drawing) -> Matrix:
+    """Where a view is in the 3D view, also when it hasn't been opened."""
+    if obj := tool.Ifc.get_object(drawing):
+        return obj.matrix_world.normalized()
+    matrix = Matrix(ifcopenshell.util.placement.get_local_placement(drawing.ObjectPlacement))
+    matrix.translation *= ifcopenshell.util.unit.calculate_unit_scale(tool.Ifc.get())
+    return matrix
 
 
 def remember_empty(drawing) -> None:
@@ -322,6 +401,8 @@ def fit(drawing) -> None:
         deep = True
     else:
         deep = frame(camera, target_view, storey)
+        if (facade := facades.of(drawing)) is not None:
+            deep = _frame_facade(camera, facade) or deep
     if box := crop_of(drawing):
         _apply_crop(camera, box)
     # The view's own property set wins when the camera is read again, and only the active camera writes to it by itself
