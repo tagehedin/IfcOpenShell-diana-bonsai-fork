@@ -40,6 +40,7 @@ KINDS = (  # property, what autotag calls it
     ("fire", autotag.FIRE),
 )
 CHOICES = "Choices"  # in EPset_AutoTag of the drawing: how its tags are written
+KNOWN = "Known"  # there too: signs of all that has had its tag, so that one that somebody has deleted stays away
 KEPT = ("own", "hinge", "large", "numbers", "decimals", "shared", "lines", "fire_walls")
 
 
@@ -85,12 +86,9 @@ def choices_now(drawing) -> dict | None:
     return {"own": own} | {name: kind in kinds for name, kind in KINDS} | choices_of(drawing)
 
 
-def write(drawing, choices: dict) -> str:
-    """Tag the open drawing so, and remember it there. Returns what to tell the user."""
-    from bonsai.bim.module.readable import operator as readable
-
-    ifc_file, usual = tool.Ifc.get(), bpy.context.scene.BIMDrawingTagsProperties
-    options = autotag.Options(
+def options_from(choices: dict) -> autotag.Options:
+    usual = bpy.context.scene.BIMDrawingTagsProperties
+    return autotag.Options(
         littera=bool(choices.get("doors")),
         rooms=bool(choices.get("rooms")),
         walls=bool(choices.get("walls")),
@@ -109,6 +107,13 @@ def write(drawing, choices: dict) -> str:
         lines=bool(choices.get("lines")),
         without=tuple(choices.get("without", ())),
     )
+
+
+def write(drawing, choices: dict) -> str:
+    """Tag the open drawing so, and remember it there. Returns what to tell the user."""
+    from bonsai.bim.module.readable import operator as readable
+
+    ifc_file, options = tool.Ifc.get(), options_from(choices)
     said = {name: getattr(options, {"own": "own_marks"}.get(name, name)) for name in KEPT}
     said |= {name: bool(choices.get(name)) for name, _kind in KINDS} | {"without": sorted(choices.get("without", ()))}
     if said != choices_of(drawing):
@@ -118,7 +123,72 @@ def write(drawing, choices: dict) -> str:
             properties={CHOICES: ifc_file.create_entity("IfcText", json.dumps(said, ensure_ascii=False))},
         )
     report = autotag.tag_drawing(drawing, options)
+    _remember(drawing, report.signs)
     return f"{report.message()} {readable.arrange(drawing)}".strip()
+
+
+def _known_in(drawing) -> frozenset | None:
+    """None: its tags were made before a drawing remembered them."""
+    text = ifcopenshell.util.element.get_pset(drawing, autotag.PSET, KNOWN)
+    return None if text is None else frozenset(text[i : i + 8] for i in range(0, len(text), 8))
+
+
+def _remember(drawing, signs: frozenset) -> None:
+    if signs != _known_in(drawing):
+        tool.Ifc.run(
+            "pset.edit_pset",
+            pset=autotag.pset_of(drawing),
+            properties={KNOWN: tool.Ifc.get().create_entity("IfcText", "".join(sorted(signs)))},
+        )
+
+
+def _to_keep_up(drawing) -> autotag.Options | None:
+    """How the tags of a drawing are kept up. None: it has none, or they have not been remembered."""
+    choices, known = choices_of(drawing), _known_in(drawing)
+    if known is None or not any(choices.get(name) for name, _kind in KINDS):
+        return None
+    options = options_from(choices)
+    options.known = known
+    return options
+
+
+def before_printing(drawing) -> None:
+    """When a drawing is made: what has come since its tags were written gets its own, what has gone loses them. The
+    file is only touched when there is something to do."""
+    options = _to_keep_up(drawing)
+    if options is None or not autotag.is_behind(drawing, options):
+        return
+    bpy.ops.bim.fork_keep_tags()
+    if not bpy.app.background:  # making a drawing is no step to undo, but this is
+        bpy.ops.ed.undo_push(message=KeepTags.bl_label)
+
+
+class KeepTags(bpy.types.Operator, tool.Ifc.Operator):
+    bl_idname = "bim.fork_keep_tags"
+    bl_label = "Keep Tags Up to Date"
+    bl_description = (
+        "Tag the doors, windows, rooms and walls that have come since the open drawing was tagged. Tags that you have "
+        "moved or deleted stay as you left them"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        if not tool.Ifc.get() or not tool.Drawing.is_drawing_active():
+            cls.poll_message_set("Open a drawing first")
+            return False
+        return True
+
+    def _execute(self, context):
+        drawing = tool.Ifc.get_entity(context.scene.camera)
+        options = _to_keep_up(drawing)
+        if options is None:
+            self.report({"INFO"}, "This drawing has no tags to keep up. Press Tags first")
+            return {"CANCELLED"}
+        report = autotag.tag_drawing(drawing, options)
+        _remember(drawing, report.signs)
+        self.report({"INFO"}, report.message())
+        return {"FINISHED"}
 
 
 def standard_choices() -> dict:

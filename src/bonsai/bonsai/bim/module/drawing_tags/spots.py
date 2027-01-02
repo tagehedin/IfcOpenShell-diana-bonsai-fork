@@ -100,7 +100,7 @@ def settle(frame, drawing, targets: list, ours: dict, options) -> set:
     stays, looking, leaves = set(), [], []
     for target in targets:
         key = (target.product.id(), target.category)
-        if (found := ours.get(key)) and _stands(frame, target, found[0]):
+        if (found := ours.get(key)) and stands(frame, target, found[0]):
             stays.add(key)
         else:
             looking.append(target)
@@ -132,7 +132,7 @@ def points_into(frame, target, annotation) -> bool:
     return outline.buffer(0.05).contains(shapely.Point(frame.to_plane(place[-1])))
 
 
-def _stands(frame, target, annotation) -> bool:
+def stands(frame, target, annotation) -> bool:
     """Whether a tag that is there already stands well: where somebody put it, or still at what it is about."""
     from . import autotag
 

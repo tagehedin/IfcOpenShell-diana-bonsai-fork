@@ -41,10 +41,12 @@ per-frame or depsgraph handler is involved.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import math
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import Optional
 
@@ -110,6 +112,9 @@ class Options:
     apartments: bool = False  # number, type and living area, in the hall
     lines: bool = False  # wall types with a line to a dot, not in a box
     without: tuple = ()  # wall type marks that are not written
+    # fork: what has had its tag in this drawing before (signs). Without one now: somebody has deleted it, and it stays so
+    known: Optional[frozenset] = None
+    look_only: bool = False  # nothing in the file is changed
 
     def look(self, category: str, product=None) -> str:
         if category == ROOM and self.large and product is not None and is_outdoor(product):
@@ -146,6 +151,7 @@ class Report:
     walls_without_mark: int = 0
     calculated_areas: int = 0
     notes: list = field(default_factory=list)
+    signs: frozenset = frozenset()  # fork: of everything that is to have a tag
 
     def message(self) -> str:
         made = sum(self.created.values())
@@ -366,6 +372,8 @@ def _littera_literal(product: ifcopenshell.entity_instance, options: Options, re
     if element_type is not None and options.fill_type_marks and not element_type.Tag and element_type.Name:
         mark = element_type.Name.strip().split()[0] if element_type.Name.strip() else ""
         if LITTERA_PATTERN.match(mark):  # "DT10-12", "F2", "YV101b"; not "Gyproc" or "Lägenhetsskiljande"
+            if options.look_only:
+                return "{{type.Tag}}"
             tool.Ifc.run("attribute.edit_attributes", product=element_type, attributes={"Tag": mark})
             report.filled_type_marks.append(mark)
             return "{{type.Tag}}"
@@ -622,10 +630,12 @@ def wall_spot_plan(
     return (p.x, p.y), readable_angle(along_dir)
 
 
-def wall_run_representatives(frame: Frame, walls: list, objs: dict) -> tuple[list, int]:
+def wall_run_representatives(frame: Frame, walls: list, objs: dict, tagged: Iterable[int] = ()) -> tuple[list, int]:
     """One tag per wall run: walls of the same type (and fire rating) that continue each other in a
-    straight line are one wall to the reader, so only the longest piece is tagged. Runs shorter
+    straight line are one wall to the reader, so only the longest piece is tagged - or the one that has the tag already
+    (ids in tagged), so that it stays where it is when a piece is added. Runs shorter
     than MIN_WALL_RUN_MM on paper get no tag (too short to carry a 12 mm tag box)."""
+    tagged = set(tagged)
     infos = []
     for w in walls:
         o = objs[w]
@@ -679,7 +689,7 @@ def wall_run_representatives(frame: Frame, walls: list, objs: dict) -> tuple[lis
         if total < frame.paper(MIN_WALL_RUN_MM):
             too_short += 1
             continue
-        chosen.append(max(members, key=lambda m: m["length"])["wall"])
+        chosen.append(max(members, key=lambda m: (m["wall"].id() in tagged, m["length"]))["wall"])
     return chosen, too_short
 
 
@@ -908,6 +918,7 @@ def collect_targets(
     report: Report,
     styles: dict,
     hand_tagged: set[int],
+    tagged_walls: Iterable[int] = (),
 ) -> list[Target]:
     view = frame.target_view
     is_plan = view == "PLAN_VIEW"
@@ -951,7 +962,7 @@ def collect_targets(
         doors_windows, walls = [], []
     if is_section:
         walls = []  # wall-type tags in sections are rare and would sit in the hatch; not done
-    walls, short_runs = wall_run_representatives(frame, walls, objs) if walls else ([], 0)
+    walls, short_runs = wall_run_representatives(frame, walls, objs, tagged_walls) if walls else ([], 0)
 
     spaces = []
     rooms_polygons, homes = [], set()  # homes: which of them belong to an apartment; a walkway outside does not
@@ -1036,7 +1047,7 @@ def collect_targets(
         tag_spaces = [s for s in tag_spaces if is_outdoor(s) or apartment_core.apartment_of(s) is not None]
     if options.rooms and tag_spaces:
         missing = [s for s in tag_spaces if not room_area_quantity(s)]
-        if missing and options.calculate_room_areas:
+        if missing and options.calculate_room_areas and not options.look_only:
             try:
                 report.calculated_areas = calculate_room_areas(missing)
             except Exception as exc:  # quantity take-off failing must not stop the tagging
@@ -1131,29 +1142,12 @@ def look_of(annotation: ifcopenshell.entity_instance, look: str) -> str:
     return " ".join(words + [LINES] * is_leader)
 
 
-def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Report:
-    report = Report()
-    camera = tool.Ifc.get_object(drawing)
-    frame = Frame(camera, drawing)
-    group = tool.Drawing.get_drawing_group(drawing)
-    if group is None:
-        report.notes.append("This drawing has no annotation group; nothing was tagged.")
-        return report
-
-    wanted = {
-        LITTERA: options.littera, ROOM: options.rooms, WALL: options.walls, FIRE: options.fire,
-        APARTMENT: options.apartments,
-    }  # fmt: skip
-    styles = {c: get_style_type(c, wanted[c], options.look(c)) for c in CATEGORIES}
-
-    def style_of(target: Target):
-        look = options.look(target.category, target.product)
-        return get_style_type(target.category, True, look) if look == SMALL else styles[target.category]
-
-    # What the drawing already has
+def tags_in(group: ifcopenshell.entity_instance) -> tuple[dict, list, set[int]]:
+    """What a drawing already has: {(element, category): its tags}, tags whose element was deleted, and elements with a
+    hand-made tag."""
     ours: dict[tuple[int, str], list] = {}
-    hand_tagged: set[int] = set()
-    for annotation in tool.Drawing.get_group_elements(group):
+    lost, hand_tagged = [], set()
+    for annotation in tool.Drawing.get_group_elements(group) or ():
         if not annotation.is_a("IfcAnnotation") or ifcopenshell.util.element.get_predefined_type(annotation) not in (
             "TEXT",
             "TEXT_LEADER",
@@ -1164,14 +1158,90 @@ def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Repo
         if category is None:
             if product is not None:
                 hand_tagged.add(product.id())
-            continue
-        if product is None:
-            remove_tag(annotation)  # its element was deleted
-            report.removed += 1
-            continue
-        ours.setdefault((product.id(), category), []).append(annotation)
+        elif product is None:
+            lost.append(annotation)
+        else:
+            ours.setdefault((product.id(), category), []).append(annotation)
+    return ours, lost, hand_tagged
 
-    targets = collect_targets(frame, drawing, options, report, styles, hand_tagged)
+
+def sign_of(target: Target) -> str:
+    """Eight letters for an element and the kind of its tag."""
+    name = f"{target.product.GlobalId} {target.category}".encode()
+    return base64.urlsafe_b64encode(hashlib.blake2b(name, digest_size=6).digest()).decode()
+
+
+def is_behind(drawing: ifcopenshell.entity_instance, options: Options) -> bool:
+    """Whether the model has changed so that tag_drawing would change the drawing's tags. Changes nothing."""
+    camera, group = tool.Ifc.get_object(drawing), tool.Drawing.get_drawing_group(drawing)
+    if camera is None or group is None:
+        return False
+    frame, options = Frame(camera, drawing), replace(options, look_only=True)
+    ours, lost, hand_tagged = tags_in(group)
+    if lost or any(len(annotations) > 1 for annotations in ours.values()):
+        return True
+    wanted = _wanted(options)
+    styles = {c: get_style_type(c, False, options.look(c)) for c in CATEGORIES}
+    targets = collect_targets(frame, drawing, options, Report(), styles, hand_tagged, _walls_of(ours))
+    if {k for k in ours if wanted[k[1]]} - {(t.product.id(), t.category) for t in targets}:
+        return True
+    known = options.known or frozenset()
+    for target in targets:
+        found = ours.get((target.product.id(), target.category))
+        if found is None:
+            if sign_of(target) not in known:
+                return True
+            continue
+        tag = found[0]
+        if current_literals(tag) != target.literals:
+            return True
+        if spots.is_free(target, options):
+            if not spots.stands(frame, target, tag):
+                return True
+        elif not _is_cleared(frame, target, tag) and not is_hand_moved(frame, tool.Ifc.get_object(tag), tag):
+            if placements_differ(
+                frame, tool.Ifc.get_object(tag).matrix_world, frame.tag_matrix(target.xy, target.angle)
+            ):
+                return True
+    return False
+
+
+def _walls_of(ours: dict) -> set[int]:
+    return {element for element, category in ours if category == WALL}
+
+
+def _wanted(options: Options) -> dict[str, bool]:
+    return {
+        LITTERA: options.littera, ROOM: options.rooms, WALL: options.walls, FIRE: options.fire,
+        APARTMENT: options.apartments,
+    }  # fmt: skip
+
+
+def tag_drawing(drawing: ifcopenshell.entity_instance, options: Options) -> Report:
+    report = Report()
+    camera = tool.Ifc.get_object(drawing)
+    frame = Frame(camera, drawing)
+    group = tool.Drawing.get_drawing_group(drawing)
+    if group is None:
+        report.notes.append("This drawing has no annotation group; nothing was tagged.")
+        return report
+
+    wanted = _wanted(options)
+    styles = {c: get_style_type(c, wanted[c], options.look(c)) for c in CATEGORIES}
+
+    def style_of(target: Target):
+        look = options.look(target.category, target.product)
+        return get_style_type(target.category, True, look) if look == SMALL else styles[target.category]
+
+    ours, lost, hand_tagged = tags_in(group)
+    for annotation in lost:  # its element was deleted
+        remove_tag(annotation)
+        report.removed += 1
+
+    targets = collect_targets(frame, drawing, options, report, styles, hand_tagged, _walls_of(ours))
+    report.signs = frozenset(sign_of(t) for t in targets)
+    if options.known:
+        targets = [t for t in targets if (t.product.id(), t.category) in ours or sign_of(t) not in options.known]
     by_key = {(t.product.id(), t.category): t for t in targets}
     for target in targets:
         if options.look(target.category, target.product) == SMALL:

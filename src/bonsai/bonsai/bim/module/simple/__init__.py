@@ -141,6 +141,7 @@ classes = (
     drawing_menu.UpdateDrawings,
     tags.WallMark,
     tags.Tags,
+    tags.KeepTags,
     drawing_menu.DrawingRow,
     drawing_menu.DrawingDetailsProps,
     drawing_menu.DrawingDetails,

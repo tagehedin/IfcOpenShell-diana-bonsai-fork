@@ -2238,6 +2238,12 @@ class CreateDrawing(bpy.types.Operator):
             return
         if not ifcopenshell.util.element.get_pset(self.drawing, "EPset_Drawing", "HasAnnotation"):
             return
+        from bonsai.bim.module.simple import tags
+
+        try:
+            tags.before_printing(self.drawing)
+        except Exception:  # without the newest tags is better than no drawing
+            traceback.print_exc()
         try:
             readable.before_printing(self.drawing, linework_svg)
         except Exception:  # a drawing with a text on another is better than no drawing
